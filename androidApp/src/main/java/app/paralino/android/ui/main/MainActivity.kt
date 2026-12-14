@@ -35,6 +35,8 @@ import androidx.navigation3.ui.NavDisplay
 import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.GuestModeStore
+import app.paralino.android.interop.onboarding.OnboardingSeenStore
+import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.navigation.MainNavHost
 import app.paralino.android.ui.navigation.OwnShellNavHost
@@ -124,6 +126,16 @@ fun RootApp(
         val guestModeStore = remember(context) {
             GuestModeStore(context.applicationContext)
         }
+        // 首次打开功能说明（第二十五阶段）：未看过先展示 My Love
+        // 说明页（可跳过），看完/跳过写入已看标记后进原门控；
+        // 看过不再自动展示。游客与登录用户同一标记、都可看，
+        // 重看入口在主壳「功能说明」与设置/关于。
+        val onboardingSeenStore = remember(context) {
+            OnboardingSeenStore(context.applicationContext)
+        }
+        var showOnboarding by remember(onboardingSeenStore) {
+            mutableStateOf(!onboardingSeenStore.hasSeen())
+        }
         var ownSession by remember(sessionStore) {
             mutableStateOf<AccountSession?>(sessionStore.load())
         }
@@ -166,7 +178,11 @@ fun RootApp(
         }
 
         val session = ownSession
-        if (session == null && isGuest && !guestWantsAuth) {
+        if (showOnboarding) {
+            MyLoveOnboardingScreen(
+                onFinish = { showOnboarding = false },
+            )
+        } else if (session == null && isGuest && !guestWantsAuth) {
             // 游客主界面（第二十四阶段三卡落点）：群组/互通点击拦截
             // 弹注册/登录提示，位置共享直达真实高德地图浏览。
             OwnShellNavHost(
@@ -217,7 +233,8 @@ fun RootApp(
             }
         }
 
-        when (uiState.userState) {
+        // 说明页展示期间不叠更新/加载弹窗，看完进原门控后再恢复。
+        if (!showOnboarding) when (uiState.userState) {
             is Resource.Ready -> {
                 uiState.appUpdateDialog?.let { dialog ->
                     dialog.Show {
@@ -228,7 +245,7 @@ fun RootApp(
             else -> {}
         }
 
-        when (val finalState = uiState.appUpdateStatus) {
+        if (!showOnboarding) when (val finalState = uiState.appUpdateStatus) {
             AppUpdateStatus.Idle -> {}
             is AppUpdateStatus.Downloading -> {
                 LoadingDialog(
@@ -243,7 +260,7 @@ fun RootApp(
             }
         }
 
-        if (uiState.dataRefreshBlockingLoadingShown) {
+        if (!showOnboarding && uiState.dataRefreshBlockingLoadingShown) {
             LoadingDialog(
                 text = stringResource(MR.strings.login_step_generic_loading),
                 progress = null

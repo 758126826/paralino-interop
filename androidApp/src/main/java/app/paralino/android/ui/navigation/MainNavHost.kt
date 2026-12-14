@@ -21,6 +21,7 @@ import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.billing.OwnChargeInfoScreen
+import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
 import app.paralino.android.ui.groups.GroupCreateScreen
@@ -33,7 +34,6 @@ import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.main.rememberAppState
 import app.paralino.android.ui.map.MapHomeScreen
 import app.paralino.android.ui.onboarding.GroupJoinWelcomeScreen
-import app.paralino.android.ui.onboarding.WelcomeOnboardingScreen
 import app.paralino.android.ui.personal_space.PersonalSpaceScreen
 import app.paralino.android.ui.personal_space.PersonalSpaceSettingsScreen
 import app.paralino.android.ui.places.CreatePlaceScreen
@@ -327,9 +327,10 @@ fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
     entry<AppScreen.Settings.GeneralInfo> {
         GeneralInfoScreen(appState)
     }
+    // 设置/关于重看说明：My Love 版 6 页（第二十五阶段），
+    // 不再展示旧说明页。
     entry<AppScreen.Settings.WelcomeOnboarding> {
-        WelcomeOnboardingScreen(
-            isDemo = true,
+        MyLoveOnboardingScreen(
             onFinish = { appState.navController.popBackStack() }
         )
     }
@@ -431,9 +432,9 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
             onGuestEnter = onGuestEnter,
         )
     }
+    // 未登录说明路由同样指向 My Love 版，看完进自有账号页。
     entry<AppScreen.LoggedOut.WelcomeOnboarding> {
-        WelcomeOnboardingScreen(
-            isDemo = false,
+        MyLoveOnboardingScreen(
             onFinish = {
                 appState.navController.navigate(
                     screen = AppScreen.LoggedOut.OwnAccount,
@@ -544,6 +545,14 @@ fun OwnShellNavHost(
                     onInteropClick = {
                         appState.navController.navigate(AppScreen.MainHome.OwnInterop)
                     },
+                    onOnboardingClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnOnboarding)
+                    },
+                )
+            }
+            entry<AppScreen.MainHome.OwnOnboarding> {
+                MyLoveOnboardingScreen(
+                    onFinish = { appState.navController.popBackStack() }
                 )
             }
             entry<AppScreen.MainHome.OwnGroups> {

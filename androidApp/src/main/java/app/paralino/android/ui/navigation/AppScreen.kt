@@ -103,6 +103,10 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data object OwnInterop : AppScreen
 
+        /** My Love 功能说明重看（主壳「功能说明」，游客/登录都可进）。 */
+        @Serializable
+        data object OwnOnboarding : AppScreen
+
         @Serializable
         data class BatteryNotificationSettings(val groupId: String) : AppScreen
 

@@ -73,6 +73,7 @@ fun OwnMainShellScreen(
     onGroupsClick: () -> Unit = {},
     onMapClick: () -> Unit = {},
     onInteropClick: () -> Unit = {},
+    onOnboardingClick: () -> Unit = {},
 ) {
     // 游客点击互通功能时的拦截提示（功能名），null 不弹窗。
     var guestBlockedFeature by remember { mutableStateOf<String?>(null) }
@@ -223,6 +224,15 @@ fun OwnMainShellScreen(
                     }
                 }
             }
+            Spacer(Modifier.height(12.dp))
+            // 功能说明重看（第二十五阶段）：游客也可直接看，不拦截。
+            ClickableShellCard(
+                title = "功能说明",
+                body = "6 页讲清位置共享、互通同意、免费半屏截屏、" +
+                    "¥50 解锁与邀请减免、隐私打码，随时可重看。",
+                actionHint = "点这里查看",
+                onClick = onOnboardingClick,
+            )
             Spacer(Modifier.height(24.dp))
             Button(
                 onClick = onRegisterLoginClick,
@@ -278,6 +288,15 @@ fun OwnMainShellScreen(
                     "马赛克；付费 ¥50 解锁完整截屏与摄像头/屏幕功能。",
                 actionHint = "点这里进入",
                 onClick = onInteropClick,
+            )
+            Spacer(Modifier.height(12.dp))
+            // 功能说明重看（第二十五阶段）：登录用户随时可重看。
+            ClickableShellCard(
+                title = "功能说明",
+                body = "6 页讲清位置共享、互通同意、免费半屏截屏、" +
+                    "¥50 解锁与邀请减免、隐私打码，随时可重看。",
+                actionHint = "点这里查看",
+                onClick = onOnboardingClick,
             )
             Spacer(Modifier.height(24.dp))
             OutlinedButton(
