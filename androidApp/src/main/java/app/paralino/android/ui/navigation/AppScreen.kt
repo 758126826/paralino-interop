@@ -91,7 +91,7 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data object OwnShell : AppScreen
 
-        /** 自有群组页：创建/邀请码加入/我的群组/成员（relay /group/*）。 */
+        /** 自有群组页：创建/邀请码加入/我的群组/成员（relay /group/）。 */
         @Serializable
         data object OwnGroups : AppScreen
 
