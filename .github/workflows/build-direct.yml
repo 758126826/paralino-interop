@@ -28,8 +28,26 @@ jobs:
           sdkmanager --list 2>/dev/null | grep -E 'platforms;android-3[67]' || true
           sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" || sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
 
+      - name: Cache Gradle (incremental: resume from where it failed)
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.gradle/caches
+            ~/.gradle/wrapper
+            androidApp/build
+            core-base/build
+            core-db/build
+            core-domain/build
+            core-presentation/build
+            core-ui/build
+            shared/build
+          key: gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml') }}-${{ github.sha }}
+          restore-keys: |
+            gradle-${{ runner.os }}-${{ hashFiles('**/*.gradle.kts', 'gradle/libs.versions.toml') }}-
+            gradle-${{ runner.os }}-
+
       - name: Build direct releaseLocal APK
-        run: ./gradlew :androidApp:assembleDirectReleaseLocal --console=plain
+        run: ./gradlew :androidApp:assembleDirectReleaseLocal --console=plain --build-cache --continue -Dorg.gradle.jvmargs='-Xmx4g -Dfile.encoding=UTF-8' -Dkotlin.daemon.jvm.options='-Xmx2g'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
