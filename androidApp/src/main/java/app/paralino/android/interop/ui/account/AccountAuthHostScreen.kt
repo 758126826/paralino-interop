@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -21,6 +22,9 @@ import androidx.compose.ui.unit.dp
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.account.AccountAuthResult
 import app.paralino.android.interop.account.AccountSessionStore
+import app.paralino.android.interop.account.EmailCodePurpose
+import app.paralino.android.interop.account.EmailCodeSendResult
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -32,9 +36,15 @@ import kotlinx.coroutines.launch
  *
  * 服务器 https 地址未注入时（[ServerConfig.isConfigured] 为 false）
  * 顶部明示并禁用提交，绝不把账号密码发到上游或占位域名。
- * 成功后会话加密落盘（[AccountSessionStore]）、清空密码输入，
+ * 成功后会话加密落盘（[AccountSessionStore]）、清空密码与验证码输入，
  * 经 [onAuthSuccess] 通知导航层；bind-device 登记本机待设备
  * 标识来源接线后补（见 account/ACCOUNT.md 第 4 节），失败不回滚登录。
+ *
+ * 邮箱验证码（第十九阶段）：邮箱注册先获取验证码（60 秒倒计时
+ * LaunchedEffect/delay 递减），注册带 emailCode；邮箱改动清旧
+ * 验证码输入与提示防串号（倒计时保留，防换邮箱绕过重发间隔）；
+ * 服务器地址未配置或服务器回未配置时发送按钮禁用并明示。
+ * 验证码不落盘、不记日志。
  */
 @Composable
 fun AccountAuthHostScreen(
@@ -56,6 +66,12 @@ fun AccountAuthHostScreen(
         val existing = sessionStore.load()
         mutableStateOf(
             AccountAuthUiState(
+                emailCodeNotConfigured = !serverConfigured,
+                emailCodeNotice = if (!serverConfigured) {
+                    "服务器地址还没配置好，暂时不能获取验证码，请先用手机号注册。"
+                } else {
+                    null
+                },
                 submitState = when {
                     !serverConfigured -> AccountSubmitUiState.Failed(
                         "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
@@ -67,6 +83,17 @@ fun AccountAuthHostScreen(
                 },
             ),
         )
+    }
+
+    // 验证码重发倒计时：每秒递减到 0（捕获当秒值防并发发送串扰）。
+    LaunchedEffect(state.emailCodeCountdownSeconds) {
+        val current = state.emailCodeCountdownSeconds
+        if (current > 0) {
+            delay(1_000L)
+            if (state.emailCodeCountdownSeconds == current) {
+                state = state.copy(emailCodeCountdownSeconds = current - 1)
+            }
+        }
     }
 
     val actions = remember(client, sessionStore, serverConfigured) {
@@ -88,7 +115,23 @@ fun AccountAuthHostScreen(
             }
 
             override fun onEmailInputChange(raw: String) {
-                state = state.copy(emailInput = raw)
+                // 邮箱改动清旧验证码输入与提示，防把 A 邮箱的码填到 B 邮箱；
+                // 倒计时与未配置标记保留（防换邮箱绕过重发间隔）。
+                state = if (raw != state.emailInput) {
+                    state.copy(
+                        emailInput = raw,
+                        emailCodeInput = "",
+                        emailCodeNotice = if (state.emailCodeNotConfigured &&
+                            !serverConfigured
+                        ) {
+                            state.emailCodeNotice
+                        } else {
+                            null
+                        },
+                    )
+                } else {
+                    state.copy(emailInput = raw)
+                }
             }
 
             override fun onPasswordInputChange(raw: String) {
@@ -97,6 +140,55 @@ fun AccountAuthHostScreen(
 
             override fun onInviteCodeInputChange(raw: String) {
                 state = state.copy(inviteCodeInput = raw)
+            }
+
+            override fun onEmailCodeInputChange(raw: String) {
+                state = state.copy(emailCodeInput = raw)
+            }
+
+            override fun onSendEmailCode() {
+                if (!serverConfigured) {
+                    state = state.copy(
+                        emailCodeNotConfigured = true,
+                        emailCodeNotice =
+                            "服务器地址还没配置好，暂时不能获取验证码，请先用手机号注册。",
+                    )
+                    return
+                }
+                if (!state.canSendEmailCode) return
+                val sendingEmail = state.emailInput
+                state = state.copy(
+                    emailCodeSending = true,
+                    emailCodeNotice = null,
+                )
+                scope.launch {
+                    val result = client.sendEmailCode(
+                        email = sendingEmail,
+                        purpose = EmailCodePurpose.REGISTER,
+                    )
+                    // 发送期间邮箱已改：结果作废，不把旧邮箱的提示/倒计时
+                    // 套到新邮箱（防串号）。
+                    if (state.emailInput != sendingEmail) {
+                        state = state.copy(emailCodeSending = false)
+                        return@launch
+                    }
+                    state = when (result) {
+                        is EmailCodeSendResult.Sent -> state.copy(
+                            emailCodeSending = false,
+                            emailCodeCountdownSeconds =
+                                result.resendAfterSeconds,
+                            emailCodeNotice =
+                                "验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱",
+                        )
+                        is EmailCodeSendResult.Failed -> state.copy(
+                            emailCodeSending = false,
+                            emailCodeCountdownSeconds =
+                                result.retryAfterSeconds ?: 0,
+                            emailCodeNotice = result.message,
+                            emailCodeNotConfigured = result.notConfigured,
+                        )
+                    }
+                }
             }
 
             override fun onSubmit() {
@@ -121,6 +213,8 @@ fun AccountAuthHostScreen(
                             password = submitting.passwordInput,
                             inviteCode = submitting.inviteCodeInput
                                 .takeIf { it.isNotBlank() },
+                            emailCode = submitting.emailCodeInput
+                                .takeIf { submitting.needsEmailCode },
                         )
                     } else {
                         client.login(
@@ -138,6 +232,8 @@ fun AccountAuthHostScreen(
                                 onAuthSuccess?.invoke()
                                 submitting.copy(
                                     passwordInput = "",
+                                    emailCodeInput = "",
+                                    emailCodeNotice = null,
                                     submitState = AccountSubmitUiState.Success(
                                         if (submitting.isRegister) {
                                             "注册成功，已登录：${result.session.maskedIdentifier}"
@@ -149,6 +245,7 @@ fun AccountAuthHostScreen(
                             } else {
                                 submitting.copy(
                                     passwordInput = "",
+                                    emailCodeInput = "",
                                     submitState = AccountSubmitUiState.Failed(
                                         "登录状态保存失败，请重试。",
                                     ),

@@ -38,7 +38,7 @@ object ServerConfig {
      * 自有 ECS relay 的 https 地址（待注入占位）。
      * 空串 = 未配置。注入示例见文件头注释，只改这一行。
      */
-    const val RELAY_BASE_URL: String = ""
+    const val RELAY_BASE_URL: String = "https://instructions-film-promoting-knowing.trycloudflare.com"
 
     /**
      * 明文 http/ws 调试开关，正式版必须 false。

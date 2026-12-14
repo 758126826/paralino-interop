@@ -66,6 +66,8 @@ import app.paralino.core.ui.theme.AppTheme
  * 自有账号登录注册页（第十五阶段 B 组）。
  *
  * 默认手机号页签（手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；
+ * 邮箱注册在邮箱框下加 6 位验证码行（获取验证码 + 60 秒倒计时），
+ * 手机号注册明示不需要验证码，邮箱登录不显示验证码；
  * 登录 / 注册切换，注册可选填邀请码（ML 开头，页面明示只用于
  * 付费减免、与设备绑定无关）。中文界面，沿用互通模块主题与组件
  * （Material2 + AppColors、InteropPrimaryButton / InteropErrorBanner），
@@ -191,6 +193,20 @@ fun AccountAuthScreen(
                 )
             }
 
+            if (state.needsEmailCode) {
+                Spacer(Modifier.height(14.dp))
+                AccountEmailCodeRow(state = state, actions = actions)
+                state.emailCodeNotice?.let { notice ->
+                    Spacer(Modifier.height(8.dp))
+                    AccountFieldHint(notice)
+                }
+            } else if (state.isRegister &&
+                state.identifierType == AccountIdentifierType.PHONE
+            ) {
+                Spacer(Modifier.height(8.dp))
+                AccountFieldHint("手机号注册不需要验证码，设置密码即可注册。")
+            }
+
             Spacer(Modifier.height(14.dp))
             AccountPasswordField(state = state, actions = actions)
             if (state.isRegister) {
@@ -313,7 +329,7 @@ fun AccountAuthScreen(
                 }
             }
             if (!state.isRegister) {
-                AccountFieldHint("忘记密码暂时请联系作者处理，不要把密码发给任何人。")
+                AccountFieldHint("忘记密码：邮箱账号可用邮箱验证码重置；手机号账号请联系作者 JL39023。不要把密码发给任何人。")
             }
         }
 
@@ -454,6 +470,126 @@ private fun AccountTextField(
     )
 }
 
+/**
+ * 邮箱验证码行（仅邮箱注册）：6 位数字输入框 +「获取验证码」按钮。
+ * 倒计时中禁用显示「xx秒后重发」，发送中禁用，服务器未配置禁用
+ * （提示文案由上层经 emailCodeNotice 明示）。触控 ≥48dp，
+ * 嫩粉白玉主题色沿用 interopAccentContent / AppColors.accent。
+ */
+@Composable
+private fun AccountEmailCodeRow(
+    state: AccountAuthUiState,
+    actions: AccountAuthActions,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        OutlinedTextField(
+            value = state.emailCodeInput,
+            onValueChange = {
+                actions.onEmailCodeInputChange(sanitizeEmailCodeInput(it))
+            },
+            modifier = Modifier
+                .weight(1f)
+                .heightIn(min = 56.dp),
+            enabled = !state.isSubmitting,
+            singleLine = true,
+            label = { Text("邮箱验证码") },
+            placeholder = { Text("6 位数字") },
+            leadingIcon = {
+                Icon(
+                    painter = CoreAppIcons.Email.asPainterResource(),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+                )
+            },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.NumberPassword,
+                imeAction = ImeAction.Next,
+            ),
+            shape = RoundedCornerShape(14.dp),
+            colors = TextFieldDefaults.outlinedTextFieldColors(
+                focusedBorderColor = interopAccentContent(),
+                focusedLabelColor = interopAccentContent(),
+                cursorColor = interopAccentContent(),
+            ),
+            textStyle = MaterialTheme.typography.subtitle1.copy(
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
+        Spacer(Modifier.width(10.dp))
+        val sendEnabled = state.canSendEmailCode
+        Box(
+            modifier = Modifier
+                .heightIn(min = 56.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(
+                    if (sendEnabled) {
+                        AppColors.accent.copy(alpha = 0.16f)
+                    } else {
+                        MaterialTheme.colors.onSurface.copy(alpha = 0.07f)
+                    },
+                )
+                .border(
+                    1.dp,
+                    if (sendEnabled) {
+                        AppColors.accent.copy(alpha = 0.45f)
+                    } else {
+                        MaterialTheme.colors.onSurface.copy(alpha = 0.14f)
+                    },
+                    RoundedCornerShape(14.dp),
+                )
+                .clickable(enabled = sendEnabled) { actions.onSendEmailCode() }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (state.emailCodeSending) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = interopAccentContent(),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "发送中…",
+                        style = MaterialTheme.typography.button.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = interopAccentContent(),
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            } else {
+                Text(
+                    text = when {
+                        state.emailCodeNotConfigured -> "暂未开通"
+                        state.emailCodeCountdownSeconds > 0 ->
+                            "${state.emailCodeCountdownSeconds}秒后重发"
+                        else -> "获取验证码"
+                    },
+                    style = MaterialTheme.typography.button.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = if (sendEnabled) {
+                            interopAccentContent()
+                        } else {
+                            MaterialTheme.colors.onSurface.copy(alpha = 0.45f)
+                        },
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+    }
+    if (state.emailCodeInput.isNotEmpty() && !state.emailCodeValid) {
+        Spacer(Modifier.height(8.dp))
+        AccountFieldHint("验证码是邮箱收到的 6 位数字，请填完整。")
+    }
+}
+
 @Composable
 private fun AccountPasswordField(
     state: AccountAuthUiState,
@@ -547,6 +683,8 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onEmailInputChange(raw: String) = Unit
     override fun onPasswordInputChange(raw: String) = Unit
     override fun onInviteCodeInputChange(raw: String) = Unit
+    override fun onEmailCodeInputChange(raw: String) = Unit
+    override fun onSendEmailCode() = Unit
     override fun onSubmit() = Unit
 }
 
@@ -579,6 +717,9 @@ private fun AccountRegisterPreviewDark() {
                     mode = AccountAuthMode.REGISTER,
                     identifierType = AccountIdentifierType.EMAIL,
                     emailInput = "name@example.com",
+                    emailCodeInput = "123456",
+                    emailCodeCountdownSeconds = 42,
+                    emailCodeNotice = "验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱",
                     inviteCodeInput = "ML123456",
                 ),
                 actions = previewAccountActions,

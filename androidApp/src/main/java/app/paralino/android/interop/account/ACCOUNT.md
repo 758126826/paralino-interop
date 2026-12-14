@@ -8,14 +8,19 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 - `ui/account/AccountAuthScreen.kt`：登录注册页。默认手机号页签
   （手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；登录 / 注册切换；
   注册可选填邀请码（ML 开头，页面明示只用于付费减免、与设备绑定无关）。
-  中文界面，Material2 + AppColors，触控 ≥48dp，深浅主题，
-  大字体整页滚动（预览含深色 + fontScale 1.5）。
+  邮箱注册在邮箱框下有验证码行（6 位数字输入 +「获取验证码」，
+  倒计时 60 秒禁用显示「xx秒后重发」，发送中禁用）；手机号注册
+  明示「手机号注册不需要验证码」；邮箱登录不显示验证码。
+  中文界面，Material2 + AppColors（嫩粉白玉 accent），触控 ≥48dp，
+  深浅主题，大字体整页滚动（预览含深色 + fontScale 1.5，
+  预览态含验证码倒计时与已发送提示）。
 - `ui/account/AccountUiModels.kt`：无状态 UI 状态 / 动作 / 入口卡状态，
   输入过滤与提交可用性判定。
 - `ui/account/AccountEntryCard.kt`：账号入口卡（面板 / 宿主共用）。
   未登录显示「登录 / 注册」，已登录显示脱敏账号 + 退出（二次确认）。
 - `account/AccountClient.kt`：`AccountClient`（register / login /
-  bind-device）+ `AccountSessionStore`（Keystore AES-256-GCM 加密会话，
+  sendEmailCode / resetPasswordByEmailCode / bind-device）+
+  `AccountSessionStore`（Keystore AES-256-GCM 加密会话，
   与 `billing/EntitlementStore` 同模式，独立别名 `interop_account_key`，
   prefs `interop_account`）。
 - 入口衔接：`ui/InteropPanelScreen.kt` 新增可选参数
@@ -33,9 +38,20 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 服务器地址与现有客户端一致：共用 `BillingServerConfig`（同一 relay host），
 共用 `BillingHttp`。
 
-- `POST /account/register {phone? | email?, password, inviteCode?, deviceId?}`
+- `POST /account/email-code {email, purpose:'register'|'reset'}`
+  → 200 `{sent:true, expiresInSeconds:600, resendAfterSeconds:60, emailMasked}`；
+  未配置 503 `email_code_not_configured`；重发太快 / 限速 429
+  `email_code_resend_too_soon` / `rate_limited`（带 `retryAfterSeconds`）；
+  发送失败 502 `email_send_failed`
+- `POST /account/register {phone? | email?, password, emailCode?, inviteCode?, deviceId?}`
   → `{token, accountId, phone?, email?, phoneTail?, expiresAt?}`
-  （客户端容忍 token 别名 accessToken / authToken，accountId 别名 id / userId）
+  （客户端容忍 token 别名 accessToken / authToken，accountId 别名 id / userId）。
+  邮箱注册必须带 `emailCode`（6 位数字，客户端本地先验），
+  错 / 缺 / 过期 400 `invalid_email_code`；手机号注册不要求，
+  客户端不发送该字段
+- `POST /account/reset-password-by-email-code {email, emailCode, newPassword}`
+  → 成功后用新密码重新登录（不回会话）；码错 / 过期同
+  `invalid_email_code`，未配置 / 限速 / 发送失败同 email-code 口径
 - `POST /account/login {phone? | email?, password, deviceId?}` → 同上
 - `POST /account/bind-device {deviceId, deviceName?}`（Bearer 账号令牌）
   → `{deviceId?, status?}`，把本机登记到账号名下（设备注册；
@@ -48,6 +64,21 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
   绑定后不可改、不能绑自己的码，服务器判定。
 - 新密码本地预检至少 8 位、至多 128 位；服务器规则若更严，
   以服务器错误码映射文案为准（weak_password 等）。
+- 邮箱验证码错误文案中文映射：未配置（503 /
+  email_code_not_configured）→「邮箱验证码还没配置好，请先用手机号注册」
+  （重置场景→「…暂时不能自助重置密码，请联系作者」），发送按钮
+  同时禁用明示；重发太快（429 email_code_resend_too_soon）→
+  「发送太频繁，请 xx 秒后再获取验证码」并按秒数倒计时；
+  码错 / 过期（400 invalid_email_code）→「验证码不对或已过期，
+  请重新获取」；发送失败（502 email_send_failed）、网络错误单独提示。
+  注意：`BillingHttp` 当前只透传错误 `code` / `message`，429 的
+  `retryAfterSeconds` 字段未透传到 `BillingApiException`；客户端先从
+  服务器 message 提取秒数、提取不到按契约 60 秒兜底。联调时若
+  BillingHttp 补透传该字段，`AccountClient.retrySecondsFromMessage`
+  应改读字段值（本组范围只改账号相关，未动 billing 层）。
+- 验证码只存在于输入框状态与 POST body，不落盘、不写日志；
+  邮箱改动清旧验证码输入与提示防串号（倒计时保留防绕过重发间隔）；
+  发送期间邮箱已改则发送结果作废；注册成功清验证码与密码。
 - 错误文案中文映射：重复注册（409 / account_exists 等）→
   「已经注册过了，请直接登录」；密码错误与账号不存在不区分
   （401/403/404 / invalid_credentials 等）→「手机号/邮箱或密码不正确」，
@@ -95,12 +126,15 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
    （https 待注入，空串=未配置禁用提交）；`BillingServerConfig.baseUrl`
    默认指向该常量，账号/绑定/邀请/付费客户端经 ServerConfig 工厂取址，
    authTokenProvider 接 `store.authTokenProvider()`。
-6. 忘记密码：当前文案「联系作者处理」；服务器提供重置接口后再加页面，
-   不做短信验证码前不要承诺自助找回。
+6. 忘记密码：邮箱账号可自助重置——先 `sendEmailCode(email, RESET)`
+   获取验证码，再 `resetPasswordByEmailCode(email, emailCode, newPassword)`
+   （客户端接口已备，重置页面 UI 待后续阶段接线；登录页文案已明示
+   两条路径）。手机号账号无短信验证码，仍联系作者 JL39023 处理，
+   不承诺自助找回。
 
 ## 5. 安全文案与过渡期风险（如实注明）
 
-- 密码只出现在 register / login 的 POST body，不进 URL、不写日志、
+- 密码与邮箱验证码只出现在对应 POST body，不进 URL、不写日志、
   不落盘；本组代码不打任何日志。会话令牌与完整手机号 / 邮箱
   Keystore 加密存储，UI 只展示脱敏（138****1234 / a***@example.com）。
 - 密码传输依赖 https：`BillingServerConfig` 默认拒绝 http，
@@ -119,4 +153,7 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 - 未编译、未真机、未联调（本组验收口径：静态自查）。
 - relay `/account/*` 字段与错误码为契约假设（容忍别名），
   联调后回填本文件与 AccountClient 注释。
-- https 上线、密码重置、登出接口（服务器侧令牌撤销）待 relay 确认。
+- https 上线、登出接口（服务器侧令牌撤销）待 relay 确认；
+  邮箱验证码契约（第十九阶段）待 relay 联调：email-code /
+  reset-password-by-email-code 实际响应、429 retryAfterSeconds
+  透传（见第 2 节注意）、重置密码页面 UI 接线。

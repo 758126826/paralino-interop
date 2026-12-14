@@ -34,6 +34,15 @@ import okhttp3.OkHttpClient
  *   （token 容忍 accessToken / authToken；accountId 容忍 id / userId；
  *   inviteCode 为好友邀请码 ML 开头，可选填，只用于付费减免，
  *   与设备绑定无关——绑定设备走 bind/BindClient 手机号查找 + 对方确认）
+ * - POST /account/email-code {email, purpose:'register'|'reset'}
+ *   → {sent:true, expiresInSeconds:600, resendAfterSeconds:60, emailMasked}
+ *   未配置 503 email_code_not_configured；重发太快 / 限速 429
+ *   email_code_resend_too_soon / rate_limited（带 retryAfterSeconds）；
+ *   发送失败 502 email_send_failed
+ * - 邮箱注册 POST /account/register 必须带 emailCode（6 位数字），
+ *   错 / 缺 / 过期 400 invalid_email_code；手机号注册不要求、不发送
+ * - POST /account/reset-password-by-email-code {email, emailCode, newPassword}
+ *   邮箱账号自助重置；手机号账号仍联系作者处理
  * - POST /account/login {phone? | email?, password, deviceId?} → 同上
  * - POST /account/bind-device {deviceId, deviceName?}（Bearer 账号令牌）
  *   → {deviceId?, bound? / status?}，把本机登记到账号名下
@@ -47,7 +56,7 @@ import okhttp3.OkHttpClient
  * 以 Bearer 账号令牌鉴权（接线点见 ACCOUNT.md）。
  *
  * 安全：
- * - 密码只出现在 register / login 的 POST body，不进 URL、不写日志、
+ * - 密码与邮箱验证码只出现在对应 POST body，不进 URL、不写日志、
  *   不落盘、不进异常文案；本文件不打任何日志。服务器侧必须只存
  *   密码哈希（bcrypt / argon2 等），不得存明文（relay 组负责，联调确认）。
  * - 密码传输依赖 https：[BillingServerConfig] 默认拒绝 http。
@@ -111,6 +120,41 @@ sealed interface AccountAuthResult {
     data class Failed(val message: String) : AccountAuthResult
 }
 
+/** 邮箱验证码用途（wire 值与服务器契约一致）。 */
+enum class EmailCodePurpose(val wireValue: String) {
+    REGISTER("register"),
+    RESET("reset"),
+}
+
+/**
+ * 发送邮箱验证码结果。验证码本身服务器不回传、客户端不落盘不记日志；
+ * [Failed.retryAfterSeconds] 供 UI 倒计时，[Failed.notConfigured] 供 UI
+ * 禁用发送按钮并明示改用手机号注册。
+ */
+sealed interface EmailCodeSendResult {
+    data class Sent(
+        val expiresInSeconds: Int,
+        val resendAfterSeconds: Int,
+        val emailMasked: String?,
+    ) : EmailCodeSendResult
+
+    data class Failed(
+        val message: String,
+        val retryAfterSeconds: Int? = null,
+        val notConfigured: Boolean = false,
+    ) : EmailCodeSendResult
+}
+
+/** 邮箱验证码重置密码结果。成功后用新密码重新登录（服务器不回会话）。 */
+sealed interface ResetPasswordResult {
+    data class Success(val message: String) : ResetPasswordResult
+    data class Failed(
+        val message: String,
+        val retryAfterSeconds: Int? = null,
+        val notConfigured: Boolean = false,
+    ) : ResetPasswordResult
+}
+
 /** 设备登记到账号（/account/bind-device）结果。 */
 sealed interface AccountBindDeviceResult {
     data class Success(val deviceId: String?, val status: String?) : AccountBindDeviceResult
@@ -135,7 +179,9 @@ class AccountClient(
     private val okHttpClientRef = okHttpClient
 
     /**
-     * 注册。[identifier] 按 [type] 解释；[inviteCode] 可选填（ML 开头，
+     * 注册。[identifier] 按 [type] 解释；邮箱注册 [emailCode] 必填
+     * （6 位数字，本地先验，错 / 缺 / 过期服务器回 invalid_email_code），
+     * 手机号注册忽略 [emailCode] 且不发送该字段。[inviteCode] 可选填（ML 开头，
      * 只用于付费减免，与设备绑定无关），填了则本地先验格式，
      * 格式不对直接拦截不发请求（防把整段文字当码提交）。
      */
@@ -144,10 +190,22 @@ class AccountClient(
         identifier: String,
         password: String,
         inviteCode: String? = null,
+        emailCode: String? = null,
         deviceId: String? = null,
     ): AccountAuthResult {
         validateIdentifier(type, identifier)?.let { return AccountAuthResult.Failed(it) }
         validateNewPassword(password)?.let { return AccountAuthResult.Failed(it) }
+        val normalizedEmailCode = if (type == AccountIdentifierType.EMAIL) {
+            val code = emailCode?.trim().orEmpty()
+            if (!isValidEmailCode(code)) {
+                return AccountAuthResult.Failed(
+                    "请输入邮箱收到的 6 位数字验证码；没收到可重新获取",
+                )
+            }
+            code
+        } else {
+            null
+        }
         val normalizedInvite = inviteCode?.takeIf { it.isNotBlank() }
             ?.let { InviteClient.normalizeInviteCode(it) }
         if (normalizedInvite != null && !isWellFormedInviteCode(normalizedInvite)) {
@@ -161,6 +219,9 @@ class AccountClient(
                 buildJsonObject {
                     putIdentifier(type, identifier)
                     put("password", password)
+                    if (normalizedEmailCode != null) {
+                        put("emailCode", normalizedEmailCode)
+                    }
                     if (normalizedInvite != null) put("inviteCode", normalizedInvite)
                     if (!deviceId.isNullOrBlank()) put("deviceId", deviceId)
                 },
@@ -193,6 +254,83 @@ class AccountClient(
             return AccountAuthResult.Failed(mapLoginError(error, type))
         }
         return parseSession(response, type, identifier)
+    }
+
+    /**
+     * 发送邮箱验证码（注册 / 找回密码）。不带旧令牌；
+     * 成功回有效期与重发间隔（契约默认 600 / 60 秒，服务器值优先）。
+     */
+    suspend fun sendEmailCode(
+        email: String,
+        purpose: EmailCodePurpose,
+    ): EmailCodeSendResult {
+        validateIdentifier(AccountIdentifierType.EMAIL, email)?.let {
+            return EmailCodeSendResult.Failed(it)
+        }
+        val response = try {
+            anonymousHttp.postJson(
+                "/account/email-code",
+                buildJsonObject {
+                    put("email", normalizeEmail(email))
+                    put("purpose", purpose.wireValue)
+                },
+            )
+        } catch (error: BillingApiException) {
+            val mapped = mapEmailCodeError(error, purpose)
+            return EmailCodeSendResult.Failed(
+                message = mapped.message,
+                retryAfterSeconds = mapped.retryAfterSeconds,
+                notConfigured = mapped.notConfigured,
+            )
+        }
+        return EmailCodeSendResult.Sent(
+            expiresInSeconds = response.longOrNull("expiresInSeconds")
+                ?.toInt()?.takeIf { it > 0 } ?: EMAIL_CODE_EXPIRES_SECONDS,
+            resendAfterSeconds = response.longOrNull("resendAfterSeconds")
+                ?.toInt()?.takeIf { it > 0 } ?: EMAIL_CODE_RESEND_SECONDS,
+            emailMasked = response.stringOrNull("emailMasked"),
+        )
+    }
+
+    /**
+     * 邮箱验证码重置密码（邮箱账号自助找回；手机号账号仍联系作者）。
+     * 新密码本地先验；验证码 6 位数字先验；两者都不落盘不记日志。
+     */
+    suspend fun resetPasswordByEmailCode(
+        email: String,
+        emailCode: String,
+        newPassword: String,
+    ): ResetPasswordResult {
+        validateIdentifier(AccountIdentifierType.EMAIL, email)?.let {
+            return ResetPasswordResult.Failed(it)
+        }
+        val code = emailCode.trim()
+        if (!isValidEmailCode(code)) {
+            return ResetPasswordResult.Failed(
+                "请输入邮箱收到的 6 位数字验证码；没收到可重新获取",
+            )
+        }
+        validateNewPassword(newPassword)?.let {
+            return ResetPasswordResult.Failed(it)
+        }
+        try {
+            anonymousHttp.postJson(
+                "/account/reset-password-by-email-code",
+                buildJsonObject {
+                    put("email", normalizeEmail(email))
+                    put("emailCode", code)
+                    put("newPassword", newPassword)
+                },
+            )
+        } catch (error: BillingApiException) {
+            val mapped = mapEmailCodeError(error, EmailCodePurpose.RESET)
+            return ResetPasswordResult.Failed(
+                message = mapped.message,
+                retryAfterSeconds = mapped.retryAfterSeconds,
+                notConfigured = mapped.notConfigured,
+            )
+        }
+        return ResetPasswordResult.Success("密码已重置，请用新密码登录")
     }
 
     /**
@@ -292,10 +430,14 @@ class AccountClient(
         error: BillingApiException,
         type: AccountIdentifierType,
     ): String = when {
+        error.serverCode == "invalid_email_code" ->
+            "验证码不对或已过期，请重新获取"
+        error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
+            "邮箱验证码还没配置好，请先用手机号注册"
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
             "尝试太多次，账号已暂时锁定，请稍后再试"
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
-            "这个${type.label}已经注册过了，请直接登录；忘记密码请联系作者"
+            "这个${type.label}已经注册过了，请直接登录；邮箱账号忘记密码可用邮箱验证码重置，手机号账号请联系作者"
         error.serverCode in INVITE_INVALID_CODES ->
             "邀请码无效或已被使用，请核对后重试；没有邀请码可清空后注册"
         error.serverCode in WEAK_PASSWORD_CODES ->
@@ -304,6 +446,70 @@ class AccountClient(
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
         else -> "注册失败，请稍后重试"
     }
+
+    private data class EmailCodeError(
+        val message: String,
+        val retryAfterSeconds: Int? = null,
+        val notConfigured: Boolean = false,
+    )
+
+    /**
+     * 邮箱验证码相关错误中文映射（发送 / 重置共用）。
+     * 注意：BillingHttp 当前只透传 code / message，429 的
+     * retryAfterSeconds 字段未透传到 BillingApiException；此处先从
+     * 服务器 message 里提取秒数，提取不到按契约重发间隔 60 秒兜底，
+     * 联调时若 BillingHttp 补透传字段应改读该字段（见 ACCOUNT.md）。
+     */
+    private fun mapEmailCodeError(
+        error: BillingApiException,
+        purpose: EmailCodePurpose,
+    ): EmailCodeError = when {
+        error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
+            EmailCodeError(
+                message = if (purpose == EmailCodePurpose.REGISTER) {
+                    "邮箱验证码还没配置好，请先用手机号注册"
+                } else {
+                    "邮箱验证码还没配置好，暂时不能自助重置密码，请联系作者"
+                },
+                notConfigured = true,
+            )
+        error.serverCode == "invalid_email_code" ->
+            EmailCodeError("验证码不对或已过期，请重新获取")
+        error.serverCode == "email_code_resend_too_soon" -> {
+            val seconds = retrySecondsFromMessage(error)
+                ?: EMAIL_CODE_RESEND_SECONDS
+            EmailCodeError(
+                message = "发送太频繁，请 ${seconds} 秒后再获取验证码",
+                retryAfterSeconds = seconds,
+            )
+        }
+        error.isRateLimited || error.serverCode in LOCKED_CODES -> {
+            val seconds = retrySecondsFromMessage(error)
+            EmailCodeError(
+                message = if (seconds != null) {
+                    "尝试太多次，请 ${seconds} 秒后再试"
+                } else {
+                    "尝试太多次，请稍后再试"
+                },
+                retryAfterSeconds = seconds,
+            )
+        }
+        error.serverCode == "email_send_failed" || error.httpCode == 502 ->
+            EmailCodeError("验证码邮件发送失败，请稍后重试；也可以先用手机号注册")
+        error.httpCode == 400 ->
+            EmailCodeError("填写内容格式不对，请检查邮箱后重试")
+        error.serverCode == "network_error" ->
+            EmailCodeError("网络连接失败，请检查网络后重试")
+        else -> EmailCodeError("操作失败，请稍后重试")
+    }
+
+    /** 从服务器 message 提取重试秒数（形如「60 秒」），无则 null。 */
+    private fun retrySecondsFromMessage(error: BillingApiException): Int? =
+        Regex("(\\d{1,5})\\s*秒")
+            .find(error.userMessage)
+            ?.groupValues?.getOrNull(1)
+            ?.toIntOrNull()
+            ?.takeIf { it > 0 }
 
     private fun mapLoginError(
         error: BillingApiException,
@@ -334,6 +540,15 @@ class AccountClient(
 
         /** 新密码最长长度（防误粘贴整段文字；服务器上限联调确认）。 */
         const val MAX_PASSWORD_LENGTH: Int = 128
+
+        /** 邮箱验证码位数（契约固定 6 位数字）。 */
+        const val EMAIL_CODE_LENGTH: Int = 6
+
+        /** 验证码有效期秒数兜底（契约 600，服务器返回值优先）。 */
+        const val EMAIL_CODE_EXPIRES_SECONDS: Int = 600
+
+        /** 验证码重发间隔秒数兜底（契约 60，服务器返回值优先）。 */
+        const val EMAIL_CODE_RESEND_SECONDS: Int = 60
 
         private val ALREADY_EXISTS_CODES = setOf(
             "account_exists", "already_exists", "phone_exists", "email_exists",
@@ -379,6 +594,10 @@ class AccountClient(
                 "密码太长，请控制在 $MAX_PASSWORD_LENGTH 位以内"
             else -> null
         }
+
+        /** 邮箱验证码格式预检：恰好 6 位数字。 */
+        fun isValidEmailCode(code: String): Boolean =
+            code.length == EMAIL_CODE_LENGTH && code.all { it.isDigit() }
 
         /** 邮箱规范化：去首尾空白、转小写（域名与本地部分统一小写，联调确认口径）。 */
         fun normalizeEmail(raw: String): String = raw.trim().lowercase()

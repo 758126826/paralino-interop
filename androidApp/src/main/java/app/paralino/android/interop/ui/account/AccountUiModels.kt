@@ -16,8 +16,13 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
  *
  * 无状态 Composable 约定（同 ui/bind、ui/invite）：上层用
  * account/AccountClient 调 relay，结果经本状态回流，动作经
- * [AccountAuthActions] 上报。密码只存在于输入框状态，提交后上层
- * 应清空 [AccountAuthUiState.passwordInput]，不落盘、不写日志。
+ * [AccountAuthActions] 上报。密码与邮箱验证码只存在于输入框状态，
+ * 提交后上层应清空 [AccountAuthUiState.passwordInput] 与
+ * [AccountAuthUiState.emailCodeInput]，不落盘、不写日志。
+ *
+ * 邮箱验证码（第十九阶段）：邮箱注册必须先获取 6 位验证码
+ * （10 分钟有效、60 秒后可重发）；手机号注册不需要验证码；
+ * 邮箱登录不显示验证码。邮箱改动时上层须清旧验证码与提示防串号。
  */
 
 /** 登录 / 注册模式。 */
@@ -43,6 +48,20 @@ data class AccountAuthUiState(
     val passwordInput: String = "",
     /** 注册可选填邀请码（ML 开头）；登录模式不展示。 */
     val inviteCodeInput: String = "",
+    /** 邮箱验证码输入（6 位数字）；只存在于输入框状态，不落盘不记日志。 */
+    val emailCodeInput: String = "",
+    /** 重发倒计时剩余秒数；>0 时「获取验证码」禁用显示「xx秒后重发」。 */
+    val emailCodeCountdownSeconds: Int = 0,
+    /** 正在发送验证码（按钮禁用防重复点）。 */
+    val emailCodeSending: Boolean = false,
+    /**
+     * 验证码提示文案（已发送 / 未配置 / 发送太频繁等中文提示）；
+     * null 不展示。服务器未配置时上层置未配置文案且按钮禁用
+     * （[emailCodeNotConfigured]）。
+     */
+    val emailCodeNotice: String? = null,
+    /** 服务器邮箱验证码未配置：发送按钮禁用并明示改用手机号注册。 */
+    val emailCodeNotConfigured: Boolean = false,
     val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
 ) {
     val isRegister: Boolean get() = mode == AccountAuthMode.REGISTER
@@ -74,8 +93,23 @@ data class AccountAuthUiState(
                 InviteClient.normalizeInviteCode(inviteCodeInput),
             )
 
+    /** 是否需要邮箱验证码：仅邮箱注册。手机号注册 / 邮箱登录不需要。 */
+    val needsEmailCode: Boolean
+        get() = isRegister && identifierType == AccountIdentifierType.EMAIL
+
+    /** 验证码格式是否已填对（不需要时恒 true，不挡提交）。 */
+    val emailCodeValid: Boolean
+        get() = !needsEmailCode || AccountClient.isValidEmailCode(emailCodeInput)
+
+    /** 「获取验证码」是否可点：邮箱格式对、未在发送、倒计时结束、服务器已配置。 */
+    val canSendEmailCode: Boolean
+        get() = needsEmailCode && identifierValid && !emailCodeSending &&
+            emailCodeCountdownSeconds <= 0 && !emailCodeNotConfigured &&
+            !isSubmitting
+
     val canSubmit: Boolean
-        get() = !isSubmitting && identifierValid && passwordValid && inviteCodeValid
+        get() = !isSubmitting && identifierValid && passwordValid &&
+            inviteCodeValid && emailCodeValid
 }
 
 /** 手机号输入过滤复用绑定页口径：只留数字、最多 11 位。 */
@@ -84,6 +118,10 @@ fun sanitizeAccountPhoneInput(raw: String): String = sanitizePhoneInput(raw)
 /** 邮箱输入过滤：去空白（粘贴带空格时自动修正），不改大小写展示。 */
 fun sanitizeAccountEmailInput(raw: String): String =
     raw.filter { !it.isWhitespace() }.take(254)
+
+/** 验证码输入过滤：只留数字、最多 6 位。 */
+fun sanitizeEmailCodeInput(raw: String): String =
+    raw.filter { it.isDigit() }.take(AccountClient.EMAIL_CODE_LENGTH)
 
 /** 邀请码输入过滤：只留字母数字与连字符，最多 32 位，展示转大写。 */
 fun sanitizeInviteCodeInput(raw: String): String =
@@ -97,6 +135,14 @@ interface AccountAuthActions {
     fun onEmailInputChange(raw: String)
     fun onPasswordInputChange(raw: String)
     fun onInviteCodeInputChange(raw: String)
+    fun onEmailCodeInputChange(raw: String)
+
+    /**
+     * 获取邮箱验证码：上层调 AccountClient.sendEmailCode(email, REGISTER)，
+     * 成功提示已发送并启动 60 秒倒计时；未配置 / 太频繁把中文文案
+     * 填回 emailCodeNotice（未配置同时置 emailCodeNotConfigured）。
+     */
+    fun onSendEmailCode()
 
     /**
      * 提交登录 / 注册：上层调 AccountClient.login / register，
