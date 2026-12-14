@@ -18,7 +18,8 @@ import kotlinx.serialization.Serializable
  * 授权范围。每个范围单独授权，不可互相推导（例如有相册授权不等于可看屏幕）。
  *
  * [wireName] 是与中继服务器 /grant/verify 及票据签名 canonical JSON 一致的线缆名
- * （album.read / screen.live / screen.capture / location.share）。
+ * （album.read / screen.live / screen.capture / location.share /
+ * camera.front / camera.back / mic.live / apps.usage）。
  * 签名与发给服务器时必须用 wireName，不能用枚举名 ALBUM_READ 等。
  */
 @Serializable
@@ -33,7 +34,32 @@ enum class ConsentScope(val wireName: String) {
     SCREEN_CAPTURE("screen.capture"),
 
     /** 位置共享（复用 Paralino 既有位置能力时仍需单独确认）。 */
-    LOCATION_SHARE("location.share");
+    LOCATION_SHARE("location.share"),
+
+    /**
+     * 前置摄像头实时画面。仍需对方明确同意 + 系统相机权限（CAMERA），
+     * 共享期间常驻提示、可随时停止；票据/白名单不能替代系统授权。
+     */
+    CAMERA_FRONT("camera.front"),
+
+    /**
+     * 后置摄像头实时画面。仍需对方明确同意 + 系统相机权限（CAMERA），
+     * 共享期间常驻提示、可随时停止；票据/白名单不能替代系统授权。
+     */
+    CAMERA_BACK("camera.back"),
+
+    /**
+     * 实时麦克风音频。仍需对方明确同意 + 系统录音权限（RECORD_AUDIO），
+     * 共享期间常驻提示、可随时停止；票据/白名单不能替代系统授权。
+     */
+    MIC_LIVE("mic.live"),
+
+    /**
+     * 应用使用情况（使用时长/前台应用等）。仍需对方明确同意 +
+     * 系统「使用情况访问」特殊权限（PACKAGE_USAGE_STATS，需用户在系统设置中手动开启），
+     * 常驻提示、可随时停止；票据/白名单不能替代系统授权。
+     */
+    APPS_USAGE("apps.usage");
 
     companion object {
         fun fromWireName(wireName: String): ConsentScope? =

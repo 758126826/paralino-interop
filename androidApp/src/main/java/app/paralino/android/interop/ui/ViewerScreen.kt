@@ -1,0 +1,488 @@
+package app.paralino.android.interop.ui
+
+import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
+import app.paralino.core.ui.theme.AppColors
+import app.paralino.core.ui.theme.AppTheme
+
+/**
+ * 摄像头 / 屏幕 / 麦克风观看页。
+ *
+ * 全屏视频区由调用方通过 [videoContent] 注入（WebRTC SurfaceViewRenderer 等），
+ * 本文件只负责占位、顶部信息、底部控制栏与终态展示。
+ *
+ * 铁律落地：
+ * - 顶部常驻成员名 + 状态（连接中 / 共享中 + 时长），不做成可隐藏的浮层；
+ * - 底部红色停止按钮始终可见，一键停止；
+ * - 对方拒绝 / 授权过期 / 已停止时整屏明确展示原因并给出返回，不黑屏装死。
+ *
+ * 无状态：静音、连接状态、时长均由调用方传入。
+ */
+
+/** 观看页连接状态。REJECTED / EXPIRED / STOPPED 为终态，整屏展示。 */
+enum class ViewerConnectionState(val label: String) {
+    /** 请求已发出，等对方在弹窗中确认。 */
+    WAITING_CONSENT("等待对方确认"),
+
+    /** 对方已同意，正在建立连接。 */
+    CONNECTING("连接中"),
+
+    /** 正在观看。 */
+    LIVE("共享中"),
+
+    REJECTED("对方已拒绝"),
+    EXPIRED("授权已过期"),
+    STOPPED("已停止"),
+}
+
+private val ViewerControlBarColor = Color(0xB30A1512) // 半透明深绿黑，贴合 darkSurface 色系
+private val ViewerBackground = Color(0xFF000E0A) // AppColors.darkBackground
+
+/**
+ * @param feature 正在观看的入口（CAMERA_FRONT / CAMERA_BACK / SCREEN_LIVE / MIC）。
+ * @param onSwitchCamera 切换前/后摄像头，仅摄像头类入口显示该按钮；传 null 不显示。
+ * @param onToggleMute 静音切换（本地播放静音），传 null 不显示。
+ * @param onScreenshot 截取当前画面一帧，传 null 不显示。
+ * @param videoContent 真实视频画面注入点；为 null 时显示占位区。
+ */
+@Composable
+fun ViewerScreen(
+    feature: InteropFeature,
+    memberName: String,
+    connectionState: ViewerConnectionState,
+    elapsedSeconds: Long,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+    isMuted: Boolean = false,
+    onSwitchCamera: (() -> Unit)? = null,
+    onToggleMute: (() -> Unit)? = null,
+    onScreenshot: (() -> Unit)? = null,
+    onBack: (() -> Unit)? = null,
+    videoContent: (@Composable () -> Unit)? = null,
+) {
+    val isTerminal = connectionState == ViewerConnectionState.REJECTED ||
+        connectionState == ViewerConnectionState.EXPIRED ||
+        connectionState == ViewerConnectionState.STOPPED
+    val isCamera = feature == InteropFeature.CAMERA_FRONT || feature == InteropFeature.CAMERA_BACK
+
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            .background(ViewerBackground),
+    ) {
+        // 全屏视频区 / 占位区
+        if (videoContent != null && !isTerminal) {
+            Box(modifier = Modifier.fillMaxSize()) { videoContent() }
+        } else {
+            ViewerPlaceholder(
+                feature = feature,
+                memberName = memberName,
+                connectionState = connectionState,
+            )
+        }
+
+        // 顶部信息栏：半透明深色，成员名 + 状态常驻
+        Row(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color.Black.copy(alpha = 0.55f), Color.Transparent),
+                    ),
+                )
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 14.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(ViewerControlBarColor)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = CoreAppIcons.ChevronLeft.asPainterResource(),
+                        contentDescription = "返回",
+                        modifier = Modifier.size(22.dp),
+                        tint = Color.White,
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(
+                        brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(AppColors.accent, AppColors.accentDark),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = memberName.trim().take(1).ifEmpty { "?" },
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "${memberName} · ${feature.title}",
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = when (connectionState) {
+                        ViewerConnectionState.LIVE ->
+                            "共享中 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
+                        else -> connectionState.label
+                    },
+                    style = MaterialTheme.typography.caption.copy(
+                        color = Color.White.copy(alpha = 0.78f),
+                        fontFamily = if (connectionState == ViewerConnectionState.LIVE) {
+                            FontFamily.Monospace
+                        } else {
+                            FontFamily.Default
+                        },
+                    ),
+                    maxLines = 1,
+                )
+            }
+            if (connectionState == ViewerConnectionState.LIVE) {
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(AppColors.redMain)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box(
+                        modifier = Modifier
+                            .size(7.dp)
+                            .clip(CircleShape)
+                            .background(Color.White),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "LIVE",
+                        style = MaterialTheme.typography.caption.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            letterSpacing = 1.sp,
+                        ),
+                    )
+                }
+            }
+        }
+
+        // 底部控制栏：半透明深色胶囊，停止按钮红色居中放大
+        if (!isTerminal) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 20.dp, vertical = 20.dp)
+                    .clip(RoundedCornerShape(28.dp))
+                    .background(ViewerControlBarColor)
+                    .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
+                    .padding(horizontal = 18.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (isCamera && onSwitchCamera != null) {
+                    ViewerControlButton(
+                        icon = CoreAppIcons.Refresh.asPainterResource(),
+                        label = "切换",
+                        onClick = onSwitchCamera,
+                    )
+                }
+                if (onToggleMute != null) {
+                    // 无静音专用图标：用文字标签为主，图标用 Communication / VisibilityOff 区分状态
+                    ViewerControlButton(
+                        icon = if (isMuted) {
+                            CoreAppIcons.VisibilityOff.asPainterResource()
+                        } else {
+                            CoreAppIcons.Communication.asPainterResource()
+                        },
+                        label = if (isMuted) "已静音" else "静音",
+                        highlighted = isMuted,
+                        onClick = onToggleMute,
+                    )
+                }
+                // 停止：一键停止，红色大圆钮
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Box(
+                        modifier = Modifier
+                            .size(62.dp)
+                            .clip(CircleShape)
+                            .background(AppColors.redMain)
+                            .clickable(onClick = onStop),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Icon(
+                            painter = CoreAppIcons.StopCircle.asPainterResource(),
+                            contentDescription = "停止",
+                            modifier = Modifier.size(30.dp),
+                            tint = Color.White,
+                        )
+                    }
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        text = "停止",
+                        style = MaterialTheme.typography.caption.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                }
+                if (onScreenshot != null) {
+                    ViewerControlButton(
+                        icon = CoreAppIcons.Visibility.asPainterResource(),
+                        label = "截屏",
+                        onClick = onScreenshot,
+                    )
+                }
+            }
+        } else {
+            // 终态：明确原因 + 返回，不黑屏
+            Column(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 24.dp, vertical = 24.dp)
+                    .fillMaxWidth(),
+                horizontalAlignment = Alignment.CenterHorizontally,
+            ) {
+                InteropPrimaryButton(
+                    text = "返回",
+                    onClick = onBack ?: onStop,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ViewerControlButton(
+    icon: Painter,
+    label: String,
+    onClick: () -> Unit,
+    highlighted: Boolean = false,
+) {
+    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(
+                    if (highlighted) AppColors.accent.copy(alpha = 0.85f)
+                    else Color.White.copy(alpha = 0.14f),
+                )
+                .clickable(onClick = onClick),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = icon,
+                contentDescription = label,
+                modifier = Modifier.size(24.dp),
+                tint = Color.White,
+            )
+        }
+        Spacer(Modifier.height(5.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.caption.copy(
+                color = Color.White.copy(alpha = 0.88f),
+                fontWeight = FontWeight.SemiBold,
+            ),
+        )
+    }
+}
+
+/** 无画面时的占位区：按状态给出明确文案，拒绝/过期用红色图标。 */
+@Composable
+private fun ViewerPlaceholder(
+    feature: InteropFeature,
+    memberName: String,
+    connectionState: ViewerConnectionState,
+) {
+    val isProblem = connectionState == ViewerConnectionState.REJECTED ||
+        connectionState == ViewerConnectionState.EXPIRED
+    val (title, subtitle) = when (connectionState) {
+        ViewerConnectionState.WAITING_CONSENT ->
+            "等待${memberName}确认" to "请求已发送，对方点「同意」后画面才会出现"
+        ViewerConnectionState.CONNECTING ->
+            "正在连接" to "对方已同意，正在建立${feature.title}连接…"
+        ViewerConnectionState.LIVE ->
+            "${feature.title}画面" to "视频画面将显示在这里"
+        ViewerConnectionState.REJECTED ->
+            "${memberName}拒绝了请求" to "对方没有同意，这次没有看到任何内容"
+        ViewerConnectionState.EXPIRED ->
+            "授权已过期" to "查看已自动停止，需要的话重新发起请求"
+        ViewerConnectionState.STOPPED ->
+            "已停止" to "本次${feature.title}共享已结束"
+    }
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(
+                brush = androidx.compose.ui.graphics.Brush.radialGradient(
+                    listOf(AppColors.darkSurface, ViewerBackground),
+                ),
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.padding(horizontal = 40.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(96.dp)
+                    .clip(CircleShape)
+                    .background(
+                        if (isProblem) AppColors.redMain.copy(alpha = 0.16f)
+                        else AppColors.accent.copy(alpha = 0.16f),
+                    )
+                    .border(
+                        width = 1.5.dp,
+                        color = if (isProblem) {
+                            AppColors.redMain.copy(alpha = 0.5f)
+                        } else {
+                            AppColors.accent.copy(alpha = 0.5f)
+                        },
+                        shape = CircleShape,
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                if (connectionState == ViewerConnectionState.WAITING_CONSENT ||
+                    connectionState == ViewerConnectionState.CONNECTING
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(40.dp),
+                        color = AppColors.accentLight,
+                        strokeWidth = 3.dp,
+                    )
+                } else {
+                    Icon(
+                        painter = when {
+                            connectionState == ViewerConnectionState.REJECTED ->
+                                CoreAppIcons.Block.asPainterResource()
+                            connectionState == ViewerConnectionState.EXPIRED ->
+                                CoreAppIcons.AccessTime.asPainterResource()
+                            else -> feature.iconPainter()
+                        },
+                        contentDescription = null,
+                        modifier = Modifier.size(44.dp),
+                        tint = if (isProblem) AppColors.redMain else AppColors.accentLight,
+                    )
+                }
+            }
+            Spacer(Modifier.height(22.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.h6.copy(
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                ),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.body2.copy(
+                    color = Color.White.copy(alpha = 0.68f),
+                    lineHeight = 20.sp,
+                ),
+                textAlign = TextAlign.Center,
+            )
+        }
+    }
+}
+
+@Preview(name = "观看页 · 共享中", showBackground = true, heightDp = 760)
+@Composable
+private fun ViewerPreviewLive() {
+    AppTheme(useDarkTheme = true) {
+        ViewerScreen(
+            feature = InteropFeature.CAMERA_FRONT,
+            memberName = "妈妈",
+            connectionState = ViewerConnectionState.LIVE,
+            elapsedSeconds = 754,
+            onStop = {},
+            onSwitchCamera = {},
+            onToggleMute = {},
+            onScreenshot = {},
+            onBack = {},
+        )
+    }
+}
+
+@Preview(
+    name = "观看页 · 被拒绝",
+    showBackground = true,
+    heightDp = 760,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun ViewerPreviewRejected() {
+    AppTheme(useDarkTheme = false) {
+        ViewerScreen(
+            feature = InteropFeature.SCREEN_LIVE,
+            memberName = "妈妈",
+            connectionState = ViewerConnectionState.REJECTED,
+            elapsedSeconds = 0,
+            onStop = {},
+            onBack = {},
+        )
+    }
+}

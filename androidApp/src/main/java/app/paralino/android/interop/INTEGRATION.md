@@ -19,6 +19,10 @@
 | `album/AlbumTransfer.kt` | InteropCipher 接口、64KB 分片、SHA-256、断点续传收发骨架 |
 | `webrtc/WebRtcPeer.kt` | PeerConnection/ScreenPeer 抽象、IceServerConfig、占位实现（TODO） |
 | `audit/AuditLog.kt` | AuditLog 接口、内存/文件 append-only 实现骨架 |
+| `camera/` | 前置/后置摄像头：CameraShareController/Service、VideoSource 接口（第二阶段） |
+| `audio/` | 麦克风：MicShareController/Service、AudioSource 接口、静音/回声消除/降噪开关（第二阶段） |
+| `apps/` | 应用使用情况：UsageStatsManager 查询、权限引导（第二阶段） |
+| `ui/` | Compose 界面：互通面板/确认弹窗/状态条/观看页/相册网格/应用情况页，见 ui/UI_INTEGRATION.md（第二阶段） |
 
 ## 2. 现有依赖核查（2026-12-14 只读核查）
 
@@ -63,6 +67,17 @@
 <!-- API 34+ 部分授权：用户只选部分照片时系统授予，不要主动当作全量申请目标 -->
 <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
+<!-- 摄像头/麦克风（第二阶段，运行时申请；系统指示器不可隐藏） -->
+<uses-permission android:name="android.permission.CAMERA" />
+<uses-permission android:name="android.permission.RECORD_AUDIO" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+<uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+<!-- 应用使用情况（特殊权限：声明后仍须用户在系统设置手动授予使用情况访问，
+     代码只能跳转 Settings.ACTION_USAGE_ACCESS_SETTINGS 引导，不能代开） -->
+<uses-permission android:name="android.permission.PACKAGE_USAGE_STATS"
+    tools:ignore="ProtectedPermissions" />
+
 <!-- 不要加回 READ_EXTERNAL_STORAGE；API 32 及以下走 Photo Picker。
      若将来确需兼容旧全量读，必须带 android:maxSdkVersion="32" 并重新评估隐私声明。 -->
 ```
@@ -75,6 +90,16 @@
     android:enabled="true"
     android:exported="false"
     android:foregroundServiceType="mediaProjection" />
+<service
+    android:name=".interop.camera.CameraShareService"
+    android:enabled="true"
+    android:exported="false"
+    android:foregroundServiceType="camera|microphone" />
+<service
+    android:name=".interop.audio.MicShareService"
+    android:enabled="true"
+    android:exported="false"
+    android:foregroundServiceType="microphone" />
 ```
 
 说明：
@@ -143,7 +168,7 @@ DI 接入：把 `ScreenShareRuntime` 静态注入换成 Koin module
 发送 `{"type":...,"to":<deviceId|null>,"payload":<加密后JSON字符串>,"timestamp":...}`，
 服务器盖章 `from`/`room` 后转发；`to` 缺省/null/`"*"` 为房间广播，定向必须带 `to`。
 服务器系统消息 `welcome/join/leave/error` 由客户端内部消化。
-票据 scope 线缆名用 `ConsentScope.wireName`（album.read/screen.live/screen.capture/location.share），
+票据 scope 线缆名用 `ConsentScope.wireName`（album.read/screen.live/screen.capture/location.share/camera.front/camera.back/mic.live/apps.usage），
 签名 canonical JSON 为固定键序 `{"issuer":...,"subject":...,"scope":...,"notBefore":...,"expiresAt":...,"nonce":...}`。
 
 信令消息类型见 `InteropMessageType`：consent.request/grant/reject、session.start/stop、
@@ -164,6 +189,11 @@ webrtc.offer/answer/ice、album.index/request/chunk、screen.capture.request/res
 - [ ] 票据：过期票据、错 scope、错 subject、重放 nonce、伪造签名——全部拒绝。
 - [ ] 通知权限被拒（API 33+）时共享提示的可见性与产品兜底文案。
 - [ ] WebRTC 接入后：同网/跨网/NAT 后、TURN 兜底、弱网丢帧不阻塞采集线程。
+- [ ] 摄像头：前置/后置分别授权、切换须目标朝向票据、系统指示器可见、拒绝 CAMERA 权限不启动。
+- [ ] 麦克风：静音开关双方同步、回声消除/降噪不支持时不假装开启、拒绝 RECORD_AUDIO 不启动。
+- [ ] 应用情况：未授予使用情况访问时只显示引导；授予后当前前台/最近使用与系统设置一致；
+      权限被收回后立即结束会话且不返回缓存；后台列表文案为「最近用过（近似）」。
+- [ ] UI：深浅色、拒绝/过期终态、共享中状态条常驻、停止按钮处处可用。
 
 ## 7. 未验证项与风险
 

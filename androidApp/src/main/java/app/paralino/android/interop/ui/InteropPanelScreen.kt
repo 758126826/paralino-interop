@@ -1,0 +1,682 @@
+package app.paralino.android.interop.ui
+
+import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.Surface
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
+import app.paralino.core.ui.theme.AppColors
+import app.paralino.core.ui.theme.AppTheme
+
+/**
+ * 互通（Interop）UI 层共用类型 + 成员互通面板。
+ *
+ * 铁律（与 model/ConsentModels.kt 一致，不可违背）：
+ * - 全部为「互通确认」：发起请求后必须等对方在弹窗中明确同意，同意前不产生任何访问；
+ * - 共享中必须常驻状态条（见 SharingStatusBar.kt），双方一键停止；
+ * - 拒绝 / 过期必须明确展示（状态徽章 + 结果弹窗），不静默失败；
+ * - 禁止任何静默 / 隐藏式设计。
+ *
+ * 依赖说明（2026-12-14 核查 gradle/libs.versions.toml + androidApp/build.gradle.kts）：
+ * 项目只有 Compose Material2（androidx.compose.material，经 compose-bom 引入），
+ * 没有 Material3，也没有 material-icons 依赖；图标统一用原作者的
+ * [CoreAppIcons]（core-resources-icons，经 :shared 以 api 暴露）。
+ * CoreAppIcons 里没有相册 / 摄像头 / 麦克风专用图标，相关入口用语义最接近的
+ * 已有图标替代（见 [InteropFeature.iconPainter] 注释），接入时如补图标只需换映射。
+ *
+ * 本文件全部为无状态 Composable：状态由调用方传入，动作经回调上报，不接数据层。
+ */
+
+/**
+ * 八个互通入口。UI 层自有枚举，只通过 [scopeWireName] 与
+ * model 层的 ConsentScope 对应（ConsentScope.fromWireName / wireName），
+ * 这样 UI 不硬依赖 ConsentScope 的新条目，合并顺序不受影响。
+ */
+enum class InteropFeature(
+    val title: String,
+    val description: String,
+    /** 对方同意后实际能看到什么，弹窗里原样展示，不许含糊。 */
+    val consentDetail: String,
+    val scopeWireName: String,
+) {
+    LOCATION(
+        title = "位置",
+        description = "实时位置与轨迹",
+        consentDetail = "对方同意后，你可以看到对方的实时位置。对方手机上会常驻提示，可随时停止。",
+        scopeWireName = "location.share",
+    ),
+    ALBUM(
+        title = "相册",
+        description = "查看授权的照片",
+        consentDetail = "对方同意后，你只能看到对方授权范围内的照片。对方可随时收回授权。",
+        scopeWireName = "album.read",
+    ),
+    SCREEN_LIVE(
+        title = "屏幕",
+        description = "实时屏幕画面",
+        consentDetail = "对方同意后还要再点系统弹窗确认，你才能看到对方的实时屏幕。对方可随时停止。",
+        scopeWireName = "screen.live",
+    ),
+    SCREEN_CAPTURE(
+        title = "截屏",
+        description = "截取一帧画面",
+        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。",
+        scopeWireName = "screen.capture",
+    ),
+    CAMERA_FRONT(
+        title = "前置摄像头",
+        description = "实时前置画面",
+        consentDetail = "对方同意后，你可以看到对方前置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
+        scopeWireName = "camera.front",
+    ),
+    CAMERA_BACK(
+        title = "后置摄像头",
+        description = "实时后置画面",
+        consentDetail = "对方同意后，你可以看到对方后置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
+        scopeWireName = "camera.back",
+    ),
+    MIC(
+        title = "麦克风",
+        description = "实时声音",
+        consentDetail = "对方同意后，你可以听到对方麦克风的实时声音。对方手机上会常驻提示，可随时停止。",
+        scopeWireName = "mic.live",
+    ),
+    APPS_USAGE(
+        title = "应用情况",
+        description = "正在用与常用应用",
+        consentDetail = "对方同意后，你可以看到对方当前正在用的应用和最近使用情况。对方可随时停止。",
+        scopeWireName = "apps.usage",
+    );
+
+    companion object {
+        fun fromWireName(wireName: String): InteropFeature? =
+            entries.firstOrNull { it.scopeWireName == wireName }
+    }
+}
+
+/** 单个入口的确认状态。拒绝 / 过期是终态，必须明确展示，不许悄悄回到「未授权」。 */
+enum class InteropConsentState(val label: String) {
+    /** 还没发起，或已停止。点击卡片发起请求。 */
+    IDLE("未授权"),
+
+    /** 请求已发出，等对方在弹窗中同意或拒绝。 */
+    WAITING("等待对方确认"),
+
+    /** 对方已同意，正在共享 / 查看中。必须同时显示常驻状态条。 */
+    ACTIVE("共享中"),
+
+    /** 对方明确拒绝。 */
+    REJECTED("对方已拒绝"),
+
+    /** 请求或授权已过期，需要重新发起。 */
+    EXPIRED("已过期"),
+}
+
+/**
+ * 面板上一个入口的完整状态，由上层（ViewModel）从 InteropSession / ConsentGrant 映射。
+ *
+ * @param detailText 补充说明，如「还剩 12 分钟」「今天 14:32 被拒绝」，可空。
+ * @param elapsedSeconds ACTIVE 时的已共享秒数，用于卡片上显示时长，可空。
+ */
+data class InteropFeatureStatus(
+    val feature: InteropFeature,
+    val state: InteropConsentState = InteropConsentState.IDLE,
+    val detailText: String? = null,
+    val elapsedSeconds: Long? = null,
+)
+
+/** accent 在当前主题下的可读版本：浅色用 accentDark，深色用 accentLight（仿原作者卡片配色）。 */
+@Composable
+internal fun interopAccentContent(): Color =
+    if (MaterialTheme.colors.isLight) AppColors.accentDark else AppColors.accentLight
+
+/** 入口图标。无专用图标的入口用已有图标替代，接入补图标时只改这里。 */
+@Composable
+internal fun InteropFeature.iconPainter(): Painter = when (this) {
+    InteropFeature.LOCATION -> CoreAppIcons.ShareLocation.asPainterResource()
+    // 无相册图标：用「书架/图册」语义最接近的 LibraryBooks 替代
+    InteropFeature.ALBUM -> CoreAppIcons.LibraryBooks.asPainterResource()
+    InteropFeature.SCREEN_LIVE -> CoreAppIcons.PhoneAndroid.asPainterResource()
+    InteropFeature.SCREEN_CAPTURE -> CoreAppIcons.Visibility.asPainterResource()
+    // 无摄像头图标：前置用人物头像、后置用镜头圆点替代
+    InteropFeature.CAMERA_FRONT -> CoreAppIcons.AccountCircle.asPainterResource()
+    InteropFeature.CAMERA_BACK -> CoreAppIcons.CircleWithDot.asPainterResource()
+    // 无麦克风图标：用「沟通/语音」语义的 Communication 替代
+    InteropFeature.MIC -> CoreAppIcons.Communication.asPainterResource()
+    InteropFeature.APPS_USAGE -> CoreAppIcons.BarChartStats.asPainterResource()
+}
+
+internal fun formatInteropDuration(totalSeconds: Long): String {
+    val safe = totalSeconds.coerceAtLeast(0)
+    val hours = safe / 3600
+    val minutes = (safe % 3600) / 60
+    val seconds = safe % 60
+    return if (hours > 0) {
+        "%d:%02d:%02d".format(hours, minutes, seconds)
+    } else {
+        "%02d:%02d".format(minutes, seconds)
+    }
+}
+
+/** 状态徽章：圆点 + 文案。颜色语义固定——绿=共享中，金=等待，红=拒绝/过期，灰=未授权。 */
+@Composable
+internal fun InteropStatusPill(
+    state: InteropConsentState,
+    modifier: Modifier = Modifier,
+) {
+    val (bg, fg, dot) = when (state) {
+        InteropConsentState.ACTIVE -> Triple(
+            AppColors.accent.copy(alpha = 0.16f), interopAccentContent(), AppColors.accent,
+        )
+        InteropConsentState.WAITING -> Triple(
+            AppColors.highlightGold.copy(alpha = 0.20f),
+            if (MaterialTheme.colors.isLight) Color(0xFF8D6E00) else AppColors.highlightGold,
+            AppColors.highlightGold,
+        )
+        InteropConsentState.REJECTED, InteropConsentState.EXPIRED -> Triple(
+            AppColors.redMain.copy(alpha = 0.12f), AppColors.redMain, AppColors.redMain,
+        )
+        InteropConsentState.IDLE -> Triple(
+            MaterialTheme.colors.onSurface.copy(alpha = 0.08f),
+            MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            MaterialTheme.colors.onSurface.copy(alpha = 0.38f),
+        )
+    }
+    Row(
+        modifier = modifier
+            .clip(RoundedCornerShape(percent = 50))
+            .background(bg)
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        if (state == InteropConsentState.WAITING) {
+            CircularProgressIndicator(
+                modifier = Modifier.size(10.dp),
+                color = fg,
+                strokeWidth = 1.5.dp,
+            )
+        } else {
+            Box(
+                modifier = Modifier
+                    .size(7.dp)
+                    .clip(CircleShape)
+                    .background(dot),
+            )
+        }
+        Spacer(Modifier.width(5.dp))
+        Text(
+            text = state.label,
+            style = MaterialTheme.typography.caption.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = fg,
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+/** 主按钮：accentDark 填充（深色下 accent），圆角胶囊，仿原作者 ButtonStyle.SMALL。 */
+@Composable
+internal fun InteropPrimaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    icon: Painter? = null,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(percent = 50),
+        elevation = ButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 2.dp),
+        colors = ButtonDefaults.buttonColors(
+            backgroundColor = if (MaterialTheme.colors.isLight) AppColors.accentDark else AppColors.accent,
+            contentColor = Color.White,
+            disabledBackgroundColor = MaterialTheme.colors.onSurface.copy(alpha = 0.16f),
+            disabledContentColor = MaterialTheme.colors.onSurface.copy(alpha = 0.42f),
+        ),
+    ) {
+        if (icon != null) {
+            Icon(painter = icon, contentDescription = null, modifier = Modifier.size(18.dp))
+            Spacer(Modifier.width(8.dp))
+        }
+        Text(text = text, style = MaterialTheme.typography.button.copy(fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/** 次按钮：描边胶囊。danger=true 时红色描边（拒绝 / 停止类动作）。 */
+@Composable
+internal fun InteropSecondaryButton(
+    text: String,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    danger: Boolean = false,
+) {
+    val content = if (danger) AppColors.redMain else MaterialTheme.colors.onSurface.copy(alpha = 0.82f)
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.height(48.dp),
+        enabled = enabled,
+        shape = RoundedCornerShape(percent = 50),
+        colors = ButtonDefaults.outlinedButtonColors(contentColor = content),
+        border = androidx.compose.foundation.BorderStroke(
+            width = 1.dp,
+            brush = androidx.compose.ui.graphics.SolidColor(content.copy(alpha = 0.45f)),
+        ),
+    ) {
+        Text(text = text, style = MaterialTheme.typography.button.copy(fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/**
+ * 成员互通面板：八个入口卡片网格。
+ *
+ * 点击行为由调用方决定（建议：IDLE/REJECTED/EXPIRED → 弹发起请求弹窗；
+ * WAITING → 展示等待中并可取消；ACTIVE → 进入对应查看页）。
+ * ACTIVE 卡片上的「停止」直接回调 [onStopFeature]，一键停止不绕路。
+ *
+ * @param statuses 八个入口状态，缺失的入口按 IDLE 展示，顺序固定按 [InteropFeature] 枚举序。
+ * @param activeSharingCount 正在共享的数量，>0 时顶部显示常驻提示条（详细状态条见 SharingStatusBar）。
+ */
+@Composable
+fun InteropPanelScreen(
+    memberName: String,
+    memberSubtitle: String?,
+    statuses: List<InteropFeatureStatus>,
+    onFeatureClick: (InteropFeature) -> Unit,
+    onStopFeature: (InteropFeature) -> Unit,
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+) {
+    val byFeature = statuses.associateBy { it.feature }
+    val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
+    val activeCount = ordered.count { it.state == InteropConsentState.ACTIVE }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp, bottom = 32.dp),
+    ) {
+        // 顶部：返回 + 成员信息
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colors.surface)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = CoreAppIcons.ChevronLeft.asPainterResource(),
+                        contentDescription = "返回",
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Box(
+                modifier = Modifier
+                    .size(52.dp)
+                    .clip(CircleShape)
+                    .background(
+                        brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                            listOf(AppColors.accent, AppColors.accentDark),
+                        ),
+                    ),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = memberName.trim().take(1).ifEmpty { "?" },
+                    style = MaterialTheme.typography.h6.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+            Spacer(Modifier.width(14.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = memberName,
+                    style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = memberSubtitle ?: "互通确认 · 对方同意后才能查看",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+
+        Spacer(Modifier.height(18.dp))
+
+        // 共享中常驻提示（面板内版本；全局常驻条用 SharingStatusBar 挂在页面顶部）
+        if (activeCount > 0) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(AppColors.accentDark.copy(alpha = if (MaterialTheme.colors.isLight) 0.12f else 0.28f))
+                    .border(
+                        width = 1.dp,
+                        color = AppColors.accent.copy(alpha = 0.45f),
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(9.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.accent),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "正在共享 $activeCount 项 · 对方手机上同步显示，可随时停止",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = interopAccentContent(),
+                    ),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+        }
+
+        Text(
+            text = "选择要查看的内容",
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "每一项都要单独请求，对方点「同意」后才会开始；拒绝或过期会明确告诉你。",
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+        Spacer(Modifier.height(16.dp))
+
+        // 八入口两列网格（用行排布而非 Lazy 网格，方便整页滚动 / 嵌入成员详情页）
+        ordered.chunked(2).forEach { rowItems ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
+            ) {
+                rowItems.forEach { status ->
+                    InteropFeatureCard(
+                        status = status,
+                        onClick = { onFeatureClick(status.feature) },
+                        onStop = { onStopFeature(status.feature) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                if (rowItems.size == 1) Spacer(Modifier.weight(1f))
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        Spacer(Modifier.height(8.dp))
+
+        // 底部隐私说明
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colors.surface)
+                .padding(16.dp),
+        ) {
+            Icon(
+                painter = CoreAppIcons.ShieldLock.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+                tint = interopAccentContent(),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = "没有静默查看：每次请求对方都会收到弹窗，共享期间双方都有常驻提示，" +
+                    "任何一方都能一键停止，每次开始、停止、拒绝都会留下记录。",
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                    lineHeight = 20.sp,
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InteropFeatureCard(
+    status: InteropFeatureStatus,
+    onClick: () -> Unit,
+    onStop: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val state = status.state
+    val isActive = state == InteropConsentState.ACTIVE
+    val isProblem = state == InteropConsentState.REJECTED || state == InteropConsentState.EXPIRED
+    val cardBg = when {
+        isActive -> AppColors.accentDark.copy(alpha = if (MaterialTheme.colors.isLight) 0.10f else 0.24f)
+        isProblem -> AppColors.redMain.copy(alpha = 0.06f)
+        else -> MaterialTheme.colors.surface
+    }
+    val iconBg = when {
+        isActive -> AppColors.accent.copy(alpha = 0.22f)
+        isProblem -> AppColors.redMain.copy(alpha = 0.12f)
+        else -> MaterialTheme.colors.background
+    }
+    val iconTint = when {
+        isActive -> interopAccentContent()
+        isProblem -> AppColors.redMain
+        else -> MaterialTheme.colors.onSurface.copy(alpha = 0.72f)
+    }
+
+    Column(
+        modifier = modifier
+            .shadow(
+                elevation = if (isActive) 10.dp else 3.dp,
+                shape = RoundedCornerShape(20.dp),
+                spotColor = if (isActive) AppColors.accent else Color.Black.copy(alpha = 0.35f),
+            )
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.background)
+            .background(cardBg)
+            .then(
+                if (isActive) {
+                    Modifier.border(1.5.dp, AppColors.accent.copy(alpha = 0.55f), RoundedCornerShape(20.dp))
+                } else {
+                    Modifier
+                },
+            )
+            .clickable(onClick = onClick)
+            .padding(16.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.SpaceBetween,
+            verticalAlignment = Alignment.Top,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(46.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(iconBg),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = status.feature.iconPainter(),
+                    contentDescription = null,
+                    modifier = Modifier.size(25.dp),
+                    tint = iconTint,
+                )
+            }
+            Icon(
+                painter = CoreAppIcons.ChevronRight.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = status.feature.title,
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = status.detailText ?: status.feature.description,
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+            maxLines = 2,
+            overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.height(34.dp),
+        )
+        Spacer(Modifier.height(10.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            InteropStatusPill(state = state)
+            if (isActive && status.elapsedSeconds != null) {
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = formatInteropDuration(status.elapsedSeconds),
+                    style = MaterialTheme.typography.caption.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = interopAccentContent(),
+                    ),
+                )
+            }
+        }
+        if (isActive) {
+            Spacer(Modifier.height(12.dp))
+            // 共享中卡片内一键停止，红色明确，不藏进二级菜单
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .height(38.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(AppColors.redMain)
+                    .clickable(onClick = onStop),
+                contentAlignment = Alignment.Center,
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(
+                        painter = CoreAppIcons.StopCircle.asPainterResource(),
+                        contentDescription = null,
+                        modifier = Modifier.size(16.dp),
+                        tint = Color.White,
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = "停止共享",
+                        style = MaterialTheme.typography.button.copy(
+                            color = Color.White,
+                            fontWeight = FontWeight.SemiBold,
+                            fontSize = 13.sp,
+                        ),
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun previewStatuses(): List<InteropFeatureStatus> = listOf(
+    InteropFeatureStatus(InteropFeature.LOCATION, InteropConsentState.ACTIVE, elapsedSeconds = 754),
+    InteropFeatureStatus(InteropFeature.ALBUM, InteropConsentState.IDLE),
+    InteropFeatureStatus(InteropFeature.SCREEN_LIVE, InteropConsentState.WAITING),
+    InteropFeatureStatus(InteropFeature.SCREEN_CAPTURE, InteropConsentState.REJECTED, detailText = "今天 14:32 对方拒绝"),
+    InteropFeatureStatus(InteropFeature.CAMERA_FRONT, InteropConsentState.IDLE),
+    InteropFeatureStatus(InteropFeature.CAMERA_BACK, InteropConsentState.EXPIRED, detailText = "授权已过期，可重新请求"),
+    InteropFeatureStatus(InteropFeature.MIC, InteropConsentState.IDLE),
+    InteropFeatureStatus(InteropFeature.APPS_USAGE, InteropConsentState.IDLE),
+)
+
+@Preview(name = "互通面板 · 浅色", showBackground = true, heightDp = 900)
+@Composable
+private fun InteropPanelPreviewLight() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            InteropPanelScreen(
+                memberName = "妈妈",
+                memberSubtitle = "家人组 · 在线",
+                statuses = previewStatuses(),
+                onFeatureClick = {},
+                onStopFeature = {},
+                onBack = {},
+            )
+        }
+    }
+}
+
+@Preview(
+    name = "互通面板 · 深色",
+    showBackground = true,
+    heightDp = 900,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun InteropPanelPreviewDark() {
+    AppTheme(useDarkTheme = true) {
+        Surface(color = MaterialTheme.colors.background) {
+            InteropPanelScreen(
+                memberName = "妈妈",
+                memberSubtitle = "家人组 · 在线",
+                statuses = previewStatuses(),
+                onFeatureClick = {},
+                onStopFeature = {},
+                onBack = {},
+            )
+        }
+    }
+}
