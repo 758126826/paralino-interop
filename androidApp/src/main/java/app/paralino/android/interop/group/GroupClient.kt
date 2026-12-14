@@ -33,6 +33,8 @@ data class OwnGroupMember(
     val isMe: Boolean,
     /** 对方登记的 EC 公钥（SPKI DER Base64）：互通请求/票据验签用，不展示。 */
     val publicKeyBase64: String? = null,
+    /** 对方性别 wire（male/female/unspecified），未设置/旧服务器为 null。 */
+    val gender: String? = null,
 )
 
 /** 创建群组结果；[inviteCode] 只在创建时显示一次，服务器只存哈希。 */
@@ -198,6 +200,7 @@ class GroupClient(
                         joinedAtMs = obj.longOrNull("joinedAt"),
                         isMe = deviceId == myId,
                         publicKeyBase64 = obj.stringOrNull("publicKey"),
+                        gender = obj.stringOrNull("gender"),
                     )
                 }
                 ?: emptyList()

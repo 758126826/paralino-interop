@@ -110,6 +110,9 @@ data class SessionDiagnostics(
  * - [capturedAtMs] 为定位时刻 epoch 毫秒，界面据此显示「x 秒前」，
  *   超过 60 秒视为过期并明示，不冒充实时。
  * - [provider] 为 gps/network/passive/fused，仅作诊断展示。
+ * - [altitudeMeters] 为海拔（米），定位无海拔时 null（旧版不发）。
+ * - [gender] 为发送方性别 wire（male/female/unspecified），
+ *   旧版不发、接收端按 null 处理；随位置端到端加密传输。
  * 旧版对端发的是纯文本位置，接收端兼容解析（只显示文本、无标记）。
  */
 @Serializable
@@ -123,6 +126,8 @@ data class PeerLocationData(
     val provider: String? = null,
     val speedMps: Float? = null,
     val bearingDeg: Float? = null,
+    val altitudeMeters: Double? = null,
+    val gender: String? = null,
 ) {
     fun ageSeconds(nowMs: Long = System.currentTimeMillis()): Long =
         ((nowMs - capturedAtMs) / 1000).coerceAtLeast(0)

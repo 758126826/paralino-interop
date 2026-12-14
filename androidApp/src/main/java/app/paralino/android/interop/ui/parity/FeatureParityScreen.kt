@@ -47,6 +47,8 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.group.OwnGroupMember
+import app.paralino.android.interop.presence.Gender
+import app.paralino.android.interop.presence.GenderStore
 import app.paralino.android.interop.parity.ParityClient
 import app.paralino.android.interop.parity.ParityDeviceStatus
 import app.paralino.android.interop.parity.ParityHistoryRecord
@@ -603,16 +605,45 @@ fun FeatureParityScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            // 性别（第三十阶段C）：服务器已有值优先，否则用本机 GenderStore；
+            // 保存时本机 + 服务器一起同步，群成员在成员列表能看到。
+            var gender by remember(summary?.deviceId, summary?.gender) {
+                mutableStateOf(
+                    when (summary?.gender) {
+                        Gender.MALE.wire -> Gender.MALE
+                        Gender.FEMALE.wire -> Gender.FEMALE
+                        Gender.UNSPECIFIED.wire -> Gender.UNSPECIFIED
+                        else -> GenderStore(context.applicationContext).load()
+                    },
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            Text("性别", style = MaterialTheme.typography.body2)
+            Spacer(Modifier.height(4.dp))
+            Row {
+                ChoiceChip("男", gender == Gender.MALE) { gender = Gender.MALE }
+                ChoiceChip("女", gender == Gender.FEMALE) { gender = Gender.FEMALE }
+                ChoiceChip("不设置", gender == Gender.UNSPECIFIED) {
+                    gender = Gender.UNSPECIFIED
+                }
+            }
+            Text(
+                "性别会同步到服务器，同一群组的成员能看到；选「不设置」则不显示。",
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+            )
             SwitchRow("启用个人空间（我的设备与个人地点）", personalEnabled) {
                 personalEnabled = it
             }
             PrimaryButton("保存个人空间与资料", busy) {
                 runBusy {
+                    GenderStore(context.applicationContext).save(gender)
                     unwrap(
                         client.updateProfile(
                             nickname.ifBlank { null },
                             avatarEmoji.ifBlank { null },
                             summary?.avatarColor,
+                            gender = gender.wire,
                         ),
                     ) { }
                     unwrap(

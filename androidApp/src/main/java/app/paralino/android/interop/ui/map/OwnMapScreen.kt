@@ -57,17 +57,15 @@ import app.paralino.android.ui.map.maplibre.GenericMapLibreMapWrapper
 import app.paralino.android.ui.map.maplibre.MapLayer
 import app.paralino.android.ui.map.maplibre.MapLayerStore
 import app.paralino.android.ui.map.maplibre.MapLibreMapCircle
-import app.paralino.android.ui.map.maplibre.MapLibreMarkerComposable
 import app.paralino.android.ui.map.maplibre.MapLibreMapUiControlledData
 import app.paralino.android.ui.map.maplibre.MapLibreMyLocationMarker
 import app.paralino.android.ui.map.maplibre.rememberMapLibreMapState
 import app.paralino.android.ui.map.maplibre.toMapLatLng
 import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.presence.MotionClassifier
+import app.paralino.android.interop.presence.MotionState
 import app.paralino.android.interop.session.InteropSessionManager
-import app.paralino.core.models.base.GroupOrSpaceId
 import app.paralino.core.models.location.LatLng
-import app.paralino.core.presentation.map.MapMarkerStyle
-import app.paralino.core.presentation.map.MapPinData
 import app.paralino.core.presentation.map.MapPinType
 import app.paralino.core.ui.theme.AppColors
 import org.maplibre.compose.sources.GeoJsonData
@@ -76,6 +74,24 @@ import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
 import java.net.URL
+
+/**
+ * 对方状态一行文案：名字 · 状态 label · 速度 · x 秒前（过期明示）。
+ * 状态未知不编造（label 缺失只写名字与时间），速度未知不显示。
+ * 小人物点击、位置到达、底部状态卡共用，保证三处口径一致。
+ */
+private fun peerStatusText(marker: PeerMapMarker, motionState: MotionState?): String {
+    val parts = mutableListOf(marker.title)
+    motionState?.label?.takeIf { it.isNotBlank() }?.let { parts += it }
+    // MotionState.label 已含有效速度（如「走路 5km/h」），不重复拼；
+    // 尚无判定结果时才用原始速度补上。
+    if (motionState == null) {
+        marker.speedText()?.let { parts += it }
+    }
+    parts += "${marker.ageSeconds()} 秒前" +
+        if (marker.isStale()) "（已过期）" else ""
+    return parts.joinToString(" · ")
+}
 
 /**
  * 自有位置共享地图页（第二十四阶段）：真实高德瓦片地图
@@ -88,8 +104,12 @@ import java.net.URL
  *   位置只在本机显示，本页不上传任何坐标。
  * - 家人位置标记：互通位置会话回传的 PeerLocationData 经
  *   [PeerMapMarker] 约定（WGS-84 原始坐标，渲染层转 GCJ-02）
- *   在此叠加精度圈+标记；[peerMarkers] 为 null 时自动从
- *   InteropSessionManager 取正在查看的位置会话，无数据不伪造。
+ *   在此叠加精度圈+小人物标记（第三十阶段 B：性别形象、运动
+ *   姿态动画、交通徽章、上下箭头、状态小字，见
+ *   [PersonPresenceMarker]）；每台设备一个 MotionClassifier
+ *   判定状态，底部状态卡同步显示 label+速度。[peerMarkers]
+ *   为 null 时自动从 InteropSessionManager 取正在查看的位置
+ *   会话，无数据不伪造。
  *
  * 每个按钮都有反馈：返回、我的位置（权限/定位中/失败提示）。
  */
@@ -105,6 +125,41 @@ fun OwnMapScreen(
     val effectivePeerMarkers = peerMarkers ?: interopState.outgoing.values
         .filter { it.scope == ConsentScope.LOCATION_SHARE }
         .mapNotNull { ui -> ui.peerLocation?.toPeerMapMarker() }
+
+    // 小人物运动状态（第三十阶段 B）：每台设备一个 MotionClassifier
+    // 跨位置更新保留（判状态要看速度/海拔趋势，不能每报新建）。
+    // marker 列表变化时只把新样本（capturedAtMs 变了的）喂给分类器，
+    // 同一样本不重复喂，避免趋势被同一数据刷歪。
+    val motionClassifiers = remember { mutableMapOf<String, MotionClassifier>() }
+    val lastClassifiedAtMs = remember { mutableMapOf<String, Long>() }
+    // 上一轮判定结果的普通持有者（非 snapshot 状态，组合期读写安全）。
+    val motionStatesHolder = remember {
+        object { var value: Map<String, MotionState> = emptyMap() }
+    }
+    val motionStates: Map<String, MotionState> = remember(effectivePeerMarkers) {
+        val next = motionStatesHolder.value.toMutableMap()
+        effectivePeerMarkers.forEach { marker ->
+            if (lastClassifiedAtMs[marker.deviceId] != marker.capturedAtMs) {
+                val classifier = motionClassifiers.getOrPut(marker.deviceId) {
+                    MotionClassifier()
+                }
+                next[marker.deviceId] = classifier.update(
+                    marker.speedMps,
+                    marker.altitudeM,
+                    marker.capturedAtMs,
+                    marker.accuracyMeters,
+                )
+                lastClassifiedAtMs[marker.deviceId] = marker.capturedAtMs
+            }
+        }
+        // 已不在地图上的设备清掉状态与分类器，下次出现重新判定。
+        val aliveIds = effectivePeerMarkers.map { it.deviceId }.toSet()
+        next.keys.retainAll(aliveIds)
+        motionClassifiers.keys.retainAll(aliveIds)
+        lastClassifiedAtMs.keys.retainAll(aliveIds)
+        motionStatesHolder.value = next
+        next
+    }
     val context = LocalContext.current
     var myLocation by remember { mutableStateOf<LatLng?>(null) }
     var myAccuracy by remember { mutableStateOf(0f) }
@@ -315,62 +370,47 @@ fun OwnMapScreen(
                     },
                 )
             }
-            // 对方位置标记（同意后回传）：精度圈 + 标记，坐标在此转 GCJ-02。
+            // 对方位置标记（同意后回传）：精度圈 + 小人物标记
+            // （第三十阶段 B，姿态/状态小字见 PersonPresenceMarker），
+            // 坐标在此转 GCJ-02。key 按设备固定，动画帧与图层不串位。
             effectivePeerMarkers.forEach { marker ->
-                val accuracy = marker.accuracyMeters ?: 0f
-                if (accuracy > 0f) {
-                    MapLibreMapCircle(
-                        markerId = marker.markerId,
-                        lat = marker.lat,
-                        lng = marker.lng,
-                        accuracy = accuracy,
-                        pinType = MapPinType.MEMBER,
-                        isFocused = true,
-                        isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+                key(marker.markerId) {
+                    val accuracy = marker.accuracyMeters ?: 0f
+                    val motionState = motionStates[marker.deviceId]
+                    if (accuracy > 0f) {
+                        MapLibreMapCircle(
+                            markerId = marker.markerId,
+                            lat = marker.lat,
+                            lng = marker.lng,
+                            accuracy = accuracy,
+                            pinType = MapPinType.MEMBER,
+                            isFocused = true,
+                            isSatelliteMode =
+                                tileFallback.effectiveLayer == MapLayer.SATELLITE,
+                            onClick = {
+                                statusText = "${marker.title}的位置精度范围" +
+                                    "（${marker.ageSeconds()} 秒前）"
+                            },
+                        )
+                    }
+                    val peerSource = rememberGeoJsonSource(
+                        data = remember(marker.lat, marker.lng) {
+                            GeoJsonData.Features(
+                                LatLng(marker.lat, marker.lng).toMapLatLng().let {
+                                    Point(longitude = it.lng, latitude = it.lat)
+                                },
+                            )
+                        },
+                    )
+                    PersonPresenceMarker(
+                        marker = marker,
+                        motionState = motionState,
+                        source = peerSource,
                         onClick = {
-                            statusText = "${marker.title}的位置精度范围" +
-                                "（${marker.ageSeconds()} 秒前）"
+                            statusText = peerStatusText(marker, motionState)
                         },
                     )
                 }
-                val peerSource = rememberGeoJsonSource(
-                    data = remember(marker.lat, marker.lng) {
-                        GeoJsonData.Features(
-                            LatLng(marker.lat, marker.lng).toMapLatLng().let {
-                                Point(longitude = it.lng, latitude = it.lat)
-                            },
-                        )
-                    },
-                )
-                // 对方标记用原软件标记组件（图钉），与我的位置箭头区分；
-                // 旧写法复用箭头组件会与本人标记图层 id 重复。
-                MapLibreMarkerComposable(
-                    state = MapPinData(
-                        groupOrSpaceId = GroupOrSpaceId("own-peer"),
-                        markerId = marker.markerId,
-                        pinType = MapPinType.MEMBER,
-                        markerStyle = MapMarkerStyle.PIN,
-                        focused = true,
-                        active = !marker.isStale(),
-                        obsolete = marker.isStale(),
-                        hidden = false,
-                        image = null,
-                        lat = marker.lat,
-                        lng = marker.lng,
-                        isApproximate = false,
-                        title = marker.title,
-                        accuracy = accuracy,
-                        shouldShowApproximateCircle = false,
-                    ),
-                    source = peerSource,
-                    canTapOnMarker = true,
-                    zIndex = 19f,
-                    onClick = {
-                        statusText = "${marker.title}的位置" +
-                            "（${marker.ageSeconds()} 秒前" +
-                            (if (marker.isStale()) "，已过期" else "") + "）"
-                    },
-                )
             }
             },
         )
@@ -396,9 +436,7 @@ fun OwnMapScreen(
             )
         }
         peerCameraMovedFor = marker.markerId
-        statusText = "${marker.title}的位置已显示" +
-            "（${marker.ageSeconds()} 秒前" +
-            (if (marker.isStale()) "，已过期" else "") + "）"
+        statusText = peerStatusText(marker, motionStates[marker.deviceId])
     }
 
     // 定位成功后把相机移到本机位置（GCJ-02 展示坐标）。
@@ -540,13 +578,31 @@ fun OwnMapScreen(
             elevation = 3.dp,
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                if (statusText.isNotBlank()) {
+                // 底部状态卡：每位家人一行「名字 · 状态 · 速度 · x 秒前」，
+                // 与小人物下方小字互为备份（小字看不清时看这里）。
+                effectivePeerMarkers.forEach { marker ->
+                    Text(
+                        text = peerStatusText(marker, motionStates[marker.deviceId]),
+                        style = MaterialTheme.typography.body2.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        color = AppColors.accentDark,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                }
+                // 点击小人物时 statusText 与上面状态行相同，不重复显示。
+                val peerLines = effectivePeerMarkers.map {
+                    peerStatusText(it, motionStates[it.deviceId])
+                }
+                if (statusText.isNotBlank() && statusText !in peerLines) {
                     Text(
                         text = statusText,
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
                     Spacer(Modifier.height(12.dp))
+                } else if (effectivePeerMarkers.isNotEmpty()) {
+                    Spacer(Modifier.height(6.dp))
                 }
                 Button(
                     onClick = {

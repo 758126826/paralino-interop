@@ -51,6 +51,7 @@ import app.paralino.android.interop.masking.DefaultMaskingGate
 import app.paralino.android.interop.masking.MlKitOcrEngine
 import app.paralino.android.interop.masking.SharedPreferencesMaskingSettingsStore
 import app.paralino.android.interop.model.AuditAction
+import app.paralino.android.interop.presence.GenderStore
 import app.paralino.android.interop.model.AuditEntry
 import app.paralino.android.interop.model.ConsentGrant
 import app.paralino.android.interop.model.ConsentRequest
@@ -2351,6 +2352,8 @@ object InteropSessionManager {
             provider = provider,
             speedMps = if (hasSpeed()) speed else null,
             bearingDeg = if (hasBearing()) bearing else null,
+            altitudeMeters = if (hasAltitude()) altitude else null,
+            gender = GenderStore(context()).load().wire,
         )
 
     private fun stopLocationUpdates(session: Session) {

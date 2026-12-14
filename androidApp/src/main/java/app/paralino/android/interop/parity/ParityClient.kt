@@ -42,7 +42,8 @@ import kotlinx.serialization.json.put
  *   notification-settings / sharing-contract / blocklist /
  *   personal-space-settings。群组地点成员可见，其余仅本人设备可见。
  * - POST /device/status/report、GET /device/status?groupId=
- * - POST /device/profile {displayName, avatarEmoji, avatarColor}
+ * - POST /device/profile {displayName, avatarEmoji, avatarColor, gender}
+ *   gender wire: male/female/unspecified（不传=不改，unspecified=清除）
  * - GET /personal-space/summary
  * - POST /group/rename、/group/invite/regenerate、/group/member/remove、
  *   /group/delete（群主）
@@ -99,6 +100,8 @@ data class PersonalSpaceSummary(
     val displayName: String?,
     val avatarEmoji: String?,
     val avatarColor: String?,
+    /** 性别 wire（male/female/unspecified），未设置/旧服务器为 null。 */
+    val gender: String? = null,
     val groupCount: Int,
     val recordCounts: Map<String, Int>,
     val status: ParityDeviceStatus?,
@@ -246,10 +249,15 @@ class ParityClient(context: Context) {
                 .mapNotNull { (it as? JsonObject)?.let(::parseStatus) }
         }
 
+    /**
+     * [gender] 为 wire 值（male/female/unspecified）：null=不传该字段
+     * （服务器保持原值），传 "unspecified" 清除为不设置。
+     */
     suspend fun updateProfile(
         displayName: String?,
         avatarEmoji: String?,
         avatarColor: String?,
+        gender: String? = null,
     ): ParityResult<Boolean> = request { http ->
         http.postJson(
             "/device/profile",
@@ -257,6 +265,7 @@ class ParityClient(context: Context) {
                 if (displayName != null) put("displayName", displayName)
                 put("avatarEmoji", avatarEmoji)
                 put("avatarColor", avatarColor)
+                if (gender != null) put("gender", gender)
             },
         )
         true
@@ -273,6 +282,7 @@ class ParityClient(context: Context) {
             displayName = obj.stringOrNull("displayName"),
             avatarEmoji = obj.stringOrNull("avatarEmoji"),
             avatarColor = obj.stringOrNull("avatarColor"),
+            gender = obj.stringOrNull("gender"),
             groupCount = (obj["groupCount"] as? JsonPrimitive)?.intOrNull ?: 0,
             recordCounts = counts,
             status = (obj["status"] as? JsonObject)?.let(::parseStatus),
