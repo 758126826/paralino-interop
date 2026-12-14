@@ -193,6 +193,58 @@ class WebRtcScreenPeer internal constructor(
     private var remoteVideoTrack: VideoTrack? = null
     private var dataChannel: DataChannel? = null
 
+    private val dataChannelObserver: DataChannel.Observer by lazy { object : DataChannel.Observer {
+        override fun onBufferedAmountChange(previousAmount: Long) = Unit
+        override fun onStateChange() = Unit
+        override fun onMessage(buffer: DataChannel.Buffer) {
+            val bytes = ByteArray(buffer.data.remaining())
+            buffer.data.get(bytes)
+            listener.onDataChannelMessage(bytes)
+        }
+    } }
+
+    private val observer: PeerConnection.Observer by lazy { object : PeerConnection.Observer {
+        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+
+        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+            listener.onConnectionStateChanged("ice:${state.name.lowercase()}")
+        }
+
+        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
+
+        override fun onIceCandidate(candidate: IceCandidate) {
+            listener.onIceCandidate(
+                IceCandidateData(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp),
+            )
+        }
+
+        override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
+        override fun onAddStream(stream: MediaStream) = Unit
+        override fun onRemoveStream(stream: MediaStream) = Unit
+
+        override fun onDataChannel(channel: DataChannel) {
+            // 对方创建的通道（本端已自建时通常不会触发）：接管为收发通道。
+            dataChannel = channel
+            channel.registerObserver(dataChannelObserver)
+        }
+
+        override fun onRenegotiationNeeded() = Unit
+
+        override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
+            val track = receiver.track()
+            if (track is VideoTrack) {
+                remoteVideoTrack = track
+                remoteVideoSink?.let { track.addSink(it) }
+            }
+            track?.setEnabled(true)
+        }
+
+        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+            listener.onConnectionStateChanged(state.name.lowercase())
+        }
+    } }
+
     private val peerConnection: PeerConnection
 
     init {
@@ -427,15 +479,6 @@ class WebRtcScreenPeer internal constructor(
         return channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), false))
     }
 
-    private val dataChannelObserver: DataChannel.Observer by lazy { object : DataChannel.Observer {
-        override fun onBufferedAmountChange(previousAmount: Long) = Unit
-        override fun onStateChange() = Unit
-        override fun onMessage(buffer: DataChannel.Buffer) {
-            val bytes = ByteArray(buffer.data.remaining())
-            buffer.data.get(bytes)
-            listener.onDataChannelMessage(bytes)
-        }
-    } }
 
     // ---- Observer / 生命周期 ------------------------------------------------
 
@@ -454,47 +497,6 @@ class WebRtcScreenPeer internal constructor(
         override fun onCameraClosed() = Unit
     }
 
-    private val observer: PeerConnection.Observer by lazy { object : PeerConnection.Observer {
-        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
-
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-            listener.onConnectionStateChanged("ice:${state.name.lowercase()}")
-        }
-
-        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
-
-        override fun onIceCandidate(candidate: IceCandidate) {
-            listener.onIceCandidate(
-                IceCandidateData(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp),
-            )
-        }
-
-        override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
-        override fun onAddStream(stream: MediaStream) = Unit
-        override fun onRemoveStream(stream: MediaStream) = Unit
-
-        override fun onDataChannel(channel: DataChannel) {
-            // 对方创建的通道（本端已自建时通常不会触发）：接管为收发通道。
-            dataChannel = channel
-            channel.registerObserver(dataChannelObserver)
-        }
-
-        override fun onRenegotiationNeeded() = Unit
-
-        override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
-            val track = receiver.track()
-            if (track is VideoTrack) {
-                remoteVideoTrack = track
-                remoteVideoSink?.let { track.addSink(it) }
-            }
-            track?.setEnabled(true)
-        }
-
-        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
-            listener.onConnectionStateChanged(state.name.lowercase())
-        }
-    } }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

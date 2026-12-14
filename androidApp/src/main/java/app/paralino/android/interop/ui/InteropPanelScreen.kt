@@ -399,7 +399,13 @@ internal fun InteropErrorBanner(
  * @param onInviteClick 邀请好友减免入口回调（跳 ui/invite/InviteScreen）。
  *   为 null 时不展示邀请卡（未接线不放死入口）；规则：邀请一人减 ¥2，
  *   减免不封顶，邀满 25 人免费开通，对方完成配对后计入。
+ *   邀请码（ML 开头）只用于付费减免，不能绑定设备（与绑定卡严格区分）。
  * @param inviteDiscountText 已有减免时的补充文案，如「已减 ¥10 · 应付 ¥40」，
+ *   为 null 时卡片只展示规则文案。
+ * @param onBindDeviceClick 绑定对方设备入口回调（跳 ui/bind/BindDeviceScreen，
+ *   输入对方手机号查找、对方确认后绑定，不用邀请码）。
+ *   为 null 时不展示绑定卡（未接线不放死入口）。
+ * @param bindDeviceText 绑定状态补充文案，如「已绑定 2 台设备」，
  *   为 null 时卡片只展示规则文案。
  */
 @Composable
@@ -415,6 +421,8 @@ fun InteropPanelScreen(
     onPaidFeatureLockedClick: ((InteropFeature) -> Unit)? = null,
     onInviteClick: (() -> Unit)? = null,
     inviteDiscountText: String? = null,
+    onBindDeviceClick: (() -> Unit)? = null,
+    bindDeviceText: String? = null,
 ) {
     val byFeature = statuses.associateBy { it.feature }
     val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
@@ -562,61 +570,26 @@ fun InteropPanelScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // 邀请好友减免入口（接线后展示；减免只影响付费金额，不改变对方同意门禁）
+        // 邀请 / 绑定两张入口卡严格区分：邀请码（ML 开头）只用于付费减免，
+        // 绑定对方设备输入手机号、对方确认后绑定，不用邀请码。
         if (onInviteClick != null) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(20.dp))
-                    .background(MaterialTheme.colors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = AppColors.accent.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(20.dp),
-                    )
-                    .clickable(onClick = onInviteClick)
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(44.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(AppColors.accent.copy(alpha = 0.16f)),
-                    contentAlignment = Alignment.Center,
-                ) {
-                    Icon(
-                        painter = CoreAppIcons.PersonAdd.asPainterResource(),
-                        contentDescription = null,
-                        modifier = Modifier.size(24.dp),
-                        tint = interopAccentContent(),
-                    )
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "邀请好友减免",
-                        style = MaterialTheme.typography.subtitle1.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    Text(
-                        text = inviteDiscountText
-                            ?: "邀请一人减 ¥2 · 邀满 25 人免费开通",
-                        style = MaterialTheme.typography.body2.copy(
-                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
-                        ),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Icon(
-                    painter = CoreAppIcons.ChevronRight.asPainterResource(),
-                    contentDescription = null,
-                    modifier = Modifier.size(22.dp),
-                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
-                )
-            }
+            InteropEntryActionCard(
+                icon = CoreAppIcons.PersonAdd.asPainterResource(),
+                title = "邀请好友减免（邀请码 ML 开头）",
+                subtitle = inviteDiscountText
+                    ?: "邀请码只用于减免：邀请一人减 ¥2 · 邀满 25 人免费开通",
+                onClick = onInviteClick,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+        if (onBindDeviceClick != null) {
+            InteropEntryActionCard(
+                icon = CoreAppIcons.AddLink.asPainterResource(),
+                title = "绑定对方设备（输入手机号）",
+                subtitle = bindDeviceText
+                    ?: "不用邀请码：输入对方手机号查找 · 对方确认后绑定",
+                onClick = onBindDeviceClick,
+            )
             Spacer(Modifier.height(12.dp))
         }
 
@@ -646,6 +619,68 @@ fun InteropPanelScreen(
                 ),
             )
         }
+    }
+}
+
+/** 面板底部入口卡（邀请减免 / 绑定设备共用样式，文案由调用方区分）。 */
+@Composable
+private fun InteropEntryActionCard(
+    icon: Painter,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                width = 1.dp,
+                color = AppColors.accent.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(AppColors.accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = icon,
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                tint = interopAccentContent(),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            painter = CoreAppIcons.ChevronRight.asPainterResource(),
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+        )
     }
 }
 
@@ -862,6 +897,7 @@ private fun InteropPanelPreviewLocked() {
                 paidFeaturesUnlocked = false,
                 onPaidFeatureLockedClick = {},
                 onInviteClick = {},
+                onBindDeviceClick = {},
                 inviteDiscountText = "已邀请 5 人 · 已减 ¥10 · 应付 ¥40",
             )
         }

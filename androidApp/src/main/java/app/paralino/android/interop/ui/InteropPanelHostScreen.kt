@@ -101,9 +101,24 @@ fun InteropPanelHostScreen(
                 // TODO 接线：邀请页（ui/invite/InviteScreen）+ InviteClient 拉
                 // /invite/my-code、/invite/status 后替换本说明弹窗为真实跳转，
                 // 并把 inviteDiscountText 填为「已减 ¥X · 应付 ¥Y」。
+                // 邀请与绑定严格区分：邀请码（ML 开头）只用于减免；
+                // 绑定对方设备走 ui/bind/BindDeviceScreen + BindClient，
+                // 输入对方手机号查找、对方确认后绑定，不用邀请码。
                 onInviteClick = {
-                    notice = "邀请好友减免：邀请一人减 ¥2，邀满 25 人免费开通；" +
-                        "好友填你的邀请码并完成配对后计入。邀请页接线中，暂不能打开。"
+                    notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                        "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                        "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
+                        "输入对方手机号。邀请页接线中，暂不能打开。"
+                },
+                // TODO 接线：绑定页（ui/bind/BindDeviceScreen）+ BindClient
+                // （/device/bind-phone、/device/lookup-by-phone、/bind/*）
+                // 后替换本说明弹窗为真实跳转，并把 bindDeviceText 填为
+                // 「已绑定 N 台设备」等状态文案。
+                onBindDeviceClick = {
+                    notice = "绑定对方设备（输入手机号）：不用邀请码，" +
+                        "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
+                        "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
+                        "授权在常设授权里设置。绑定页接线中，暂不能打开。"
                 },
                 onBack = { selectedMember = null },
                 modifier = Modifier.padding(padding),

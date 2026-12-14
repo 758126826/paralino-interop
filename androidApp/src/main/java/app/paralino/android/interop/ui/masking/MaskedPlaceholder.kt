@@ -60,6 +60,7 @@ internal fun MaskReason.maskedSubtitleZh(): String = when (this) {
     MaskReason.ID_CARD -> "画面中有身份证信息，已自动屏蔽"
     MaskReason.PASSWORD_FIELD -> "对方正在输入密码，画面已自动屏蔽"
     MaskReason.OCR_UNCERTAIN -> "画面内容无法确认安全，已自动屏蔽"
+    MaskReason.FREE_TIER_HALF -> "免费半屏截屏，左半边已打码，付费解锁完整截屏"
 }
 
 /** 屏蔽原因 → 图标（CoreAppIcons 近似映射，补专用图标时只改这里）。 */
@@ -71,6 +72,7 @@ internal fun MaskReason.maskedIconPainter(): Painter = when (this) {
     MaskReason.ID_CARD -> CoreAppIcons.PrivacyZone.asPainterResource()
     MaskReason.PASSWORD_FIELD -> CoreAppIcons.Key.asPainterResource()
     MaskReason.OCR_UNCERTAIN -> CoreAppIcons.VisibilityOff.asPainterResource()
+    MaskReason.FREE_TIER_HALF -> CoreAppIcons.Lock.asPainterResource()
 }
 
 /**

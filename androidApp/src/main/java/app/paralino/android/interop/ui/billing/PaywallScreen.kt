@@ -249,11 +249,9 @@ style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
 )
-// 邀请减免明细：有减免才显示原价 / 减免 / 应付三行，无减免不显示减免行
-if (state.inviteDiscount.hasDiscount) {
-Spacer(Modifier.height(14.dp))
-InvitePriceBreakdown(discount = state.inviteDiscount)
-} else if (state.inviteDiscount.loadFailed) {
+// 邀请减免明细：始终显示原价 - 邀请减免 = 应付（无减免显示减 ¥0），
+// 应付随邀请人数自动减免；加载失败才不显示明细、按原价并提示刷新。
+if (state.inviteDiscount.loadFailed) {
 Spacer(Modifier.height(10.dp))
 Text(
 text = "邀请减免加载失败，暂按原价 $PAYWALL_PRICE_TEXT 显示；如已有减免，请稍后刷新或去邀请页查看后再付款。",
@@ -263,6 +261,9 @@ lineHeight = 18.sp,
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
 )
+ } else {
+Spacer(Modifier.height(14.dp))
+InvitePriceBreakdown(discount = state.inviteDiscount)
 }
 if (state.config.inviteEntryEnabled) {
 Spacer(Modifier.height(14.dp))
@@ -285,7 +286,7 @@ tint = interopAccentContent(),
 Spacer(Modifier.width(10.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
-text = "邀请好友减免",
+text = "邀请好友减免（邀请码 ML 开头）",
 style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
 )
 Text(
@@ -2162,10 +2163,29 @@ private fun FreeActivateSection(state: PaywallUiState, actions: PaywallActions) 
     }
 }
 
-/** 价格明细三行：原价 / 邀请减免 / 应付（真实减免，不做划线原价营销）。 */
+/**
+ * 价格明细：原价 - 邀请减免 = 应付（真实减免，不做划线原价营销）。
+ * 应付随邀请人数自动减免（邀请一人减 ¥2），邀满 25 人减 ¥50、应付 ¥0
+ * 免费开通；无减免时减免行显示 ¥0，公式同样成立。
+ */
 @Composable
 private fun InvitePriceBreakdown(discount: InviteDiscountUiState) {
     Column(modifier = Modifier.fillMaxWidth()) {
+        Text(
+            text = "原价 ${discount.baseText} - 邀请减免 ${discount.discountText}" +
+                " = 应付 ${discount.payableText}" +
+                if (discount.isFreeActivate) {
+                    "（已邀满 25 人，免费开通）"
+                } else {
+                    "（已邀 ${discount.invitedCount}/25 人，邀满 25 人免费）"
+                },
+            style = MaterialTheme.typography.body2.copy(
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 19.sp,
+                color = interopAccentContent(),
+            ),
+        )
+        Spacer(Modifier.height(6.dp))
         InvitePriceRow(label = "原价", value = discount.baseText)
         InvitePriceRow(
             label = "邀请减免（已邀 ${discount.invitedCount}/25 人）",

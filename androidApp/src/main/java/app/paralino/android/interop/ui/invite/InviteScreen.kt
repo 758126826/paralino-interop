@@ -65,6 +65,10 @@ import app.paralino.core.ui.theme.AppTheme
  * 免费开通；一机一码；被邀请人完成配对后才计入已邀请人数与减免
  * （只注册未配对不计，防刷）。邀请页显示进度「已邀 N/25 人」。
  * 减免只影响付费金额，不改变互通确认 / 对方同意 / 敏感内容屏蔽。
+ * 与手机号绑定设备严格区分：邀请码（ML 开头）只用于减免，
+ * 绑定对方设备在 ui/bind/BindDeviceScreen 输入对方手机号、
+ * 对方确认后绑定，不用邀请码；本页「绑定邀请码」指绑定减免关系，
+ * 不是绑定设备。
  *
  * 无状态 Composable：状态经 [InviteUiState] 下发（上层用 billing/
  * InviteClient 拉 GET /invite/my-code + /invite/status 后映射），
@@ -209,7 +213,9 @@ fun InviteScreen(
             }
         }
 
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(16.dp))
+        InviteBindDistinctionBanner()
+        Spacer(Modifier.height(16.dp))
 
         when (val load = state.loadState) {
             is InviteLoadState.Loading -> InviteLoadingCard()
@@ -228,6 +234,40 @@ fun InviteScreen(
                 InviteCodeInputSection(state = state, actions = actions)
             }
         }
+    }
+}
+
+/** 邀请 / 绑定区分横幅（定版文案，不得弱化）：邀请码只减免，绑定用手机号。 */
+@Composable
+private fun InviteBindDistinctionBanner() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                1.dp,
+                AppColors.accent.copy(alpha = 0.35f),
+                RoundedCornerShape(16.dp),
+            )
+            .padding(16.dp),
+    ) {
+        Icon(
+            painter = CoreAppIcons.ShieldLock.asPainterResource(),
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = interopAccentContent(),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = "邀请码（ML 开头）只用于付费减免，不能绑定设备；" +
+                "要绑定对方设备，请到「绑定对方设备」输入对方手机号，" +
+                "对方确认后才绑上，绑定不用邀请码。",
+            style = MaterialTheme.typography.body2.copy(
+                lineHeight = 20.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+            ),
+        )
     }
 }
 
@@ -276,7 +316,8 @@ private fun MyInviteCodeCard(code: String) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "好友注册 / 配对时填这个码，完成配对后你减 $INVITE_DISCOUNT_PER_PERSON_TEXT。",
+            text = "好友注册时填这个 ML 开头的邀请码，完成配对后你减 $INVITE_DISCOUNT_PER_PERSON_TEXT。" +
+                "邀请码只算减免，不用来绑定设备。",
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             ),
@@ -392,6 +433,7 @@ private fun InviteRulesCard() {
         )
         Spacer(Modifier.height(10.dp))
         listOf(
+            "邀请码（ML 开头）只用于付费减免，不能绑定设备；绑定对方设备请用手机号查找、对方确认。",
             "邀请一人减 $INVITE_DISCOUNT_PER_PERSON_TEXT，减免不封顶；" +
                 "邀满 $INVITE_FREE_ACTIVATE_COUNT 人减 $PAYWALL_PRICE_TEXT，应付为 0，免费开通。",
             "好友填你的邀请码并完成配对后，才计入已邀请人数；只注册、未配对不计。",
@@ -446,8 +488,9 @@ fun InviteCodeInputSection(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "是好友邀请你来的，填好友的邀请码；没有邀请人可不填。" +
-                "一台手机只能绑定一次，绑定后不能更改，请核对无误再提交。",
+            text = "是好友邀请你来的，填好友 ML 开头的邀请码（只算减免）；没有邀请人可不填。" +
+                "这里填的不是绑定设备的手机号，绑定设备请到「绑定对方设备」。" +
+                "一台手机只能绑定一个邀请码，绑定后不能更改，请核对无误再提交。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -588,7 +631,8 @@ private fun copyInviteCode(context: Context, code: String) {
 /** 系统分享邀请文案（只承诺邀请方减免，不虚构被邀请人优惠）。 */
 private fun shareInviteCode(context: Context, code: String) {
     val text = "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
-        "注册 / 配对时填写我的邀请码：$code，完成配对后我可获得付费减免。"
+        "注册时填写我的邀请码：$code（ML 开头，只用于付费减免），" +
+        "完成配对后我可获得减免。绑定设备不用邀请码，用手机号查找、对方确认。"
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
