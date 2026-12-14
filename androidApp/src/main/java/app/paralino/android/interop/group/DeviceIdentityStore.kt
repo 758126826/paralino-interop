@@ -5,6 +5,8 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import java.security.KeyPairGenerator
+import java.security.PrivateKey
+import java.security.Signature
 import java.security.KeyStore
 import java.security.spec.ECGenParameterSpec
 import java.util.UUID
@@ -71,6 +73,31 @@ class DeviceIdentityStore(context: Context) {
                 "本机设备身份生成失败，请重启应用后再试",
                 error,
             )
+        }
+    }
+
+    /**
+     * 用本机 EC 私钥对 [bytes] 签名（SHA256withECDSA，签名 Base64）。
+     * 互通请求/授权票据的发送方认证靠它：对方用群组成员列表里
+     * 本机登记的公钥验签，冒充者没有私钥签不出来。私钥不出 Keystore。
+     */
+    @Synchronized
+    fun signBase64(bytes: ByteArray): String {
+        // 确保密钥已生成（与公钥同一别名）。
+        publicKeyBase64()
+        return try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val privateKey = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey
+                ?: throw DeviceIdentityException("本机设备身份不可用，请重启应用后再试")
+            val signature = Signature.getInstance("SHA256withECDSA").apply {
+                initSign(privateKey)
+                update(bytes)
+            }.sign()
+            Base64.encodeToString(signature, Base64.NO_WRAP)
+        } catch (error: DeviceIdentityException) {
+            throw error
+        } catch (error: Exception) {
+            throw DeviceIdentityException("本机设备签名失败，请重启应用后再试", error)
         }
     }
 

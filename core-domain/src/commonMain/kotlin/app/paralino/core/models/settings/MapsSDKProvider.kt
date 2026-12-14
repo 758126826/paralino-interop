@@ -6,9 +6,9 @@ import dev.icerock.moko.resources.StringResource
 // 国内直连口径：样式统一由安卓层 AmapMapStyle 内联 JSON 提供（高德瓦片、GCJ-02），
 // 此处 styleUri 仅保留设置兼容，返回高德瓦片模板，不再指向任何境外地图域名。
 private const val AMAP_ROAD_TILE =
-    "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}"
+    "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=7&x={x}&y={y}&z={z}"
 private const val AMAP_SATELLITE_TILE =
-    "https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}"
+    "https://webst01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=6&x={x}&y={y}&z={z}"
 
 sealed interface MapsSDKProvider {
     val key: String

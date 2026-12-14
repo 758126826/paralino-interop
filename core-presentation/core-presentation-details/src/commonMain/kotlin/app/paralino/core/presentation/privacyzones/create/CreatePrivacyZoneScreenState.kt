@@ -160,7 +160,7 @@ data class CreatePrivacyZoneScreenState constructor(
                 fullLoading = false,
                 alertDialog = null,
                 androidMapSDKProvider = androidMapSDKProvider,
-                isSatelliteModeEnabled = false
+                isSatelliteModeEnabled = true // 默认卫星图，可切换标准图
             )
         }
     }

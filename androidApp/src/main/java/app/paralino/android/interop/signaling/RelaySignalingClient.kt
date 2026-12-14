@@ -98,8 +98,19 @@ class RelaySignalingClient(
                 listener?.onError(error)
                 return
             }
-            // 服务器系统消息（welcome/join/leave/error）不含业务 payload，内部消化。
-            // TODO(接入时)：join/leave 可扩展为 Listener.onPeerPresence 回调供 UI 显示在线状态。
+            // 命令队列直达提示：只带 commandId + 类型，业务层拉命令本体。
+            if (wire.type == "wake.command") {
+                wire.commandId?.let { listener?.onWakeCommand(it, wire.typeHint) }
+                return
+            }
+            // 服务器错误（如 peer not in room）要让业务层知道，不能静默吞。
+            if (wire.type == "error") {
+                listener?.onError(
+                    IllegalStateException(wire.error ?: "信令服务器返回错误"),
+                )
+                return
+            }
+            // 服务器系统消息（welcome/join/leave）不含业务 payload，内部消化。
             if (wire.type in SYSTEM_TYPES) return
             val from = wire.from ?: return
             // 忽略自己发出的回声（中继若广播给全房间）。
@@ -148,11 +159,14 @@ class RelaySignalingClient(
         val room: String? = null,
         val payload: String? = null,
         val timestamp: Long? = null,
+        val commandId: String? = null,
+        val typeHint: String? = null,
+        val error: String? = null,
     )
 
     companion object {
         private const val NORMAL_CLOSURE = 1000
-        private val SYSTEM_TYPES = setOf("welcome", "join", "leave", "error")
+        private val SYSTEM_TYPES = setOf("welcome", "join", "leave")
 
         private fun defaultClient(): OkHttpClient =
             OkHttpClient.Builder()

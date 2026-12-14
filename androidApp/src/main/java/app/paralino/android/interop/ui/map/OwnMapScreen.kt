@@ -13,6 +13,7 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -35,6 +36,7 @@ import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -48,15 +50,14 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
 import app.paralino.android.ui.map.maplibre.GenericMapLibreMapWrapper
+import app.paralino.android.ui.map.maplibre.MapLayer
+import app.paralino.android.ui.map.maplibre.MapLayerStore
 import app.paralino.android.ui.map.maplibre.MapLibreMapCircle
 import app.paralino.android.ui.map.maplibre.MapLibreMapUiControlledData
-import app.paralino.android.ui.map.maplibre.MapLibreMarkerComposable
+import app.paralino.android.ui.map.maplibre.MapLibreMyLocationMarker
 import app.paralino.android.ui.map.maplibre.rememberMapLibreMapState
 import app.paralino.android.ui.map.maplibre.toMapLatLng
-import app.paralino.core.models.base.GroupOrSpaceId
 import app.paralino.core.models.location.LatLng
-import app.paralino.core.presentation.map.MapMarkerStyle
-import app.paralino.core.presentation.map.MapPinData
 import app.paralino.core.presentation.map.MapPinType
 import app.paralino.core.ui.theme.AppColors
 import org.maplibre.compose.sources.GeoJsonData
@@ -99,7 +100,27 @@ fun OwnMapScreen(
         )
     }
     var locating by remember { mutableStateOf(false) }
+    // 图层三选一（标准/卫星/路况）：恢复上次选择（没选过默认卫星），
+    // 点选立即生效并持久化；切到路况时刷新时间戳绕过瓦片缓存拿最新路况，
+    // 已在路况时再点一次「路况」同样刷新。
+    val mapLayerStore = remember(context) { MapLayerStore(context) }
+    var mapLayer by remember { mutableStateOf(mapLayerStore.load()) }
+    var trafficTimestampMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var mapLoaded by remember { mutableStateOf(false) }
+
+    fun selectMapLayer(layer: MapLayer) {
+        mapLayer = layer
+        mapLayerStore.save(layer)
+        if (layer == MapLayer.TRAFFIC) {
+            trafficTimestampMs = System.currentTimeMillis()
+        }
+        statusText = when (layer) {
+            MapLayer.STANDARD -> "已切换到标准图。"
+            MapLayer.SATELLITE -> "已切换到卫星图。"
+            MapLayer.TRAFFIC -> "已切换到路况图：绿畅通、黄缓行、红拥堵、深红严重拥堵；" +
+                "再点一次「路况」可刷新。"
+        }
+    }
 
     // 一次性定位监听：拿到位置或页面离开时移除，避免后台持续定位。
     val locationListener = remember {
@@ -170,7 +191,7 @@ fun OwnMapScreen(
             myLocation = LatLng(lastKnown.latitude, lastKnown.longitude)
             myAccuracy = if (lastKnown.hasAccuracy()) lastKnown.accuracy else 0f
             pendingCameraTarget = myLocation
-            statusText = "已显示你的位置（只在本机显示，不上传）。"
+            statusText = "" // 定位成功不弹提示，只有失败才提示
             return
         }
         locationListener.onResult = { location ->
@@ -180,7 +201,7 @@ fun OwnMapScreen(
                 myLocation = LatLng(location.latitude, location.longitude)
                 myAccuracy = if (location.hasAccuracy()) location.accuracy else 0f
                 pendingCameraTarget = myLocation
-                statusText = "已显示你的位置（只在本机显示，不上传）。"
+                statusText = "" // 定位成功不弹提示，只有失败才提示
             } else {
                 statusText = "暂时定不到位：请确认手机定位开关已打开，到窗边再试。" +
                     "地图仍可浏览。"
@@ -222,8 +243,10 @@ fun OwnMapScreen(
     val accuracyForMarker = myAccuracy
     val mapState = rememberMapLibreMapState(
         mapsSDKProvider = null,
-        isSatelliteMode = false,
+        isSatelliteMode = mapLayer == MapLayer.SATELLITE,
         isSystemInDarkTheme = darkTheme,
+        mapLayer = mapLayer,
+        trafficTimestampMs = trafficTimestampMs,
         content = {
             if (locationForMarker != null) {
                 if (accuracyForMarker > 0f) {
@@ -234,31 +257,12 @@ fun OwnMapScreen(
                         accuracy = accuracyForMarker,
                         pinType = MapPinType.MEMBER,
                         isFocused = true,
-                        isSatelliteMode = false,
+                        isSatelliteMode = mapLayer == MapLayer.SATELLITE,
                         onClick = {
                             statusText = "圆圈是定位精度范围，位置只在本机显示。"
                         },
                     )
                 }
-                val pin = MapPinData(
-                    groupOrSpaceId = GroupOrSpaceId(
-                        GroupOrSpaceId.groupPersonalDevicesId,
-                    ),
-                    markerId = "own-my-location",
-                    pinType = MapPinType.MEMBER,
-                    markerStyle = MapMarkerStyle.PIN,
-                    focused = true,
-                    active = true,
-                    obsolete = false,
-                    hidden = false,
-                    image = null,
-                    lat = locationForMarker.lat,
-                    lng = locationForMarker.lng,
-                    isApproximate = false,
-                    title = "我的位置",
-                    accuracy = accuracyForMarker,
-                    shouldShowApproximateCircle = false,
-                )
                 val source = rememberGeoJsonSource(
                     data = remember(locationForMarker) {
                         GeoJsonData.Features(
@@ -268,11 +272,9 @@ fun OwnMapScreen(
                         )
                     },
                 )
-                MapLibreMarkerComposable(
-                    state = pin,
+                // 导航箭头（嫩红+精度圈），不再用无头像占位图（感叹号）
+                MapLibreMyLocationMarker(
                     source = source,
-                    canTapOnMarker = true,
-                    zIndex = 20f,
                     onClick = {
                         statusText = "这是你的位置（只在本机显示，不上传）。"
                     },
@@ -305,7 +307,7 @@ fun OwnMapScreen(
             mapData = MapLibreMapUiControlledData(
                 mapState = mapState,
                 contentPadding = PaddingValues(
-                    top = 120.dp,
+                    top = 176.dp,
                     bottom = 120.dp,
                     start = 16.dp,
                     end = 16.dp,
@@ -314,7 +316,7 @@ fun OwnMapScreen(
             ),
             onMapClick = {
                 statusText = if (myLocation != null) {
-                    "已显示你的位置。拖动、缩放可自由浏览地图。"
+                    "拖动、缩放可自由浏览地图。"
                 } else {
                     "拖动、缩放可自由浏览地图；点「我的位置」显示本机位置。"
                 }
@@ -336,24 +338,62 @@ fun OwnMapScreen(
             shape = RoundedCornerShape(16.dp),
             elevation = 3.dp,
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "位置共享",
-                        style = MaterialTheme.typography.subtitle1.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    Text(
-                        text = if (isGuest) "游客浏览 · 高德地图" else "高德地图 · 中国默认视角",
-                        style = MaterialTheme.typography.body2,
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
-                    )
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = "位置共享",
+                            style = MaterialTheme.typography.subtitle1.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Text(
+                            text = (if (isGuest) "游客浏览 · 高德地图" else "高德地图 · 中国默认视角") +
+                                " · ${mapLayer.label}图",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                        )
+                    }
                 }
+                Spacer(Modifier.height(6.dp))
+                // 图层切换按钮组：标准 / 卫星 / 路况，选中高亮，点选即时生效并记住
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MapLayer.entries.forEach { layer ->
+                        val selected = layer == mapLayer
+                        Button(
+                            onClick = { selectMapLayer(layer) },
+                            modifier = Modifier.weight(1f).heightIn(min = 40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            elevation = ButtonDefaults.elevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp,
+                            ),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = if (selected) {
+                                    AppColors.accentDark
+                                } else {
+                                    MaterialTheme.colors.onSurface.copy(alpha = 0.07f)
+                                },
+                                contentColor = if (selected) {
+                                    Color.White
+                                } else {
+                                    MaterialTheme.colors.onSurface
+                                },
+                            ),
+                        ) {
+                            Text(
+                                text = layer.label,
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(2.dp))
             }
         }
 
@@ -367,12 +407,14 @@ fun OwnMapScreen(
             elevation = 3.dp,
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
-                Text(
-                    text = statusText,
-                    style = MaterialTheme.typography.body2,
-                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
-                )
-                Spacer(Modifier.height(12.dp))
+                if (statusText.isNotBlank()) {
+                    Text(
+                        text = statusText,
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                }
                 Button(
                     onClick = {
                         if (hasLocationPermission()) {

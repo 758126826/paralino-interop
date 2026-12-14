@@ -1,0 +1,420 @@
+package app.paralino.android.interop.parity
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.billing.BillingApiException
+import app.paralino.android.interop.billing.BillingHttp
+import app.paralino.android.interop.billing.longOrNull
+import app.paralino.android.interop.billing.stringOrNull
+import app.paralino.android.interop.group.GroupClient
+import app.paralino.android.interop.group.GroupResult
+import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnGroupMember
+import java.net.URLEncoder
+import java.security.KeyStore
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * 原软件功能对照补齐客户端（地点围栏/隐私区/假位置修正/电量提醒/
+ * 设备状态/个人空间/通知设置/共享时长精度/位置历史/群管理/资料）。
+ *
+ * 服务器契约（relay 新增，字段以 server.js 为准）：
+ * - POST /parity/record/upsert {kind, scopeType, groupId?, recordId?,
+ *   ciphertext, expiresAt?}；GET /parity/record/list?kind&scopeType&groupId；
+ *   POST /parity/record/delete {recordId}
+ *   kind: place / privacy-zone / false-location / battery-alert /
+ *   notification-settings / sharing-contract / blocklist /
+ *   personal-space-settings。群组地点成员可见，其余仅本人设备可见。
+ * - POST /device/status/report、GET /device/status?groupId=
+ * - POST /device/profile {displayName, avatarEmoji, avatarColor}
+ * - GET /personal-space/summary
+ * - POST /group/rename、/group/invite/regenerate、/group/member/remove、
+ *   /group/delete（群主）
+ * - GET /location/history（已有）、POST /location/history/delete
+ *
+ * 载荷加密：[ParityPayloadCodec] 用本机 Android Keystore AES-256-GCM
+ * 密钥加密 JSON 后 base64 上送，服务器只存密文、看不到坐标/设置；
+ * 代价是换设备后旧记录解不开（群密钥体系定版后迁移，见
+ * FEATURE_PARITY.md）。绝不降级明文上送。
+ */
+enum class ParityKind(val wire: String, val title: String) {
+    PLACE("place", "地点围栏"),
+    PRIVACY_ZONE("privacy-zone", "隐私区"),
+    FALSE_LOCATION("false-location", "假位置修正"),
+    BATTERY_ALERT("battery-alert", "电量提醒"),
+    NOTIFICATION_SETTINGS("notification-settings", "通知设置"),
+    SHARING_CONTRACT("sharing-contract", "共享时长/精度"),
+    BLOCKLIST("blocklist", "拉黑名单"),
+    PERSONAL_SPACE_SETTINGS("personal-space-settings", "个人空间设置"),
+}
+
+data class ParityRecord(
+    val recordId: String,
+    val kind: String,
+    val scopeType: String,
+    val groupId: String?,
+    val ownerDeviceId: String,
+    val ciphertext: String,
+    val createdAtMs: Long?,
+    val updatedAtMs: Long?,
+    val expiresAtMs: Long?,
+    /** 本机解出的载荷 JSON；解不开（他人/旧设备记录）为 null。 */
+    val payload: JsonObject?,
+)
+
+data class ParityDeviceStatus(
+    val deviceId: String,
+    val batteryLevel: Int?,
+    val isCharging: Boolean?,
+    val statusType: String?,
+    val network: String?,
+    val reportedAtMs: Long?,
+    val lowBattery: Boolean,
+)
+
+data class ParityHistoryRecord(
+    val deviceId: String,
+    val capturedAtMs: Long?,
+    val receivedAtMs: Long?,
+)
+
+data class PersonalSpaceSummary(
+    val deviceId: String,
+    val displayName: String?,
+    val avatarEmoji: String?,
+    val avatarColor: String?,
+    val groupCount: Int,
+    val recordCounts: Map<String, Int>,
+    val status: ParityDeviceStatus?,
+)
+
+sealed interface ParityResult<out T> {
+    data class Success<T>(val data: T) : ParityResult<T>
+    data class Failed(val message: String) : ParityResult<Nothing>
+}
+
+/** 本机 AES-256-GCM 载荷编解码：base64(iv12 || ciphertext+tag)。 */
+object ParityPayloadCodec {
+    private const val KEY_ALIAS = "mylove_parity_payload_v1"
+    private const val IV_BYTES = 12
+    private const val TAG_BITS = 128
+
+    private fun key(): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getEntry(KEY_ALIAS, null) as? KeyStore.SecretKeyEntry)?.let {
+            return it.secretKey
+        }
+        val generator = KeyGenerator.getInstance(
+            KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore",
+        )
+        generator.init(
+            KeyGenParameterSpec.Builder(
+                KEY_ALIAS,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(256)
+                .build(),
+        )
+        return generator.generateKey()
+    }
+
+    fun encode(payload: JsonObject): String {
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(Cipher.ENCRYPT_MODE, key())
+        val iv = cipher.iv
+        val body = cipher.doFinal(payload.toString().toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(iv + body, Base64.NO_WRAP)
+    }
+
+    fun decode(ciphertext: String): JsonObject? = runCatching {
+        val raw = Base64.decode(ciphertext, Base64.NO_WRAP)
+        require(raw.size > IV_BYTES)
+        val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+        cipher.init(
+            Cipher.DECRYPT_MODE, key(),
+            GCMParameterSpec(TAG_BITS, raw.copyOfRange(0, IV_BYTES)),
+        )
+        val plain = cipher.doFinal(raw.copyOfRange(IV_BYTES, raw.size))
+        Json.parseToJsonElement(plain.toString(Charsets.UTF_8)).jsonObject
+    }.getOrNull()
+}
+
+class ParityClient(context: Context) {
+    private val appContext = context.applicationContext
+    private val groupClient: GroupClient = ServerConfig.groupClient(appContext)
+
+    fun myDeviceId(): String = groupClient.myDeviceId()
+
+    suspend fun listGroups(): ParityResult<List<OwnGroup>> =
+        when (val r = groupClient.listGroups()) {
+            is GroupResult.Success -> ParityResult.Success(r.data)
+            is GroupResult.Failed -> ParityResult.Failed(r.message)
+        }
+
+    suspend fun members(groupId: String): ParityResult<List<OwnGroupMember>> =
+        when (val r = groupClient.members(groupId)) {
+            is GroupResult.Success -> ParityResult.Success(r.data)
+            is GroupResult.Failed -> ParityResult.Failed(r.message)
+        }
+
+    suspend fun upsertRecord(
+        kind: ParityKind,
+        scopeType: String,
+        groupId: String?,
+        payload: JsonObject,
+        recordId: String? = null,
+        expiresAtMs: Long? = null,
+    ): ParityResult<ParityRecord> = request { http ->
+        val body = buildJsonObject {
+            put("kind", kind.wire)
+            put("scopeType", scopeType)
+            if (groupId != null) put("groupId", groupId)
+            if (recordId != null) put("recordId", recordId)
+            put("ciphertext", ParityPayloadCodec.encode(payload))
+            if (expiresAtMs != null) put("expiresAt", expiresAtMs)
+        }
+        parseRecord(http.postJson("/parity/record/upsert", body))
+            ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")
+    }
+
+    suspend fun listRecords(
+        kind: ParityKind,
+        scopeType: String,
+        groupId: String? = null,
+    ): ParityResult<List<ParityRecord>> = request { http ->
+        val query = buildString {
+            append("/parity/record/list?kind=").append(enc(kind.wire))
+            append("&scopeType=").append(enc(scopeType))
+            if (groupId != null) append("&groupId=").append(enc(groupId))
+        }
+        val obj = http.getJson(query)
+        (obj["records"] as? JsonArray).orEmpty()
+            .mapNotNull { (it as? JsonObject)?.let(::parseRecord) }
+    }
+
+    suspend fun deleteRecord(recordId: String): ParityResult<Boolean> = request { http ->
+        http.postJson(
+            "/parity/record/delete",
+            buildJsonObject { put("recordId", recordId) },
+        )
+        true
+    }
+
+    suspend fun reportDeviceStatus(
+        batteryLevel: Int?,
+        isCharging: Boolean?,
+        statusType: String,
+        network: String?,
+    ): ParityResult<ParityDeviceStatus> = request { http ->
+        val body = buildJsonObject {
+            if (batteryLevel != null) put("batteryLevel", batteryLevel)
+            if (isCharging != null) put("isCharging", isCharging)
+            put("statusType", statusType)
+            if (network != null) put("network", network)
+        }
+        parseStatus(http.postJson("/device/status/report", body))
+            ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")
+    }
+
+    suspend fun deviceStatuses(groupId: String?): ParityResult<List<ParityDeviceStatus>> =
+        request { http ->
+            val path = if (groupId == null) {
+                "/device/status"
+            } else {
+                "/device/status?groupId=${enc(groupId)}"
+            }
+            val obj = http.getJson(path)
+            (obj["statuses"] as? JsonArray).orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseStatus) }
+        }
+
+    suspend fun updateProfile(
+        displayName: String?,
+        avatarEmoji: String?,
+        avatarColor: String?,
+    ): ParityResult<Boolean> = request { http ->
+        http.postJson(
+            "/device/profile",
+            buildJsonObject {
+                if (displayName != null) put("displayName", displayName)
+                put("avatarEmoji", avatarEmoji)
+                put("avatarColor", avatarColor)
+            },
+        )
+        true
+    }
+
+    suspend fun personalSpaceSummary(): ParityResult<PersonalSpaceSummary> = request { http ->
+        val obj = http.getJson("/personal-space/summary")
+        val counts = (obj["recordCounts"] as? JsonObject)?.entries
+            ?.mapNotNull { (k, v) ->
+                (v as? JsonPrimitive)?.intOrNull?.let { k to it }
+            }?.toMap().orEmpty()
+        PersonalSpaceSummary(
+            deviceId = obj.stringOrNull("deviceId") ?: myDeviceId(),
+            displayName = obj.stringOrNull("displayName"),
+            avatarEmoji = obj.stringOrNull("avatarEmoji"),
+            avatarColor = obj.stringOrNull("avatarColor"),
+            groupCount = (obj["groupCount"] as? JsonPrimitive)?.intOrNull ?: 0,
+            recordCounts = counts,
+            status = (obj["status"] as? JsonObject)?.let(::parseStatus),
+        )
+    }
+
+    suspend fun locationHistory(
+        groupId: String,
+        limit: Int = 50,
+    ): ParityResult<List<ParityHistoryRecord>> = request { http ->
+        val obj = http.getJson(
+            "/location/history?groupId=${enc(groupId)}&limit=$limit",
+        )
+        (obj["locations"] as? JsonArray).orEmpty().mapNotNull { el ->
+            val rec = el as? JsonObject ?: return@mapNotNull null
+            ParityHistoryRecord(
+                deviceId = rec.stringOrNull("deviceId") ?: return@mapNotNull null,
+                capturedAtMs = rec.longOrNull("capturedAt"),
+                receivedAtMs = rec.longOrNull("receivedAt"),
+            )
+        }
+    }
+
+    suspend fun deleteLocationHistory(groupId: String): ParityResult<Int> = request { http ->
+        val obj = http.postJson(
+            "/location/history/delete",
+            buildJsonObject { put("groupId", groupId) },
+        )
+        (obj["deleted"] as? JsonPrimitive)?.intOrNull ?: 0
+    }
+
+    suspend fun renameGroup(groupId: String, name: String): ParityResult<Boolean> =
+        request { http ->
+            http.postJson(
+                "/group/rename",
+                buildJsonObject { put("groupId", groupId); put("name", name) },
+            )
+            true
+        }
+
+    suspend fun regenerateInvite(groupId: String): ParityResult<String> = request { http ->
+        val obj = http.postJson(
+            "/group/invite/regenerate",
+            buildJsonObject { put("groupId", groupId) },
+        )
+        obj.stringOrNull("inviteCode")
+            ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")
+    }
+
+    suspend fun removeMember(groupId: String, deviceId: String): ParityResult<Boolean> =
+        request { http ->
+            http.postJson(
+                "/group/member/remove",
+                buildJsonObject { put("groupId", groupId); put("deviceId", deviceId) },
+            )
+            true
+        }
+
+    suspend fun deleteGroup(groupId: String): ParityResult<Boolean> = request { http ->
+        http.postJson(
+            "/group/delete",
+            buildJsonObject { put("groupId", groupId) },
+        )
+        true
+    }
+
+    // ------------------------------------------------------------ internals
+
+    private suspend fun <T> request(block: suspend (BillingHttp) -> T): ParityResult<T> {
+        val token = when (val r = groupClient.deviceToken()) {
+            is GroupResult.Success -> r.data
+            is GroupResult.Failed -> return ParityResult.Failed(r.message)
+        }
+        return try {
+            ParityResult.Success(block(httpWith(token)))
+        } catch (e: BillingApiException) {
+            if (e.httpCode == 401) {
+                val refreshed = when (val r = groupClient.refreshedDeviceToken()) {
+                    is GroupResult.Success -> r.data
+                    is GroupResult.Failed -> return ParityResult.Failed(r.message)
+                }
+                try {
+                    ParityResult.Success(block(httpWith(refreshed)))
+                } catch (e2: BillingApiException) {
+                    ParityResult.Failed(e2.message ?: "请求失败，请稍后重试")
+                } catch (e2: Exception) {
+                    ParityResult.Failed("请求失败，请检查网络后重试")
+                }
+            } else {
+                ParityResult.Failed(e.message ?: "请求失败，请稍后重试")
+            }
+        } catch (e: Exception) {
+            ParityResult.Failed("请求失败，请检查网络后重试")
+        }
+    }
+
+    private fun httpWith(token: String): BillingHttp = BillingHttp(
+        ServerConfig.serverConfig(authTokenProvider = { token }),
+    )
+
+    private fun parseRecord(obj: JsonObject): ParityRecord? {
+        val recordId = obj.stringOrNull("recordId") ?: return null
+        val ciphertext = obj.stringOrNull("ciphertext") ?: return null
+        return ParityRecord(
+            recordId = recordId,
+            kind = obj.stringOrNull("kind") ?: "",
+            scopeType = obj.stringOrNull("scopeType") ?: "personal",
+            groupId = obj.stringOrNull("groupId"),
+            ownerDeviceId = obj.stringOrNull("ownerDeviceId") ?: "",
+            ciphertext = ciphertext,
+            createdAtMs = obj.longOrNull("createdAt"),
+            updatedAtMs = obj.longOrNull("updatedAt"),
+            expiresAtMs = obj.longOrNull("expiresAt"),
+            payload = ParityPayloadCodec.decode(ciphertext),
+        )
+    }
+
+    private fun parseStatus(obj: JsonObject): ParityDeviceStatus? {
+        val deviceId = obj.stringOrNull("deviceId") ?: return null
+        return ParityDeviceStatus(
+            deviceId = deviceId,
+            batteryLevel = (obj["batteryLevel"] as? JsonPrimitive)?.intOrNull,
+            isCharging = (obj["isCharging"] as? JsonPrimitive)?.booleanOrNull,
+            statusType = obj.stringOrNull("statusType"),
+            network = obj.stringOrNull("network"),
+            reportedAtMs = obj.longOrNull("reportedAt"),
+            lowBattery = (obj["lowBattery"] as? JsonPrimitive)?.booleanOrNull == true,
+        )
+    }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+}
+
+/** 载荷字段读取小工具（UI 展示用，缺字段回默认值不崩溃）。 */
+fun JsonObject?.parityString(key: String): String? =
+    (this?.get(key) as? JsonPrimitive)?.contentOrNull
+
+fun JsonObject?.parityBoolean(key: String, default: Boolean = false): Boolean =
+    (this?.get(key) as? JsonPrimitive)?.booleanOrNull ?: default
+
+fun JsonObject?.parityInt(key: String): Int? =
+    (this?.get(key) as? JsonPrimitive)?.intOrNull
+
+fun JsonObject?.parityDouble(key: String): Double? =
+    (this?.get(key) as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()

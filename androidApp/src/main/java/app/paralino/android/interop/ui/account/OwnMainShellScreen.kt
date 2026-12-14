@@ -38,6 +38,10 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ui.InteropFeature
+import app.paralino.android.interop.ui.billing.PaywallEntryCard
+import app.paralino.android.interop.ui.billing.PaywallRoute
+import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
+import app.paralino.android.interop.ui.parity.FeatureParityScreen
 import app.paralino.core.ui.theme.AppColors
 
 /**
@@ -77,6 +81,32 @@ fun OwnMainShellScreen(
 ) {
     // 游客点击互通功能时的拦截提示（功能名），null 不弹窗。
     var guestBlockedFeature by remember { mutableStateOf<String?>(null) }
+    // 功能对照补齐页（位置历史/地点/隐私区/电量/个人空间等）：
+    // 主壳内部切换，不新增导航路由，避免与互通流程文件冲突。
+    var showParity by remember { mutableStateOf(false) }
+    if (showParity && !isGuest) {
+        FeatureParityScreen(onBack = { showParity = false }, modifier = modifier)
+        return
+    }
+    // 主壳显眼付费入口：已登录直达完整付费页，游客先拦到注册/登录。
+    var showPaywall by remember { mutableStateOf(false) }
+    var paywallRefreshKey by remember { mutableStateOf(0) }
+    val paidUnlocked by rememberPaidFeaturesUnlockedState(paywallRefreshKey)
+    if (showPaywall && !isGuest) {
+        PaywallRoute(
+            onClose = {
+                showPaywall = false
+                paywallRefreshKey += 1
+            },
+            onOpenInvite = {
+                showPaywall = false
+                onInteropClick()
+            },
+            onUnlockedChanged = { paywallRefreshKey += 1 },
+            modifier = modifier,
+        )
+        return
+    }
 
     Column(
         modifier = modifier
@@ -119,6 +149,11 @@ fun OwnMainShellScreen(
             }
             Spacer(Modifier.height(20.dp))
 
+            PaywallEntryCard(
+                unlocked = false,
+                onClick = { guestBlockedFeature = "付费开通" },
+            )
+            Spacer(Modifier.height(12.dp))
             ClickableShellCard(
                 title = "群组",
                 body = "创建群组、邀请家人加入。游客模式不能使用群组，" +
@@ -233,6 +268,15 @@ fun OwnMainShellScreen(
                 actionHint = "点这里查看",
                 onClick = onOnboardingClick,
             )
+            Spacer(Modifier.height(12.dp))
+            ClickableShellCard(
+                title = "更多功能",
+                body = "位置历史、地点围栏、隐私区、假位置修正、电量提醒、" +
+                    "设备状态、个人空间、通知与共享设置。游客模式不能使用，" +
+                    "点这里会提示先注册/登录。",
+                actionHint = "点这里进入",
+                onClick = { guestBlockedFeature = "更多功能" },
+            )
             Spacer(Modifier.height(24.dp))
             Button(
                 onClick = onRegisterLoginClick,
@@ -265,6 +309,11 @@ fun OwnMainShellScreen(
             )
             Spacer(Modifier.height(20.dp))
 
+            PaywallEntryCard(
+                unlocked = paidUnlocked == true,
+                onClick = { showPaywall = true },
+            )
+            Spacer(Modifier.height(12.dp))
             ClickableShellCard(
                 title = "群组",
                 body = "创建群组、把邀请码发给家人，或输入邀请码加入。" +
@@ -297,6 +346,15 @@ fun OwnMainShellScreen(
                     "¥50 解锁与邀请减免、隐私打码，随时可重看。",
                 actionHint = "点这里查看",
                 onClick = onOnboardingClick,
+            )
+            Spacer(Modifier.height(12.dp))
+            ClickableShellCard(
+                title = "更多功能",
+                body = "位置历史、地点围栏（到达/离开提醒）、隐私区、" +
+                    "假位置修正、电量提醒、设备状态、个人空间、通知设置、" +
+                    "共享时长/精度、群管理与头像昵称，都在自己的服务器上。",
+                actionHint = "点这里进入",
+                onClick = { showParity = true },
             )
             Spacer(Modifier.height(24.dp))
             OutlinedButton(

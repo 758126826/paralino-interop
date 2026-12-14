@@ -108,7 +108,21 @@ fun AccountAuthHostScreen(
             override fun onBack() = onBack()
 
             override fun onModeChange(mode: AccountAuthMode) {
-                state = state.copy(mode = mode)
+                if (mode == state.mode) return
+                // 切换登录/注册：清上一模式的错误提示、密码与验证码，
+                // 防登录失败文案（如「手机号或密码不正确」）残留到注册页；
+                // 邀请码若不是 ML 开头（系统自动填充/剪贴板误填的群组码等）
+                // 一并清掉，防注册按钮被无效邀请码禁用。账号标识保留。
+                state = state.copy(
+                    mode = mode,
+                    passwordInput = "",
+                    emailCodeInput = "",
+                    emailCodeNotice = null,
+                    inviteCodeInput = state.inviteCodeInput
+                        .takeIf { it.isBlank() || it.startsWith("ML") }
+                        .orEmpty(),
+                    submitState = AccountSubmitUiState.Idle,
+                )
             }
 
             override fun onIdentifierTypeChange(
@@ -140,7 +154,17 @@ fun AccountAuthHostScreen(
             }
 
             override fun onInviteCodeInputChange(raw: String) {
-                state = state.copy(inviteCodeInput = raw)
+                // 邀请码只接受 ML 开头：系统自动填充/键盘剪贴板建议
+                // 整串填入的群组码等非 ML 内容直接拒绝（保留原值），
+                // 不让它进状态禁用注册按钮；手动输入允许先打 M 再打 L。
+                val candidate = raw
+                    .filter { it.isLetterOrDigit() || it == '-' }
+                    .uppercase().take(32)
+                if (candidate.isEmpty() || candidate.startsWith("ML") ||
+                    "ML".startsWith(candidate)
+                ) {
+                    state = state.copy(inviteCodeInput = candidate)
+                }
             }
 
             override fun onEmailCodeInputChange(raw: String) {

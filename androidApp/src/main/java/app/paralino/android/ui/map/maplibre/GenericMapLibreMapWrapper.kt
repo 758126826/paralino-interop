@@ -70,6 +70,12 @@ fun rememberMapLibreMapState(
     mapsSDKProvider: MapsSDKProvider?,
     isSatelliteMode: Boolean,
     isSystemInDarkTheme: Boolean,
+    // 三图层（标准/卫星/路况）入口：非空时以它为准，isSatelliteMode 只作
+    // 标记样式参考；为空走旧布尔口径（主页/选点页）。图层变化即换样式
+    // JSON，MapLibre 立即重载底图，相机与标记不动。
+    mapLayer: MapLayer? = null,
+    // 路况防缓存时间戳：切到路况时传新值拿最新路况，见 AmapMapStyle。
+    trafficTimestampMs: Long = 0L,
     content: @Composable @MaplibreComposable () -> Unit,
 ): MapState {
     val mapProvider = remember(mapsSDKProvider) {
@@ -80,7 +86,15 @@ fun rememberMapLibreMapState(
     // 国内直连：高德瓦片（中文标注、GCJ-02），不再依赖境外样式/瓦片域名。
     // mapProvider 仅保留设置兼容，样式统一走 AmapMapStyle。
     val mapStyle = BaseStyle.Json(
-        AmapMapStyle.styleJson(satellite = isSatelliteMode, dark = isSystemInDarkTheme)
+        if (mapLayer != null) {
+            AmapMapStyle.styleJson(
+                layer = mapLayer,
+                dark = isSystemInDarkTheme,
+                trafficTimestampMs = trafficTimestampMs,
+            )
+        } else {
+            AmapMapStyle.styleJson(satellite = isSatelliteMode, dark = isSystemInDarkTheme)
+        },
     )
 
     return rememberMapState(

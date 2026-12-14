@@ -31,6 +31,8 @@ data class OwnGroupMember(
     val role: String?,
     val joinedAtMs: Long?,
     val isMe: Boolean,
+    /** 对方登记的 EC 公钥（SPKI DER Base64）：互通请求/票据验签用，不展示。 */
+    val publicKeyBase64: String? = null,
 )
 
 /** 创建群组结果；[inviteCode] 只在创建时显示一次，服务器只存哈希。 */
@@ -93,6 +95,38 @@ class GroupClient(
 
     /** 本机 deviceId（成员列表标「我」用）。 */
     fun myDeviceId(): String = identityStore.deviceId()
+
+    /**
+     * 取本机设备令牌（互通命令队列 / 信令 WS 鉴权用）。确保令牌
+     * 有效（必要时走 /device/register）；失败返回中文原因。
+     * 令牌只在内存，不落盘、不进日志。
+     */
+    suspend fun deviceToken(): GroupResult<String> {
+        ensureDeviceToken(forceRefresh = false)?.let {
+            return GroupResult.Failed(it)
+        }
+        val token = deviceToken
+        return if (token.isNullOrBlank()) {
+            GroupResult.Failed("设备登录状态失效，请重试")
+        } else {
+            GroupResult.Success(token)
+        }
+    }
+
+    /** 令牌被服务器拒绝（401）后强制重新注册取新令牌。 */
+    suspend fun refreshedDeviceToken(): GroupResult<String> {
+        deviceToken = null
+        deviceTokenExpiresAtMs = 0L
+        ensureDeviceToken(forceRefresh = true)?.let {
+            return GroupResult.Failed(it)
+        }
+        val token = deviceToken
+        return if (token.isNullOrBlank()) {
+            GroupResult.Failed("设备登录状态失效，请重试")
+        } else {
+            GroupResult.Success(token)
+        }
+    }
 
     suspend fun createGroup(name: String): GroupResult<CreatedOwnGroup> {
         val trimmed = name.trim()
@@ -163,6 +197,7 @@ class GroupClient(
                         role = obj.stringOrNull("role"),
                         joinedAtMs = obj.longOrNull("joinedAt"),
                         isMe = deviceId == myId,
+                        publicKeyBase64 = obj.stringOrNull("publicKey"),
                     )
                 }
                 ?: emptyList()

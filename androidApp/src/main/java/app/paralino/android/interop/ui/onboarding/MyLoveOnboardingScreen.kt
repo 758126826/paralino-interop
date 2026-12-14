@@ -1,7 +1,7 @@
 package app.paralino.android.interop.ui.onboarding
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.foundation.Image
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -9,17 +9,13 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
-import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -31,28 +27,32 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.DrawScope
+import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.onboarding.OnboardingSeenStore
-import app.paralino.core.resources.CoreAppIcons
-import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.components.BaseOnboardingHeaderContent
 import app.paralino.core.ui.components.BaseOnboardingScreen
 import app.paralino.core.ui.theme.AppColors
 
 /**
- * My Love 功能说明页（第二十五阶段）：6 页中文说明，复用分页
- * 说明骨架（[BaseOnboardingScreen] + [BaseOnboardingHeaderContent]，
+ * My Love 功能说明页：6 页中文说明，复用分页说明骨架
+ * （[BaseOnboardingScreen] + [BaseOnboardingHeaderContent]，
  * 顶部双心品牌图标 + 「My Love」），白玉底、嫩粉/嫩红点缀、
- * 深玫红主按钮（主题色）。插图为本页自绘卡片，不引用任何旧
- * 说明页插图组件，文案全部为 My Love 自己的功能口径。
+ * 深玫红主按钮（主题色）。每页上半部为大插图（Compose Canvas
+ * 自绘矢量场景，无图片资源），文案全部为 My Love 自己的功能
+ * 口径；引导页不提价格。
  *
  * 展示时机由调用方决定：首次打开未看过时主门控先展示本页；
  * 主壳「功能说明」与设置/关于可随时重看。看完最后一页或点
@@ -91,8 +91,8 @@ fun MyLoveOnboardingScreen(
         info = page.info,
         buttonText = page.buttonText,
         skipButtonText = "跳过",
-        contentSizeRatio = 0.34f,
-        minHeaderSize = 380.dp,
+        contentSizeRatio = 0.30f,
+        minHeaderSize = 460.dp,
         onSkip = if (isLastPage) null else finish,
         onNext = {
             if (isLastPage) {
@@ -113,7 +113,7 @@ fun MyLoveOnboardingScreen(
                             .padding(horizontal = 20.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         Text(
                             text = page.tag,
                             style = MaterialTheme.typography.body2.copy(
@@ -121,11 +121,11 @@ fun MyLoveOnboardingScreen(
                             ),
                             color = AppColors.accentDark,
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
                         OnboardingIllustration(
                             page = MyLoveOnboardingPage.entries[index],
                         )
-                        Spacer(Modifier.height(18.dp))
+                        Spacer(Modifier.height(14.dp))
                         PageDots(
                             pageCount = MyLoveOnboardingPage.entries.size,
                             currentIndex = index,
@@ -139,9 +139,8 @@ fun MyLoveOnboardingScreen(
 
 /**
  * 6 页文案（中文默认）：①欢迎与位置共享 ②互通必须同意
- * ③免费半屏截屏 ④¥50 解锁与邀请减免 ⑤隐私与打码
- * ⑥开始使用。收费口径与付费墙一致：¥50 一次付清，
- * 邀请一人减 ¥2、邀满 25 人免费。
+ * ③免费半屏截屏 ④隐私与打码 ⑤邀请好友与免费功能
+ * ⑥开始使用。引导页不提价格。
  */
 private enum class MyLoveOnboardingPage(
     val tag: String,
@@ -169,18 +168,10 @@ private enum class MyLoveOnboardingPage(
     FREE_CAPTURE(
         tag = "免费截屏",
         title = "免费截屏看一半",
-        info = "免费截屏只显示右半边，左半边是马赛克。保存下来的" +
-            "半屏图，付费解锁后可以完整打开，不用重新截。",
+        info = "免费截屏只显示右半边，左半边是马赛克，先确认对方" +
+            "平安、方便说话。截屏同样要对方同意。",
         buttonText = "下一步",
-        chips = listOf("右半可见", "左半马赛克"),
-    ),
-    PAID_UNLOCK(
-        tag = "付费解锁",
-        title = "¥50 一次解锁",
-        info = "付 ¥50 解锁完整截屏、摄像头和屏幕功能，一次付清。" +
-            "邀请一人减 ¥2，邀满 25 人直接免费。",
-        buttonText = "下一步",
-        chips = listOf("完整截屏", "摄像头", "屏幕"),
+        chips = listOf("右半可见", "左半马赛克", "先同意"),
     ),
     PRIVACY(
         tag = "隐私保护",
@@ -190,184 +181,55 @@ private enum class MyLoveOnboardingPage(
         buttonText = "下一步",
         chips = listOf("加密传输", "验证码打码", "自己服务器"),
     ),
+    INVITE(
+        tag = "邀请好友",
+        title = "邀请家人一起用",
+        info = "把邀请发给家人朋友，对方注册绑定后，就能一起共享" +
+            "位置、互通查看。位置共享、免费截屏这些常用功能，" +
+            "注册后就能免费使用。",
+        buttonText = "下一步",
+        chips = listOf("邀请绑定", "位置共享", "免费截屏"),
+    ),
     START(
         tag = "开始使用",
         title = "准备好了吗？",
         info = "推荐用邮箱注册，注册后就能绑定家人。也可以先以" +
-            "游客身份进入看地图和功能，绑定、邀请、付费时再注册。",
+            "游客身份进入看地图和功能，绑定、邀请时再注册。",
         buttonText = "开始使用",
         chips = listOf("邮箱注册优先", "游客先看看"),
     ),
 }
 
-/** 每页插图：白卡 + 嫩粉圆底图标（截屏/付费页为自绘示意）。 */
+/**
+ * 每页大插图：占页面上半部，白玉嫩粉卡内 Canvas 自绘场景
+ * （地图定位针 / 同意双心 / 半屏马赛克 / 隐私盾牌打码 /
+ * 邀请好友 / 开始使用），要点小标签压在插图底部。
+ */
 @Composable
 private fun OnboardingIllustration(page: MyLoveOnboardingPage) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(248.dp)
-            .clip(RoundedCornerShape(24.dp))
+            .height(308.dp)
+            .clip(RoundedCornerShape(28.dp))
             .background(AppColors.lightSurface)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(24.dp)),
-        contentAlignment = Alignment.Center,
+            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(28.dp)),
     ) {
-        // 背景嫩粉光晕（白玉卡内点缀，不抢正文）。
-        Box(
+        Canvas(modifier = Modifier.fillMaxSize()) {
+            drawGuideScene(page.ordinal)
+        }
+        Row(
             modifier = Modifier
-                .align(Alignment.TopEnd)
-                .size(120.dp)
-                .clip(CircleShape)
-                .background(AppColors.accent.copy(alpha = 0.16f)),
-        )
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomStart)
-                .size(88.dp)
-                .clip(CircleShape)
-                .background(AppColors.rose.copy(alpha = 0.12f)),
-        )
-        Column(
-            horizontalAlignment = Alignment.CenterHorizontally,
-            modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                .align(Alignment.BottomCenter)
+                .padding(bottom = 14.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            when (page) {
-                MyLoveOnboardingPage.FREE_CAPTURE -> HalfMosaicIllustration()
-                MyLoveOnboardingPage.PAID_UNLOCK -> PriceIllustration()
-                MyLoveOnboardingPage.START -> BrandIllustration()
-                else -> IconIllustration(page = page)
-            }
-            Spacer(Modifier.height(16.dp))
-            Row(
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                page.chips.forEachIndexed { index, chip ->
-                    if (index > 0) Spacer(Modifier.width(8.dp))
-                    OnboardingChip(text = chip)
-                }
+            page.chips.forEachIndexed { index, chip ->
+                if (index > 0) Spacer(Modifier.width(8.dp))
+                OnboardingChip(text = chip)
             }
         }
-    }
-}
-
-@Composable
-private fun IconIllustration(page: MyLoveOnboardingPage) {
-    val icon: Painter = when (page) {
-        MyLoveOnboardingPage.WELCOME -> CoreAppIcons.ShareLocation.asPainterResource()
-        MyLoveOnboardingPage.CONSENT -> CoreAppIcons.CheckCircle.asPainterResource()
-        MyLoveOnboardingPage.PRIVACY -> CoreAppIcons.ShieldLock.asPainterResource()
-        else -> CoreAppIcons.Visibility.asPainterResource()
-    }
-    Box(
-        modifier = Modifier
-            .size(104.dp)
-            .clip(CircleShape)
-            .background(
-                Brush.linearGradient(
-                    listOf(AppColors.roseLight, AppColors.accent.copy(alpha = 0.45f)),
-                ),
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Icon(
-            painter = icon,
-            contentDescription = null,
-            tint = AppColors.accentDark,
-            modifier = Modifier.size(52.dp),
-        )
-    }
-}
-
-/** 免费截屏示意：左半马赛克格、右半嫩粉清楚可见。 */
-@Composable
-private fun HalfMosaicIllustration() {
-    Row(
-        modifier = Modifier
-            .width(168.dp)
-            .height(118.dp)
-            .clip(RoundedCornerShape(16.dp))
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp)),
-    ) {
-        Column(modifier = Modifier.weight(1f).fillMaxHeight()) {
-            repeat(5) { row ->
-                Row(modifier = Modifier.weight(1f).fillMaxWidth()) {
-                    repeat(4) { column ->
-                        val shade = if ((row + column) % 2 == 0) {
-                            AppColors.accent.copy(alpha = 0.35f)
-                        } else {
-                            AppColors.inkSecondary.copy(alpha = 0.28f)
-                        }
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxHeight()
-                                .background(shade),
-                        )
-                    }
-                }
-            }
-        }
-        Box(
-            modifier = Modifier
-                .weight(1f)
-                .fillMaxHeight()
-                .background(
-                    Brush.linearGradient(
-                        listOf(AppColors.accent, AppColors.rose),
-                    ),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = CoreAppIcons.Visibility.asPainterResource(),
-                contentDescription = null,
-                tint = Color.White,
-                modifier = Modifier.size(36.dp),
-            )
-        }
-    }
-}
-
-/** 付费示意：¥50 大字 + 邀请减免一行。 */
-@Composable
-private fun PriceIllustration() {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Text(
-            text = "¥50",
-            fontSize = 56.sp,
-            fontWeight = FontWeight.Bold,
-            color = AppColors.accentDark,
-            textAlign = TextAlign.Center,
-        )
-        Spacer(Modifier.height(6.dp))
-        Text(
-            text = "邀请一人 -¥2 · 邀满 25 人免费",
-            style = MaterialTheme.typography.body1.copy(
-                fontWeight = FontWeight.SemiBold,
-            ),
-            color = AppColors.ink,
-            textAlign = TextAlign.Center,
-        )
-    }
-}
-
-/** 最后一页品牌示意：双心图标大图 + My Love。 */
-@Composable
-private fun BrandIllustration() {
-    Column(horizontalAlignment = Alignment.CenterHorizontally) {
-        Image(
-            painter = CoreAppIcons.LauncherLogo.asPainterResource(),
-            contentDescription = null,
-            contentScale = ContentScale.Fit,
-            modifier = Modifier.size(96.dp),
-        )
-        Spacer(Modifier.height(8.dp))
-        Text(
-            text = "My Love",
-            style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
-            color = AppColors.accentDark,
-        )
     }
 }
 
@@ -376,7 +238,7 @@ private fun OnboardingChip(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(percent = 50))
-            .background(AppColors.jadeInset)
+            .background(AppColors.lightSurface.copy(alpha = 0.92f))
             .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(percent = 50))
             .padding(horizontal = 12.dp, vertical = 6.dp),
     ) {
@@ -414,4 +276,372 @@ private fun PageDots(pageCount: Int, currentIndex: Int) {
             )
         }
     }
+}
+
+private val ScenePink = AppColors.accent
+private val ScenePinkLight = AppColors.accentLight
+private val ScenePinkDeep = AppColors.accentDark
+private val SceneRose = AppColors.rose
+private val SceneRoseStrong = AppColors.roseStrong
+private val SceneRoseLight = AppColors.roseLight
+private val SceneJadeInset = AppColors.jadeInset
+private val SceneWhite = Color.White
+private val SceneInk = AppColors.ink
+private val SceneMuted = AppColors.inkSecondary
+
+// ---- 自绘插图场景（Compose Canvas 矢量绘制，无图片资源）----
+// kind 与页序一一对应：0 位置地图 1 同意双心 2 半屏马赛克
+// 3 隐私盾牌打码 4 邀请好友 5 开始使用。白玉底、嫩粉/嫩红配色。
+
+private fun DrawScope.drawGuideScene(kind: Int) {
+    // 背景：白玉嫩粉渐变 + 柔光圆 + 小圆点
+    drawRect(
+        brush = Brush.verticalGradient(
+            listOf(SceneRoseLight, SceneJadeInset, SceneWhite),
+        ),
+    )
+    drawCircle(ScenePink.copy(alpha = 0.20f), size.minDimension * 0.34f,
+        Offset(size.width * 0.92f, size.height * 0.08f))
+    drawCircle(SceneRose.copy(alpha = 0.14f), size.minDimension * 0.26f,
+        Offset(size.width * 0.04f, size.height * 0.94f))
+    drawCircle(ScenePinkLight.copy(alpha = 0.35f), size.minDimension * 0.16f,
+        Offset(size.width * 0.10f, size.height * 0.16f))
+    for (i in 0..4) {
+        drawCircle(ScenePink.copy(alpha = 0.45f), 3.5f,
+            Offset(size.width * (0.08f + i * 0.05f), size.height * 0.90f))
+        drawCircle(SceneRose.copy(alpha = 0.40f), 3.5f,
+            Offset(size.width * (0.74f + i * 0.05f), size.height * 0.10f))
+    }
+    when (kind) {
+        0 -> drawMapScene()
+        1 -> drawConsentScene()
+        2 -> drawCaptureScene()
+        3 -> drawPrivacyScene()
+        4 -> drawInviteScene()
+        else -> drawStartScene()
+    }
+}
+
+/** 爱心路径：中心 (cx, cy)，s 约为爱心宽度。 */
+private fun heartPath(cx: Float, cy: Float, s: Float): Path = Path().apply {
+    moveTo(cx, cy + s * 0.40f)
+    cubicTo(cx - s * 0.58f, cy + s * 0.06f, cx - s * 0.50f, cy - s * 0.44f,
+        cx - s * 0.23f, cy - s * 0.44f)
+    cubicTo(cx - s * 0.08f, cy - s * 0.44f, cx, cy - s * 0.32f, cx, cy - s * 0.19f)
+    cubicTo(cx, cy - s * 0.32f, cx + s * 0.08f, cy - s * 0.44f,
+        cx + s * 0.23f, cy - s * 0.44f)
+    cubicTo(cx + s * 0.50f, cy - s * 0.44f, cx + s * 0.58f, cy + s * 0.06f,
+        cx, cy + s * 0.40f)
+    close()
+}
+
+private fun DrawScope.drawHeart(cx: Float, cy: Float, s: Float, color: Color) {
+    drawPath(heartPath(cx, cy, s), color)
+}
+
+/** 四角星光。 */
+private fun DrawScope.drawSparkle(cx: Float, cy: Float, s: Float, color: Color) {
+    val path = Path().apply {
+        moveTo(cx, cy - s)
+        quadraticTo(cx, cy, cx + s, cy)
+        quadraticTo(cx, cy, cx, cy + s)
+        quadraticTo(cx, cy, cx - s, cy)
+        quadraticTo(cx, cy, cx, cy - s)
+        close()
+    }
+    drawPath(path, color)
+}
+
+/** 地图定位针：圆头 + 尖角 + 白心小爱心。 */
+private fun DrawScope.drawPin(cx: Float, cy: Float, s: Float, color: Color) {
+    drawCircle(ScenePinkDeep.copy(alpha = 0.16f), s * 0.30f,
+        Offset(cx, cy + s * 0.62f))
+    val tail = Path().apply {
+        moveTo(cx - s * 0.30f, cy + s * 0.10f)
+        lineTo(cx + s * 0.30f, cy + s * 0.10f)
+        lineTo(cx, cy + s * 0.66f)
+        close()
+    }
+    drawPath(tail, color)
+    drawCircle(color, s * 0.38f, Offset(cx, cy - s * 0.12f))
+    drawCircle(SceneWhite, s * 0.27f, Offset(cx, cy - s * 0.12f))
+    drawHeart(cx, cy - s * 0.10f, s * 0.34f, color)
+}
+
+/** 人物头像：头 + 肩（半圆），白底圆框可选。 */
+private fun DrawScope.drawPerson(
+    cx: Float, cy: Float, s: Float, color: Color, framed: Boolean = true,
+) {
+    if (framed) {
+        drawCircle(SceneWhite, s * 0.58f, Offset(cx, cy))
+        drawCircle(ScenePinkLight, s * 0.58f, Offset(cx, cy),
+            style = Stroke(width = s * 0.05f))
+    }
+    drawCircle(color, s * 0.21f, Offset(cx, cy - s * 0.16f))
+    drawArc(
+        color = color,
+        startAngle = 180f,
+        sweepAngle = 180f,
+        useCenter = true,
+        topLeft = Offset(cx - s * 0.36f, cy + s * 0.02f),
+        size = Size(s * 0.72f, s * 0.72f),
+    )
+}
+
+/** 对勾徽章：深玫红圆 + 白对勾。 */
+private fun DrawScope.drawCheckBadge(cx: Float, cy: Float, r: Float) {
+    drawCircle(SceneWhite, r * 1.14f, Offset(cx, cy))
+    drawCircle(ScenePinkDeep, r, Offset(cx, cy))
+    drawLine(SceneWhite, Offset(cx - r * 0.45f, cy + r * 0.02f),
+        Offset(cx - r * 0.12f, cy + r * 0.38f),
+        strokeWidth = r * 0.22f, cap = StrokeCap.Round)
+    drawLine(SceneWhite, Offset(cx - r * 0.12f, cy + r * 0.38f),
+        Offset(cx + r * 0.48f, cy - r * 0.34f),
+        strokeWidth = r * 0.22f, cap = StrokeCap.Round)
+}
+
+private fun DrawScope.dashedLine(from: Offset, to: Offset, color: Color, width: Float) {
+    drawLine(
+        color = color,
+        start = from,
+        end = to,
+        strokeWidth = width,
+        cap = StrokeCap.Round,
+        pathEffect = PathEffect.dashPathEffect(floatArrayOf(14f, 12f)),
+    )
+}
+
+/** 第 1 页：地图底图（道路/街区）+ 两枚定位针 + 虚线路线。 */
+private fun DrawScope.drawMapScene() {
+    val w = size.width
+    val h = size.height
+    val panel = Offset(w * 0.07f, h * 0.10f)
+    val panelSize = Size(w * 0.86f, h * 0.72f)
+    drawRoundRect(SceneWhite.copy(alpha = 0.82f), panel, panelSize,
+        CornerRadius(36f, 36f))
+    // 街区色块
+    drawRoundRect(SceneRoseLight, Offset(w * 0.12f, h * 0.16f),
+        Size(w * 0.24f, h * 0.20f), CornerRadius(18f, 18f))
+    drawRoundRect(ScenePinkLight.copy(alpha = 0.55f), Offset(w * 0.62f, h * 0.52f),
+        Size(w * 0.24f, h * 0.20f), CornerRadius(18f, 18f))
+    drawRoundRect(SceneJadeInset, Offset(w * 0.14f, h * 0.58f),
+        Size(w * 0.18f, h * 0.16f), CornerRadius(18f, 18f))
+    // 道路
+    val road = ScenePinkLight.copy(alpha = 0.85f)
+    drawLine(road, Offset(w * 0.08f, h * 0.44f), Offset(w * 0.92f, h * 0.40f),
+        strokeWidth = h * 0.055f, cap = StrokeCap.Round)
+    drawLine(road, Offset(w * 0.44f, h * 0.11f), Offset(w * 0.50f, h * 0.81f),
+        strokeWidth = h * 0.055f, cap = StrokeCap.Round)
+    drawLine(SceneWhite, Offset(w * 0.08f, h * 0.70f), Offset(w * 0.92f, h * 0.62f),
+        strokeWidth = h * 0.04f, cap = StrokeCap.Round)
+    // 路线与定位针
+    val a = Offset(w * 0.28f, h * 0.60f)
+    val b = Offset(w * 0.72f, h * 0.32f)
+    dashedLine(a, Offset(w * 0.50f, h * 0.52f), ScenePinkDeep, 6f)
+    dashedLine(Offset(w * 0.50f, h * 0.52f), b, ScenePinkDeep, 6f)
+    drawPin(a.x, a.y - h * 0.06f, h * 0.30f, ScenePink)
+    drawPin(b.x, b.y - h * 0.06f, h * 0.34f, SceneRoseStrong)
+    drawHeart(w * 0.50f, h * 0.30f, h * 0.16f, SceneRose)
+    drawSparkle(w * 0.86f, h * 0.20f, h * 0.045f, ScenePink)
+    drawSparkle(w * 0.16f, h * 0.26f, h * 0.035f, SceneRose)
+}
+
+/** 第 2 页：两人头像 + 交叠双心 + 同意对勾（先同意再互通）。 */
+private fun DrawScope.drawConsentScene() {
+    val w = size.width
+    val h = size.height
+    drawCircle(ScenePink.copy(alpha = 0.42f), h * 0.30f, Offset(w * 0.36f, h * 0.44f))
+    drawCircle(SceneRose.copy(alpha = 0.40f), h * 0.30f, Offset(w * 0.64f, h * 0.44f))
+    drawPerson(w * 0.27f, h * 0.44f, h * 0.34f, ScenePinkDeep)
+    drawPerson(w * 0.73f, h * 0.44f, h * 0.34f, SceneRoseStrong)
+    // 双心相叠
+    drawHeart(w * 0.465f, h * 0.42f, h * 0.34f, ScenePink)
+    drawHeart(w * 0.545f, h * 0.47f, h * 0.34f, SceneRoseStrong)
+    drawHeart(w * 0.50f, h * 0.44f, h * 0.15f, SceneWhite)
+    // 底部交握弧线（两手相握的简化图形）+ 对勾
+    drawArc(ScenePinkDeep, 15f, 150f, false,
+        Offset(w * 0.34f, h * 0.52f), Size(w * 0.32f, h * 0.34f),
+        style = Stroke(width = h * 0.035f, cap = StrokeCap.Round))
+    drawCheckBadge(w * 0.50f, h * 0.76f, h * 0.085f)
+    drawSparkle(w * 0.14f, h * 0.18f, h * 0.04f, SceneRose)
+    drawSparkle(w * 0.87f, h * 0.16f, h * 0.05f, ScenePink)
+    drawHeart(w * 0.16f, h * 0.72f, h * 0.09f, ScenePinkLight)
+    drawHeart(w * 0.85f, h * 0.70f, h * 0.09f, ScenePinkLight)
+}
+
+/** 第 3 页：手机框左半马赛克、右半清楚可见（爱心）。 */
+private fun DrawScope.drawCaptureScene() {
+    val w = size.width
+    val h = size.height
+    val phoneW = w * 0.44f
+    val phoneH = h * 0.80f
+    val left = (w - phoneW) / 2f
+    val top = h * 0.06f
+    drawRoundRect(SceneInk, Offset(left, top), Size(phoneW, phoneH),
+        CornerRadius(40f, 40f))
+    val inset = phoneW * 0.045f
+    val screenLeft = left + inset
+    val screenTop = top + inset
+    val screenW = phoneW - inset * 2f
+    val screenH = phoneH - inset * 2f
+    // 左半马赛克格
+    val cols = 4
+    val rows = 8
+    val cellW = screenW / 2f / cols
+    val cellH = screenH / rows
+    for (row in 0 until rows) {
+        for (col in 0 until cols) {
+            val shade = when ((row + col) % 3) {
+                0 -> ScenePink.copy(alpha = 0.55f)
+                1 -> SceneMuted.copy(alpha = 0.45f)
+                else -> SceneRoseLight
+            }
+            drawRect(shade,
+                Offset(screenLeft + col * cellW, screenTop + row * cellH),
+                Size(cellW + 1f, cellH + 1f))
+        }
+    }
+    // 右半清楚可见
+    drawRect(
+        brush = Brush.verticalGradient(listOf(ScenePink, SceneRoseStrong)),
+        topLeft = Offset(screenLeft + screenW / 2f, screenTop),
+        size = Size(screenW / 2f, screenH),
+    )
+    drawHeart(screenLeft + screenW * 0.75f, screenTop + screenH * 0.42f,
+        screenW * 0.34f, SceneWhite)
+    drawCircle(SceneWhite.copy(alpha = 0.85f), screenW * 0.05f,
+        Offset(screenLeft + screenW * 0.75f, screenTop + screenH * 0.68f))
+    drawRoundRect(SceneWhite.copy(alpha = 0.85f),
+        Offset(screenLeft + screenW * 0.62f, screenTop + screenH * 0.76f),
+        Size(screenW * 0.26f, screenH * 0.035f), CornerRadius(10f, 10f))
+    // 中缝与听筒
+    drawLine(SceneWhite, Offset(screenLeft + screenW / 2f, screenTop),
+        Offset(screenLeft + screenW / 2f, screenTop + screenH), strokeWidth = 4f)
+    drawCircle(SceneWhite.copy(alpha = 0.7f), 5f, Offset(w / 2f, top + inset * 0.55f))
+    drawSparkle(w * 0.16f, h * 0.24f, h * 0.05f, SceneRose)
+    drawSparkle(w * 0.85f, h * 0.30f, h * 0.04f, ScenePink)
+    drawHeart(w * 0.17f, h * 0.66f, h * 0.11f, ScenePinkLight)
+    drawHeart(w * 0.84f, h * 0.70f, h * 0.11f, ScenePinkLight)
+    drawCheckBadge(left + phoneW * 0.98f, top + phoneH * 0.90f, h * 0.07f)
+}
+
+/** 盾牌路径。 */
+private fun shieldPath(cx: Float, cy: Float, w: Float, h: Float): Path = Path().apply {
+    moveTo(cx, cy - h / 2f)
+    cubicTo(cx + w * 0.28f, cy - h * 0.38f, cx + w / 2f, cy - h * 0.36f,
+        cx + w / 2f, cy - h * 0.30f)
+    cubicTo(cx + w / 2f, cy + h * 0.12f, cx + w * 0.30f, cy + h * 0.38f,
+        cx, cy + h / 2f)
+    cubicTo(cx - w * 0.30f, cy + h * 0.38f, cx - w / 2f, cy + h * 0.12f,
+        cx - w / 2f, cy - h * 0.30f)
+    cubicTo(cx - w / 2f, cy - h * 0.36f, cx - w * 0.28f, cy - h * 0.38f,
+        cx, cy - h / 2f)
+    close()
+}
+
+/** 第 4 页：隐私盾牌 + 锁 + 验证码打码条。 */
+private fun DrawScope.drawPrivacyScene() {
+    val w = size.width
+    val h = size.height
+    val cx = w * 0.40f
+    val cy = h * 0.46f
+    drawPath(
+        shieldPath(cx, cy, w * 0.46f, h * 0.78f),
+        brush = Brush.verticalGradient(listOf(SceneRose, ScenePinkDeep)),
+    )
+    drawPath(
+        shieldPath(cx, cy, w * 0.38f, h * 0.66f),
+        color = SceneWhite.copy(alpha = 0.55f),
+        style = Stroke(width = 4f, join = StrokeJoin.Round),
+    )
+    // 锁：锁梁 + 锁身 + 锁孔
+    drawArc(SceneWhite, 180f, 180f, false,
+        Offset(cx - w * 0.075f, cy - h * 0.20f), Size(w * 0.15f, h * 0.20f),
+        style = Stroke(width = h * 0.035f, cap = StrokeCap.Round))
+    drawRoundRect(SceneWhite, Offset(cx - w * 0.105f, cy - h * 0.09f),
+        Size(w * 0.21f, h * 0.24f), CornerRadius(20f, 20f))
+    drawCircle(ScenePinkDeep, h * 0.032f, Offset(cx, cy + h * 0.01f))
+    drawLine(ScenePinkDeep, Offset(cx, cy + h * 0.02f), Offset(cx, cy + h * 0.08f),
+        strokeWidth = h * 0.028f, cap = StrokeCap.Round)
+    // 右侧打码卡：圆点 + 马赛克条
+    val cardLeft = w * 0.66f
+    val cardTop = h * 0.20f
+    drawRoundRect(SceneWhite.copy(alpha = 0.92f), Offset(cardLeft, cardTop),
+        Size(w * 0.27f, h * 0.44f), CornerRadius(26f, 26f))
+    for (i in 0..2) {
+        val y = cardTop + h * (0.09f + i * 0.13f)
+        drawCircle(SceneRose, h * 0.026f, Offset(cardLeft + w * 0.045f, y))
+        val barW = w * (0.16f - i * 0.025f)
+        val seg = 4
+        for (j in 0 until seg) {
+            val shade = if ((i + j) % 2 == 0) {
+                ScenePink.copy(alpha = 0.65f)
+            } else {
+                SceneMuted.copy(alpha = 0.50f)
+            }
+            drawRoundRect(shade,
+                Offset(cardLeft + w * 0.085f + j * (barW / seg), y - h * 0.022f),
+                Size(barW / seg - 3f, h * 0.045f), CornerRadius(8f, 8f))
+        }
+    }
+    drawCheckBadge(w * 0.80f, h * 0.76f, h * 0.075f)
+    drawSparkle(w * 0.12f, h * 0.16f, h * 0.04f, ScenePink)
+    drawHeart(w * 0.90f, h * 0.82f, h * 0.09f, ScenePinkLight)
+}
+
+/** 第 5 页：邀请好友——三人头像虚线相连 + 中心爱心 + 加号徽章。 */
+private fun DrawScope.drawInviteScene() {
+    val w = size.width
+    val h = size.height
+    val center = Offset(w * 0.50f, h * 0.42f)
+    val leftPerson = Offset(w * 0.22f, h * 0.36f)
+    val rightPerson = Offset(w * 0.78f, h * 0.36f)
+    val bottomPerson = Offset(w * 0.50f, h * 0.76f)
+    dashedLine(leftPerson, center, ScenePinkDeep.copy(alpha = 0.65f), 5f)
+    dashedLine(rightPerson, center, ScenePinkDeep.copy(alpha = 0.65f), 5f)
+    dashedLine(bottomPerson, center, ScenePinkDeep.copy(alpha = 0.65f), 5f)
+    drawCircle(SceneWhite, h * 0.20f, center)
+    drawCircle(ScenePinkLight, h * 0.20f, center, style = Stroke(width = 5f))
+    drawHeart(center.x - h * 0.045f, center.y - h * 0.01f, h * 0.20f, ScenePink)
+    drawHeart(center.x + h * 0.05f, center.y + h * 0.03f, h * 0.20f, SceneRoseStrong)
+    drawPerson(leftPerson.x, leftPerson.y, h * 0.36f, ScenePinkDeep)
+    drawPerson(rightPerson.x, rightPerson.y, h * 0.36f, SceneRoseStrong)
+    drawPerson(bottomPerson.x, bottomPerson.y, h * 0.32f, ScenePink)
+    // 加号徽章（邀请新朋友）
+    val badge = Offset(w * 0.86f, h * 0.68f)
+    drawCircle(SceneWhite, h * 0.095f, badge)
+    drawCircle(ScenePinkDeep, h * 0.082f, badge)
+    drawLine(SceneWhite, Offset(badge.x - h * 0.04f, badge.y),
+        Offset(badge.x + h * 0.04f, badge.y),
+        strokeWidth = h * 0.026f, cap = StrokeCap.Round)
+    drawLine(SceneWhite, Offset(badge.x, badge.y - h * 0.04f),
+        Offset(badge.x, badge.y + h * 0.04f),
+        strokeWidth = h * 0.026f, cap = StrokeCap.Round)
+    drawSparkle(w * 0.13f, h * 0.14f, h * 0.045f, SceneRose)
+    drawSparkle(w * 0.88f, h * 0.15f, h * 0.04f, ScenePink)
+    drawHeart(w * 0.15f, h * 0.72f, h * 0.09f, ScenePinkLight)
+}
+
+/** 第 6 页：开始使用——同心光环 + 大双心 + 对勾与星光。 */
+private fun DrawScope.drawStartScene() {
+    val w = size.width
+    val h = size.height
+    val center = Offset(w * 0.50f, h * 0.44f)
+    drawCircle(ScenePinkLight.copy(alpha = 0.45f), h * 0.40f, center)
+    drawCircle(SceneWhite.copy(alpha = 0.85f), h * 0.32f, center)
+    drawCircle(ScenePink.copy(alpha = 0.55f), h * 0.32f, center,
+        style = Stroke(width = 5f))
+    drawHeart(center.x - h * 0.09f, center.y - h * 0.03f, h * 0.42f, ScenePink)
+    drawHeart(center.x + h * 0.10f, center.y + h * 0.05f, h * 0.42f, SceneRoseStrong)
+    drawHeart(center.x, center.y, h * 0.17f, SceneWhite)
+    // 底部弧线小路（出发）
+    drawArc(ScenePinkDeep.copy(alpha = 0.55f), 20f, 140f, false,
+        Offset(w * 0.26f, h * 0.52f), Size(w * 0.48f, h * 0.42f),
+        style = Stroke(width = 6f, cap = StrokeCap.Round,
+            pathEffect = PathEffect.dashPathEffect(floatArrayOf(16f, 14f))))
+    drawCheckBadge(w * 0.50f, h * 0.84f, h * 0.075f)
+    drawSparkle(w * 0.16f, h * 0.18f, h * 0.055f, SceneRose)
+    drawSparkle(w * 0.85f, h * 0.22f, h * 0.045f, ScenePink)
+    drawSparkle(w * 0.80f, h * 0.66f, h * 0.035f, SceneRose)
+    drawHeart(w * 0.15f, h * 0.62f, h * 0.10f, ScenePinkLight)
 }

@@ -39,10 +39,24 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.viewinterop.AndroidView
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.session.OutgoingPhase
+import app.paralino.android.interop.session.OutgoingSessionUi
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.account.AccountEntryUiState
+import app.paralino.android.interop.ui.billing.PaywallEntryCard
+import app.paralino.android.interop.ui.billing.PaywallRoute
+import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
 import app.paralino.core.models.Payload
 import app.paralino.core.presentation.groups.detail.GroupDetailViewModel
 import app.paralino.core.resources.CoreAppIcons
@@ -60,12 +74,13 @@ import org.koin.core.parameter.parametersOf
  * 成员数据复用既有 [GroupDetailViewModel]（与群组详情同一 VM），
  * 不新增数据层；排除自己（互通对象是对方设备）。
  *
- * 门禁保持：面板传 paidFeaturesUnlocked=false —— 付费四项（屏幕/截屏/
- * 前置/后置摄像头）锁 + ¥50 角标保留，点击只弹说明，不发起请求；
- * 免费项点击同样只弹「对方同意后才能查看」说明。真实发起流程
- * （PaywallGate → consent.request → 对方弹窗/常设授权 → 系统弹窗）
- * 待信令/权益接线后替换 [notice] 弹窗，见 WIRING_STAGE8C.md。
- * 本页不产生任何访问，不绕过同意、付费、屏蔽任一门禁。
+ * 付费入口（2026-12-14 补齐）：成员选择页与互通面板顶部都有显眼
+ * 「¥50 解锁完整功能」入口卡（已开通显示状态卡）；未开通点付费三项
+ * （实时屏幕/前置/后置摄像头）直接打开完整付费页（收款码、交易号
+ * 提交、邀请减免），不再只弹说明找不到付款处。截屏免费半屏不受
+ * 影响，截屏结果页同样有解锁完整截屏入口。paidFeaturesUnlocked
+ * 按本机验签权益判定，不写死未购。本页不产生任何访问，
+ * 不绕过同意、付费、屏蔽任一门禁。
  *
  * 自有账号入口（第十五阶段 B 组）：成员选择页顶部 + 成员面板内各一张
  * 账号卡。默认未登录态、点击弹接线说明（与邀请 / 绑定卡同口径，
@@ -160,6 +175,7 @@ private fun UpstreamInteropPanelHostContent(
         val member = selectedMember
         if (member != null) {
             InteropPanelWithNotices(
+                memberDeviceId = null,
                 memberName = member.second,
                 onBack = { selectedMember = null },
                 guestWithoutSession = guestWithoutSession,
@@ -215,6 +231,18 @@ private fun UpstreamInteropPanelHostContent(
                         } else {
                             notice = "退出登录接线中，暂不能退出。"
                         }
+                    },
+                )
+                Spacer(Modifier.height(16.dp))
+
+                // 显眼付费入口：没选成员（甚至没成员）也能找到付款开通的地方。
+                PaywallEntrySection(
+                    guestWithoutSession = guestWithoutSession,
+                    onGuestBlock = { guestBlock("付费开通") },
+                    onOpenInvite = {
+                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
                     },
                 )
                 Spacer(Modifier.height(16.dp))
@@ -301,9 +329,10 @@ private fun OwnInteropPanelHostContent(
     val client = remember(context) {
         ServerConfig.groupClient(context.applicationContext)
     }
-    var selectedMember by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var selectedMember by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
-    var members by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var guestNotice by remember { mutableStateOf<String?>(null) }
+    var members by remember { mutableStateOf<List<Triple<String, String, String?>>>(emptyList()) }
     var hasAnyGroup by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -321,7 +350,7 @@ private fun OwnInteropPanelHostContent(
             }
             is GroupResult.Success -> {
                 hasAnyGroup = groupsResult.data.isNotEmpty()
-                val collected = linkedMapOf<String, String>()
+                val collected = linkedMapOf<String, Pair<String, String?>>()
                 var firstError: String? = null
                 for (group in groupsResult.data) {
                     when (val membersResult = client.members(group.groupId)) {
@@ -330,14 +359,15 @@ private fun OwnInteropPanelHostContent(
                             .forEach { member ->
                                 collected.putIfAbsent(
                                     member.deviceId,
-                                    member.displayName ?: "未命名设备",
+                                    (member.displayName ?: "未命名设备") to
+                                        member.publicKeyBase64,
                                 )
                             }
                         is GroupResult.Failed ->
                             if (firstError == null) firstError = membersResult.message
                     }
                 }
-                members = collected.entries.map { it.key to it.value }
+                members = collected.entries.map { Triple(it.key, it.value.first, it.value.second) }
                 loading = false
                 if (members.isEmpty() && firstError != null) {
                     loadError = firstError
@@ -360,6 +390,7 @@ private fun OwnInteropPanelHostContent(
         val member = selectedMember
         if (member != null) {
             InteropPanelWithNotices(
+                memberDeviceId = member.first,
                 memberName = member.second,
                 onBack = { selectedMember = null },
                 guestWithoutSession = guestWithoutSession,
@@ -419,6 +450,18 @@ private fun OwnInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(16.dp))
 
+                // 显眼付费入口：还没群组/成员时也能找到付款开通的地方。
+                PaywallEntrySection(
+                    guestWithoutSession = guestWithoutSession,
+                    onGuestBlock = { guestNotice = guestBlockText("付费开通") },
+                    onOpenInvite = {
+                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
+                    },
+                )
+                Spacer(Modifier.height(16.dp))
+
                 when {
                     loading -> InteropHostHint("正在从自己的服务器加载群组成员…")
                     loadError != null -> {
@@ -437,10 +480,12 @@ private fun OwnInteropPanelHostContent(
                                 "邀请码加入，成员加入后这里就能选人互通。"
                         },
                     )
-                    else -> members.forEach { (deviceId, name) ->
+                    else -> members.forEach { (deviceId, name, publicKey) ->
                         InteropMemberRow(
                             name = name,
-                            onClick = { selectedMember = deviceId to name },
+                            onClick = {
+                                selectedMember = Triple(deviceId, name, publicKey)
+                            },
                         )
                         Spacer(Modifier.height(12.dp))
                     }
@@ -448,98 +493,6 @@ private fun OwnInteropPanelHostContent(
             }
         }
     }
-
-    notice?.let { text ->
-        AlertDialog(
-            onDismissRequest = { notice = null },
-            title = { Text("互通确认") },
-            text = { Text(text) },
-            confirmButton = {
-                TextButton(onClick = { notice = null }) { Text("知道了") }
-            },
-        )
-    }
-}
-
-/**
- * 选成员后的互通面板 + 说明/游客拦截弹窗（自有与上游模式共用）。
- * 八项功能、绑定、邀请、付费入口都在 [InteropPanelScreen] 内；
- * 本层只负责点击反馈弹窗，不发起请求、不绕过同意/付费门禁。
- */
-@Composable
-private fun InteropPanelWithNotices(
-    memberName: String,
-    onBack: () -> Unit,
-    guestWithoutSession: Boolean,
-    accountEntryState: AccountEntryUiState,
-    onAccountClick: (() -> Unit)?,
-    onAccountLogoutClick: (() -> Unit)?,
-    modifier: Modifier = Modifier,
-) {
-    var notice by remember { mutableStateOf<String?>(null) }
-    var guestNotice by remember { mutableStateOf<String?>(null) }
-    fun guestBlock(actionTitle: String) {
-        guestNotice = "游客模式不能使用「$actionTitle」。绑定对方设备、" +
-            "邀请好友、付费开通和互通请求都需要先注册/登录；" +
-            "不会为游客创建账号，也不会发送任何注册信息。"
-    }
-
-    InteropPanelScreen(
-        memberName = memberName,
-        memberSubtitle = "互通确认 · 对方同意后才能查看",
-        statuses = emptyList(),
-        paidFeaturesUnlocked = false,
-        onPaidFeatureLockedClick = { feature ->
-            if (guestWithoutSession) {
-                guestBlock(feature.title)
-            } else {
-                notice = "「${feature.title}」是付费功能，¥50 一次性解锁后才能发起。" +
-                    "买的是本机使用权，对方仍需同意后才能查看。"
-            }
-        },
-        onFeatureClick = { feature ->
-            if (guestWithoutSession) {
-                guestBlock(feature.title)
-            } else {
-                notice = "「${feature.title}」需要对方同意：${feature.consentDetail}" +
-                    "发起请求功能接线中，本页暂不发送请求。"
-            }
-        },
-        onStopFeature = { },
-        onInviteClick = {
-            if (guestWithoutSession) {
-                guestBlock("邀请好友减免")
-            } else notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
-                "输入对方手机号。邀请页接线中，暂不能打开。"
-        },
-        onBindDeviceClick = {
-            if (guestWithoutSession) {
-                guestBlock("绑定对方设备")
-            } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
-                "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
-                "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
-                "授权在常设授权里设置。绑定页接线中，暂不能打开。"
-        },
-        accountEntryState = accountEntryState,
-        onAccountClick = {
-            if (onAccountClick != null) {
-                onAccountClick()
-            } else {
-                notice = accountNoticeText(accountEntryState)
-            }
-        },
-        onAccountLogoutClick = {
-            if (onAccountLogoutClick != null) {
-                onAccountLogoutClick()
-            } else {
-                notice = "退出登录接线中，暂不能退出。"
-            }
-        },
-        onBack = onBack,
-        modifier = modifier,
-    )
 
     notice?.let { text ->
         AlertDialog(
@@ -574,6 +527,605 @@ private fun InteropPanelWithNotices(
             },
         )
     }
+}
+
+/** 游客拦截文案（成员页/面板共用口径）。 */
+private fun guestBlockText(actionTitle: String): String =
+    "游客模式不能使用「$actionTitle」。绑定对方设备、" +
+        "邀请好友、付费开通和互通请求都需要先注册/登录；" +
+        "不会为游客创建账号，也不会发送任何注册信息。"
+
+/**
+ * 成员选择页/截屏结果页的付费入口区：入口卡 + 完整付费页（内部切换）。
+ * 游客点击先拦到注册/登录；已开通显示状态卡。
+ */
+@Composable
+private fun PaywallEntrySection(
+    guestWithoutSession: Boolean,
+    onGuestBlock: () -> Unit,
+    onOpenInvite: () -> Unit,
+) {
+    var showPaywall by remember { mutableStateOf(false) }
+    var refreshKey by remember { mutableStateOf(0) }
+    val unlocked by rememberPaidFeaturesUnlockedState(refreshKey)
+    if (showPaywall) {
+        PaywallRoute(
+            onClose = {
+                showPaywall = false
+                refreshKey += 1
+            },
+            onOpenInvite = {
+                showPaywall = false
+                onOpenInvite()
+            },
+            onUnlockedChanged = { refreshKey += 1 },
+        )
+    } else {
+        PaywallEntryCard(
+            unlocked = unlocked == true,
+            onClick = {
+                if (guestWithoutSession) onGuestBlock() else showPaywall = true
+            },
+        )
+    }
+}
+
+/**
+ * 选成员后的互通面板（第 3 项真实接线）。
+ *
+ * [memberDeviceId] 为自有群组成员 deviceId 时走真实流程：点功能先填
+ * 理由/是否申请保存 → [InteropSessionManager.sendRequest] 经 relay
+ * 命令队列送达对方 → 对方任意界面弹窗同意/拒绝 → 状态回本面板，
+ * 同意后点卡片进查看界面（截屏图/相册/应用情况/位置/WebRTC 画面）。
+ * 付费三项按真实权益解锁判定；没买只提示付费、不打扰对方。
+ *
+ * [memberDeviceId] 为 null（上游群组模式，成员 ID 不是自有 relay
+ * deviceId）时明示不能真实互通，不发假请求。
+ */
+@Composable
+private fun InteropPanelWithNotices(
+    memberDeviceId: String?,
+    memberName: String,
+    onBack: () -> Unit,
+    guestWithoutSession: Boolean,
+    accountEntryState: AccountEntryUiState,
+    onAccountClick: (() -> Unit)?,
+    onAccountLogoutClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    var notice by remember { mutableStateOf<String?>(null) }
+    var guestNotice by remember { mutableStateOf<String?>(null) }
+    var requestFeature by remember { mutableStateOf<InteropFeature?>(null) }
+    var requestReason by remember { mutableStateOf("") }
+    var requestSave by remember { mutableStateOf(false) }
+    var viewingFeature by remember { mutableStateOf<InteropFeature?>(null) }
+    var showPaywall by remember { mutableStateOf(false) }
+    var paywallRefreshKey by remember { mutableStateOf(0) }
+    fun guestBlock(actionTitle: String) {
+        guestNotice = guestBlockText(actionTitle)
+    }
+    fun openPaywallOrGuestBlock(actionTitle: String) {
+        if (guestWithoutSession) guestBlock(actionTitle) else showPaywall = true
+    }
+
+    LaunchedEffect(context, guestWithoutSession) {
+        InteropSessionManager.start(
+            context.applicationContext,
+            loggedIn = !guestWithoutSession,
+        )
+    }
+    val sessionState by InteropSessionManager.state.collectAsState()
+    val paidUnlocked = remember(guestWithoutSession, sessionState.outgoing, paywallRefreshKey) {
+        !guestWithoutSession && InteropSessionManager.paidFeaturesUnlocked()
+    }
+
+    fun outgoing(feature: InteropFeature): OutgoingSessionUi? {
+        val deviceId = memberDeviceId ?: return null
+        val scope = ConsentScope.fromWireName(feature.scopeWireName) ?: return null
+        return sessionState.outgoing["$deviceId|${scope.wireName}"]
+    }
+
+    val statuses = InteropFeature.entries.map { feature ->
+        val ui = outgoing(feature)
+        InteropFeatureStatus(
+            feature = feature,
+            state = when (ui?.phase) {
+                OutgoingPhase.WAITING -> InteropConsentState.WAITING
+                OutgoingPhase.ACTIVE -> InteropConsentState.ACTIVE
+                OutgoingPhase.REJECTED -> InteropConsentState.REJECTED
+                OutgoingPhase.EXPIRED -> InteropConsentState.EXPIRED
+                OutgoingPhase.FAILED -> InteropConsentState.REJECTED
+                OutgoingPhase.STOPPED, null -> InteropConsentState.IDLE
+            },
+            detailText = ui?.detail,
+            elapsedSeconds = ui?.startedAtMs?.takeIf { it > 0 }?.let {
+                ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+            },
+        )
+    }
+
+    val viewing = viewingFeature
+    if (showPaywall) {
+        // 点付费功能/顶部入口卡直达完整付费页，不再只弹说明找不到付款处。
+        PaywallRoute(
+            onClose = {
+                showPaywall = false
+                paywallRefreshKey += 1
+            },
+            onOpenInvite = {
+                showPaywall = false
+                notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                    "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                    "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
+                    "输入对方手机号。邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
+            },
+            onUnlockedChanged = { paywallRefreshKey += 1 },
+            modifier = modifier,
+        )
+    } else if (viewing != null && memberDeviceId != null) {
+        InteropViewerContent(
+            feature = viewing,
+            memberDeviceId = memberDeviceId,
+            memberName = memberName,
+            ui = outgoing(viewing),
+            onBack = { viewingFeature = null },
+            modifier = modifier,
+        )
+    } else {
+        InteropPanelScreen(
+            memberName = memberName,
+            memberSubtitle = "互通确认 · 对方同意后才能查看",
+            statuses = statuses,
+            paidFeaturesUnlocked = paidUnlocked,
+            onPaidFeatureLockedClick = { feature ->
+                openPaywallOrGuestBlock(feature.title)
+            },
+            onPaywallClick = { openPaywallOrGuestBlock("付费开通") },
+            onFeatureClick = { feature ->
+                when {
+                    guestWithoutSession -> guestBlock(feature.title)
+                    memberDeviceId == null -> notice =
+                        "当前是上游群组模式，成员不是自有服务器设备，" +
+                            "不能真实互通。请回主界面从「互通」选自有群组成员。"
+                    else -> {
+                        val ui = outgoing(feature)
+                        when (ui?.phase) {
+                            OutgoingPhase.WAITING ->
+                                notice = ui.detail.ifBlank { "请求已发送，等待对方确认" }
+                            OutgoingPhase.ACTIVE -> viewingFeature = feature
+                            else -> {
+                                // 截屏已有结果图时直接查看，不重复打扰对方。
+                                if (feature == InteropFeature.SCREEN_CAPTURE &&
+                                    ui?.screenshotJpeg != null
+                                ) {
+                                    viewingFeature = feature
+                                } else {
+                                    requestReason = ""
+                                    requestSave = false
+                                    requestFeature = feature
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            onStopFeature = { feature ->
+                val scope = ConsentScope.fromWireName(feature.scopeWireName)
+                if (memberDeviceId != null && scope != null) {
+                    InteropSessionManager.stopSession(memberDeviceId, scope)
+                }
+            },
+            onInviteClick = {
+                if (guestWithoutSession) {
+                    guestBlock("邀请好友减免")
+                } else notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                    "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                    "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
+                    "输入对方手机号。"
+            },
+            onBindDeviceClick = {
+                if (guestWithoutSession) {
+                    guestBlock("绑定对方设备")
+                } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
+                    "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
+                    "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
+                    "授权在常设授权里设置。"
+            },
+            accountEntryState = accountEntryState,
+            onAccountClick = {
+                if (onAccountClick != null) {
+                    onAccountClick()
+                } else {
+                    notice = accountNoticeText(accountEntryState)
+                }
+            },
+            onAccountLogoutClick = {
+                if (onAccountLogoutClick != null) {
+                    onAccountLogoutClick()
+                } else {
+                    notice = "退出登录接线中，暂不能退出。"
+                }
+            },
+            onBack = onBack,
+            modifier = modifier,
+        )
+    }
+
+    // 发起请求：理由必填、保存申请默认关，对方弹窗单独决定是否同意保存。
+    requestFeature?.let { feature ->
+        RequestConsentBottomSheet(
+            feature = feature,
+            memberName = memberName,
+            reason = requestReason,
+            onReasonChange = { requestReason = it },
+            onSend = {
+                val scope = ConsentScope.fromWireName(feature.scopeWireName)
+                if (memberDeviceId != null && scope != null) {
+                    InteropSessionManager.sendRequest(
+                        peerDeviceId = memberDeviceId,
+                        peerName = memberName,
+                        scope = scope,
+                        reason = requestReason,
+                        saveRequested = requestSave,
+                    )
+                }
+                requestFeature = null
+            },
+            onCancel = { requestFeature = null },
+            saveRequested = requestSave,
+            onSaveRequestedChange = { requestSave = it },
+        )
+    }
+
+    notice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text("互通确认") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { notice = null }) { Text("知道了") }
+            },
+        )
+    }
+
+    guestNotice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { guestNotice = null },
+            title = { Text("先注册/登录") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        guestNotice = null
+                        if (onAccountClick != null) {
+                            onAccountClick()
+                        } else {
+                            notice = accountNoticeText(accountEntryState)
+                        }
+                    },
+                ) { Text("去注册/登录") }
+            },
+            dismissButton = {
+                TextButton(onClick = { guestNotice = null }) { Text("返回") }
+            },
+        )
+    }
+}
+
+/** 同意后的查看界面：按功能展示对方回传的真实数据/画面。 */
+@Composable
+private fun InteropViewerContent(
+    feature: InteropFeature,
+    memberDeviceId: String,
+    memberName: String,
+    ui: OutgoingSessionUi?,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val scope = ConsentScope.fromWireName(feature.scopeWireName)
+    fun stop() {
+        if (scope != null) {
+            InteropSessionManager.stopSession(memberDeviceId, scope)
+        }
+        onBack()
+    }
+    when (feature) {
+        InteropFeature.SCREEN_CAPTURE -> {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colors.background)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp, bottom = 32.dp),
+            ) {
+                Text(
+                    text = "${memberName}的截屏",
+                    style = MaterialTheme.typography.h6.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = ui?.detail ?: "等待对方同意并完成系统授权…",
+                    style = MaterialTheme.typography.body2,
+                )
+                Spacer(Modifier.height(16.dp))
+                val jpeg = ui?.screenshotJpeg
+                if (jpeg != null) {
+                    val bitmap = remember(jpeg) {
+                        BitmapFactory.decodeByteArray(jpeg, 0, jpeg.size)
+                    }
+                    if (bitmap != null) {
+                        Image(
+                            bitmap = bitmap.asImageBitmap(),
+                            contentDescription = "对方截屏",
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(16.dp)),
+                            contentScale = ContentScale.FillWidth,
+                        )
+                    }
+                    Spacer(Modifier.height(16.dp))
+                    if (ui.saveAllowed) {
+                        TextButton(
+                            onClick = {
+                                InteropSessionManager
+                                    .saveScreenshotToVault(memberDeviceId)
+                            },
+                        ) { Text("保存到保险库（对方已同意保存）") }
+                    } else {
+                        Text(
+                            text = "对方只同意查看、未同意保存，本图不保存。",
+                            style = MaterialTheme.typography.body2,
+                        )
+                    }
+                }
+                Spacer(Modifier.height(16.dp))
+                // 完整截屏解锁入口：免费半屏照常看，付费后完整显示。
+                PaywallEntrySection(
+                    guestWithoutSession = false,
+                    onGuestBlock = {},
+                    onOpenInvite = { onBack() },
+                )
+                Spacer(Modifier.height(16.dp))
+                TextButton(onClick = onBack) { Text("返回") }
+            }
+        }
+        InteropFeature.ALBUM -> {
+            var selectedPhotoId by remember { mutableStateOf<String?>(null) }
+            AlbumGridScreen(
+                memberName = memberName,
+                photos = ui?.albumPhotos.orEmpty().map { photo ->
+                    AlbumPhotoItem(
+                        id = photo.id,
+                        label = photo.label,
+                        takenAtText = photo.takenAtText,
+                    )
+                },
+                scopeText = ui?.detail ?: "等待对方同意后回传相册…",
+                onPhotoClick = { item ->
+                    selectedPhotoId = item.id
+                    InteropSessionManager.requestAlbumPhoto(memberDeviceId, item.id)
+                },
+                onStopViewing = { stop() },
+                modifier = modifier,
+                isLoading = ui?.albumLoading == true,
+                onBack = onBack,
+                thumbnailContent = { item ->
+                    val thumb = ui?.albumPhotos
+                        ?.firstOrNull { it.id == item.id }?.thumbJpeg
+                    if (thumb != null) {
+                        val bitmap = remember(thumb) {
+                            BitmapFactory.decodeByteArray(thumb, 0, thumb.size)
+                        }
+                        if (bitmap != null) {
+                            Image(
+                                bitmap = bitmap.asImageBitmap(),
+                                contentDescription = item.label,
+                                modifier = Modifier.fillMaxSize(),
+                                contentScale = ContentScale.Crop,
+                            )
+                        }
+                    }
+                },
+            )
+            val selected = ui?.albumPhotos
+                ?.firstOrNull { it.id == selectedPhotoId }
+            if (selected != null) {
+                AlertDialog(
+                    onDismissRequest = { selectedPhotoId = null },
+                    title = { Text(selected.label) },
+                    text = {
+                        Column {
+                            val full = selected.fullJpeg
+                            if (full != null) {
+                                val bitmap = remember(full) {
+                                    BitmapFactory.decodeByteArray(full, 0, full.size)
+                                }
+                                if (bitmap != null) {
+                                    Image(
+                                        bitmap = bitmap.asImageBitmap(),
+                                        contentDescription = selected.label,
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .aspectRatio(1f),
+                                        contentScale = ContentScale.Fit,
+                                    )
+                                }
+                                if (ui?.saveAllowed == true) {
+                                    TextButton(
+                                        onClick = {
+                                            InteropSessionManager
+                                                .saveAlbumPhotoToVault(
+                                                    memberDeviceId,
+                                                    selected.id,
+                                                )
+                                        },
+                                    ) { Text("保存到保险库") }
+                                } else {
+                                    Text("对方只同意查看、未同意保存。")
+                                }
+                            } else {
+                                Text("正在向对方请求原图…")
+                            }
+                        }
+                    },
+                    confirmButton = {
+                        TextButton(onClick = { selectedPhotoId = null }) {
+                            Text("关闭")
+                        }
+                    },
+                )
+            }
+        }
+        InteropFeature.APPS_USAGE -> {
+            val snapshot = ui?.appsSnapshot
+            fun item(info: app.paralino.android.interop.apps.AppUsageInfo) =
+                AppUsageItem(
+                    appName = info.appName,
+                    packageName = info.packageName,
+                    lastUsedText = if (info.isCurrentForeground) {
+                        "正在使用"
+                    } else if (info.lastTimeUsedMs > 0) {
+                        java.text.SimpleDateFormat(
+                            "MM-dd HH:mm",
+                            java.util.Locale.CHINA,
+                        ).format(java.util.Date(info.lastTimeUsedMs))
+                    } else {
+                        "最近未使用"
+                    },
+                    usageText = "近 24 小时 ${info.totalTimeInForegroundMs / 60000} 分钟",
+                    usageFraction = 0f,
+                )
+            val maxUsage = snapshot?.recentApps
+                ?.maxOfOrNull { it.totalTimeInForegroundMs } ?: 1L
+            AppUsageScreen(
+                memberName = memberName,
+                hasUsagePermission = ui?.appsPermissionGranted != false,
+                currentApp = snapshot?.currentForeground?.let { item(it) },
+                recentApps = snapshot?.recentApps.orEmpty().map { info ->
+                    item(info).copy(
+                        usageFraction = if (maxUsage > 0) {
+                            info.totalTimeInForegroundMs.toFloat() / maxUsage
+                        } else {
+                            0f
+                        },
+                    )
+                },
+                onStopViewing = { stop() },
+                modifier = modifier,
+                onBack = onBack,
+                errorText = if (snapshot == null) ui?.detail else null,
+            )
+        }
+        InteropFeature.LOCATION -> {
+            Column(
+                modifier = modifier
+                    .fillMaxSize()
+                    .background(MaterialTheme.colors.background)
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp, bottom = 32.dp),
+            ) {
+                Text(
+                    text = "${memberName}的位置",
+                    style = MaterialTheme.typography.h6.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = ui?.locationText ?: ui?.detail
+                        ?: "等待对方同意后回传位置…",
+                    style = MaterialTheme.typography.body1,
+                )
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "位置每 10 秒更新一次，对方手机常驻提示，可随时停止。",
+                    style = MaterialTheme.typography.body2,
+                )
+                Spacer(Modifier.height(16.dp))
+                TextButton(onClick = { stop() }) { Text("停止查看") }
+                TextButton(onClick = onBack) { Text("返回") }
+            }
+        }
+        InteropFeature.SCREEN_LIVE, InteropFeature.CAMERA_FRONT,
+        InteropFeature.CAMERA_BACK, InteropFeature.MIC,
+        -> {
+            val connectionState = when {
+                ui == null -> ViewerConnectionState.WAITING_CONSENT
+                ui.phase == OutgoingPhase.WAITING ->
+                    ViewerConnectionState.WAITING_CONSENT
+                ui.phase == OutgoingPhase.REJECTED ->
+                    ViewerConnectionState.REJECTED
+                ui.phase == OutgoingPhase.EXPIRED ->
+                    ViewerConnectionState.EXPIRED
+                ui.phase == OutgoingPhase.STOPPED ||
+                    ui.phase == OutgoingPhase.FAILED ->
+                    ViewerConnectionState.STOPPED
+                ui.viewerState == "connected" -> ViewerConnectionState.LIVE
+                else -> ViewerConnectionState.CONNECTING
+            }
+            ViewerScreen(
+                feature = feature,
+                memberName = memberName,
+                connectionState = connectionState,
+                elapsedSeconds = ui?.startedAtMs?.takeIf { it > 0 }?.let {
+                    ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
+                } ?: 0L,
+                onStop = { stop() },
+                modifier = modifier,
+                onBack = onBack,
+                videoContent = if (feature == InteropFeature.MIC) {
+                    null
+                } else {
+                    {
+                        RemoteVideoView(
+                            memberDeviceId = memberDeviceId,
+                            scope = scope,
+                        )
+                    }
+                },
+            )
+        }
+    }
+}
+
+/** WebRTC 远端画面渲染：SurfaceViewRenderer 注入管理器的远端轨。 */
+@Composable
+private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
+    if (scope == null) return
+    val eglBase = remember { org.webrtc.EglBase.create() }
+    var renderer by remember {
+        mutableStateOf<org.webrtc.SurfaceViewRenderer?>(null)
+    }
+    DisposableEffect(memberDeviceId, scope) {
+        onDispose {
+            InteropSessionManager.attachRemoteVideoSink(
+                memberDeviceId,
+                scope,
+                null,
+            )
+            renderer?.release()
+            eglBase.release()
+        }
+    }
+    AndroidView(
+        factory = { ctx ->
+            org.webrtc.SurfaceViewRenderer(ctx).also { view ->
+                view.init(eglBase.eglBaseContext, null)
+                view.setEnableHardwareScaler(true)
+                renderer = view
+                InteropSessionManager.attachRemoteVideoSink(
+                    memberDeviceId,
+                    scope,
+                    view,
+                )
+            }
+        },
+        modifier = Modifier.fillMaxSize(),
+    )
 }
 
 @Composable

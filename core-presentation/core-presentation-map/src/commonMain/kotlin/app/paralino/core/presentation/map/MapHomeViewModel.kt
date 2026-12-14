@@ -422,7 +422,7 @@ class MapHomeViewModel constructor(
                             isNewAppUpdateAvailable = remoteConfig.getNewAppVersionUpdateType().isNewVersionAvailable,
                             currentUserImage = userData?.data?.userImage ?: ImageModel.emoji(Emojis.robot),
                             androidMapSDKProvider = mapProvider,
-                            isSatelliteModeEnabled = false
+                            isSatelliteModeEnabled = true // 默认卫星图，可切换标准图
                         )
                     }
                 } else if (it.isPersonalSpace){
@@ -460,7 +460,7 @@ class MapHomeViewModel constructor(
                     isNewAppUpdateAvailable = remoteConfig.getNewAppVersionUpdateType().isNewVersionAvailable,
                     currentUserImage = ImageModel.emoji(Emojis.robot),
                     androidMapSDKProvider = mapProvider,
-                    isSatelliteModeEnabled = false
+                    isSatelliteModeEnabled = true // 默认卫星图，可切换标准图
                 )
             }
 
@@ -507,7 +507,7 @@ class MapHomeViewModel constructor(
                     isNewAppUpdateAvailable = remoteConfig.getNewAppVersionUpdateType().isNewVersionAvailable,
                     currentUserImage = ImageModel.emoji(Emojis.robot),
                     androidMapSDKProvider = mapProvider,
-                    isSatelliteModeEnabled = false
+                    isSatelliteModeEnabled = true // 默认卫星图，可切换标准图
                 )
             }
 

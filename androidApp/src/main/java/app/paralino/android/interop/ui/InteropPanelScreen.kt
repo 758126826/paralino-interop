@@ -47,6 +47,7 @@ import app.paralino.core.ui.theme.AppTheme
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.billing.PaidLockBadge
+import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.FreeHalfCaptureBadge
 import app.paralino.android.interop.ui.billing.isFreeHalfCapture
 import app.paralino.android.interop.ui.billing.isPaidFeature
@@ -427,6 +428,7 @@ fun InteropPanelScreen(
     onBack: (() -> Unit)? = null,
     paidFeaturesUnlocked: Boolean = true,
     onPaidFeatureLockedClick: ((InteropFeature) -> Unit)? = null,
+    onPaywallClick: (() -> Unit)? = null,
     onInviteClick: (() -> Unit)? = null,
     inviteDiscountText: String? = null,
     onBindDeviceClick: (() -> Unit)? = null,
@@ -506,6 +508,17 @@ fun InteropPanelScreen(
         }
 
         Spacer(Modifier.height(18.dp))
+
+        // 顶部显眼付费入口：未开通「¥50 解锁完整功能」，已开通显示状态卡；
+        // 点击直达完整付费页（收款码/交易号/邀请减免），不再藏在功能卡后。
+        if (onPaywallClick != null) {
+            PaywallEntryCard(
+                unlocked = paidFeaturesUnlocked,
+                onClick = onPaywallClick,
+                inviteDiscountText = inviteDiscountText,
+            )
+            Spacer(Modifier.height(16.dp))
+        }
 
         // 共享中常驻提示（面板内版本；全局常驻条用 SharingStatusBar 挂在页面顶部）
         if (activeCount > 0) {
@@ -918,6 +931,7 @@ private fun InteropPanelPreviewLocked() {
                 onBack = {},
                 paidFeaturesUnlocked = false,
                 onPaidFeatureLockedClick = {},
+                onPaywallClick = {},
                 onInviteClick = {},
                 onBindDeviceClick = {},
                 inviteDiscountText = "已邀请 5 人 · 已减 ¥10 · 应付 ¥40",

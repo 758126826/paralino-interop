@@ -1,0 +1,1246 @@
+package app.paralino.android.interop.ui.parity
+
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.BatteryManager
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.Card
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Switch
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnGroupMember
+import app.paralino.android.interop.parity.ParityClient
+import app.paralino.android.interop.parity.ParityDeviceStatus
+import app.paralino.android.interop.parity.ParityHistoryRecord
+import app.paralino.android.interop.parity.ParityKind
+import app.paralino.android.interop.parity.ParityRecord
+import app.paralino.android.interop.parity.ParityResult
+import app.paralino.android.interop.parity.PersonalSpaceSummary
+import app.paralino.android.interop.parity.parityBoolean
+import app.paralino.android.interop.parity.parityDouble
+import app.paralino.android.interop.parity.parityInt
+import app.paralino.android.interop.parity.parityString
+import app.paralino.core.ui.theme.AppColors
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.launch
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+
+/**
+ * 原软件功能对照补齐页：位置历史、地点围栏、隐私区、假位置修正、
+ * 电量提醒、设备状态、个人空间、通知设置、共享时长/精度、群管理、
+ * 头像昵称。全部接自有服务器（[ParityClient]），载荷本机加密后上送，
+ * 服务器只存密文。每个按钮都有反馈，失败中文提示可重试。
+ *
+ * 说明口径（与 FEATURE_PARITY.md 一致）：
+ * - 「假位置」是原软件的地点错误定位点修正（忘记 Wi-Fi 误定位点），
+ *   不是 GPS 伪造；本页按原义实现。
+ * - 位置历史坐标仍是群密文，群密钥体系定版前只显示时间/设备与删除，
+ *   不假装能画轨迹。
+ */
+@Composable
+fun FeatureParityScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val client = remember(context) { ParityClient(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+
+    var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
+    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var members by remember { mutableStateOf<List<OwnGroupMember>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+
+    var places by remember { mutableStateOf<List<ParityRecord>>(emptyList()) }
+    var zones by remember { mutableStateOf<List<ParityRecord>>(emptyList()) }
+    var falseLocations by remember { mutableStateOf<List<ParityRecord>>(emptyList()) }
+    var history by remember { mutableStateOf<List<ParityHistoryRecord>>(emptyList()) }
+    var statuses by remember { mutableStateOf<List<ParityDeviceStatus>>(emptyList()) }
+    var summary by remember { mutableStateOf<PersonalSpaceSummary?>(null) }
+    var batteryAlert by remember { mutableStateOf<ParityRecord?>(null) }
+    var notificationSettings by remember { mutableStateOf<ParityRecord?>(null) }
+    var sharingContract by remember { mutableStateOf<ParityRecord?>(null) }
+    var personalSettings by remember { mutableStateOf<ParityRecord?>(null) }
+    var blocklist by remember { mutableStateOf<ParityRecord?>(null) }
+
+    fun show(text: String, isError: Boolean = false) {
+        message = text
+        messageIsError = isError
+    }
+
+    fun <T> unwrap(result: ParityResult<T>, onOk: (T) -> Unit) {
+        when (result) {
+            is ParityResult.Success -> onOk(result.data)
+            is ParityResult.Failed -> show(result.message, isError = true)
+        }
+    }
+
+    suspend fun refreshAll() {
+        loading = true
+        unwrap(client.listGroups()) { list ->
+            groups = list
+            if (selectedGroupId == null) selectedGroupId = list.firstOrNull()?.groupId
+        }
+        val gid = selectedGroupId
+        if (gid != null) {
+            unwrap(client.members(gid)) { members = it }
+            unwrap(client.listRecords(ParityKind.PLACE, "group", gid)) { groupPlaces ->
+                places = groupPlaces
+            }
+            unwrap(client.locationHistory(gid)) { history = it }
+            unwrap(client.deviceStatuses(gid)) { statuses = it }
+            unwrap(client.listRecords(ParityKind.SHARING_CONTRACT, "group", gid)) {
+                sharingContract = it.firstOrNull()
+            }
+            unwrap(client.listRecords(ParityKind.BATTERY_ALERT, "group", gid)) {
+                batteryAlert = it.firstOrNull()
+            }
+        }
+        // 个人地点与群组地点合并展示（个人地点只有自己可见）
+        unwrap(client.listRecords(ParityKind.PLACE, "personal")) { personalPlaces ->
+            places = (places + personalPlaces).distinctBy { it.recordId }
+        }
+        unwrap(client.listRecords(ParityKind.PRIVACY_ZONE, "personal")) { zones = it }
+        unwrap(client.listRecords(ParityKind.FALSE_LOCATION, "personal")) {
+            falseLocations = it
+        }
+        unwrap(client.listRecords(ParityKind.NOTIFICATION_SETTINGS, "personal")) {
+            notificationSettings = it.firstOrNull()
+        }
+        unwrap(client.listRecords(ParityKind.PERSONAL_SPACE_SETTINGS, "personal")) {
+            personalSettings = it.firstOrNull()
+        }
+        unwrap(client.listRecords(ParityKind.BLOCKLIST, "personal")) {
+            blocklist = it.firstOrNull()
+        }
+        unwrap(client.personalSpaceSummary()) { summary = it }
+        loading = false
+    }
+
+    LaunchedEffect(Unit) { refreshAll() }
+    LaunchedEffect(selectedGroupId) {
+        if (!loading && selectedGroupId != null) refreshAll()
+    }
+
+    fun runBusy(block: suspend () -> Unit) {
+        if (busy) return
+        busy = true
+        scope.launch {
+            try {
+                block()
+            } finally {
+                busy = false
+            }
+        }
+    }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 24.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text("← 返回", fontSize = 15.sp)
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = { runBusy { refreshAll(); show("已刷新") } },
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text(if (loading) "刷新中…" else "刷新") }
+        }
+        Text(
+            text = "更多功能",
+            style = MaterialTheme.typography.h5.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "位置历史、地点围栏、隐私区、电量提醒、设备状态、个人空间、" +
+                "通知与共享设置都在自己的服务器上；坐标与设置在本机加密后上送，" +
+                "服务器只存密文。",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+        )
+        if (loading) {
+            Spacer(Modifier.height(16.dp))
+            CircularProgressIndicator(color = AppColors.accentDark)
+        }
+        message?.let { text ->
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = text,
+                style = MaterialTheme.typography.body2,
+                color = if (messageIsError) {
+                    MaterialTheme.colors.error
+                } else {
+                    AppColors.accentDark
+                },
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+        SectionCard(title = "选择群组") {
+            if (groups.isEmpty()) {
+                Text(
+                    "还没有群组：先到「群组」页创建或用邀请码加入；" +
+                        "个人地点、隐私区、通知设置不依赖群组，可直接在下面用。",
+                    style = MaterialTheme.typography.body2,
+                )
+            } else {
+                groups.forEach { group ->
+                    ChoiceRow(
+                        label = group.name + if (group.role == "owner") "（群主）" else "",
+                        selected = group.groupId == selectedGroupId,
+                        onClick = { selectedGroupId = group.groupId },
+                    )
+                }
+            }
+        }
+
+        val gid = selectedGroupId
+        val selectedGroup = groups.firstOrNull { it.groupId == gid }
+        val isOwner = selectedGroup?.role == "owner"
+
+        // ---------------- 位置历史 ----------------
+        Spacer(Modifier.height(12.dp))
+        SectionCard(title = "位置历史") {
+            if (gid == null) {
+                Text("加入群组后，这里显示群内位置上报历史。", style = MaterialTheme.typography.body2)
+            } else if (history.isEmpty()) {
+                Text(
+                    "这个群还没有位置上报记录。成员开启位置共享后，记录会出现在这里。",
+                    style = MaterialTheme.typography.body2,
+                )
+            } else {
+                Text(
+                    "共 ${history.size} 条（最近在前）。坐标是群密文，群密钥接通前" +
+                        "只显示时间和设备，不画假轨迹。",
+                    style = MaterialTheme.typography.body2,
+                )
+                history.take(20).forEach { rec ->
+                    val name = members.firstOrNull { it.deviceId == rec.deviceId }
+                        ?.displayName ?: rec.deviceId.take(12)
+                    Text(
+                        "· $name  ${formatTime(rec.capturedAtMs)}",
+                        style = MaterialTheme.typography.body2,
+                    )
+                }
+            }
+            if (gid != null) {
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        runBusy {
+                            unwrap(client.deleteLocationHistory(gid)) { deleted ->
+                                show("已删除我的 $deleted 条位置历史")
+                            }
+                            refreshAll()
+                        }
+                    },
+                    enabled = !busy,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("删除我的位置历史") }
+            }
+        }
+
+        // ---------------- 地点围栏 ----------------
+        Spacer(Modifier.height(12.dp))
+        PlaceSection(
+            places = places,
+            hasGroup = gid != null,
+            busy = busy,
+            onCreate = { name, lat, lng, radius, groupScope, notifyEnter, notifyExit ->
+                runBusy {
+                    val payload = buildJsonObject {
+                        put("name", name); put("lat", lat); put("lng", lng)
+                        put("radiusMeters", radius)
+                        put("notifyOnEnter", notifyEnter); put("notifyOnExit", notifyExit)
+                        put("enabled", true)
+                    }
+                    unwrap(
+                        client.upsertRecord(
+                            ParityKind.PLACE,
+                            if (groupScope && gid != null) "group" else "personal",
+                            if (groupScope) gid else null,
+                            payload,
+                        ),
+                    ) { show("地点「$name」已保存到自己的服务器") }
+                    refreshAll()
+                }
+            },
+            onDelete = { record ->
+                runBusy {
+                    unwrap(client.deleteRecord(record.recordId)) { show("地点已删除") }
+                    refreshAll()
+                }
+            },
+            myDeviceId = client.myDeviceId(),
+        )
+
+        // ---------------- 隐私区 ----------------
+        Spacer(Modifier.height(12.dp))
+        PrivacyZoneSection(
+            zones = zones,
+            busy = busy,
+            onCreate = { name, lat, lng, radius, notifyOthers, zoneMessage, days ->
+                runBusy {
+                    val payload = buildJsonObject {
+                        put("name", name); put("lat", lat); put("lng", lng)
+                        put("radiusMeters", radius)
+                        put("notifyOthersInZone", notifyOthers)
+                        put("inZoneMessage", zoneMessage)
+                    }
+                    val expires = if (days > 0) {
+                        System.currentTimeMillis() + days * 24L * 3600 * 1000
+                    } else {
+                        null
+                    }
+                    unwrap(
+                        client.upsertRecord(
+                            ParityKind.PRIVACY_ZONE, "personal", null, payload,
+                            expiresAtMs = expires,
+                        ),
+                    ) { show("隐私区「$name」已保存，只有你自己能看到它的位置") }
+                    refreshAll()
+                }
+            },
+            onDelete = { record ->
+                runBusy {
+                    unwrap(client.deleteRecord(record.recordId)) { show("隐私区已删除") }
+                    refreshAll()
+                }
+            },
+        )
+
+        // ---------------- 假位置修正 ----------------
+        Spacer(Modifier.height(12.dp))
+        FalseLocationSection(
+            records = falseLocations,
+            busy = busy,
+            onCreate = { label, lat, lng ->
+                runBusy {
+                    val payload = buildJsonObject {
+                        put("label", label); put("lat", lat); put("lng", lng)
+                        put("forgotten", true)
+                    }
+                    unwrap(
+                        client.upsertRecord(
+                            ParityKind.FALSE_LOCATION, "personal", null, payload,
+                        ),
+                    ) { show("已记住这个错误定位点，之后判定地点进出时会忽略它") }
+                    refreshAll()
+                }
+            },
+            onDelete = { record ->
+                runBusy {
+                    unwrap(client.deleteRecord(record.recordId)) {
+                        show("已取消忽略这个定位点")
+                    }
+                    refreshAll()
+                }
+            },
+        )
+
+        // ---------------- 电量提醒 + 设备状态 ----------------
+        Spacer(Modifier.height(12.dp))
+        SectionCard(title = "电量提醒与设备状态") {
+            var alertEnabled by remember(batteryAlert?.recordId) {
+                mutableStateOf(batteryAlert?.payload.parityBoolean("enabled", true) ?: true)
+            }
+            var threshold by remember(batteryAlert?.recordId) {
+                mutableStateOf(
+                    (batteryAlert?.payload.parityInt("thresholdPercent") ?: 15).toString(),
+                )
+            }
+            SwitchRow("成员低电量时提醒我", alertEnabled) { alertEnabled = it }
+            OutlinedTextField(
+                value = threshold,
+                onValueChange = { threshold = it.filter { c -> c.isDigit() }.take(3) },
+                label = { Text("低电量阈值（%，原软件默认 15）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            PrimaryButton("保存电量提醒设置", busy) {
+                if (gid == null) {
+                    show("电量提醒按群设置，请先加入群组", isError = true)
+                } else {
+                    val value = threshold.toIntOrNull()
+                    if (value == null || value !in 1..100) {
+                        show("阈值请填 1 到 100 之间的数字", isError = true)
+                    } else {
+                        runBusy {
+                            val payload = buildJsonObject {
+                                put("enabled", alertEnabled)
+                                put("thresholdPercent", value)
+                            }
+                            unwrap(
+                                client.upsertRecord(
+                                    ParityKind.BATTERY_ALERT, "group", gid, payload,
+                                    recordId = batteryAlert?.recordId,
+                                ),
+                            ) { show("电量提醒设置已保存") }
+                            refreshAll()
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text("群成员设备状态", style = MaterialTheme.typography.subtitle2)
+            if (gid == null) {
+                Text("加入群组后显示成员电量与在线状态。", style = MaterialTheme.typography.body2)
+            } else if (statuses.isEmpty()) {
+                Text(
+                    "还没有成员上报设备状态。点下面按钮先上报本机状态。",
+                    style = MaterialTheme.typography.body2,
+                )
+            } else {
+                statuses.forEach { st ->
+                    val name = members.firstOrNull { it.deviceId == st.deviceId }
+                        ?.displayName ?: st.deviceId.take(12)
+                    val battery = st.batteryLevel?.let { "$it%" } ?: "电量未知"
+                    val charging = when (st.isCharging) {
+                        true -> "充电中"
+                        false -> "未充电"
+                        null -> ""
+                    }
+                    Text(
+                        "· $name：$battery $charging ${statusLabel(st.statusType)}" +
+                            (if (st.lowBattery) "（低电量）" else "") +
+                            "  ${formatTime(st.reportedAtMs)}",
+                        style = MaterialTheme.typography.body2,
+                        color = if (st.lowBattery) {
+                            MaterialTheme.colors.error
+                        } else {
+                            MaterialTheme.colors.onSurface
+                        },
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = {
+                    runBusy {
+                        val (level, charging) = readBattery(context)
+                        unwrap(
+                            client.reportDeviceStatus(level, charging, "ACTIVE", null),
+                        ) { show("本机设备状态已上报（电量 ${level ?: "未知"}%）") }
+                        refreshAll()
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("上报本机设备状态") }
+        }
+
+        // ---------------- 个人空间 + 头像昵称 ----------------
+        Spacer(Modifier.height(12.dp))
+        SectionCard(title = "个人空间与头像昵称") {
+            val s = summary
+            if (s == null) {
+                Text("正在加载个人空间…", style = MaterialTheme.typography.body2)
+            } else {
+                Text(
+                    "群组 ${s.groupCount} 个 · 地点 ${s.recordCounts["place"] ?: 0} 个 · " +
+                        "隐私区 ${s.recordCounts["privacy-zone"] ?: 0} 个 · " +
+                        "错误定位点 ${s.recordCounts["false-location"] ?: 0} 个",
+                    style = MaterialTheme.typography.body2,
+                )
+            }
+            var nickname by remember(summary?.deviceId, summary?.displayName) {
+                mutableStateOf(summary?.displayName ?: "")
+            }
+            var avatarEmoji by remember(summary?.deviceId, summary?.avatarEmoji) {
+                mutableStateOf(summary?.avatarEmoji ?: "")
+            }
+            var personalEnabled by remember(personalSettings?.recordId) {
+                mutableStateOf(personalSettings?.payload.parityBoolean("enabled", true) ?: true)
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = nickname,
+                onValueChange = { nickname = it.take(64) },
+                label = { Text("昵称（群成员能看到）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(
+                value = avatarEmoji,
+                onValueChange = { avatarEmoji = it.take(8) },
+                label = { Text("头像（填一个表情符号，如 🦁）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            SwitchRow("启用个人空间（我的设备与个人地点）", personalEnabled) {
+                personalEnabled = it
+            }
+            PrimaryButton("保存个人空间与资料", busy) {
+                runBusy {
+                    unwrap(
+                        client.updateProfile(
+                            nickname.ifBlank { null },
+                            avatarEmoji.ifBlank { null },
+                            summary?.avatarColor,
+                        ),
+                    ) { }
+                    unwrap(
+                        client.upsertRecord(
+                            ParityKind.PERSONAL_SPACE_SETTINGS, "personal", null,
+                            buildJsonObject { put("enabled", personalEnabled) },
+                            recordId = personalSettings?.recordId,
+                        ),
+                    ) { show("个人空间与资料已保存") }
+                    refreshAll()
+                }
+            }
+        }
+
+        // ---------------- 通知设置 ----------------
+        Spacer(Modifier.height(12.dp))
+        SectionCard(title = "通知设置") {
+            val p = notificationSettings?.payload
+            var placeNotice by remember(notificationSettings?.recordId) {
+                mutableStateOf(p.parityBoolean("placeEvents", true))
+            }
+            var batteryNotice by remember(notificationSettings?.recordId) {
+                mutableStateOf(p.parityBoolean("lowBattery", true))
+            }
+            var interopNotice by remember(notificationSettings?.recordId) {
+                mutableStateOf(p.parityBoolean("interopRequests", true))
+            }
+            var accountNotice by remember(notificationSettings?.recordId) {
+                mutableStateOf(p.parityBoolean("accountSecurity", true))
+            }
+            var grouping by remember(notificationSettings?.recordId) {
+                mutableStateOf(p.parityBoolean("grouping", false))
+            }
+            SwitchRow("到达 / 离开地点提醒", placeNotice) { placeNotice = it }
+            SwitchRow("成员低电量提醒", batteryNotice) { batteryNotice = it }
+            SwitchRow("互通请求提醒（只提醒，不带内容）", interopNotice) { interopNotice = it }
+            SwitchRow("账号安全提醒", accountNotice) { accountNotice = it }
+            SwitchRow("通知分组合并", grouping) { grouping = it }
+            PrimaryButton("保存通知设置", busy) {
+                runBusy {
+                    val payload = buildJsonObject {
+                        put("placeEvents", placeNotice)
+                        put("lowBattery", batteryNotice)
+                        put("interopRequests", interopNotice)
+                        put("accountSecurity", accountNotice)
+                        put("grouping", grouping)
+                    }
+                    unwrap(
+                        client.upsertRecord(
+                            ParityKind.NOTIFICATION_SETTINGS, "personal", null, payload,
+                            recordId = notificationSettings?.recordId,
+                        ),
+                    ) { show("通知设置已保存到自己的服务器") }
+                    refreshAll()
+                }
+            }
+        }
+
+        // ---------------- 共享时长 / 精度 ----------------
+        Spacer(Modifier.height(12.dp))
+        SharingSection(
+            contract = sharingContract,
+            hasGroup = gid != null,
+            busy = busy,
+            onSave = { payload ->
+                if (gid == null) {
+                    show("共享设置按群保存，请先加入群组", isError = true)
+                } else {
+                    runBusy {
+                        unwrap(
+                            client.upsertRecord(
+                                ParityKind.SHARING_CONTRACT, "group", gid, payload,
+                                recordId = sharingContract?.recordId,
+                            ),
+                        ) { show("共享时长与精度设置已保存") }
+                        refreshAll()
+                    }
+                }
+            },
+        )
+
+        // ---------------- 群管理 + 拉黑 ----------------
+        if (gid != null && selectedGroup != null) {
+            Spacer(Modifier.height(12.dp))
+            GroupManageSection(
+                group = selectedGroup,
+                members = members,
+                isOwner = isOwner,
+                busy = busy,
+                blockedIds = blocklist?.payload.parityString("blockedDeviceIds")
+                    ?.split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty(),
+                onRename = { name ->
+                    runBusy {
+                        unwrap(client.renameGroup(gid, name)) { show("群名已改为「$name」") }
+                        refreshAll()
+                    }
+                },
+                onRegenerateInvite = { onCode ->
+                    runBusy {
+                        unwrap(client.regenerateInvite(gid)) { code ->
+                            onCode(code)
+                            show("新邀请码已生成，旧邀请码已失效")
+                        }
+                    }
+                },
+                onRemoveMember = { member ->
+                    runBusy {
+                        unwrap(client.removeMember(gid, member.deviceId)) {
+                            show("已把 ${member.displayName ?: "该成员"} 移出群组")
+                        }
+                        refreshAll()
+                    }
+                },
+                onDeleteGroup = {
+                    runBusy {
+                        unwrap(client.deleteGroup(gid)) {
+                            selectedGroupId = null
+                            show("群组已删除，群内地点与位置记录一并清除")
+                        }
+                        refreshAll()
+                    }
+                },
+                onToggleBlock = { member, blocked ->
+                    runBusy {
+                        val current = blocklist?.payload.parityString("blockedDeviceIds")
+                            ?.split(",")?.filter { it.isNotBlank() }?.toMutableSet()
+                            ?: mutableSetOf()
+                        if (blocked) current.remove(member.deviceId)
+                        else current.add(member.deviceId)
+                        val payload = buildJsonObject {
+                            put("blockedDeviceIds", current.joinToString(","))
+                        }
+                        unwrap(
+                            client.upsertRecord(
+                                ParityKind.BLOCKLIST, "personal", null, payload,
+                                recordId = blocklist?.recordId,
+                            ),
+                        ) {
+                            show(
+                                if (blocked) "已解除拉黑" else "已拉黑，对方不能再向你发起绑定/互通",
+                            )
+                        }
+                        refreshAll()
+                    }
+                },
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+}
+
+// ------------------------------------------------------------ sections
+
+@Composable
+private fun PlaceSection(
+    places: List<ParityRecord>,
+    hasGroup: Boolean,
+    busy: Boolean,
+    myDeviceId: String,
+    onCreate: (String, Double, Double, Int, Boolean, Boolean, Boolean) -> Unit,
+    onDelete: (ParityRecord) -> Unit,
+) {
+    SectionCard(title = "地点围栏（到达 / 离开提醒）") {
+        if (places.isEmpty()) {
+            Text("还没有地点。填名称和经纬度即可添加（如家、公司、学校）。",
+                style = MaterialTheme.typography.body2)
+        } else {
+            places.forEach { rec ->
+                val name = rec.payload.parityString("name") ?: "未命名地点"
+                val radius = rec.payload.parityInt("radiusMeters")
+                val scope = if (rec.scopeType == "group") "群组地点" else "个人地点"
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        "· $name（$scope${radius?.let { "，半径 ${it} 米" } ?: ""}）",
+                        style = MaterialTheme.typography.body2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (rec.ownerDeviceId == myDeviceId) {
+                        TextButton(onClick = { onDelete(rec) }, enabled = !busy) {
+                            Text("删除")
+                        }
+                    }
+                }
+                if (rec.payload == null) {
+                    Text(
+                        "  这条记录在本机解不开（可能是家人设备创建的），" +
+                            "群密钥接通后才能显示详情。",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+            }
+        }
+        var name by remember { mutableStateOf("") }
+        var lat by remember { mutableStateOf("") }
+        var lng by remember { mutableStateOf("") }
+        var radius by remember { mutableStateOf("200") }
+        var groupScope by remember { mutableStateOf(false) }
+        var notifyEnter by remember { mutableStateOf(true) }
+        var notifyExit by remember { mutableStateOf(true) }
+        var formError by remember { mutableStateOf<String?>(null) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(name, { name = it.take(64) }, label = { Text("地点名称") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row {
+            OutlinedTextField(lat, { lat = it }, label = { Text("纬度") },
+                singleLine = true, modifier = Modifier.weight(1f))
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            OutlinedTextField(lng, { lng = it }, label = { Text("经度") },
+                singleLine = true, modifier = Modifier.weight(1f))
+        }
+        OutlinedTextField(radius, { radius = it.filter { c -> c.isDigit() }.take(6) },
+            label = { Text("半径（米）") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        if (hasGroup) SwitchRow("群组地点（成员都能看到）", groupScope) { groupScope = it }
+        SwitchRow("到达时提醒", notifyEnter) { notifyEnter = it }
+        SwitchRow("离开时提醒", notifyExit) { notifyExit = it }
+        formError?.let {
+            Text(it, color = MaterialTheme.colors.error,
+                style = MaterialTheme.typography.body2)
+        }
+        PrimaryButton("添加地点", busy) {
+            val la = lat.toDoubleOrNull()
+            val ln = lng.toDoubleOrNull()
+            val r = radius.toIntOrNull()
+            formError = when {
+                name.isBlank() -> "请填地点名称"
+                la == null || la !in -90.0..90.0 -> "纬度请填 -90 到 90 之间的数字"
+                ln == null || ln !in -180.0..180.0 -> "经度请填 -180 到 180 之间的数字"
+                r == null || r !in 10..100000 -> "半径请填 10 到 100000 米"
+                else -> null
+            }
+            if (formError == null) {
+                onCreate(name.trim(), la!!, ln!!, r!!, groupScope, notifyEnter, notifyExit)
+                name = ""; lat = ""; lng = ""
+            }
+        }
+    }
+}
+
+@Composable
+private fun PrivacyZoneSection(
+    zones: List<ParityRecord>,
+    busy: Boolean,
+    onCreate: (String, Double, Double, Int, Boolean, String, Int) -> Unit,
+    onDelete: (ParityRecord) -> Unit,
+) {
+    SectionCard(title = "隐私区") {
+        Text(
+            "进入隐私区后，家人只会看到你预设的提示语，看不到你的准确位置。" +
+                "隐私区位置只有你自己能看到。",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+        )
+        zones.forEach { rec ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "· ${rec.payload.parityString("name") ?: "未命名隐私区"}" +
+                        (rec.expiresAtMs?.let { "（到期 ${formatTime(it)}）" } ?: "（长期）"),
+                    style = MaterialTheme.typography.body2,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onDelete(rec) }, enabled = !busy) { Text("删除") }
+            }
+        }
+        var name by remember { mutableStateOf("") }
+        var lat by remember { mutableStateOf("") }
+        var lng by remember { mutableStateOf("") }
+        var radius by remember { mutableStateOf("300") }
+        var notifyOthers by remember { mutableStateOf(false) }
+        var zoneMessage by remember { mutableStateOf("在隐私区内") }
+        var days by remember { mutableStateOf("0") }
+        var formError by remember { mutableStateOf<String?>(null) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(name, { name = it.take(64) }, label = { Text("隐私区名称") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row {
+            OutlinedTextField(lat, { lat = it }, label = { Text("纬度") },
+                singleLine = true, modifier = Modifier.weight(1f))
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            OutlinedTextField(lng, { lng = it }, label = { Text("经度") },
+                singleLine = true, modifier = Modifier.weight(1f))
+        }
+        OutlinedTextField(radius, { radius = it.filter { c -> c.isDigit() }.take(6) },
+            label = { Text("半径（米）") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(zoneMessage, { zoneMessage = it.take(64) },
+            label = { Text("家人看到的提示语") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        OutlinedTextField(days, { days = it.filter { c -> c.isDigit() }.take(4) },
+            label = { Text("有效天数（0 = 长期）") }, singleLine = true,
+            modifier = Modifier.fillMaxWidth())
+        SwitchRow("进入隐私区时通知家人", notifyOthers) { notifyOthers = it }
+        formError?.let {
+            Text(it, color = MaterialTheme.colors.error,
+                style = MaterialTheme.typography.body2)
+        }
+        PrimaryButton("添加隐私区", busy) {
+            val la = lat.toDoubleOrNull()
+            val ln = lng.toDoubleOrNull()
+            val r = radius.toIntOrNull()
+            formError = when {
+                name.isBlank() -> "请填隐私区名称"
+                la == null || la !in -90.0..90.0 -> "纬度请填 -90 到 90 之间的数字"
+                ln == null || ln !in -180.0..180.0 -> "经度请填 -180 到 180 之间的数字"
+                r == null || r !in 10..100000 -> "半径请填 10 到 100000 米"
+                else -> null
+            }
+            if (formError == null) {
+                onCreate(
+                    name.trim(), la!!, ln!!, r!!, notifyOthers,
+                    zoneMessage.ifBlank { "在隐私区内" }, days.toIntOrNull() ?: 0,
+                )
+                name = ""; lat = ""; lng = ""
+            }
+        }
+    }
+}
+
+@Composable
+private fun FalseLocationSection(
+    records: List<ParityRecord>,
+    busy: Boolean,
+    onCreate: (String, Double, Double) -> Unit,
+    onDelete: (ParityRecord) -> Unit,
+) {
+    SectionCard(title = "假位置修正（错误定位点）") {
+        Text(
+            "原软件的「假位置」指的是 Wi-Fi 等造成的错误定位点：" +
+                "把误定位点记下来，之后判定到达/离开地点时会忽略它，" +
+                "避免误报。不是伪造 GPS 位置。",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+        )
+        records.forEach { rec ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "· ${rec.payload.parityString("label") ?: "错误定位点"}" +
+                        "（${rec.payload.parityDouble("lat") ?: "?"}," +
+                        " ${rec.payload.parityDouble("lng") ?: "?"}）",
+                    style = MaterialTheme.typography.body2,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { onDelete(rec) }, enabled = !busy) {
+                    Text("取消忽略")
+                }
+            }
+        }
+        var label by remember { mutableStateOf("") }
+        var lat by remember { mutableStateOf("") }
+        var lng by remember { mutableStateOf("") }
+        var formError by remember { mutableStateOf<String?>(null) }
+        Spacer(Modifier.height(8.dp))
+        OutlinedTextField(label, { label = it.take(64) },
+            label = { Text("备注（如：家里 Wi-Fi 误定位到隔壁小区）") },
+            singleLine = true, modifier = Modifier.fillMaxWidth())
+        Row {
+            OutlinedTextField(lat, { lat = it }, label = { Text("错误点纬度") },
+                singleLine = true, modifier = Modifier.weight(1f))
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            OutlinedTextField(lng, { lng = it }, label = { Text("错误点经度") },
+                singleLine = true, modifier = Modifier.weight(1f))
+        }
+        formError?.let {
+            Text(it, color = MaterialTheme.colors.error,
+                style = MaterialTheme.typography.body2)
+        }
+        PrimaryButton("记住这个错误定位点", busy) {
+            val la = lat.toDoubleOrNull()
+            val ln = lng.toDoubleOrNull()
+            formError = when {
+                la == null || la !in -90.0..90.0 -> "纬度请填 -90 到 90 之间的数字"
+                ln == null || ln !in -180.0..180.0 -> "经度请填 -180 到 180 之间的数字"
+                else -> null
+            }
+            if (formError == null) {
+                onCreate(label.ifBlank { "错误定位点" }, la!!, ln!!)
+                label = ""; lat = ""; lng = ""
+            }
+        }
+    }
+}
+
+@Composable
+private fun SharingSection(
+    contract: ParityRecord?,
+    hasGroup: Boolean,
+    busy: Boolean,
+    onSave: (kotlinx.serialization.json.JsonObject) -> Unit,
+) {
+    SectionCard(title = "位置共享开关 / 时长 / 精度") {
+        if (!hasGroup) {
+            Text("加入群组后，按群设置共享开关、时长和精度。",
+                style = MaterialTheme.typography.body2)
+        }
+        val p = contract?.payload
+        var enabled by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("enabled", true))
+        }
+        var durationMinutes by remember(contract?.recordId) {
+            mutableStateOf(p.parityInt("durationMinutes") ?: -1)
+        }
+        var approximateMeters by remember(contract?.recordId) {
+            mutableStateOf(p.parityInt("approximateMeters") ?: 0)
+        }
+        var shareBattery by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("shareBattery", true))
+        }
+        var shareSpeed by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("shareSpeed", false))
+        }
+        var shareElevation by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("shareElevation", false))
+        }
+        var shareNetwork by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("shareNetwork", false))
+        }
+        var shareDeviceStatus by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("shareDeviceStatus", true))
+        }
+        var saveHistory by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("saveToHistory", true))
+        }
+        var notifyOthers by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("notifyOthers", false))
+        }
+        var realtime by remember(contract?.recordId) {
+            mutableStateOf(p.parityBoolean("realtimeUpdates", false))
+        }
+        SwitchRow("向这个群共享我的位置", enabled) { enabled = it }
+        Text("共享时长", style = MaterialTheme.typography.subtitle2)
+        listOf(
+            15 to "15 分钟", 60 to "1 小时", 240 to "4 小时", 480 to "8 小时",
+            1440 to "1 天", 10080 to "7 天", 43200 to "30 天", -1 to "长期",
+        ).chunked(4).forEach { row ->
+            Row {
+                row.forEach { (minutes, label) ->
+                    ChoiceChip(label, durationMinutes == minutes) {
+                        durationMinutes = minutes
+                    }
+                }
+            }
+        }
+        Text("位置精度（模糊半径）", style = MaterialTheme.typography.subtitle2)
+        listOf(
+            0 to "精确", 500 to "约 500 米", 1000 to "约 1 公里",
+            2000 to "约 2 公里", 5000 to "约 5 公里", 10000 to "约 10 公里",
+        ).chunked(3).forEach { row ->
+            Row {
+                row.forEach { (meters, label) ->
+                    ChoiceChip(label, approximateMeters == meters) {
+                        approximateMeters = meters
+                    }
+                }
+            }
+        }
+        SwitchRow("共享电量", shareBattery) { shareBattery = it }
+        SwitchRow("共享速度", shareSpeed) { shareSpeed = it }
+        SwitchRow("共享海拔", shareElevation) { shareElevation = it }
+        SwitchRow("共享网络状态", shareNetwork) { shareNetwork = it }
+        SwitchRow("共享设备状态", shareDeviceStatus) { shareDeviceStatus = it }
+        SwitchRow("保存到位置历史", saveHistory) { saveHistory = it }
+        SwitchRow("开始共享时通知家人", notifyOthers) { notifyOthers = it }
+        SwitchRow("实时更新（更耗电）", realtime) { realtime = it }
+        PrimaryButton("保存共享设置", busy) {
+            onSave(
+                buildJsonObject {
+                    put("enabled", enabled)
+                    put("durationMinutes", durationMinutes)
+                    put("approximateMeters", approximateMeters)
+                    put("shareBattery", shareBattery)
+                    put("shareSpeed", shareSpeed)
+                    put("shareElevation", shareElevation)
+                    put("shareNetwork", shareNetwork)
+                    put("shareDeviceStatus", shareDeviceStatus)
+                    put("saveToHistory", saveHistory)
+                    put("notifyOthers", notifyOthers)
+                    put("realtimeUpdates", realtime)
+                },
+            )
+        }
+    }
+}
+
+@Composable
+private fun GroupManageSection(
+    group: OwnGroup,
+    members: List<OwnGroupMember>,
+    isOwner: Boolean,
+    busy: Boolean,
+    blockedIds: Set<String>,
+    onRename: (String) -> Unit,
+    onRegenerateInvite: ((String) -> Unit) -> Unit,
+    onRemoveMember: (OwnGroupMember) -> Unit,
+    onDeleteGroup: () -> Unit,
+    onToggleBlock: (OwnGroupMember, Boolean) -> Unit,
+) {
+    SectionCard(title = "群管理与成员") {
+        Text(
+            "「${group.name}」共 ${members.size} 人" +
+                if (isOwner) "，你是群主" else "，群主才能改名/换邀请码/移人/删群",
+            style = MaterialTheme.typography.body2,
+        )
+        members.forEach { member ->
+            val blocked = member.deviceId in blockedIds
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    "· ${member.displayName ?: member.deviceId.take(12)}" +
+                        (if (member.role == "owner") "（群主）" else "") +
+                        (if (member.isMe) "（我）" else "") +
+                        (if (blocked) "（已拉黑）" else ""),
+                    style = MaterialTheme.typography.body2,
+                    modifier = Modifier.weight(1f),
+                )
+                if (!member.isMe) {
+                    TextButton(
+                        onClick = { onToggleBlock(member, blocked) },
+                        enabled = !busy,
+                    ) { Text(if (blocked) "解除拉黑" else "拉黑") }
+                }
+                if (isOwner && !member.isMe) {
+                    TextButton(
+                        onClick = { onRemoveMember(member) },
+                        enabled = !busy,
+                    ) { Text("移出") }
+                }
+            }
+        }
+        if (isOwner) {
+            var newName by remember(group.groupId) { mutableStateOf(group.name) }
+            var inviteCode by remember { mutableStateOf<String?>(null) }
+            var confirmDelete by remember { mutableStateOf(false) }
+            Spacer(Modifier.height(8.dp))
+            OutlinedTextField(newName, { newName = it.take(64) },
+                label = { Text("群组名称") }, singleLine = true,
+                modifier = Modifier.fillMaxWidth())
+            PrimaryButton("保存群名", busy) {
+                if (newName.isNotBlank()) onRename(newName.trim())
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { onRegenerateInvite { inviteCode = it } },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("重新生成邀请码（旧码失效）") }
+            inviteCode?.let { code ->
+                Text(
+                    "新邀请码：$code（只显示这一次，请发给家人）",
+                    style = MaterialTheme.typography.body1.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    color = AppColors.accentDark,
+                )
+            }
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { confirmDelete = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("删除这个群组", color = MaterialTheme.colors.error) }
+            if (confirmDelete) {
+                AlertDialog(
+                    onDismissRequest = { confirmDelete = false },
+                    title = { Text("删除群组？") },
+                    text = {
+                        Text("删除后邀请码、群内地点和位置记录都会清除，" +
+                            "成员将不再能看到彼此位置。此操作不能撤销。")
+                    },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmDelete = false
+                            onDeleteGroup()
+                        }) { Text("确定删除") }
+                    },
+                    dismissButton = {
+                        TextButton(onClick = { confirmDelete = false }) {
+                            Text("取消")
+                        }
+                    },
+                )
+            }
+        }
+    }
+}
+
+// ------------------------------------------------------------ small pieces
+
+@Composable
+private fun SectionCard(title: String, content: @Composable () -> Unit) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 1.dp,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            Spacer(Modifier.height(8.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun PrimaryButton(text: String, busy: Boolean, onClick: () -> Unit) {
+    Button(
+        onClick = onClick,
+        enabled = !busy,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+        colors = ButtonDefaults.buttonColors(
+            backgroundColor = AppColors.accentDark,
+            contentColor = Color.White,
+        ),
+    ) { Text(text, fontSize = 15.sp) }
+}
+
+@Composable
+private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+    ) {
+        Text(label, style = MaterialTheme.typography.body2, modifier = Modifier.weight(1f))
+        Switch(checked = checked, onCheckedChange = onChange)
+    }
+}
+
+@Composable
+private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(
+                if (selected) AppColors.accent.copy(alpha = 0.16f) else Color.Transparent,
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 12.dp),
+    ) {
+        Text(
+            label,
+            style = MaterialTheme.typography.body1.copy(
+                fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        if (selected) Text("已选", color = AppColors.accentDark)
+    }
+}
+
+@Composable
+private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
+    Text(
+        text = label,
+        style = MaterialTheme.typography.body2.copy(
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        ),
+        color = if (selected) AppColors.accentDark else MaterialTheme.colors.onSurface,
+        modifier = Modifier
+            .padding(end = 8.dp, bottom = 8.dp)
+            .clip(RoundedCornerShape(50))
+            .background(
+                if (selected) AppColors.accent.copy(alpha = 0.18f) else Color.Transparent,
+            )
+            .border(
+                1.dp,
+                if (selected) AppColors.accent else MaterialTheme.colors.onSurface.copy(alpha = 0.3f),
+                RoundedCornerShape(50),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    )
+}
+
+private fun statusLabel(statusType: String?): String = when (statusType) {
+    "ACTIVE" -> "活跃"
+    "IDLE" -> "空闲"
+    "INACTIVE" -> "不活跃"
+    "NOT_SHARING" -> "未共享"
+    "GPS_OFF" -> "定位已关"
+    "MISSING_PERMISSIONS" -> "缺权限"
+    "BATTERY_SAVER_ON" -> "省电模式"
+    "TOO_MANY_REQUESTS" -> "请求太频繁"
+    "THROTTLING" -> "限流中"
+    "ACTIVE_NO_LOCATION" -> "活跃但无位置"
+    "IDLE_NO_LOCATION" -> "空闲且无位置"
+    else -> statusType ?: ""
+}
+
+private fun formatTime(ms: Long?): String {
+    if (ms == null || ms <= 0) return "时间未知"
+    return SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(ms))
+}
+
+private fun readBattery(context: Context): Pair<Int?, Boolean?> {
+    val intent = context.registerReceiver(
+        null, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
+    ) ?: return null to null
+    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
+    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
+    val percent = if (level >= 0 && scale > 0) level * 100 / scale else null
+    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
+    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
+        status == BatteryManager.BATTERY_STATUS_FULL
+    return percent to charging
+}

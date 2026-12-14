@@ -20,6 +20,13 @@ object InteropMessageType {
     const val ALBUM_CHUNK = "album.chunk"
     const val SCREEN_CAPTURE_REQUEST = "screen.capture.request"
     const val SCREEN_CAPTURE_RESULT = "screen.capture.result"
+
+    // 互通会话（session 层）：grant/reject 为签名明文（建立会话密钥前），
+    // data 为 ECDH+AES-GCM 密文信封，stop 为签名明文。
+    const val SESSION_GRANT = "session.grant"
+    const val SESSION_REJECT = "session.reject"
+    // SESSION_STOP 已在上方定义（"session.stop"），此处不重复。
+    const val SESSION_DATA = "session.data"
 }
 
 /**
@@ -52,6 +59,9 @@ interface InteropSignalingClient {
         fun onDisconnected(reason: String?)
         fun onMessage(envelope: SignalingEnvelope)
         fun onError(error: Throwable)
+
+        /** 中继命令队列直达提示（只带 commandId + 类型）：收到后去拉命令本体。 */
+        fun onWakeCommand(commandId: String, typeHint: String?) {}
     }
 
     fun setListener(listener: Listener?)

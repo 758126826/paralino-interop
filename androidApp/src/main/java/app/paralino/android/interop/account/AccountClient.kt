@@ -451,14 +451,28 @@ class AccountClient(
             "验证码不对或已过期，请重新获取"
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
             "验证码邮件暂时发不出去，请稍后再试，或改用手机号注册"
+        error.serverCode == "invite_rate_limited" ->
+            "邀请码尝试太多次，请稍后再注册，或清空邀请码先注册"
+        error.serverCode == "account_store_full" ->
+            "注册人数已满，暂时不能注册，请稍后再试"
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
-            "尝试太多次，账号已暂时锁定，请稍后再试"
+            "尝试太多次，请稍后再试"
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
             "这个${type.label}已经注册过了，请直接登录；邮箱账号忘记密码可用邮箱验证码重置，手机号账号请联系作者"
         error.serverCode in INVITE_INVALID_CODES ->
             "邀请码无效或已被使用，请核对后重试；没有邀请码可清空后注册"
         error.serverCode in WEAK_PASSWORD_CODES ->
             "密码太简单，请换一个更长的密码（至少 $MIN_PASSWORD_LENGTH 位）"
+        error.serverCode == "invalid_phone" ->
+            "手机号格式不对，请填写 11 位手机号"
+        error.serverCode == "invalid_email" ->
+            "邮箱格式不对，请检查后重试"
+        error.serverCode in IDENTIFIER_CODES ->
+            "请填写${type.label}后再注册"
+        // 注册失败绝不说「手机号/邮箱或密码不正确」（那是登录文案）：
+        // 服务器若回凭据类错误码，注册侧统一按注册失败提示。
+        error.serverCode in BAD_CREDENTIAL_CODES ->
+            "注册失败，请稍后重试"
         error.httpCode == 400 -> "填写内容格式不对，请检查${type.label}和密码后重试"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
         else -> "注册失败，请稍后重试"
@@ -583,9 +597,15 @@ class AccountClient(
         private val INVITE_INVALID_CODES = setOf(
             "invite_code_not_found", "invalid_invite_code", "code_not_found",
             "invite_already_bound", "already_bound", "device_already_invited",
+            "self_invite_not_allowed", "self_invite", "invite_bind_too_late",
         )
+        // relay 注册实际回 invalid_password（长度不合规），与弱密码同文案。
         private val WEAK_PASSWORD_CODES = setOf(
             "weak_password", "password_too_short", "password_too_weak",
+            "invalid_password",
+        )
+        private val IDENTIFIER_CODES = setOf(
+            "identifier_required", "identifier_ambiguous",
         )
 
         /** 标识本地预检；返回中文错误文案，null = 通过。服务器仍须复核。 */

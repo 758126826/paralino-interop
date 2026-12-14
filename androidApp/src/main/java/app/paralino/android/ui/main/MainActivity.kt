@@ -36,6 +36,7 @@ import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.GuestModeStore
 import app.paralino.android.interop.onboarding.OnboardingSeenStore
+import app.paralino.android.interop.ui.InteropSessionHost
 import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.navigation.MainNavHost
@@ -232,6 +233,11 @@ fun RootApp(
                 )
             }
         }
+
+        // 互通全局宿主（第 3 项）：已登录时覆盖主壳/面板/任意前台界面，
+        // 对方发起请求即弹同意/拒绝，共享中常驻条与系统授权都在此承接；
+        // 游客/未登录不启动，不拉命令。
+        InteropSessionHost(loggedIn = session != null && !showOnboarding)
 
         // 说明页展示期间不叠更新/加载弹窗，看完进原门控后再恢复。
         if (!showOnboarding) when (uiState.userState) {
