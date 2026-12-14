@@ -38,8 +38,10 @@ enum class PayProvider(val wireName: String, val label: String) {
 /**
  * 付费范围配置：哪些 [ConsentScope] 要付费，其余免费。
  *
- * 默认付费集（Young 要求）：前置摄像头、后置摄像头、实时屏幕、单帧截屏
- * （camera.front / camera.back / screen.live / screen.capture）。
+ * 默认付费集（Young 2026-12-14 定版）：前置摄像头、后置摄像头、实时屏幕
+ * （camera.front / camera.back / screen.live）。
+ * 截屏（screen.capture）免费可用但未付费只给右半屏（左半马赛克，
+ * 见 [CaptureQuality]）；付费权益令牌仍含 screen.capture，表示完整截屏。
  * 免费：位置、相册、麦克风、应用情况、保存库动作本身（vault.save）。
  * 注意录制付费画面（屏幕录制 / 摄像头录像）按会话 scope 判定，
  * 不是按 vault.save 判定，见 [PaywallGate.checkRecording]。
@@ -58,8 +60,16 @@ data class PaidFeatureConfig(
             ConsentScope.CAMERA_FRONT,
             ConsentScope.CAMERA_BACK,
             ConsentScope.SCREEN_LIVE,
-            ConsentScope.SCREEN_CAPTURE,
         )
+
+        /**
+         * 权益令牌 features 全集：付费三项 + 完整截屏。
+         * 与服务器签发保持兼容：新旧令牌都含 screen.capture，
+         * 含此项且有效 = 完整截屏（[CaptureQuality.FULL_PAID]），
+         * 不含/无令牌 = 免费半屏，旧令牌解析不报错。
+         */
+        val ENTITLEMENT_FEATURES: Set<ConsentScope> =
+            DEFAULT_PAID_SCOPES + ConsentScope.SCREEN_CAPTURE
 
         val DEFAULT = PaidFeatureConfig()
 
@@ -69,6 +79,22 @@ data class PaidFeatureConfig(
                 wireNames.mapNotNull { ConsentScope.fromWireName(it) }.toSet(),
             )
     }
+}
+
+/**
+ * 截屏完整度（Young 2026-12-14 定版）：未付费也可截屏，但只显示右半边，
+ * 左半边在被截手机源头马赛克（竖着分，左不显示、右显示）；
+ * 付费后完整显示。判定只认服务器签发且验签通过的 [Entitlement]
+ * （令牌 features 含 screen.capture 且未过期未撤销），
+ * 不得用客户端明文开关决定——源头按此结果处理，左半原文不传输不保存。
+ * 客户端被破解改判定属已知边界（见 BILLING 文档），服务器令牌是主防线。
+ */
+enum class CaptureQuality(val label: String) {
+    /** 未付费：免费半屏，左半马赛克、右半正常。 */
+    HALF_FREE("免费半屏"),
+
+    /** 已付费：完整截屏（敏感内容屏蔽照常生效）。 */
+    FULL_PAID("完整截屏"),
 }
 
 /**
@@ -97,7 +123,7 @@ data class Product(
             productId = PAID_FEATURES_V1_ID,
             amountFen = 5000L,
             currency = "CNY",
-            features = PaidFeatureConfig.DEFAULT_PAID_SCOPES,
+            features = PaidFeatureConfig.ENTITLEMENT_FEATURES,
             title = "摄像头与屏幕功能包",
         )
     }

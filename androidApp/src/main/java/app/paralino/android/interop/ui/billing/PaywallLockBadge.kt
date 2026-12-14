@@ -36,7 +36,7 @@ import app.paralino.android.interop.ui.interopGoldContent
 /**
  * 付费锁标识组件（第六阶段 C 组）。
  *
- * 用法：互通面板付费入口卡片（前置 / 后置摄像头、实时屏幕、截屏）
+ * 用法：互通面板付费入口卡片（前置 / 后置摄像头、实时屏幕）
  * 右上角放 [PaidLockBadge]；未购点击整卡跳付费墙（接法见
  * UI_INTEGRATION.md 第 9 节）。已购后不显示锁标识，卡片恢复常态；
  * 如需在设置页等处明示已解锁，用 [PaidUnlockedBadge]。
@@ -77,6 +77,29 @@ fun PaidLockBadge(modifier: Modifier = Modifier) {
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = interopGoldContent(),
+            ),
+            maxLines = 1,
+        )
+    }
+}
+
+/** 免费半屏角标：截屏未付费不锁定，标注「免费半屏」（右半显示、左半马赛克）。 */
+@Composable
+fun FreeHalfCaptureBadge(modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .semantics { contentDescription = "免费半屏截屏，付费解锁完整截屏" }
+            .clip(RoundedCornerShape(percent = 50))
+            .background(AppColors.accent.copy(alpha = 0.16f))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = "免费半屏",
+            style = MaterialTheme.typography.caption.copy(
+                fontSize = 11.sp,
+                fontWeight = FontWeight.Bold,
+                color = interopAccentContent(),
             ),
             maxLines = 1,
         )

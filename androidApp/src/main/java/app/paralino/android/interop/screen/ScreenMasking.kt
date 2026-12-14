@@ -7,6 +7,8 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Process
+import app.paralino.android.interop.billing.CaptureQuality
+import app.paralino.android.interop.masking.FrameMasker
 import app.paralino.android.interop.masking.MaskSource
 import app.paralino.android.interop.masking.MaskingGate
 import app.paralino.android.interop.masking.MaskingSettings
@@ -147,7 +149,8 @@ object ScreenMaskingPolicy {
  * - gate 抛异常/超时由调用方捕获，同样不发送。
  * - 整帧屏蔽时 gate 返回占位图，照常发送占位图（对方看到「已屏蔽」而非原文）。
  *
- * [settings].enabled=false（主人已关闭屏蔽）时原样返回 [bitmap]。
+ * [settings].enabled=false（主人已关闭屏蔽）时跳过敏感屏蔽，
+ * 但 [quality]=HALF_FREE 时左半马赛克照常（付费限制与屏蔽开关独立）。
  * 返回图可能与 [bitmap] 相同（Pass 或关闭屏蔽）或为新图；调用方编码后
  * 负责回收返回图，且当返回图 !== [bitmap] 时回收原文图。
  */
@@ -156,10 +159,22 @@ suspend fun maskScreenshotBitmap(
     gate: MaskingGate?,
     settings: MaskingSettings,
     foregroundPackage: String?,
+    quality: CaptureQuality = CaptureQuality.HALF_FREE,
 ): Bitmap {
-    if (!settings.enabled) return bitmap
-    val activeGate = gate ?: throw IllegalStateException(
-        "屏蔽不可用（MaskingGate 未注入），截屏已取消，未发送任何画面",
-    )
-    return activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
+    // 顺序不可换：先敏感内容屏蔽，再免费半屏马赛克（第十阶段）。
+    // 半屏与屏蔽开关无关：主人关闭屏蔽也不等于免费给完整图。
+    val sensitiveMasked: Bitmap = if (!settings.enabled) {
+        bitmap
+    } else {
+        val activeGate = gate ?: throw IllegalStateException(
+            "屏蔽不可用（MaskingGate 未注入），截屏已取消，未发送任何画面",
+        )
+        activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
+    }
+    if (quality == CaptureQuality.FULL_PAID) return sensitiveMasked
+    val half = FrameMasker.halfScreenMosaic(sensitiveMasked)
+    if (half !== sensitiveMasked && sensitiveMasked !== bitmap && !sensitiveMasked.isRecycled) {
+        sensitiveMasked.recycle()
+    }
+    return half
 }

@@ -45,6 +45,8 @@ import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
 import app.paralino.android.interop.ui.billing.PaidLockBadge
+import app.paralino.android.interop.ui.billing.FreeHalfCaptureBadge
+import app.paralino.android.interop.ui.billing.isFreeHalfCapture
 import app.paralino.android.interop.ui.billing.isPaidFeature
 
 /**
@@ -98,8 +100,8 @@ enum class InteropFeature(
     ),
     SCREEN_CAPTURE(
         title = "截屏",
-        description = "截取一帧画面",
-        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。",
+        description = "免费半屏 · 付费完整",
+        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。未付费只显示右半边，左半边马赛克；付费后完整显示。",
         scopeWireName = "screen.capture",
     ),
     CAMERA_FRONT(
@@ -388,9 +390,9 @@ internal fun InteropErrorBanner(
  *
  * @param statuses 八个入口状态，缺失的入口按 IDLE 展示，顺序固定按 [InteropFeature] 枚举序。
  * @param activeSharingCount 正在共享的数量，>0 时顶部显示常驻提示条（详细状态条见 SharingStatusBar）。
- * @param paidFeaturesUnlocked 付费四项（前置 / 后置摄像头、实时屏幕、截屏）是否已解锁。
- *   默认 true（保持既有调用方与预览行为不变）；未购时传 false，四张卡右上角显示
- *   锁 + ¥50 角标（见 ui/billing/PaywallLockBadge.kt）。免费入口不受影响。
+ * @param paidFeaturesUnlocked 付费三项（前置 / 后置摄像头、实时屏幕）是否已解锁。
+ *   默认 true（保持既有调用方与预览行为不变）；未购时传 false，三张卡右上角显示
+ *   锁 + ¥50 角标（见 ui/billing/PaywallLockBadge.kt）。截屏不锁定，未购标注「免费半屏」。
  *   付费解锁的是功能使用权，不等于对方同意查看，授权流程不变。
  * @param onPaidFeatureLockedClick 未购时点击付费卡片的回调（跳付费墙）。
  *   为 null 时回落到 [onFeatureClick]，由调用方自行分流。
@@ -536,6 +538,7 @@ fun InteropPanelScreen(
                     InteropFeatureCard(
                         status = status,
                         locked = locked,
+                        freeHalfCapture = status.feature.isFreeHalfCapture(paidFeaturesUnlocked),
                         onClick = {
                             if (locked && onPaidFeatureLockedClick != null) {
                                 onPaidFeatureLockedClick(status.feature)
@@ -589,6 +592,8 @@ private fun InteropFeatureCard(
     modifier: Modifier = Modifier,
     /** 付费未购：右上角锁 + ¥50 角标替代箭头，点击跳付费墙（由面板分流）。 */
     locked: Boolean = false,
+    /** 截屏未付费：不锁定，右上角标注「免费半屏」，点击正常发起截屏。 */
+    freeHalfCapture: Boolean = false,
 ) {
     val state = status.state
     val isActive = state == InteropConsentState.ACTIVE
@@ -650,6 +655,8 @@ private fun InteropFeatureCard(
             }
             if (locked) {
                 PaidLockBadge()
+            } else if (freeHalfCapture) {
+                FreeHalfCaptureBadge()
             } else {
                 Icon(
                     painter = CoreAppIcons.ChevronRight.asPainterResource(),

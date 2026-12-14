@@ -144,6 +144,63 @@ object FrameMasker {
     }
 
     /**
+     * 免费半屏截屏马赛克（第十阶段）：竖着分，左半边强马赛克、右半边原样。
+     * 在被截手机源头、敏感内容屏蔽之后调用；左半原文不传输、不保存。
+     * 像素化强度远高于区域打码（缩到约 1/32 再放大 + 深色遮罩），
+     * 大字标题也不可读；中线画 accent 分隔线，左半叠小字说明付费解锁完整截屏。
+     * 返回新图，不修改原图；调用方回收原图与返回图。
+     */
+    fun halfScreenMosaic(bitmap: Bitmap): Bitmap {
+        val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
+            ?: throw IllegalStateException("无法复制帧进行半屏马赛克")
+        val halfW = copy.width / 2
+        if (halfW <= 0) return copy
+        val canvas = Canvas(copy)
+        val dst = Rect(0, 0, halfW, copy.height)
+        val crop = Bitmap.createBitmap(copy, 0, 0, halfW, copy.height)
+        try {
+            val smallW = maxOf(1, halfW / 32)
+            val smallH = maxOf(1, copy.height / 32)
+            val small = Bitmap.createScaledBitmap(crop, smallW, smallH, true)
+            try {
+                canvas.drawBitmap(small, null, dst, Paint().apply { isFilterBitmap = false })
+            } finally {
+                if (small !== crop) small.recycle()
+            }
+        } finally {
+            crop.recycle()
+        }
+        // 深色遮罩再压一层，轮廓也看不清
+        canvas.drawRect(
+            dst,
+            Paint().apply { color = 0xB30F1F1C.toInt(); style = Paint.Style.FILL },
+        )
+        // 中线分隔
+        canvas.drawRect(
+            halfW.toFloat(), 0f, halfW + maxOf(2f, copy.width * 0.004f), copy.height.toFloat(),
+            Paint().apply { color = ACCENT; style = Paint.Style.FILL },
+        )
+        // 左半说明小字（竖排空间有限，横排两行居中）
+        val textPaint = Paint().apply {
+            color = Color.WHITE
+            typeface = Typeface.DEFAULT_BOLD
+            textAlign = Paint.Align.CENTER
+            isAntiAlias = true
+        }
+        val lines = listOf("免费半屏", "付费解锁完整截屏")
+        textPaint.textSize = fitTextSize(
+            textPaint, lines.maxByOrNull { it.length } ?: "",
+            halfW * 0.88f, minOf(copy.width, copy.height) * 0.045f,
+        )
+        var y = copy.height / 2f
+        for (line in lines) {
+            canvas.drawText(line, halfW / 2f, y, textPaint)
+            y += textPaint.textSize * 1.45f
+        }
+        return copy
+    }
+
+    /**
      * 整屏占位图：尺寸与原帧一致，深色底 + 通用说明文字。
      * 文案对所有原因一律相同，不区分「在银行应用」还是「OCR 失败」——
      * 占位图本身会传给对方，不能反过来泄露主人正在用什么应用。

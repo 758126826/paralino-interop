@@ -1,6 +1,7 @@
 package app.paralino.android.interop.screen
 
 import android.app.Activity
+import app.paralino.android.interop.billing.CaptureQuality
 import android.content.Context
 import android.content.Intent
 import androidx.activity.result.ActivityResultLauncher
@@ -25,6 +26,8 @@ import kotlin.coroutines.resumeWithException
  *
  * 屏蔽（第五阶段）：截到的帧在被看手机源头经 MaskingGate 打码后才编码回传
  * （见 ScreenShareService.maskAndEncodeScreenshot），原文不传输/不保存/不进日志。
+ * 未付费截屏免费半屏（左半马赛克、右半显示，源头处理）；
+ * [captureQualityProvider] 须以验签权益判定，未注入按免费半屏。
  * [maskingGate] 可空注入：未注入且屏蔽启用（默认）时 fail-closed——
  * 截屏失败报错、不发送任何画面；只有主人自己关闭屏蔽才发送未打码画面。
  */
@@ -33,6 +36,7 @@ class SingleShotCapture(
     private val maskingGate: MaskingGate? = null,
     private val maskingSettingsProvider: (() -> MaskingSettings)? = null,
     private val foregroundPackageProvider: ForegroundPackageProvider? = null,
+    private val captureQualityProvider: (() -> CaptureQuality)? = null,
 ) {
     private val appContext: Context = activity.applicationContext
     private var pendingPeerDeviceId: String? = null
@@ -74,6 +78,10 @@ class SingleShotCapture(
         }
         if (foregroundPackageProvider != null) {
             ScreenShareRuntime.foregroundPackageProvider = foregroundPackageProvider
+        }
+        // 完整度只认验签权益判定；未注入时 Service 按 HALF_FREE 处理。
+        if (captureQualityProvider != null) {
+            ScreenShareRuntime.captureQualityProvider = captureQualityProvider
         }
         pendingPeerDeviceId = peerDeviceId
         pendingCallback = onResult

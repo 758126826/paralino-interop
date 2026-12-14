@@ -16,7 +16,7 @@ import app.paralino.android.interop.ui.InteropFeature
  *   （NOT_PURCHASED→NotOwned，ACTIVE→Owned，REVOKED→Revoked）；
  * - [PaywallConfig.officialPaymentEnabled] 与核心组
  *   `BillingConfig.officialPaymentEnabled` 同名同义，默认关；
- * - 付费四项与核心组 `PaidFeatureConfig.DEFAULT_PAID_SCOPES` 一致。
+ * - 付费锁定三项与核心组 `PaidFeatureConfig.DEFAULT_PAID_SCOPES` 一致；截屏免费半屏。
  *
  * 铁律（文案与逻辑都不得违背）：
  * - 付费解锁的是「功能使用权」，不等于对方同意查看；对方授权 / 屏蔽规则不变，
@@ -48,15 +48,23 @@ const val PAYWALL_PRICE_TEXT: String = "¥$PAYWALL_PRICE_YUAN"
 const val PAYWALL_PRODUCT_NAME: String = "摄像头与屏幕功能解锁（一次性）"
 
 /**
- * 付费功能四项：前置摄像头 / 后置摄像头 / 实时屏幕 / 截屏。
+ * 付费锁定三项：前置摄像头 / 后置摄像头 / 实时屏幕。
+ * 截屏免费可用（未付费右半显示、左半马赛克，付费完整显示），不锁定。
  * 其余入口（位置 / 相册 / 麦克风 / 应用情况）免费，付费墙不得误导为收费。
  */
 val PAID_FEATURES: List<InteropFeature> = listOf(
     InteropFeature.CAMERA_FRONT,
     InteropFeature.CAMERA_BACK,
     InteropFeature.SCREEN_LIVE,
-    InteropFeature.SCREEN_CAPTURE,
 )
+
+/** 付费墙展示的解锁项：付费三项 + 完整截屏（截屏免费半屏，付费完整）。 */
+val PAYWALL_UNLOCK_FEATURES: List<InteropFeature> =
+    PAID_FEATURES + InteropFeature.SCREEN_CAPTURE
+
+/** 截屏是否处于免费半屏（未付费）：面板标注「免费半屏」用。 */
+fun InteropFeature.isFreeHalfCapture(paidUnlocked: Boolean): Boolean =
+    this == InteropFeature.SCREEN_CAPTURE && !paidUnlocked
 
 /** 该入口是否属于付费功能。面板锁标识与点击分流统一用本函数判定。 */
 fun InteropFeature.isPaidFeature(): Boolean = this in PAID_FEATURES
@@ -329,18 +337,17 @@ enum class PurchaseLink(val label: String) {
  * @param officialPaymentEnabled 是否展示微信/支付宝官方商户支付。
  *   默认 false（方案一定版：激活码 + 个人收款码手动发码）：关时官方支付
  *   按钮完全不渲染；办个体户执照开通商户后置 true 才展示官方支付区。
- * @param wechatId 作者微信号占位，待 Young 提供；为空时不展示复制行。
+ * @param wechatId 作者微信号（Young 2026-12-14 提供：JL39023）。
  * @param qqNumber 作者 QQ 号占位，待 Young 提供；为空时不展示复制行。
  * @param xianyuUrl 闲鱼商品链接占位，Young 上架后填入；为空时不展示该入口。
  * @param afdianUrl 爱发电链接占位，Young 上架后填入；为空时不展示该入口。
  * @param authorContactText 联系作者的说明文案（联系方式由 Young 填入，
- *   不写死在代码里，避免换号改版）。TODO(Young)：提供微信号 / QQ 后
- *   填入 [wechatId] / [qqNumber]，未填时 UI 明示待公布。
+ *   联系方式默认值见 [wechatId]。
  * @param claimAutoUnlockNoticeText 自动开通与虚假单号封禁提示文案。
  */
 data class PaywallConfig(
     val officialPaymentEnabled: Boolean = false,
-    val wechatId: String? = null,
+    val wechatId: String? = "JL39023",
     val qqNumber: String? = null,
     val xianyuUrl: String? = null,
     val afdianUrl: String? = null,

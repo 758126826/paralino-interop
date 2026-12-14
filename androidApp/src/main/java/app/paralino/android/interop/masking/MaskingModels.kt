@@ -108,6 +108,9 @@ enum class MaskReason {
 
     /** OCR 失败/超时/结果不确定，fail-closed 整帧打码。 */
     OCR_UNCERTAIN,
+
+    /** 未付费免费半屏截屏：左半边马赛克（付费完整显示，见 CaptureQuality）。 */
+    FREE_TIER_HALF,
 }
 
 /** 一个待打码区域。[rect] 已外扩，可直接绘制。 */

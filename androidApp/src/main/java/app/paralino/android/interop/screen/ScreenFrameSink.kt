@@ -1,6 +1,7 @@
 package app.paralino.android.interop.screen
 
 import android.media.Image
+import app.paralino.android.interop.billing.CaptureQuality
 import app.paralino.android.interop.masking.MaskingGate
 import app.paralino.android.interop.masking.MaskingSettings
 
@@ -51,6 +52,14 @@ object ScreenShareRuntime {
     /** 单帧截屏结果回调（JPEG 字节），由 SingleShotCapture 注册，截完即清空。 */
     @Volatile
     var singleShotCallback: ((Result<ByteArray>) -> Unit)? = null
+
+    /**
+     * 截屏完整度提供者（第十阶段）：接入层以验签通过的请求方权益令牌
+     * 判定（PaywallGate.captureQuality 口径）后注入。
+     * 未注入/判定失败一律 HALF_FREE（免费半屏），绝不默认给完整图。
+     */
+    @Volatile
+    var captureQualityProvider: (() -> CaptureQuality)? = null
 
     /**
      * 屏蔽门（A 组 masking/ 实现），截屏/实时帧发送前打码。

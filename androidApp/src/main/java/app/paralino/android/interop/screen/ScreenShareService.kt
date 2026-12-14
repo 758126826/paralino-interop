@@ -242,6 +242,10 @@ class ScreenShareService : Service() {
                     gate = ScreenShareRuntime.maskingGate,
                     settings = settings,
                     foregroundPackage = foregroundPackage,
+                    // 完整度认验签权益；未注入/异常一律免费半屏，不给完整图。
+                    quality = runCatching {
+                        ScreenShareRuntime.captureQualityProvider?.invoke()
+                    }.getOrNull() ?: app.paralino.android.interop.billing.CaptureQuality.HALF_FREE,
                 )
             }
             masked = maskedBitmap

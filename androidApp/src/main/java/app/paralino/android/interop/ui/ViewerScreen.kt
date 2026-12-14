@@ -106,6 +106,9 @@ fun ViewerScreen(
     videoContent: (@Composable () -> Unit)? = null,
     maskedReason: MaskReason? = null,
     regionMaskReason: MaskReason? = null,
+    /** 未付费截屏免费半屏：显示「付费解锁完整截屏」引导条。 */
+    captureFreeHalf: Boolean = false,
+    onUpgradeCapture: (() -> Unit)? = null,
 ) {
     val isTerminal = connectionState == ViewerConnectionState.REJECTED ||
         connectionState == ViewerConnectionState.EXPIRED ||
@@ -280,6 +283,36 @@ fun ViewerScreen(
             )
         }
 
+        // 免费半屏引导：未付费截屏只显示右半边，引导付费解锁完整截屏
+        if (captureFreeHalf && !isTerminal) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(horizontal = 16.dp, vertical = 104.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(Color.Black.copy(alpha = 0.55f))
+                    .then(
+                        if (onUpgradeCapture != null) {
+                            Modifier.clickable(onClick = onUpgradeCapture)
+                        } else {
+                            Modifier
+                        },
+                    )
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "免费半屏截屏 · 付费解锁完整截屏",
+                    style = MaterialTheme.typography.caption.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
+
         // 底部控制栏：半透明深色胶囊，停止按钮红色居中放大
         if (!isTerminal) {
             Row(
@@ -343,7 +376,7 @@ fun ViewerScreen(
                 if (onScreenshot != null) {
                     ViewerControlButton(
                         icon = CoreAppIcons.Visibility.asPainterResource(),
-                        label = "截屏",
+                        label = if (captureFreeHalf) "半屏截屏" else "截屏",
                         onClick = onScreenshot,
                     )
                 }

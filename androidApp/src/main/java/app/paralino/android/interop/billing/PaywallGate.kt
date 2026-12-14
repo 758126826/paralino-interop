@@ -16,7 +16,7 @@ import app.paralino.android.interop.model.ConsentScope
  *   本类不读任何明文「已购」标记。
  *
  * 拦截点（接线细节见 INTEGRATION.md 第六阶段与 BILLING_ANDROID.md）：
- * 1. 互通面板八入口中四个付费项（屏幕 / 截屏 / 前置 / 后置）点击时；
+ * 1. 互通面板八入口中三个付费项（屏幕 / 前置 / 后置）点击时；截屏免费半屏不拦截；
  * 2. 观看页进入与切换摄像头朝向时（防面板外深链 / 会话中途权益被撤销）；
  * 3. 录制开关开启时（按会话 scope 判定，见 [checkRecording]）；
  * 4. 会话真正启动前复核一次（防付费页返回后状态变化）。
@@ -77,6 +77,27 @@ class PaywallGate(
      * 免费画面的录制（如相册存库）走 check(对应 scope) 自然放行。
      */
     fun checkRecording(sessionScope: ConsentScope): PaywallDecision = check(sessionScope)
+
+    /**
+     * 截屏完整度：截屏本身免费放行（[check] 对 SCREEN_CAPTURE 返回 Allowed），
+     * 未付费为 [CaptureQuality.HALF_FREE]（左半马赛克），
+     * 权益令牌含 screen.capture 且有效为 [CaptureQuality.FULL_PAID]。
+     * 请求方 UI 用它标注「免费半屏」；被截手机源头处理时，
+     * 接入层须以验签通过的请求方权益令牌判定后传入截屏管线，
+     * 未能验签一律按 HALF_FREE（fail-safe，不给完整图）。
+     */
+    fun captureQuality(): CaptureQuality {
+        val entitlement = entitlementProvider() ?: return CaptureQuality.HALF_FREE
+        val now = nowProvider()
+        return if (entitlement.status != EntitlementStatus.REVOKED &&
+            !entitlement.isExpiredAt(now) &&
+            entitlement.covers(ConsentScope.SCREEN_CAPTURE)
+        ) {
+            CaptureQuality.FULL_PAID
+        } else {
+            CaptureQuality.HALF_FREE
+        }
+    }
 
     /** 当前权益综合状态（付费页 / 设置页展示用；无令牌 = 未购）。 */
     fun currentStatus(): EntitlementStatus {

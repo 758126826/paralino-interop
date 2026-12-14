@@ -85,7 +85,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
-* 付费墙页（第六阶段 C 组）：摄像头 / 屏幕四项功能 ¥50 一次性解锁。
+* 付费墙页（第六阶段 C 组）：摄像头 / 屏幕功能 ¥50 一次性解锁（截屏免费半屏）。
 *
 * 无状态 Composable：状态经 [PaywallUiState] 下发，动作经 [PaywallActions]
 * 上报；主开通路径为个人收款码 + 交易单号提交自动开通（事后核查、
@@ -108,7 +108,7 @@ import kotlinx.coroutines.withContext
 */
 internal const val REFUND_POLICY_PLACEHOLDER: String =
 "退款说明：付款后功能未能开通、重复付款或因系统故障无法使用的，可全额退款；" +
-"付费功能开通后 7 天内未使用的，可申请退款；已正常使用的虚拟商品不支持无理由退款；" +
+"已开通使用的虚拟商品不支持无理由退款；" +
 "提交虚假交易单号被封禁的，不予退款。退款原路返回微信/支付宝，一般 3-7 个工作日到账。" +
 "申请退款请联系 JL39023 并提供交易单号。"
 
@@ -249,19 +249,19 @@ color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 Spacer(Modifier.height(20.dp))
 
 Text(
-text = "解锁后可用的四项功能",
+text = "解锁后可用的功能",
 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(4.dp))
 Text(
-text = "位置、相册、麦克风、应用情况四项仍为免费，不受影响。",
+text = "位置、相册、麦克风、应用情况仍为免费；截屏免费半屏（右半显示、左半马赛克），付费后完整显示。",
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
 )
 Spacer(Modifier.height(14.dp))
 
-// 四项付费功能说明（名称 + 对方同意后能看到什么，与面板文案一致）
+// 解锁项说明（付费三项 + 完整截屏，名称 + 说明与面板文案一致）
 Column(
 modifier = Modifier
 .fillMaxWidth()
@@ -269,7 +269,7 @@ modifier = Modifier
 .background(MaterialTheme.colors.surface)
 .padding(horizontal = 16.dp, vertical = 6.dp),
 ) {
-PAID_FEATURES.forEachIndexed { index, feature ->
+PAYWALL_UNLOCK_FEATURES.forEachIndexed { index, feature ->
 Row(
 modifier = Modifier
 .fillMaxWidth()
@@ -295,14 +295,18 @@ Column(modifier = Modifier.weight(1f)) {
 Text(
 text = when (feature) {
 app.paralino.android.interop.ui.InteropFeature.SCREEN_LIVE -> "实时屏幕"
-app.paralino.android.interop.ui.InteropFeature.SCREEN_CAPTURE -> "截屏录制"
+app.paralino.android.interop.ui.InteropFeature.SCREEN_CAPTURE -> "完整截屏"
 else -> feature.title
 },
 style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(2.dp))
 Text(
-text = feature.consentDetail,
+text = if (feature == app.paralino.android.interop.ui.InteropFeature.SCREEN_CAPTURE) {
+"未付费可免费截屏，只显示右半边、左半边马赛克；付费后完整显示。对方同意与系统弹窗照常。"
+} else {
+feature.consentDetail
+},
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 lineHeight = 18.sp,
@@ -311,7 +315,7 @@ color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 )
 }
 }
-if (index < PAID_FEATURES.lastIndex) {
+if (index < PAYWALL_UNLOCK_FEATURES.lastIndex) {
 Box(
 modifier = Modifier
 .fillMaxWidth()
@@ -537,7 +541,7 @@ private fun OwnedContent(order: PaywallOrderInfo?, actions: PaywallActions) {
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "前置摄像头、后置摄像头、实时屏幕、截屏录制四项功能已可使用，" +
+            text = "前置摄像头、后置摄像头、实时屏幕已解锁，截屏完整显示，" +
                 "一次购买长期有效，没有自动续费。",
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 20.sp,
@@ -594,7 +598,7 @@ private fun SuccessContent(order: PaywallOrderInfo, actions: PaywallActions) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "四项功能现在可以使用。每次查看仍须对方在弹窗中同意。",
+            text = "付费功能现在可以使用，截屏完整显示。每次查看仍须对方在弹窗中同意。",
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             ),
@@ -674,7 +678,7 @@ private fun ConsentHonestyCard() {
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "请注意：付费解锁的是你使用这四项功能的权利，不等于对方同意被查看。" +
+            text = "请注意：付费解锁的是你使用这些功能的权利，不等于对方同意被查看。" +
                 "每次查看摄像头或屏幕，仍须对方在弹窗中点「同意」才会开始；" +
                 "对方可随时停止，验证码等敏感内容屏蔽规则不变。",
             style = MaterialTheme.typography.body2.copy(
@@ -1100,7 +1104,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
             }
             is ActivationCodeState.Success -> {
                 CodeStateBanner(
-                    text = "兑换成功，已解锁四项功能。每次查看仍须对方在弹窗中同意。",
+                    text = "兑换成功，已解锁付费功能，截屏完整显示。每次查看仍须对方在弹窗中同意。",
                     isError = false,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1336,7 +1340,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "一次性解锁四项功能，长期有效，没有自动续费。付款前请核对金额为 $PAYWALL_PRICE_TEXT。",
+            text = "一次性解锁摄像头与实时屏幕，截屏由免费半屏升级为完整显示，长期有效，没有自动续费。付款前请核对金额为 $PAYWALL_PRICE_TEXT。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -1719,7 +1723,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
             }
             is ClaimUiState.Confirmed -> {
                 CodeStateBanner(
-                    text = "已自动开通四项功能。每次查看仍须对方在弹窗中同意；虚假单号查实将封禁权益。",
+                    text = "已自动开通付费功能，截屏完整显示。每次查看仍须对方在弹窗中同意；虚假单号查实将封禁权益。",
                     isError = false,
                 )
                 return@Column
