@@ -562,3 +562,85 @@ notification/ 包而非 screen/，避免 camera/audio 反向依赖 screen 包）
   与 OCR 周期暴露时长。
 - 通知 LOW 渠道在各厂商 ROM 的折叠/排序表现、锁屏停止可点性待真机确认；
   若某 ROM 把 LOW 通知折叠到不可见，须升回 DEFAULT（无声音配置）并记录。
+
+---
+
+## 第六阶段：付费（激活码主方案 + 官方支付骨架）（2026-12-14，B 组）
+
+新增目录：`billing/`（模型 / 门禁 / 验签存储 / 激活码兑换 / 订单客户端 /
+微信支付宝骨架）。细节见 billing/BILLING_ANDROID.md，本节只记接线要点。
+
+### 定版与铁律
+
+- 摄像头（前置/后置）+ 屏幕（实时/截屏）¥50 买断（5000 分 CNY，
+  商品 paid_features_v1，令牌 expiresAt=0 永久）；位置/相册/麦克风/
+  应用情况/保存库动作免费。付费范围可配置（PaidFeatureConfig）。
+- 用户无营业执照：主方案「个人收款码 + Young 手动发激活码 + App 内兑换」
+  （LicenseRedeemClient，POST /license/redeem）。微信/支付宝官方支付
+  骨架保留，`BillingConfig.officialPaymentEnabled` 默认 false，
+  Provider 返回 NotConfigured，UI 隐藏官方支付入口，只显示激活码兑换 +
+  购买指引。商户开通后按 BILLING_ANDROID.md 第 7 节启用。
+- **付费 ≠ 对方同意**：PaywallGate 只管本机权益，互通确认 / 常设授权 /
+  屏蔽 / 保存同意（saveAllowed）全部照常。没权益先付费再请求，
+  不先打扰对方弹窗；买了也照常等对方同意。
+- 权益以服务器 Ed25519 签名令牌为准（订单与激活码共用格式/验签/存储，
+  来源标注 order/license 仅展示）。客户端每次加载重验签，
+  无明文已购开关；商户密钥绝不进客户端。
+
+### 付费入口拦截点
+
+1. **互通面板八入口**（ui/InteropPanelScreen.kt）：屏幕 SCREEN_LIVE、
+   截屏 SCREEN_CAPTURE、前置 CAMERA_FRONT、后置 CAMERA_BACK 四个付费项，
+   点击先 `PaywallGate.check(scopeWireName)`；NeedsPayment 进付费页，
+   Allowed 才走原发起请求流程。未购时四卡片显示「¥50」角标
+   （`isPaidFeature` 判定），免费四项不变。
+2. **观看页**（ui/ViewerScreen.kt）：进入时按 feature 复核一次
+   （防面板外入口绕过）；切换前/后摄像头（onSwitchCamera）时按目标朝向
+   复核；截帧按钮（onScreenshot）按 SCREEN_CAPTURE 复核。
+   会话中途查到撤销：停止观看并提示权益已撤销，不继续出画面。
+3. **录制开关**（ui/vault/RecordingToggle.kt）：开启前
+   `PaywallGate.checkRecording(会话scope)` 与 saveAllowed 双门禁都过才可录；
+   未购禁用并提示先购买（与「对方未同意保存」文案区分），
+   录制中关闭不受限。免费画面录制自然放行付费层。
+4. **会话启动前复核**：对方同意、系统弹窗通过、真正启动采集/传输前
+   再 check 一次（防付费页返回后状态变化、撤销刚生效）。
+   被查看方一侧不查付费（付费是查看方权益），照常只查授权与屏蔽。
+
+### 接线与状态
+
+- DI（Koin）：BillingConfig.DEFAULT、EntitlementStore
+  （EntitlementTokenCodec + ParasodiumEntitlementVerifier 复用 parasodium，
+  minSdk 29 全版本可验签；java.security Ed25519 需 API 33+ 不作主路径）、
+  PaywallGate（entitlementProvider 接 store.loadEntitlementOrNull）、
+  OrderClient / LicenseRedeemClient（baseUrl 与 RelaySignalingClient 同源，
+  必须 https）、WechatPayProvider / AlipayProvider（开关关也可注册）。
+- 付费页（UI 层待接，Material2/AppColors）：¥50.00、解锁范围、购买指引
+  （个人收款码图片与文案由 Young 提供，提醒核对收款人）、激活码输入
+  （自动大写/分组展示、错误通俗文案、退避倒计时）、恢复购买入口；
+  明示「买的是本机权益，对方仍需同意」。
+- 离线/撤销：永久令牌离线可用；启动/进付费功能前距上次服务器校验
+  >24h 且有网时查 /entitlement/status，查到退款撤销立即失效；
+  7 天联系不上服务器只提示不硬锁。换机同账号恢复购买（服务器为新
+  deviceId 重签令牌），或联系 Young 凭付款凭证重发激活码。
+- 待补：`interop_billing` prefs 排除备份/迁移；发布前内置服务器公钥
+  （EntitlementPublicKey.BUILT_IN_BASE64URL，现为空走 TOFU）；
+  ECS 中继上 https（域名+证书）后付费接口才能上线。
+
+### 真机清单（第六阶段新增）
+
+- [ ] 未购点四付费项进付费页，免费四项直达授权；付费角标只在四付费项。
+- [ ] 激活码兑换成功后四付费项放行到对方确认弹窗；输错/已兑换/作废/
+      限速文案正确；连错退避倒计时，重启不清零。
+- [ ] 兑换后断网重启付费功能可用；服务器撤销后联网立即失效；
+      篡改本地数据按未购处理；换机同账号恢复成功。
+- [ ] 录制开关：未购禁用提示购买、未同意保存禁用提示保存同意，
+      两者都过才可录；观看页切换摄像头/截帧复核生效。
+- [ ] 官方支付开关关：无微信/支付宝入口，Provider 返回未开通。
+- [ ] API 29 真机令牌验签通过；抓包激活码/令牌只走 https，日志无敏感串。
+
+### 未验证项（第六阶段 B 组）
+
+- 未编译、未真机；服务器契约未联调（签名对象为 canonical JSON 字节、
+  激活码规范化一致性、错误码、公钥编码、换机重签策略需与 A 组对齐，
+  用测试向量验证）。付费页 UI 与购买指引待接。客户端破解无法绝对防住，
+  兜底靠服务器一次性激活码/账号绑定/撤销名单，见 BILLING_ANDROID.md。

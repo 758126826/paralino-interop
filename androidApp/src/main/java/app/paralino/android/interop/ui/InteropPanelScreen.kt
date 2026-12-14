@@ -44,6 +44,8 @@ import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
+import app.paralino.android.interop.ui.billing.PaidLockBadge
+import app.paralino.android.interop.ui.billing.isPaidFeature
 
 /**
  * 互通（Interop）UI 层共用类型 + 成员互通面板。
@@ -386,6 +388,12 @@ internal fun InteropErrorBanner(
  *
  * @param statuses 八个入口状态，缺失的入口按 IDLE 展示，顺序固定按 [InteropFeature] 枚举序。
  * @param activeSharingCount 正在共享的数量，>0 时顶部显示常驻提示条（详细状态条见 SharingStatusBar）。
+ * @param paidFeaturesUnlocked 付费四项（前置 / 后置摄像头、实时屏幕、截屏）是否已解锁。
+ *   默认 true（保持既有调用方与预览行为不变）；未购时传 false，四张卡右上角显示
+ *   锁 + ¥50 角标（见 ui/billing/PaywallLockBadge.kt）。免费入口不受影响。
+ *   付费解锁的是功能使用权，不等于对方同意查看，授权流程不变。
+ * @param onPaidFeatureLockedClick 未购时点击付费卡片的回调（跳付费墙）。
+ *   为 null 时回落到 [onFeatureClick]，由调用方自行分流。
  */
 @Composable
 fun InteropPanelScreen(
@@ -396,6 +404,8 @@ fun InteropPanelScreen(
     onStopFeature: (InteropFeature) -> Unit,
     modifier: Modifier = Modifier,
     onBack: (() -> Unit)? = null,
+    paidFeaturesUnlocked: Boolean = true,
+    onPaidFeatureLockedClick: ((InteropFeature) -> Unit)? = null,
 ) {
     val byFeature = statuses.associateBy { it.feature }
     val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
@@ -522,9 +532,17 @@ fun InteropPanelScreen(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 rowItems.forEach { status ->
+                    val locked = !paidFeaturesUnlocked && status.feature.isPaidFeature()
                     InteropFeatureCard(
                         status = status,
-                        onClick = { onFeatureClick(status.feature) },
+                        locked = locked,
+                        onClick = {
+                            if (locked && onPaidFeatureLockedClick != null) {
+                                onPaidFeatureLockedClick(status.feature)
+                            } else {
+                                onFeatureClick(status.feature)
+                            }
+                        },
                         onStop = { onStopFeature(status.feature) },
                         modifier = Modifier.weight(1f),
                     )
@@ -569,6 +587,8 @@ private fun InteropFeatureCard(
     onClick: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
+    /** 付费未购：右上角锁 + ¥50 角标替代箭头，点击跳付费墙（由面板分流）。 */
+    locked: Boolean = false,
 ) {
     val state = status.state
     val isActive = state == InteropConsentState.ACTIVE
@@ -628,12 +648,16 @@ private fun InteropFeatureCard(
                     tint = iconTint,
                 )
             }
-            Icon(
-                painter = CoreAppIcons.ChevronRight.asPainterResource(),
-                contentDescription = null,
-                modifier = Modifier.size(20.dp),
-                tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
-            )
+            if (locked) {
+                PaidLockBadge()
+            } else {
+                Icon(
+                    painter = CoreAppIcons.ChevronRight.asPainterResource(),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         Text(
@@ -746,6 +770,25 @@ private fun InteropPanelPreviewDark() {
                 onFeatureClick = {},
                 onStopFeature = {},
                 onBack = {},
+            )
+        }
+    }
+}
+
+@Preview(name = "互通面板 · 付费未购", showBackground = true, heightDp = 900)
+@Composable
+private fun InteropPanelPreviewLocked() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            InteropPanelScreen(
+                memberName = "妈妈",
+                memberSubtitle = "家人组 · 在线",
+                statuses = previewStatuses(),
+                onFeatureClick = {},
+                onStopFeature = {},
+                onBack = {},
+                paidFeaturesUnlocked = false,
+                onPaidFeatureLockedClick = {},
             )
         }
     }

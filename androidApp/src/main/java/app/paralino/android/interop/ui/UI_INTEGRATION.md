@@ -298,3 +298,83 @@ MaskingSettingsCard(
   点击 push `SecurityExplainScreen(onBack = { pop() })`；导航目的地
   仿第 4 节加 `@Serializable data object InteropSecurityExplain : AppScreen`。
   本页无状态、无参数（仅 onBack），两处入口共用同一页。
+
+## 9. 付费墙入口接法（第六阶段 C 组，方案一定版）
+
+定版方案（2026-12-14 Young 已选）：**激活码 + 个人收款码手动发码**。
+摄像头/屏幕四项 ¥50 一次性解锁；用户扫个人收款码付款 → 联系作者发
+付款截图 → 作者发激活码 → 付费墙输入兑换自动解锁。微信/支付宝官方
+商户支付保留代码但开关默认关、完全不渲染，开通路径见 ../BILLING.md。
+
+新增 `ui/billing/` 三文件：
+
+| 文件 | 内容 |
+|---|---|
+| `billing/PaywallUiModels.kt` | 契约：价格常量 ¥50、`PAID_FEATURES` 四项、`PayProvider`、`PaywallOrderState`/`ActivationCodeState` 状态机、`PaywallEntitlement`、`PaywallConfig`（官方支付开关/收款联系方式/闲鱼爱发电链接占位）、`PaywallActions` 回调、激活码格式化（大写/分组/粘贴识别）。billing 核心组未落地时自定命名，核心组按此映射 |
+| `billing/PaywallScreen.kt` | 付费墙页：价格大字、四项说明、诚实卡（付费≠对方同意）、激活码兑换主区（输入/兑换/成功/失败/已兑换/限速）、收款码占位区（微信/支付宝切换、步骤 1-2-3、联系方式一键复制、防诈骗提醒）、恢复权益、已购状态与订单信息；官方支付区仅 `officialPaymentEnabled=true` 时渲染 |
+| `billing/PaywallLockBadge.kt` | 付费锁标识：`PaidLockBadge`（小锁+¥50 角标）、`PaidUnlockedBadge`（已解锁）、`PaidLockIcon` |
+
+### 9.1 面板四个付费入口改造（已直接改 InteropPanelScreen）
+
+`InteropPanelScreen` 新增两个带默认值参数，既有调用方与预览不变：
+
+```kotlin
+InteropPanelScreen(
+    // ...原参数不变...
+    paidFeaturesUnlocked = entitlement is PaywallEntitlement.Owned,
+    onPaidFeatureLockedClick = { feature -> nav.push(InteropPaywall) },
+)
+```
+
+- 付费四项 = 前置摄像头 / 后置摄像头 / 实时屏幕 / 截屏
+  （`billing.PAID_FEATURES`，判定用 `feature.isPaidFeature()`）；
+- 未购（`paidFeaturesUnlocked=false`）：四张卡右上角箭头换成
+  `PaidLockBadge`（小锁 + ¥50），点击走 `onPaidFeatureLockedClick`
+  跳付费墙，不进授权请求弹窗；免费四入口（位置/相册/麦克风/应用情况）
+  完全不变；
+- 已购：角标消失，卡片与点击恢复原样，授权流程不变——付费解锁的是
+  功能使用权，每次查看仍须对方同意；
+- `onPaidFeatureLockedClick` 为 null 时回落 `onFeatureClick`，
+  由调用方自行分流。
+
+### 9.2 付费墙导航与接线
+
+导航目的地仿第 4 节加 `@Serializable data object InteropPaywall : AppScreen`，
+入口除面板锁卡外，建议设置页加「摄像头与屏幕功能」行（未购显示
+`PaidLockBadge`，已购显示 `PaidUnlockedBadge`）。
+
+```kotlin
+PaywallScreen(
+    state = paywallUiState,   // ViewModel 持有：entitlement/codeInput/codeState/config
+    actions = object : PaywallActions {
+        override fun onCodeInputChange(raw: String) {
+            // 格式化回填：自动大写、4 位分组、粘贴识别
+            state = state.copy(codeInput = formatActivationCode(raw))
+        }
+        override fun onRedeemCode() { /* 服务端校验码 → 成功置 Owned；同设备重兑幂等 */ }
+        override fun onCopyContact(kind: ContactKind) { /* 复制微信号/QQ + 已复制反馈 */ }
+        override fun onOpenPurchaseLink(link: PurchaseLink) { /* 打开闲鱼/爱发电链接 */ }
+        override fun onRestorePurchase() { /* 恢复权益：查服务端权益，恢复不了引导联系作者 */ }
+        override fun onPay(provider: PayProvider) { /* 官方支付开通后：下单拉起，成功认服务端回调 */ }
+        // onProviderSelected/onAgreementCheckedChange/onRetry/
+        // onOpenTerms/onOpenPrivacy/onStartUsing/onClose 按名实现
+    },
+)
+```
+
+配置注入（`PaywallConfig`）：`officialPaymentEnabled` 默认 false；
+`wechatId`/`qqNumber` 待 Young 提供后填入（为空不展示复制行）；
+`xianyuUrl`/`afdianUrl` 上架后填入（为空不展示入口）。
+收款码图片替换点见 `PaywallScreen.PurchaseQrSection` 注释
+（`drawable-nodpi/pay_qr_wechat.png`、`pay_qr_alipay.png`）。
+
+### 9.3 文案铁律与未验证项
+
+- 诚实卡不可删改：付费解锁功能使用权，不等于对方同意查看；
+  对方授权/屏蔽规则不变。退款文案为占位【待确认】，Young 定版前
+  不得对外发布（见 ../BILLING.md 第 5 节）；
+- 无虚假紧迫营销：无倒计时、无原价划线、无名额话术；
+- 未编译、未真机：Material2 `OutlinedTextField`/`Checkbox` API、
+  `CoreAppIcons.Lock/CheckCircle/ContentCopy/LicenseTicket` 图标名、
+  内部组件跨子包引用（`interopAccentContent` 等 internal 函数）、
+  预览渲染均为静态核对，首次编译需确认；真机清单见 ../BILLING.md 第 8 节。
