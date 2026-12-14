@@ -124,8 +124,9 @@ class MicShareController(
             audit(peerDeviceId, AuditAction.REJECTED, "票据无效或已过期，未启动麦克风")
             return Result.failure(SecurityException("授权票据无效或已过期"))
         }
-        if (grantVerifier != null &&
-            !runCatching { grantVerifier.verify(grant) }.getOrDefault(false)
+        val verifier = grantVerifier
+        if (verifier != null &&
+            !runCatching { verifier.verify(grant) }.getOrDefault(false)
         ) {
             audit(peerDeviceId, AuditAction.REJECTED, "票据签名校验失败，未启动麦克风")
             return Result.failure(SecurityException("授权票据签名校验失败"))

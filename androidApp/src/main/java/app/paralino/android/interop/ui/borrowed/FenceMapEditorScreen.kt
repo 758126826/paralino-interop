@@ -970,14 +970,14 @@ private fun FenceDraftCircle(center: LatLng, radiusMeters: Double) {
 /** 多边形预览：描画中画折线+顶点，闭合后加填充。坐标转 GCJ-02 上图。 */
 @Composable
 private fun FenceDraftPolygon(vertices: List<FenceVertex>, closed: Boolean) {
-    val displayPoints = remember(vertices) {
+    val displayPoints: List<Position> = remember(vertices) {
         vertices.map {
             val display = LatLng(it.lat, it.lng).toMapLatLng()
             Position(longitude = display.lng, latitude = display.lat)
         }
     }
     if (closed && displayPoints.size >= 3) {
-        val polygon = remember(displayPoints) {
+        val polygon: Polygon = remember(displayPoints) {
             Polygon(coordinates = listOf(displayPoints + displayPoints.first()))
         }
         val fillSource = rememberGeoJsonSource(
@@ -992,12 +992,12 @@ private fun FenceDraftPolygon(vertices: List<FenceVertex>, closed: Boolean) {
         )
     }
     if (displayPoints.size >= 2) {
-        val linePoints = if (closed) {
+        val linePoints: List<Position> = if (closed) {
             displayPoints + displayPoints.first()
         } else {
             displayPoints
         }
-        val line = remember(linePoints) {
+        val line: LineString = remember(linePoints) {
             LineString(coordinates = linePoints)
         }
         val lineSource = rememberGeoJsonSource(

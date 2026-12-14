@@ -53,7 +53,8 @@ import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.RtpSender
 import org.webrtc.audio.JavaAudioDeviceModule
-import org.webrtc.audio.WebRtcAudioEffects
+import android.media.audiofx.AcousticEchoCanceler
+import android.media.audiofx.NoiseSuppressor
 
 /**
  * WebRTC 真实实现骨架（第八阶段 C 组，未编译、未真机验证）。
@@ -215,12 +216,12 @@ class WebRtcPeerConnectionFactory(
             JavaAudioDeviceModule.builder(context)
                 .setUseHardwareAcousticEchoCanceler(
                     runCatching {
-                        WebRtcAudioEffects.isAcousticEchoCancelerSupported()
+                        AcousticEchoCanceler.isAvailable()
                     }.getOrDefault(false),
                 )
                 .setUseHardwareNoiseSuppressor(
                     runCatching {
-                        WebRtcAudioEffects.isNoiseSuppressorSupported()
+                        NoiseSuppressor.isAvailable()
                     }.getOrDefault(false),
                 )
                 .createAudioDeviceModule()
