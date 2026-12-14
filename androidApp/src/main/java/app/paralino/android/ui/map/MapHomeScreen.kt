@@ -156,9 +156,10 @@ private fun MapHomeContent(
         }
     }
 
-    // 功能宫格已按用户要求移到群组页「创建新群组」入口下方
-    // （原 UI 群组选择器底部），地图主页上方不再重复放，
-    // 地图恢复整屏；点群组入口打开选择器即可用宫格。
+    // 功能宫格两处一致：群组页「创建新群组」下方 + 主页无群组
+    // 空状态「创建新群组」下方（下方 emptyStateExtraContent）。
+    // 点功能选成员直接发起，与群组页同一路由；地图本身整屏，
+    // 不在地图上方叠宫格。
     MainMapSheet(
         appState = appState,
         swipeableState = sheetState,
@@ -175,6 +176,24 @@ private fun MapHomeContent(
                 bottomOffset = bottomOffset,
                 onMainEvent = vm::onEvent,
                 onHistoryEvent = vm::onEvent
+            )
+        },
+        emptyStateExtraContent = {
+            HomeFeatureGrid(
+                isGuest = isGuest,
+                onFeatureClick = { feature ->
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnInteropFeature(
+                            feature.scopeWireName
+                        )
+                    )
+                },
+                onMoreClick = {
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnMoreFeatures
+                    )
+                },
+                onGuestRegisterLogin = onGuestRegisterLogin,
             )
         }
     )

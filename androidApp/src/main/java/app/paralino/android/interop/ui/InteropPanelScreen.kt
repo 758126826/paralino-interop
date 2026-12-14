@@ -57,7 +57,7 @@ import app.paralino.android.interop.ui.billing.isPaidFeature
  *
  * 铁律（与 model/ConsentModels.kt 一致，不可违背）：
  * - 全部为「互通确认」：发起请求后必须等对方在弹窗中明确同意，同意前不产生任何访问；
- * - 共享中必须常驻状态条（见 SharingStatusBar.kt），双方一键停止；
+ * - 共享中图标 ACTIVE 色 + 下方小字（见 SharingStatusBar.kt），点卡片/退出即停；
  * - 拒绝 / 过期必须明确展示（状态徽章 + 结果弹窗），不静默失败；
  * - 禁止任何静默 / 隐藏式设计。
  *
@@ -196,6 +196,12 @@ data class InteropFeatureStatus(
      * 免弹与否由对方手机判定；查看中（ACTIVE）图标更亮+呼吸+角标。
      */
     val authorized: Boolean = false,
+    /**
+     * 图标/标题下方小字，如「正在向妈妈共享 · 点此停止」/
+     * 「正在查看妈妈 · 退出即停」；非空时图标 ACTIVE 色。
+     * 不再用大停止按钮占卡片。
+     */
+    val sharingCaption: String? = null,
 )
 
 /** accent 在当前主题下的可读版本：浅色用 accentDark，深色用 accentLight（仿原作者卡片配色）。 */
@@ -422,7 +428,8 @@ internal fun InteropErrorBanner(
  *
  * 点击行为由调用方决定（建议：IDLE/REJECTED/EXPIRED → 弹发起请求弹窗；
  * WAITING → 展示等待中并可取消；ACTIVE → 进入对应查看页）。
- * ACTIVE 卡片上的「停止」直接回调 [onStopFeature]，一键停止不绕路。
+ * ACTIVE 卡片不再放大停止按钮：图标下方小字明示，退出查看即停；
+ * [onStopFeature] 保留兼容旧调用方。
  *
  * @param statuses 八个入口状态，缺失的入口按 IDLE 展示，顺序固定按 [InteropFeature] 枚举序。
  * @param activeSharingCount 正在共享的数量，>0 时顶部显示常驻提示条（详细状态条见 SharingStatusBar）。
@@ -769,7 +776,7 @@ private fun InteropFeatureCard(
     }
     // 图标明亮状态即权限状态：正常色=未授权，粉红=已授权，查看中更亮+呼吸+角标。
     val iconState = when {
-        isActive -> FeatureIconState.ACTIVE
+        isActive || status.sharingCaption != null -> FeatureIconState.ACTIVE
         status.authorized -> FeatureIconState.AUTHORIZED
         else -> FeatureIconState.NORMAL
     }
@@ -826,6 +833,19 @@ private fun InteropFeatureCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
+        if (status.sharingCaption != null) {
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = status.sharingCaption,
+                style = MaterialTheme.typography.caption.copy(
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = interopAccentContent(),
+                ),
+                maxLines = 2,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
         if (state == InteropConsentState.WAITING || isProblem) {
             Spacer(Modifier.height(8.dp))
             InteropStatusPill(state = state)
@@ -850,37 +870,6 @@ private fun InteropFeatureCard(
                     color = interopAccentContent(),
                 ),
             )
-        }
-        if (isActive) {
-            Spacer(Modifier.height(12.dp))
-            // 共享中卡片内一键停止，红色明确，不藏进二级菜单
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(AppColors.redMain)
-                    .clickable(onClick = onStop),
-                contentAlignment = Alignment.Center,
-            ) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Icon(
-                        painter = CoreAppIcons.StopCircle.asPainterResource(),
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                        tint = Color.White,
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        text = "停止共享",
-                        style = MaterialTheme.typography.button.copy(
-                            color = Color.White,
-                            fontWeight = FontWeight.SemiBold,
-                            fontSize = 13.sp,
-                        ),
-                    )
-                }
-            }
         }
     }
 }

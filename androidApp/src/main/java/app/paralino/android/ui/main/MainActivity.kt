@@ -134,7 +134,10 @@ fun RootApp(
             mutableStateOf(!onboardingSeenStore.hasSeen())
         }
         var ownSession by remember(sessionStore) {
-            mutableStateOf<AccountSession?>(sessionStore.load())
+            // 冷启动判定（任务 D）：勾选「记住账号」（含旧版本
+            // 会话）覆盖安装/重启后自动登录；未勾选的会话在此
+            // 清除回登录页。运行中每分钟复查仍用 load()。
+            mutableStateOf<AccountSession?>(sessionStore.loadForColdStart())
         }
         var isGuest by remember(guestModeStore) {
             mutableStateOf(guestModeStore.isGuest())

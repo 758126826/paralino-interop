@@ -210,7 +210,6 @@ private fun FenceMapEditorScreen(
     val tileFallback = rememberMapTileFallback(
         requestedLayer = mapLayer,
         reloadNonce = reloadNonce,
-        isMapLoaded = { mapLoaded },
     )
     val darkTheme = isSystemInDarkTheme()
 
@@ -357,7 +356,7 @@ private fun FenceMapEditorScreen(
     val mapState = key(reloadNonce) {
         rememberMapLibreMapState(
             mapsSDKProvider = null,
-            isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+            isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
             isSystemInDarkTheme = darkTheme,
             mapLayer = tileFallback.effectiveLayer,
             trafficTimestampMs = trafficTimestampMs,
@@ -445,10 +444,12 @@ private fun FenceMapEditorScreen(
                 },
                 onMapLoaded = {
                     mapLoaded = true
-                    tileFallback.clearTransientStatus()
+                    tileFallback.onMapLoaded()
                 },
                 onMapAttributionExpanded = {},
-                onMapLoadTimeout = { tileFallback.onLoadTimeout(mapLoaded) },
+                onMapLoadTimeout = { tileFallback.onLoadTimeout() },
+                loadAttemptKey = tileFallback.effectiveLayer.name +
+                    tileFallback.source.name + reloadNonce + trafficTimestampMs,
             )
 
             // 手指描画层：描画模式下盖住地图接管拖动，屏幕点反算经纬度。
@@ -612,7 +613,9 @@ private fun FenceMapEditorScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "可能是网络慢，或高德瓦片暂时连不上。" +
+                        text = (tileFallback.failureReason?.let {
+                            "失败原因：" + it + "。"
+                        } ?: "可能是网络慢，或地图瓦片暂时连不上。") +
                             "检查网络后点重试。",
                         style = MaterialTheme.typography.body2,
                     )

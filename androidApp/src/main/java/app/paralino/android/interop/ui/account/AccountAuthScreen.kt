@@ -22,6 +22,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Checkbox
+import androidx.compose.material.CheckboxDefaults
 import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.Icon
 import androidx.compose.material.IconButton
@@ -258,6 +260,45 @@ fun AccountAuthScreen(
                 if (state.inviteCodeInput.isNotBlank() && !state.inviteCodeValid) {
                     Spacer(Modifier.height(8.dp))
                     AccountFieldHint("邀请码以 ML 开头，请核对好友发你的码，或清空后注册。")
+                }
+            }
+
+            // 记住账号（任务 D）：勾选加密保存账号标识（不存密码），
+            // 下次自动填入/自动登录；取消勾选立即清除已记住账号。
+            Spacer(Modifier.height(10.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clickable(enabled = !state.isSubmitting) {
+                        actions.onRememberAccountChange(!state.rememberAccount)
+                    },
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = state.rememberAccount,
+                    onCheckedChange = actions::onRememberAccountChange,
+                    enabled = !state.isSubmitting,
+                    colors = CheckboxDefaults.colors(
+                        checkedColor = interopAccentContent(),
+                    ),
+                )
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "记住账号",
+                        style = MaterialTheme.typography.body1.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                    Text(
+                        text = "只记住手机号/邮箱，不存密码；下次自动登录，" +
+                            "更新软件也不用重新登录。取消勾选立即清除。",
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.62f),
+                            lineHeight = 18.sp,
+                        ),
+                    )
                 }
             }
 
@@ -762,6 +803,7 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onPasswordInputChange(raw: String) = Unit
     override fun onInviteCodeInputChange(raw: String) = Unit
     override fun onEmailCodeInputChange(raw: String) = Unit
+    override fun onRememberAccountChange(remember: Boolean) = Unit
     override fun onSendEmailCode() = Unit
     override fun onSubmit() = Unit
     override fun onGuestEnter() = Unit

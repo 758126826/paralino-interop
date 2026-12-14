@@ -65,12 +65,11 @@ fun HomeScreenMapLibreMapComposable(
     val tileFallback = rememberMapTileFallback(
         requestedLayer = requestedLayer,
         reloadNonce = reloadNonce,
-        isMapLoaded = { isMapLoaded },
     )
     val mapState = key(reloadNonce) {
         rememberMapLibreMapState(
             mapsSDKProvider = uiState.androidMapSDKProvider,
-            isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+            isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
             isSystemInDarkTheme = isDarkTheme,
             mapLayer = tileFallback.effectiveLayer,
             tileSource = tileFallback.source,
@@ -79,7 +78,7 @@ fun HomeScreenMapLibreMapComposable(
                 if (historyUiState != null) {
                     MapLibreLocationHistoryMapContent(
                         uiState = historyUiState,
-                        isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+                        isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
                         onEvent = onHistoryEvent
                     )
                 } else {
@@ -129,11 +128,13 @@ fun HomeScreenMapLibreMapComposable(
             },
             onMapLoaded = {
                 isMapLoaded = true
-                tileFallback.clearTransientStatus()
+                tileFallback.onMapLoaded()
             },
             onMapLoadTimeout = {
-                tileFallback.onLoadTimeout(isMapLoaded)
+                tileFallback.onLoadTimeout()
             },
+            loadAttemptKey = tileFallback.effectiveLayer.name +
+                tileFallback.source.name + reloadNonce,
             onMapAttributionExpanded = {
                 onMainEvent(MapHomeScreenUiEvent.OnMapAttributionExpanded(it))
             }

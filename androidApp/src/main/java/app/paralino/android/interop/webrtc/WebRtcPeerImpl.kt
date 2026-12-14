@@ -53,8 +53,6 @@ import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.RtpSender
 import org.webrtc.audio.JavaAudioDeviceModule
-import android.media.audiofx.AcousticEchoCanceler
-import android.media.audiofx.NoiseSuppressor
 
 /**
  * WebRTC 真实实现骨架（第八阶段 C 组，未编译、未真机验证）。
@@ -81,6 +79,13 @@ import android.media.audiofx.NoiseSuppressor
  */
 class WebRtcPeerConnectionFactory(
     context: Context,
+    /**
+     * ADM 录音/播放出错回调（中文明示）。必须注入非抛错实现：
+     * JavaAudioDeviceModule 默认错误回调直接抛 RuntimeException，
+     * 且发生在 ADM 录音线程，runCatching 兜不住，是打开麦克风
+     * 闪退的首要嫌疑。上层据此通知对方并结束会话。
+     */
+    @Volatile var onAudioError: ((String) -> Unit)? = null,
 ) : InteropPeerConnectionFactory {
 
     private val appContext: Context = context.applicationContext
@@ -108,7 +113,9 @@ class WebRtcPeerConnectionFactory(
         // ADM 的 native 构造跑在库加载之前，是双端同意瞬间闪退的首要嫌疑。
         ensureInitialized(appContext)
         eglBase = runCatching { EglBase.create() }.getOrNull()
-        audioDeviceModule = createAudioDeviceModule(appContext)
+        audioDeviceModule = createAudioDeviceModule(appContext) { message ->
+            runCatching { onAudioError?.invoke(message) }
+        }
         factory = try {
             PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(
@@ -206,28 +213,77 @@ class WebRtcPeerConnectionFactory(
         }
 
         /**
-         * ADM 创建兜底：硬件回声消除/降噪只在设备支持时开启
-         * （不支持还强开，部分机型 native 直接抛错）；整模块建不出来
-         * 时返回 null，Factory 用默认音频模块降级，不拖垮视频会话。
+         * ADM 创建兜底：
+         * - 必须注入非抛错的录音/播放错误回调。默认回调抛
+         *   RuntimeException 且在 ADM 线程，麦克风被占用/权限
+         *   被收回/前台服务类型未就绪时直接闪退，任何
+         *   runCatching 都兜不住；注入后转中文明示回传对方。
+         * - 硬件回声消除/降噪一律不开：部分机型（三星等）
+         *   强开硬件 AEC/NS 时 native 构造/录音启动直接崩，
+         *   改用 WebRTC 软件处理（addMicrophoneTrack 的
+         *   googEchoCancellation 等约束），效果够用且稳。
+         * - 整模块建不出来返回 null，Factory 用默认音频模块
+         *   降级，不拖垮视频会话（默认模块同样带默认抛错
+         *   回调，故仅作最后降级并在注释明示风险）。
          */
         private fun createAudioDeviceModule(
             context: Context,
-        ): JavaAudioDeviceModule? = runCatching {
-            JavaAudioDeviceModule.builder(context)
-                .setUseHardwareAcousticEchoCanceler(
-                    runCatching {
-                        AcousticEchoCanceler.isAvailable()
-                    }.getOrDefault(false),
-                )
-                .setUseHardwareNoiseSuppressor(
-                    runCatching {
-                        NoiseSuppressor.isAvailable()
-                    }.getOrDefault(false),
-                )
-                .createAudioDeviceModule()
-        }.getOrNull() ?: runCatching {
-            JavaAudioDeviceModule.builder(context).createAudioDeviceModule()
-        }.getOrNull()
+            onAudioError: (String) -> Unit,
+        ): JavaAudioDeviceModule? {
+            val recordCallback =
+                object : JavaAudioDeviceModule.AudioRecordErrorCallback {
+                    override fun onWebRtcAudioRecordInitError(
+                        errorMessage: String?,
+                    ) = onAudioError(
+                        "麦克风初始化失败：${errorMessage ?: "麦克风不可用"}" +
+                            "（请确认麦克风权限已允许、没被其他应用占用）",
+                    )
+
+                    override fun onWebRtcAudioRecordStartError(
+                        errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
+                        errorMessage: String?,
+                    ) = onAudioError(
+                        "麦克风启动失败：${errorMessage ?: errorCode?.name ?: "系统拒绝录音"}" +
+                            "（请保持应用在前台、确认麦克风权限已允许后重新请求）",
+                    )
+
+                    override fun onWebRtcAudioRecordError(
+                        errorMessage: String?,
+                    ) = onAudioError(
+                        "麦克风录音出错：${errorMessage ?: "录音中断"}" +
+                            "（可能被其他应用占用或权限被收回）",
+                    )
+                }
+            val trackCallback =
+                object : JavaAudioDeviceModule.AudioTrackErrorCallback {
+                    override fun onWebRtcAudioTrackInitError(
+                        errorMessage: String?,
+                    ) = onAudioError(
+                        "声音播放初始化失败：${errorMessage ?: "扬声器不可用"}",
+                    )
+
+                    override fun onWebRtcAudioTrackStartError(
+                        errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode?,
+                        errorMessage: String?,
+                    ) = onAudioError(
+                        "声音播放启动失败：${errorMessage ?: errorCode?.name ?: "系统拒绝播放"}",
+                    )
+
+                    override fun onWebRtcAudioTrackError(
+                        errorMessage: String?,
+                    ) = onAudioError(
+                        "声音播放出错：${errorMessage ?: "播放中断"}",
+                    )
+                }
+            return runCatching {
+                JavaAudioDeviceModule.builder(context)
+                    .setUseHardwareAcousticEchoCanceler(false)
+                    .setUseHardwareNoiseSuppressor(false)
+                    .setAudioRecordErrorCallback(recordCallback)
+                    .setAudioTrackErrorCallback(trackCallback)
+                    .createAudioDeviceModule()
+            }.getOrNull()
+        }
 
         /**
          * 从 ScreenShareRuntime 现有注入点组装打码 hook：
@@ -578,6 +634,17 @@ class WebRtcScreenPeer internal constructor(
     fun addMicrophoneTrack() {
         synchronized(lock) {
             if (closed.get()) throw IllegalStateException("会话已结束，无法打开麦克风")
+            // 开轨前最后一道权限复查：无 RECORD_AUDIO 时 ADM
+            // 录音线程抛错闪退（默认回调），绝不硬开。
+            if (context.checkSelfPermission(
+                    android.Manifest.permission.RECORD_AUDIO,
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                throw IllegalStateException(
+                    "未授予麦克风权限，未打开麦克风" +
+                        "（请在系统设置里允许后重新请求）",
+                )
+            }
             if (audioTrack != null) return
             try {
                 val constraints = MediaConstraints().apply {

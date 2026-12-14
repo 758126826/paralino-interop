@@ -761,6 +761,18 @@ private fun InteropPanelWithNotices(
                 ConsentScope.fromWireName(feature.scopeWireName)
                     ?.let { it in sessionState.peerStanding[deviceId].orEmpty() }
             } ?: false,
+            // 图标下方小字：我正向对方共享 / 我正在查看对方。
+            sharingCaption = run {
+                val scope = ConsentScope.fromWireName(feature.scopeWireName)
+                when {
+                    scope != null && sessionState.sharing.any {
+                        it.peerDeviceId == memberDeviceId && it.scope == scope
+                    } -> "正在向${memberName}共享 · 点此停止"
+                    ui?.phase == OutgoingPhase.ACTIVE ->
+                        "正在查看${memberName} · 退出即停"
+                    else -> null
+                }
+            },
         )
     }
 
@@ -770,17 +782,46 @@ private fun InteropPanelWithNotices(
             null
         } else {
             runCatching {
-                StandingGrantRepository(context.applicationContext).load(deviceId)
-            }.getOrNull()?.let { grant ->
+                val repository =
+                    StandingGrantRepository(context.applicationContext)
+                repository.load(deviceId)?.let { grant ->
+                    grant to repository.verify(grant)
+                }
+            }.getOrNull()?.let { (grant, verified) ->
                 when {
                     grant.revoked -> "已撤销 · 点这里可重新设置"
                     grant.isExpiredAt(System.currentTimeMillis()) ->
                         "已过期 · 点这里重新设置"
-                    else -> "已开 ${grant.scopes.size} 项" +
+                    !verified ->
+                        "授权签名验不过（会弹窗）· 对方同意一次自动修复"
+                    else -> "已开 ${grant.scopes.size}/8 项" +
                         (if (grant.saveAllowed) " · 允许保存" else " · 不允许保存") +
-                        " · 点这里修改或撤销"
+                        " · 验签通过 · 点这里修改或撤销"
                 }
             } ?: "对方同意一次即全开 · 这里可逐项关"
+        }
+    }
+
+    // 退出功能自动停止（省电）：离开查看页停该项查看，离开成员
+    // 面板停对该成员的全部发起会话；对方随即停采集/停前台服务。
+    // 共享只在申请方查看期间开，不后台持续到票据过期。
+    DisposableEffect(memberDeviceId, viewingFeature) {
+        val deviceId = memberDeviceId
+        val feature = viewingFeature
+        onDispose {
+            if (deviceId != null && feature != null) {
+                ConsentScope.fromWireName(feature.scopeWireName)?.let { scope ->
+                    InteropSessionManager.stopSession(deviceId, scope)
+                }
+            }
+        }
+    }
+    DisposableEffect(memberDeviceId) {
+        val deviceId = memberDeviceId
+        onDispose {
+            if (deviceId != null) {
+                InteropSessionManager.stopOutgoingForMember(deviceId)
+            }
         }
     }
 
@@ -831,6 +872,17 @@ private fun InteropPanelWithNotices(
         }
     } else {
         Column(modifier = modifier.fillMaxSize()) {
+            // 常设授权命中诊断小字（最近一次判定/开通结果）。
+            sessionState.standingDiag?.let { diag ->
+                Text(
+                    text = diag,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(
+                        horizontal = 20.dp, vertical = 6.dp,
+                    ),
+                )
+            }
             // 阶段 F 收件箱：同意接收的剪贴板/文件/语音嵌在面板顶部。
             ExtrasInboxSection(
                 items = sessionState.extrasInbox.filter {
@@ -854,13 +906,30 @@ private fun InteropPanelWithNotices(
                         "当前是上游群组模式，成员不是自有服务器设备，" +
                             "不能真实互通。请回主界面从「互通」选自有群组成员。"
                     else -> {
+                        val scope = ConsentScope.fromWireName(
+                            feature.scopeWireName,
+                        )
+                        val sharingToMember = scope != null &&
+                            sessionState.sharing.any {
+                                it.peerDeviceId == memberDeviceId &&
+                                    it.scope == scope
+                            }
                         val ui = outgoing(feature)
-                        when (ui?.phase) {
-                            OutgoingPhase.WAITING ->
+                        when {
+                            // 我正向对方共享本项：点卡片即停止，
+                            // 不再发新请求打扰对方。
+                            sharingToMember && scope != null -> {
+                                InteropSessionManager.stopSession(
+                                    memberDeviceId, scope,
+                                )
+                                notice = "已停止向${memberName}共享" +
+                                    feature.title
+                            }
+                            ui?.phase == OutgoingPhase.WAITING ->
                                 notice = ui.detail.ifBlank { "请求已发送，等待对方确认" }
-                            OutgoingPhase.ACTIVE -> viewingFeature = feature
+                            ui?.phase == OutgoingPhase.ACTIVE ->
+                                viewingFeature = feature
                             else -> {
-                                // 截屏已有结果图时直接查看，不重复打扰对方。
                                 if (feature == InteropFeature.SCREEN_CAPTURE &&
                                     ui?.screenshotJpeg != null
                                 ) {
@@ -1109,52 +1178,25 @@ private fun InteropViewerContent(
                     }
                 },
             )
-            val selected = ui?.albumPhotos
-                ?.firstOrNull { it.id == selectedPhotoId }
-            if (selected != null) {
-                AlertDialog(
-                    onDismissRequest = { selectedPhotoId = null },
-                    title = { Text(selected.label) },
-                    text = {
-                        Column {
-                            val full = selected.fullJpeg
-                            if (full != null) {
-                                val bitmap = remember(full) {
-                                    BitmapFactory.decodeByteArray(full, 0, full.size)
-                                }
-                                if (bitmap != null) {
-                                    Image(
-                                        bitmap = bitmap.asImageBitmap(),
-                                        contentDescription = selected.label,
-                                        modifier = Modifier
-                                            .fillMaxWidth()
-                                            .aspectRatio(1f),
-                                        contentScale = ContentScale.Fit,
-                                    )
-                                }
-                                if (ui?.saveAllowed == true) {
-                                    TextButton(
-                                        onClick = {
-                                            InteropSessionManager
-                                                .saveAlbumPhotoToVault(
-                                                    memberDeviceId,
-                                                    selected.id,
-                                                )
-                                        },
-                                    ) { Text("保存到保险库") }
-                                } else {
-                                    Text("对方只同意查看、未同意保存。")
-                                }
-                            } else {
-                                Text("正在向对方请求原图…")
-                            }
-                        }
+            // 点图全屏大图：左右滑动/双指缩放/保存到保险库，
+            // 旧实现小弹窗 1:1 看不清（见 AlbumPhotoViewerScreen）。
+            if (selectedPhotoId != null && ui != null) {
+                AlbumPhotoViewerScreen(
+                    photos = ui.albumPhotos,
+                    initialPhotoId = selectedPhotoId!!,
+                    saveAllowed = ui.saveAllowed,
+                    onRequestPhoto = { photoId ->
+                        InteropSessionManager.requestAlbumPhoto(
+                            memberDeviceId, photoId,
+                        )
                     },
-                    confirmButton = {
-                        TextButton(onClick = { selectedPhotoId = null }) {
-                            Text("关闭")
-                        }
+                    onSaveToVault = { photoId ->
+                        InteropSessionManager.saveAlbumPhotoToVault(
+                            memberDeviceId, photoId,
+                        )
                     },
+                    onClose = { selectedPhotoId = null },
+                    modifier = Modifier.fillMaxSize(),
                 )
             }
         }
@@ -1174,8 +1216,9 @@ private fun InteropViewerContent(
                     } else {
                         "最近未使用"
                     },
-                    usageText = "近 24 小时 ${info.totalTimeInForegroundMs / 60000} 分钟",
+                    usageText = "近 7 天 ${info.totalTimeInForegroundMs / 60000} 分钟",
                     usageFraction = 0f,
+                    isCurrentForeground = info.isCurrentForeground,
                 )
             val maxUsage = snapshot?.recentApps
                 ?.maxOfOrNull { it.totalTimeInForegroundMs } ?: 1L
@@ -1196,6 +1239,11 @@ private fun InteropViewerContent(
                 modifier = modifier,
                 onBack = onBack,
                 errorText = if (snapshot == null) ui?.detail else null,
+                onRequestPermission = {
+                    InteropSessionManager.requestAppsPermissionGuide(
+                        memberDeviceId,
+                    )
+                },
             )
         }
         InteropFeature.LOCATION -> {

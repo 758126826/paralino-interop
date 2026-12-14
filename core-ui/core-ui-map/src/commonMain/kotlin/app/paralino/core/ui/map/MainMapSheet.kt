@@ -31,6 +31,8 @@ fun MainMapSheet(
     mapUiState: MapHomeScreenState,
     onEvent: (MapHomeScreenUiEvent) -> Unit,
     screenContent: @Composable () -> Unit,
+    // 主页无群组空状态「创建新群组」下方附加内容（安卓功能宫格）。
+    emptyStateExtraContent: @Composable () -> Unit = {},
 ) {
     LaunchedEffect(mapUiState.defaultSheetPosition) {
         snapshotFlow { mapUiState.defaultSheetPosition }
@@ -80,7 +82,8 @@ fun MainMapSheet(
                             state = groupsEmptyState,
                             onEvent = {
                                 onEvent(MapHomeScreenUiEvent.OnGroupsEmptyStateEvent(it))
-                            }
+                            },
+                            extraContent = emptyStateExtraContent,
                         )
                     }
                 }

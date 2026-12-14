@@ -13,6 +13,7 @@ import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
 import app.paralino.android.interop.notification.CompactShareNotification
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * 纯麦克风实时共享的前台服务（与摄像头同会话时改走 CameraShareService，
@@ -65,6 +66,7 @@ class MicShareService : Service() {
                         "（请保持应用在前台、确认麦克风权限已允许后重试）",
                 )
             }
+            MicShareRuntime.signalForeground(false)
             runCatching { stopSelf() }
             return START_NOT_STICKY
         }
@@ -110,6 +112,7 @@ class MicShareService : Service() {
                     "缺少麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）",
                 )
             }
+            MicShareRuntime.signalForeground(false)
             stopSelf()
             return
         }
@@ -135,9 +138,15 @@ class MicShareService : Service() {
                         "确认麦克风权限已允许后重新请求）",
                 )
             }
+            MicShareRuntime.signalForeground(false)
             stopSelf()
             return
         }
+        // 前台（microphone 类型）已真正进入，上层现在才可开
+        // WebRTC 音频轨。旧顺序服务异步启动、上层立刻开轨，
+        // Android 14+ 后台/常设授权时 ADM 在 microphone
+        // 前台服务就绪前录音被系统拒绝，录音线程抛错闪退。
+        MicShareRuntime.signalForeground(true)
 
         // 再启动采集。AudioSource 未注入（骨架阶段）时只保持常驻通知与停止路径，
         // 不假装在采集；正式接入由上层经 MicShareRuntime 注入真实实现与帧接收端。
@@ -157,19 +166,21 @@ class MicShareService : Service() {
         }
     }
 
-    /** 进入前台降级：microphone 类型 → 无类型参数，绝不抛回主线程。 */
+    /**
+     * 进入前台：API 30+ 只用 microphone 类型，绝不降级无类型。
+     * 无类型前台服务在 Android 14+ 不具备麦克风 while-in-use
+     * 资格，上层开轨后 ADM 录音被拒/抛错闪退；类型进入失败
+     * 就明示失败停服务。低版本无类型参数为系统唯一接法。
+     */
     private fun enterForeground(notification: Notification): Boolean {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
-            if (runCatching {
-                    startForeground(
-                        NOTIFICATION_ID,
-                        notification,
-                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                    )
-                }.isSuccess
-            ) {
-                return true
-            }
+            return runCatching {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                )
+            }.isSuccess
         }
         return runCatching {
             @Suppress("DEPRECATION")
@@ -183,6 +194,7 @@ class MicShareService : Service() {
             return
         }
         stopping = true
+        MicShareRuntime.signalForeground(false)
         runCatching { MicShareRuntime.audioSource?.stop() }
         runCatching { MicShareRuntime.frameSink?.onStopped(reason) }
         runCatching {
@@ -196,6 +208,7 @@ class MicShareService : Service() {
     }
 
     override fun onDestroy() {
+        MicShareRuntime.signalForeground(false)
         // 兜底释放：无论经哪条路径销毁，都不能让麦克风继续被占用。
         runCatching { MicShareRuntime.audioSource?.stop() }
         if (!stopping) {
@@ -273,12 +286,17 @@ class MicShareService : Service() {
          */
         /** 后台启动被系统拒绝时返回 false，绝不抛回同意/权限回调闪退。 */
         fun start(context: Context, peerDeviceId: String): Boolean {
+            // 先建就绪闩再发启动：上层 await 它，确认 microphone
+            // 前台服务真正进入后才开 WebRTC 音频轨（防竞态闪退）。
+            MicShareRuntime.resetForegroundLatch()
             val intent = Intent(context, MicShareService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
-            return runCatching {
+            val started = runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.isSuccess
+            if (!started) MicShareRuntime.signalForeground(false)
+            return started
         }
 
         /** 同步静音状态到常驻通知（已通过 Controller 审计后调用）。 */
@@ -304,6 +322,24 @@ class MicShareService : Service() {
  * CameraShareService 启动后统一 start/stop。
  */
 object MicShareRuntime {
+    /**
+     * microphone 前台服务就绪闩：start() 时重建，服务真正
+     * startForeground 成功后 complete(true)，任一失败路径
+     * complete(false)。上层开 WebRTC 音频轨前必须 await，
+     * 超时/失败明示并通知对方，绝不在前台服务就绪前录音。
+     */
+    @Volatile
+    var foregroundLatch: CompletableDeferred<Boolean>? = null
+        private set
+
+    fun resetForegroundLatch() {
+        foregroundLatch = CompletableDeferred()
+    }
+
+    fun signalForeground(ready: Boolean) {
+        runCatching { foregroundLatch?.complete(ready) }
+    }
+
     /** 真实采集实现（org.webrtc JavaAudioDeviceModule 或 AudioRecord，见 AudioSource TODO）。 */
     @Volatile
     var audioSource: AudioSource? = null

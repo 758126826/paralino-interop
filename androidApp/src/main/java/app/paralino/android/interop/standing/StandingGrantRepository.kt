@@ -51,6 +51,18 @@ class StandingGrantRepository(context: Context) {
     fun load(peerDeviceId: String): StandingGrant? =
         store().get(deviceIdentity.deviceId(), peerDeviceId)
 
+    /** 本机发出的全部授权的对方设备尾号（诊断 deviceId 不匹配用，不回全量 ID）。 */
+    fun issuedGranteeTails(): List<String> =
+        listIssued().map { it.granteeDeviceId.takeLast(6) }
+
+    /** 授权签名是否验得过（与判定侧同一把 Ed25519 身份钥匙）。 */
+    fun verify(grant: StandingGrant): Boolean =
+        runCatching { standingIdentity.verify(grant) }.getOrDefault(false)
+
+    /** 落盘文件是否可读（损坏时判定侧按无记录 fail-closed，诊断须明示）。 */
+    fun storeReadable(): Boolean =
+        runCatching { store().loadAll() }.isSuccess
+
     /**
      * 保存长期授权：八项开关 + 保存开关 + 有效期 + 可选时间段一次落盘。
      * 无记录新建 v1；已有未撤销记录改版 v+1（换档位或已过期时重算到期，

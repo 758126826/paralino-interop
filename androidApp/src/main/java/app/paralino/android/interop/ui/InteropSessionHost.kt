@@ -8,15 +8,17 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -31,6 +33,9 @@ import androidx.compose.ui.unit.dp
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.PendingSystemAction
 import app.paralino.android.interop.session.SystemAction
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 /**
@@ -42,7 +47,8 @@ import kotlinx.coroutines.delay
  *   免弹直接进入系统授权；
  * - 承接系统动作：MediaProjection 系统弹窗（截屏/屏幕）、相机/麦克风/
  *   相册/定位运行时权限——系统授权不能绕过，结果回交管理器；
- * - 共享中常驻条：正在共享什么、给谁、可一键停止；
+ * - 共享中常驻小指示：图标 ACTIVE 色 + 下方小字「正在向xxx共享」，
+ *   点指示停止；申请方切后台自动停持续查看（省电）；
  * - 结果提示：拒绝/过期/失败/已同意等如实弹窗，不静默。
  *
  * 游客/未登录不启动（[loggedIn]=false 时管理器停用，不拉命令）。
@@ -63,6 +69,21 @@ fun InteropSessionHost(loggedIn: Boolean) {
 
     val state by InteropSessionManager.state.collectAsState()
     val pendingAction by InteropSessionManager.pendingSystemAction.collectAsState()
+
+    // 申请方切后台/锁屏即停持续查看（屏幕/摄像头/麦克风/位置/设备
+    // 状态），对方随即停采集+停前台服务，不后台持续耗电；文件/语音/
+    // 剪贴板等一次性功能不误杀（选文件会切后台）。共享方切后台不受
+    // 影响（屏幕共享本就要在后台进行），只认申请方退出。
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP) {
+                InteropSessionManager.stopAllOutgoingContinuous()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     // ---- 系统弹窗 / 权限 launcher（Activity 创建期注册，收到请求后拉起）----
     var projectionSessionKey by remember { mutableStateOf<String?>(null) }
@@ -137,6 +158,22 @@ fun InteropSessionHost(loggedIn: Boolean) {
                     ),
                 )
             }
+            SystemAction.USAGE_ACCESS_SETTINGS -> {
+                // 使用情况访问只能本人到系统设置手动开启，代码
+                // 只跳转引导；开启后管理器周期刷新自动回传，
+                // 不走权限结果回调（那会误停会话）。
+                runCatching {
+                    context.startActivity(
+                        android.content.Intent(
+                            android.provider.Settings
+                                .ACTION_USAGE_ACCESS_SETTINGS,
+                        ),
+                    )
+                }
+                InteropSessionManager.onUsageAccessGuideShown(
+                    pending.sessionKey,
+                )
+            }
         }
         }.onFailure {
             when (pending.action) {
@@ -146,6 +183,10 @@ fun InteropSessionHost(loggedIn: Boolean) {
                         resultCode = Activity.RESULT_CANCELED,
                         data = null,
                     )
+                SystemAction.USAGE_ACCESS_SETTINGS ->
+                    InteropSessionManager.onUsageAccessGuideShown(
+                        pending.sessionKey,
+                    )
                 else -> InteropSessionManager.onPermissionResult(
                     sessionKey = pending.sessionKey,
                     granted = false,
@@ -154,7 +195,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
         }
     }
 
-    // ---- 共享中常驻条（任意界面可见，可一键停止）----
+    // ---- 共享中小指示（左下角，图标+下方小字，不占屏）----
     if (state.sharing.isNotEmpty()) {
         var nowMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
         LaunchedEffect(state.sharing) {
@@ -164,16 +205,18 @@ fun InteropSessionHost(loggedIn: Boolean) {
             }
         }
         Box(modifier = Modifier.fillMaxSize()) {
-            Column(
+            Row(
                 modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .fillMaxWidth()
+                    .align(Alignment.BottomStart)
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                state.sharing.forEach { sharing ->
+                state.sharing.forEachIndexed { index, sharing ->
                     val feature = InteropFeature.fromWireName(sharing.scope.wireName)
-                        ?: return@forEach
+                        ?: return@forEachIndexed
+                    if (index > 0) {
+                        Spacer(Modifier.width(8.dp))
+                    }
                     SharingStatusBar(
                         feature = feature,
                         memberName = sharing.peerName,
@@ -186,12 +229,6 @@ fun InteropSessionHost(loggedIn: Boolean) {
                                 sharing.scope,
                             )
                         },
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                    // 共享方诊断：采集→已发送→对方已显示/失败+原因码。
-                    SessionDiagnosticsBar(
-                        diagnostics = sharing.diagnostics,
-                        modifier = Modifier.padding(top = 4.dp),
                     )
                 }
             }
@@ -232,6 +269,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
                         "不处理按拒绝",
                 saveRequestedByRequester = incoming.saveRequested,
                 grantsAllStanding = incoming.grantsAllStanding,
+                standingDiag = incoming.standingDiag,
             )
         }
     }

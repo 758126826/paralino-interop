@@ -58,6 +58,13 @@ data class AccountAuthUiState(
     /** 验证码提示文案（已发送 / 发送太频繁等中文提示）；null 不展示。 */
     val emailCodeNotice: String? = null,
     val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
+    /**
+     * 「记住账号」勾选（任务 D，默认勾选）：勾选时登录/注册成功
+     * 后加密保存账号标识（不存密码）+ 会话令牌，下次冷启动/
+     * 覆盖安装自动登录，令牌过期/退出后登录页自动填入账号；
+     * 取消勾选立即清除已记住账号，且本次会话下次冷启动失效。
+     */
+    val rememberAccount: Boolean = true,
 ) {
     val isRegister: Boolean get() = mode == AccountAuthMode.REGISTER
     val isSubmitting: Boolean get() = submitState is AccountSubmitUiState.Submitting
@@ -135,6 +142,12 @@ interface AccountAuthActions {
     fun onPasswordInputChange(raw: String)
     fun onInviteCodeInputChange(raw: String)
     fun onEmailCodeInputChange(raw: String)
+
+    /**
+     * 「记住账号」勾选变化：取消勾选时上层须立即清除已记住的
+     * 账号标识（RememberedAccountStore.clear），不等提交。
+     */
+    fun onRememberAccountChange(remember: Boolean)
 
     /**
      * 获取邮箱验证码：上层调 AccountClient.sendEmailCode(email, REGISTER)，

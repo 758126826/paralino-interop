@@ -738,6 +738,13 @@ class AccountSessionStore(
         val expiresAtMs: Long? = null,
         val emailVerified: Boolean? = null,
         val savedAtMs: Long = 0,
+        /**
+         * 「记住账号」勾选状态（任务 D）：true（旧版本会话无此
+         * 字段时默认 true，覆盖安装更新后保持自动登录不丢）=
+         * 冷启动/覆盖安装后自动登录；false = 本次会话只在本次
+         * 运行有效，下次冷启动 [loadForColdStart] 清除并回登录页。
+         */
+        val rememberMe: Boolean = true,
     )
 
     /**
@@ -746,7 +753,10 @@ class AccountSessionStore(
      * 绝不因保存失败卡死已注册 / 已登录用户。
      */
     @Synchronized
-    fun saveWithResult(session: AccountSession): AccountSessionSaveResult {
+    fun saveWithResult(
+        session: AccountSession,
+        rememberMe: Boolean = true,
+    ): AccountSessionSaveResult {
         val plain = try {
             json.encodeToString(
                 StoredSession(
@@ -758,6 +768,7 @@ class AccountSessionStore(
                     expiresAtMs = session.expiresAtMs,
                     emailVerified = session.emailVerified,
                     savedAtMs = session.savedAtMs,
+                    rememberMe = rememberMe,
                 ),
             ).toByteArray(Charsets.UTF_8)
         } catch (error: Exception) {
@@ -822,8 +833,8 @@ class AccountSessionStore(
      * 以便明示降级与诊断码。
      */
     @Synchronized
-    fun save(session: AccountSession) {
-        val result = saveWithResult(session)
+    fun save(session: AccountSession, rememberMe: Boolean = true) {
+        val result = saveWithResult(session, rememberMe)
         check(result.saved) {
             "登录状态保存失败（诊断码 ${result.diagnosticCode ?: "未知"}）"
         }
@@ -886,7 +897,28 @@ class AccountSessionStore(
      * 返回 null。兼容旧 Keystore 格式（无前缀）与降级格式（fb1:）。
      */
     @Synchronized
-    fun load(): AccountSession? {
+    fun load(): AccountSession? = loadStored()?.first
+
+    /**
+     * 冷启动加载（任务 D，门控首次判定用）：勾选「记住账号」的
+     * 会话（及旧版本无 rememberMe 字段的会话）直接返回，覆盖
+     * 安装更新后自动登录；未勾选的会话在此清除并返回 null，
+     * 回登录页重新登录。运行中复查（过期判定等）用 [load]，
+     * 不得用本方法，否则未勾选会话会被运行中误清。
+     */
+    @Synchronized
+    fun loadForColdStart(): AccountSession? {
+        val (session, rememberMe) = loadStored() ?: return null
+        if (!rememberMe) {
+            clear()
+            return null
+        }
+        return session
+    }
+
+    /** 加载会话 + rememberMe 标记；无会话/损坏/过期返回 null。 */
+    @Synchronized
+    private fun loadStored(): Pair<AccountSession, Boolean>? {
         val encoded = prefs.getString(KEY_SESSION, null) ?: return null
         val plain = runCatching {
             if (encoded.startsWith(FALLBACK_PREFIX)) {
@@ -913,7 +945,7 @@ class AccountSessionStore(
             clear()
             return null
         }
-        return session
+        return session to stored.rememberMe
     }
 
     fun isLoggedIn(): Boolean = load() != null
@@ -934,7 +966,10 @@ class AccountSessionStore(
 
     /**
      * 退出登录：清本机加密会话与降级密钥。不清权益令牌
-     * （EntitlementStore 独立，换账号流程另行决定）。
+     * （EntitlementStore 独立，换账号流程另行决定）；也不清
+     * 「记住账号」的标识（[RememberedAccountStore] 独立，
+     * 退出后登录页仍自动填入账号、只输密码；要彻底清除在
+     * 登录页取消勾选「记住账号」）。
      */
     @Synchronized
     fun clear() {

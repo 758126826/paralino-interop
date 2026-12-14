@@ -43,8 +43,8 @@ import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 
-// 功能宫格（4×2 八项）：按用户要求放在群组页「创建新群组」
-// 入口下方（原 UI 群组选择器底部），地图主页上方不再重复放。
+// 功能宫格（4×2 八项）：群组页与主页「创建新群组」下方各一份，
+// 同一组件同一行为；地图上方不叠放。
 // 点功能先选成员（复用互通面板宿主的成员选择），选完直接
 // 发起请求；仍须对方同意，没有静默查看。游客点任一项先弹
 // 注册或登录提示，不进路由、不创建账号、不上传信息。
@@ -219,6 +219,27 @@ private fun HomeGridCell(
             textAlign = TextAlign.Center,
             maxLines = 1,
         )
+        // 共享/查看中只在图标下方一行小字，不再横幅占屏。
+        val sharingTo = sessionState.sharing.firstOrNull {
+            it.scope in scopes
+        }
+        val viewing = sessionState.outgoing.values.firstOrNull {
+            it.scope in scopes && it.phase == OutgoingPhase.ACTIVE
+        }
+        val caption = when {
+            sharingTo != null -> "正在向${sharingTo.peerName}共享"
+            viewing != null -> "正在查看${viewing.peerName}"
+            else -> null
+        }
+        if (caption != null) {
+            Text(
+                text = caption,
+                fontSize = 10.sp,
+                color = AppColors.accentDark,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
+        }
     }
 }
 

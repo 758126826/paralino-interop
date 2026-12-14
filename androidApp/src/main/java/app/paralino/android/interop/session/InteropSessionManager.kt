@@ -44,6 +44,7 @@ import app.paralino.android.interop.extras.SpeedPolicy
 import app.paralino.android.interop.extras.VoiceMeta
 import app.paralino.android.interop.camera.CameraShareController
 import app.paralino.android.interop.audio.MicShareController
+import app.paralino.android.interop.audio.MicShareRuntime
 import app.paralino.android.interop.group.DeviceIdentityStore
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
@@ -99,6 +100,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
@@ -180,13 +182,14 @@ data class IncomingRequestUi(
     val saveRequested: Boolean,
     val expiresAtMs: Long,
     /**
-     * 本次点「同意」是否同时开通全功能常设授权（八项全开 + 保存开）：
-     * 本机对该对方还没有生效中的常设授权（无记录/已撤销/已过期）时为 true，
-     * 弹窗明示「一次同意全部功能+保存，设置可关」；已有生效授权但本项被
-     * 主人在设置里关掉时为 false，本次只同意这一回，已关的项保持关闭，
-     * 不借一次同意把设置里的关闭悄悄打开。
+     * 本次点「同意」同时开通/补齐全功能常设授权（八项全开 + 保存开、
+     * 直至撤销、全天），弹窗明示。已有部分授权（旧版只开几项/限时/
+     * 限时间段/验签不过）也一并补齐修复——否则旧授权会让未开项
+     * 每次弹窗、永远免不了。之后想关哪项在设置里逐项关。
      */
     val grantsAllStanding: Boolean = true,
+    /** 常设授权未命中诊断（原因+本机授权摘要），弹窗小字显示。 */
+    val standingDiag: String = "",
 )
 
 data class SharingUi(
@@ -217,6 +220,8 @@ data class InteropUiState(
      * 来源：对方授权回传 [GrantPayload.standingScopes]，落盘 prefs。
      */
     val peerStanding: Map<String, Set<ConsentScope>> = emptyMap(),
+    /** 最近一次常设授权判定诊断（命中/未命中+原因），界面小字显示。 */
+    val standingDiag: String? = null,
 )
 
 /** 需要宿主 Activity 承接的系统动作（系统弹窗/权限申请不能绕过）。 */
@@ -227,6 +232,8 @@ enum class SystemAction {
     MIC_PERMISSION,
     ALBUM_PERMISSION,
     LOCATION_PERMISSION,
+    /** 拉起系统「使用情况访问」设置页（只能引导本人手动开启）。 */
+    USAGE_ACCESS_SETTINGS,
 }
 
 data class PendingSystemAction(val action: SystemAction, val sessionKey: String)
@@ -383,6 +390,10 @@ object InteropSessionManager {
         var started: Boolean = false,
         var locationJob: Job? = null,
         var deviceStatusJob: Job? = null,
+        /** 应用情况周期刷新（前台应用会变，一次性快照只会拍到本软件）。 */
+        var appsJob: Job? = null,
+        /** 使用情况访问引导页是否已为本会话拉起过（防反复跳转）。 */
+        @Volatile var appsGuideShown: Boolean = false,
         /** 对方已回 ready（发起方会话密钥就绪，可接收数据）。 */
         @Volatile var peerReady: Boolean = false,
         /** 共享方：对方已 ack 的 kind；发起方：本机已 ack 的 kind。 */
@@ -443,8 +454,10 @@ object InteropSessionManager {
     private fun ensureWebRtcFactory(): WebRtcPeerConnectionFactory {
         webRtcFactory?.let { return it }
         return synchronized(webRtcFactoryLock) {
-            webRtcFactory ?: WebRtcPeerConnectionFactory(context())
-                .also { webRtcFactory = it }
+            webRtcFactory ?: WebRtcPeerConnectionFactory(
+                context(),
+                onAudioError = { message -> onWebRtcAudioError(message) },
+            ).also { webRtcFactory = it }
         }
     }
 
@@ -454,6 +467,40 @@ object InteropSessionManager {
      */
     fun remoteVideoEglContext(): org.webrtc.EglBase.Context? =
         runCatching { ensureWebRtcFactory().eglBaseContext }.getOrNull()
+
+    /**
+     * ADM 录音/播放出错（非抛错回调转来）：共享方明示+回传
+     * 发起方并结束麦克风会话；观看方只明示。旧实现无此回调，
+     * ADM 默认回调在录音线程抛 RuntimeException 直接闪退。
+     */
+    private fun onWebRtcAudioError(message: String) {
+        managerScope.launch {
+            runCatching {
+                val sharing = sessions.values.firstOrNull {
+                    it.scope == ConsentScope.MIC_LIVE && !it.outgoing
+                }
+                if (sharing != null) {
+                    diag(sharing, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, message)
+                    notice("$message（已通知对方）")
+                    runCatching { sendSessionError(sharing, "对方$message") }
+                    stopSharing(sharing, "麦克风出错")
+                    return@runCatching
+                }
+                val viewing = sessions.values.firstOrNull {
+                    it.scope == ConsentScope.MIC_LIVE && it.outgoing
+                }
+                if (viewing != null) {
+                    setOutgoingDiag(
+                        viewing.key, DiagStage.FAILED,
+                        DiagCode.WEBRTC_FAILED, message,
+                    )
+                    updateOutgoing(viewing.key) {
+                        it.copy(detail = "$message（可停止后重新请求）")
+                    }
+                }
+            }
+        }
+    }
 
     private fun sessionKey(peerDeviceId: String, scope: ConsentScope): String =
         "$peerDeviceId|${scope.wireName}"
@@ -1181,9 +1228,25 @@ object InteropSessionManager {
         reportReceipt(commandId, "WOKEN", "")
 
         // 长期授权命中免弹（系统授权仍需）；未命中弹同意/拒绝。
+        // 判定异常也记诊断（此前 getOrNull 吞掉原因，只剩「每次弹窗」
+        // 无从排查）：异常按未命中弹窗，诊断明示异常类型。
+        var standingError: String? = null
         val standingDecision = runCatching {
             standingAuthorizer().evaluate(request, now)
+        }.onFailure { error ->
+            standingError = error.message ?: error.javaClass.simpleName
         }.getOrNull()
+        val standingDiag = standingDiagText(
+            peerDeviceId = fromDeviceId,
+            scope = scope,
+            decision = standingDecision,
+            error = standingError,
+        )
+        _state.update { it.copy(standingDiag = standingDiag) }
+        audit(
+            fromDeviceId, scope, AuditAction.REQUESTED,
+            "standing:diag $standingDiag",
+        )
         if (standingDecision is StandingAuthorizer.Decision.AutoExecute) {
             val ticket = standingDecision.ticket
             val autoResult = runCatching {
@@ -1224,9 +1287,10 @@ object InteropSessionManager {
             reason = request.reason,
             saveRequested = request.saveRequested,
             expiresAtMs = request.expiresAt,
-            // 还没有生效中的常设授权：本次同意即开通全功能+保存（弹窗明示）；
-            // 已有生效授权但本项被关掉：本次只同意这一回，关闭项保持关闭。
-            grantsAllStanding = activeStandingGrant(fromDeviceId) == null,
+            // 本次同意即开通/补齐全功能+保存（弹窗明示，见
+            // ensureAllStanding）；诊断小字说明这次为什么没免弹。
+            grantsAllStanding = true,
+            standingDiag = standingDiag,
         )
         // 多个请求排队逐个弹，不互相覆盖；过期的在轮询里清掉。
         synchronized(incomingQueue) {
@@ -1276,10 +1340,11 @@ object InteropSessionManager {
 
     /**
      * 弹窗点「同意」：一次同意全部功能 + 保存，不再逐项点。
-     * 还没有生效中的常设授权时，先生成全功能常设授权（八项全开 + 保存开、
-     * 直至撤销、全天，签名落盘 + 同步 relay，复用 StandingGrantRepository），
-     * 之后对方任意功能免弹（系统弹窗仍按系统规则）；已有生效授权时不扩大，
-     * 设置里逐项关掉的保持关闭，本次只同意这一回。保存随同意一并获准
+     * 先开通/补齐全功能常设授权（八项全开 + 保存开、直至撤销、全天，
+     * 签名落盘 + 同步 relay，复用 StandingGrantRepository；已有部分/
+     * 限时/验签不过的旧授权一并补齐修复，见 ensureAllStanding），
+     * 之后对方八项任意功能免弹（系统弹窗仍按系统规则），想关哪项
+     * 事后在设置里逐项关。保存随同意一并获准
      * （[saveAllowed] 入参保留兼容，实际恒 true；对方没申请保存的旧版本
      * 请求本次仍只看不存，保存权限从下一次请求起生效）。
      * 常设授权生成失败不挡本次已同意的会话，但必须弹窗如实告知。
@@ -1306,20 +1371,53 @@ object InteropSessionManager {
         }
     }
 
-    /** 本机发给 [peerDeviceId] 且当前生效中的常设授权；无/已撤销/已过期为 null。 */
-    private fun activeStandingGrant(peerDeviceId: String): StandingGrant? =
+    /** 本机发给 [peerDeviceId] 的常设授权原始记录（含墓碑）；无记录 null。 */
+    private fun rawStandingGrant(peerDeviceId: String): StandingGrant? =
         runCatching { StandingGrantRepository(context()).load(peerDeviceId) }
             .getOrNull()
-            ?.takeIf { !it.revoked && !it.isExpiredAt(System.currentTimeMillis()) }
+
+    /** 授权是否已是「一次同意」全量形态且验签通过（免弹前提）。 */
+    private fun isFullStanding(
+        repository: StandingGrantRepository,
+        grant: StandingGrant,
+        now: Long,
+    ): Boolean =
+        !grant.revoked && !grant.isExpiredAt(now) && now >= grant.issuedAt &&
+            grant.scopes.containsAll(StandingGrant.STANDING_SCOPES) &&
+            grant.saveAllowed &&
+            grant.validity == StandingValidity.UNTIL_REVOKED &&
+            grant.allowedTimeWindow == null &&
+            grant.validate(requireSignature = true).isEmpty() &&
+            repository.verify(grant)
 
     /**
-     * 一次同意生成全功能常设授权。已有生效授权直接返回、不扩大
-     * （设置里关掉的项保持关闭）；无生效授权才新建八项全开 + 保存开。
-     * 生成失败返回 null 并弹窗告知，本次会话照常开始，下次请求还会弹窗。
+     * 一次同意开通/补齐全功能常设授权（八项全开 + 保存开、直至撤销、
+     * 全天）。
+     *
+     * 根因修复：旧实现「已有生效授权直接返回、不扩大」——真机上若先
+     * 有一份部分授权（旧版设置只开几项 / 30 天档 / 限时间段 / 保存关 /
+     * 签名验不过），未开项每次判定 NOT_GRANTED/EXPIRED/
+     * OUTSIDE_TIME_WINDOW/NO_GRANT 弹窗，同意后又原样返回旧授权，
+     * 永远补不齐、永远弹窗。现在同意即经 repository.save 改版补齐
+     * （version+1、重签名、清时间段、换长期档；已撤销走复活新版），
+     * 之后八项全免弹；想关哪项事后在设置里逐项关。已是全量且验签
+     * 通过才直接返回，不无谓改版。
+     * 保存失败返回 null 并弹窗告知，本次会话照常开始。
      */
     private fun ensureAllStanding(session: Session): StandingGrant? {
-        activeStandingGrant(session.peerDeviceId)?.let { return it }
         val repository = StandingGrantRepository(context())
+        val now = System.currentTimeMillis()
+        val existing = rawStandingGrant(session.peerDeviceId)
+        if (existing != null && isFullStanding(repository, existing, now)) {
+            _state.update {
+                it.copy(
+                    standingDiag = "授权诊断：已是全功能授权 " +
+                        "v${existing.version} · 已开 8/8 项 · 保存开 · " +
+                        "验签通过，下次请求免弹",
+                )
+            }
+            return existing
+        }
         val grant = runCatching {
             repository.save(
                 peerDeviceId = session.peerDeviceId,
@@ -1333,6 +1431,12 @@ object InteropSessionManager {
                 session.peerDeviceId, session.scope, AuditAction.GRANTED,
                 "standing:one-consent-create-failed ${error.message}",
             )
+            _state.update {
+                it.copy(
+                    standingDiag = "授权诊断：全功能授权保存失败" +
+                        "（${error.message ?: "未知错误"}），下次还会弹窗",
+                )
+            }
             notice(
                 "本次已同意，但全功能授权没保存成功" +
                     "（${error.message ?: "请重试"}），下次对方请求还会弹窗",
@@ -1341,9 +1445,23 @@ object InteropSessionManager {
         }
         audit(
             session.peerDeviceId, session.scope, AuditAction.GRANTED,
-            "standing:one-consent-created grantId=${grant.grantId} " +
-                "version=${grant.version} scopes=all saveAllowed=true",
+            "standing:one-consent-" +
+                (if (existing == null) "created" else "expanded") +
+                " grantId=${grant.grantId} version=${grant.version} " +
+                "scopes=all saveAllowed=true",
         )
+        // 落盘后自检：按判定口径核对本项下次是否命中，结果进诊断，
+        // 不等对方下一次请求才发现没生效。
+        val hit = isFullStanding(repository, grant, System.currentTimeMillis()) &&
+            session.scope in grant.scopes
+        _state.update {
+            it.copy(
+                standingDiag = "授权诊断：" +
+                    (if (existing == null) "已开通" else "已补齐") +
+                    "全功能授权 v${grant.version} · 已开 8/8 项 · 保存开 · " +
+                    if (hit) "自检命中，下次请求免弹" else "自检未命中，请看审计",
+            )
+        }
         // 同步 relay 不挡会话开始；失败如实弹窗（本机已生效）。
         managerScope.launch {
             val sync = runCatching { repository.sync(grant) }.getOrNull()
@@ -1352,6 +1470,73 @@ object InteropSessionManager {
             }
         }
         return grant
+    }
+
+    /**
+     * 常设授权判定诊断文案（界面小字 + 审计）：命中/未命中、原因、
+     * 本机授权摘要（版本/已开项数/保存/验签/对方设备尾号）。
+     * 只露尾号不露完整 deviceId。NO_GRANT 细分：无记录（附本机已有
+     * 授权的对方尾号，deviceId 变化一眼可见）/ 记录不完整 / 验签不过 /
+     * 落盘文件损坏。
+     */
+    private fun standingDiagText(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        decision: StandingAuthorizer.Decision?,
+        error: String?,
+    ): String {
+        val tail = peerDeviceId.takeLast(6)
+        if (error != null) {
+            return "授权诊断：未命中（判定出错：$error）· 对方尾号 $tail · " +
+                "本次同意将重新开通全功能授权"
+        }
+        val repository = StandingGrantRepository(context())
+        val grant = rawStandingGrant(peerDeviceId)
+        val summary = if (grant == null) {
+            val tails = runCatching { repository.issuedGranteeTails() }
+                .getOrDefault(emptyList())
+            val readable = runCatching { repository.storeReadable() }
+                .getOrDefault(true)
+            when {
+                !readable -> "本机授权文件损坏读不出"
+                tails.isEmpty() -> "本机无授权记录"
+                else -> "本机无此设备授权（已有授权对方尾号 " +
+                    tails.joinToString("、") + "，可能对方换了设备/重装）"
+            }
+        } else {
+            val problems = grant.validate(requireSignature = true)
+            val verified = repository.verify(grant)
+            "本机授权 v${grant.version} · 已开 ${grant.scopes.size}/8 项 · " +
+                "保存${if (grant.saveAllowed) "开" else "关"} · " +
+                when {
+                    problems.isNotEmpty() -> "记录不完整"
+                    !verified -> "验签不过"
+                    grant.revoked -> "已撤销"
+                    grant.isExpiredAt(System.currentTimeMillis()) -> "已过期"
+                    grant.allowedTimeWindow != null -> "限时间段"
+                    else -> "验签通过"
+                }
+        }
+        return when (decision) {
+            is StandingAuthorizer.Decision.AutoExecute ->
+                "授权诊断：已命中免弹 · $summary · 对方尾号 $tail"
+            is StandingAuthorizer.Decision.NeedConfirmation -> {
+                val reason = when (decision.reason) {
+                    StandingAuthorizer.Reason.NO_GRANT -> "无有效授权"
+                    StandingAuthorizer.Reason.NOT_GRANTED ->
+                        "「${scopeTitle(scope)}」未开通"
+                    StandingAuthorizer.Reason.SAVE_NOT_ALLOWED -> "未允许保存"
+                    StandingAuthorizer.Reason.EXPIRED ->
+                        "授权已过期或未生效（检查手机时间）"
+                    StandingAuthorizer.Reason.OUTSIDE_TIME_WINDOW ->
+                        "不在允许时间段内"
+                    StandingAuthorizer.Reason.REVOKED -> "授权已撤销"
+                }
+                "授权诊断：未命中（$reason）· $summary · 对方尾号 $tail · " +
+                    "本次同意将补齐八项全开"
+            }
+            null -> "授权诊断：未命中（判定无结果）· $summary · 对方尾号 $tail"
+        }
     }
 
     /** 对方授权镜像落盘 + 点亮图标状态（仅显示，见 [InteropUiState.peerStanding]）。 */
@@ -1628,7 +1813,7 @@ object InteropSessionManager {
                     sendAlbumIndex(session)
                 }
             }
-            ConsentScope.APPS_USAGE -> sendAppsSnapshot(session)
+            ConsentScope.APPS_USAGE -> startAppsSharing(session)
             ConsentScope.LOCATION_SHARE -> {
                 if (hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) ||
                     hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
@@ -1938,6 +2123,21 @@ object InteropSessionManager {
             return
         }
         micControllers[session.key] = controller
+        // 等 microphone 前台服务真正进入再开轨：服务异步启动，
+        // 立刻开轨时 Android 14+ 后台录音被拒，ADM 录音线程
+        // 抛错闪退（摄像头 Camera2 走错误回调故不闪退）。
+        val foregroundReady = withTimeoutOrNull(5_000) {
+            MicShareRuntime.foregroundLatch?.await()
+        } ?: false
+        if (!foregroundReady) {
+            val reason = "麦克风共享启动被系统拒绝" +
+                "（请保持应用在前台、确认麦克风权限已允许后重新请求）"
+            diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
+            stopSharing(session, "麦克风前台服务未就绪")
+            return
+        }
         runCatching {
             val peer = ensureWebRtcPeer(session)
             peer.addMicrophoneTrack()
@@ -2123,6 +2323,62 @@ object InteropSessionManager {
         )
     }
 
+    /**
+     * 应用情况共享：立即发一次 + 每 15 秒刷新到会话结束/过期。
+     * 旧实现只在同意瞬间发一次快照，那一刻前台必然是本软件，
+     * 对方永远只看到 My Love；周期刷新后对方切到电话/微信
+     * 即可看到真实前台与最近使用。无「使用情况访问」时拉起
+     * 系统设置引导页（每会话一次），开启后下一轮自动回传，
+     * 不必重新请求。停止/过期在 stopSharing 取消本 Job。
+     */
+    private fun startAppsSharing(session: Session) {
+        if (session.appsJob?.isActive == true) return
+        session.appsJob = managerScope.launch {
+            while (sessions[session.key] === session &&
+                System.currentTimeMillis() < session.expiresAtMs
+            ) {
+                runCatching { sendAppsSnapshot(session) }
+                    .onFailure { error ->
+                        diag(
+                            session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
+                            "应用情况读取失败：${error.message ?: "未知错误"}",
+                        )
+                    }
+                delay(15_000)
+            }
+        }
+    }
+
+    /** 宿主已拉起/尝试拉起使用情况访问设置页，清待办防重复跳转。 */
+    fun onUsageAccessGuideShown(sessionKey: String) {
+        if (_pendingSystemAction.value?.sessionKey == sessionKey) {
+            _pendingSystemAction.value = null
+        }
+    }
+
+    /** 发起方点「发送开启引导」：请对方手机拉起系统设置引导页。 */
+    fun requestAppsPermissionGuide(peerDeviceId: String) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.APPS_USAGE)]
+            ?: return
+        managerScope.launch {
+            val sent = sendSessionData(
+                session,
+                SessionDataMessage(
+                    kind = "apps.guide",
+                    sessionKey = session.commandId,
+                    text = "请开启系统「使用情况访问」",
+                ),
+            )
+            notice(
+                if (sent) {
+                    "已发送开启引导，对方开启后应用情况自动回传"
+                } else {
+                    "开启引导没发出去，请检查网络后重试"
+                },
+            )
+        }
+    }
+
     private suspend fun sendAppsSnapshot(session: Session) {
         if (!session.sendingData.compareAndSet(false, true)) return
         try {
@@ -2139,14 +2395,25 @@ object InteropSessionManager {
         if (!provider.hasUsageAccessPermission()) {
             diag(
                 session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                "本机还没开启系统「使用情况访问」",
+                "本机还没开启系统「使用情况访问」，已拉起系统设置引导页",
             )
+            if (!session.appsGuideShown) {
+                session.appsGuideShown = true
+                notice(
+                    "查看应用情况需要先开启系统「使用情况访问」：" +
+                        "在打开的设置页找到 My Love 并允许，开启后自动回传",
+                )
+                _pendingSystemAction.value = PendingSystemAction(
+                    SystemAction.USAGE_ACCESS_SETTINGS, session.key,
+                )
+            }
             sendSessionData(
                 session,
                 SessionDataMessage(
                     kind = "apps.error",
                     sessionKey = session.commandId,
-                    text = "对方手机还没开启系统「使用情况访问」，请对方在系统设置里开启后重新请求",
+                    text = "对方手机还没开启系统「使用情况访问」" +
+                        "（已在对方手机打开系统设置引导页，开启后自动回传）",
                 ),
             )
             return
@@ -2168,7 +2435,8 @@ object InteropSessionManager {
             return
         }
         val now = System.currentTimeMillis()
-        val snapshot = provider.snapshot(now - 24 * 3600 * 1000L, now, 50)
+        // 近 7 天：24 小时日桶常未落账，只剩本软件一条。
+        val snapshot = provider.snapshot(now - 7 * 24 * 3600 * 1000L, now, 50)
         provider.endSession("快照已回传")
         snapshot.fold(
             onSuccess = { data ->
@@ -2185,7 +2453,8 @@ object InteropSessionManager {
                     if (sent) DiagStage.SENT else DiagStage.FAILED,
                     if (sent) "" else DiagCode.SEND_FAILED,
                     if (sent) {
-                        "应用情况已发出（${data.recentApps.size} 个应用），等待对方确认"
+                        "应用情况已发出（其他应用 ${data.recentApps.size} 个" +
+                            "，前台/最近：${data.currentForeground?.appName ?: "无"}）"
                     } else {
                         "应用情况没发出去，等待对方就绪通知后重发"
                     },
@@ -2742,11 +3011,7 @@ object InteropSessionManager {
                                     sendAlbumThumbs(session)
                                 }
                             }
-                            ConsentScope.APPS_USAGE -> {
-                                if ("apps.snapshot" !in session.ackedKinds) {
-                                    sendAppsSnapshot(session)
-                                }
-                            }
+                            ConsentScope.APPS_USAGE -> startAppsSharing(session)
                             ConsentScope.LOCATION_SHARE -> {
                                 session.lastLocation?.let { sendLocation(session, it) }
                             }
@@ -2981,6 +3246,18 @@ object InteropSessionManager {
                 )
                 audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到应用情况")
                 sendAck(session, "apps.snapshot")
+            }
+            "apps.guide" -> {
+                if (!session.outgoing) {
+                    session.appsGuideShown = true
+                    notice(
+                        "对方请你开启系统「使用情况访问」：" +
+                            "在打开的设置页找到 My Love 并允许，开启后自动回传",
+                    )
+                    _pendingSystemAction.value = PendingSystemAction(
+                        SystemAction.USAGE_ACCESS_SETTINGS, session.key,
+                    )
+                }
             }
             "apps.error" -> {
                 updateOutgoing(session.key) {
@@ -3732,10 +4009,16 @@ object InteropSessionManager {
 
     // ---------------------------------------------------------------- 停止/超时
 
-    /** 发起方停止查看 / 共享方停止共享（任一方一键停止）。 */
+    /**
+     * 发起方停止查看 / 共享方停止共享（任一方一键停止）。
+     * 同步先摘会话表再异步发停止信令：退出查看页的 DisposableEffect
+     * 与返回按钮会先后各调一次，第二次必须无副作用、不重复发信令。
+     * 共享方收到停止后 stopSharing 停采集/停前台服务/关 Peer/停
+     * 位置与状态轮询（无 WakeLock 持有，见各 ShareService）。
+     */
     fun stopSession(peerDeviceId: String, scope: ConsentScope) {
         val key = sessionKey(peerDeviceId, scope)
-        val session = sessions[key] ?: return
+        val session = sessions.remove(key) ?: return
         managerScope.launch {
             runCatching { sendStop(session, "已停止") }
             runCatching {
@@ -3747,6 +4030,33 @@ object InteropSessionManager {
             }
             audit(peerDeviceId, scope, AuditAction.STOPPED, "本机停止${scopeTitle(scope)}")
         }
+    }
+
+    /**
+     * 申请方退出该成员功能/面板：停掉对该成员的全部发起会话
+     * （等待中取消请求、查看中停止查看），对方随即停共享。
+     * 共享只在申请方查看期间开，不后台持续。
+     */
+    fun stopOutgoingForMember(peerDeviceId: String) {
+        sessions.values
+            .filter { it.outgoing && it.peerDeviceId == peerDeviceId }
+            .forEach { stopSession(it.peerDeviceId, it.scope) }
+    }
+
+    /**
+     * 申请方切后台/锁屏：停持续型查看（屏幕/摄像头/麦克风/位置/
+     * 设备状态），对方停采集+停前台服务省电。相册/应用情况/截屏
+     * 一次性回传与文件/语音/剪贴板不误杀（选文件本就要切后台）。
+     */
+    fun stopAllOutgoingContinuous() {
+        val continuous = setOf(
+            ConsentScope.SCREEN_LIVE, ConsentScope.CAMERA_FRONT,
+            ConsentScope.CAMERA_BACK, ConsentScope.MIC_LIVE,
+            ConsentScope.LOCATION_SHARE, ConsentScope.DEVICE_STATUS,
+        )
+        sessions.values
+            .filter { it.outgoing && it.scope in continuous }
+            .forEach { stopSession(it.peerDeviceId, it.scope) }
     }
 
     private suspend fun sendStop(session: Session, reason: String) {
@@ -3786,6 +4096,16 @@ object InteropSessionManager {
             return
         }
         audit(peerDeviceId, scope, AuditAction.STOPPED, "对方停止${scopeTitle(scope)}：${payload.reason}")
+        // 申请方在对方点同意前就退出功能：同意弹窗/排队一并撤掉，
+        // 不留一个点了也没会话的僵尸弹窗。
+        synchronized(incomingQueue) {
+            incomingQueue.removeAll { it.commandId == session.commandId }
+            if (_state.value.incoming?.commandId == session.commandId) {
+                val next = incomingQueue.firstOrNull()
+                if (next != null) incomingQueue.remove(next)
+                _state.update { it.copy(incoming = next) }
+            }
+        }
         if (session.outgoing) {
             val phase = if (payload.reason.contains("拒绝")) {
                 OutgoingPhase.REJECTED
@@ -3807,6 +4127,7 @@ object InteropSessionManager {
         session.pendingRemoteSink = null
         runCatching { session.locationJob?.cancel() }
         runCatching { session.deviceStatusJob?.cancel() }
+        runCatching { session.appsJob?.cancel() }
         runCatching { session.readyRetryJob?.cancel() }
         runCatching { session.ackTimeoutJob?.cancel() }
         runCatching { stopLocationUpdates(session) }
@@ -3836,6 +4157,7 @@ object InteropSessionManager {
         // 会话表与界面状态必须清干净，绝不闪退、绝不挂僵尸共享条。
         runCatching { session.locationJob?.cancel() }
         runCatching { session.deviceStatusJob?.cancel() }
+        runCatching { session.appsJob?.cancel() }
         runCatching { session.readyRetryJob?.cancel() }
         runCatching { session.ackTimeoutJob?.cancel() }
         runCatching { stopLocationUpdates(session) }

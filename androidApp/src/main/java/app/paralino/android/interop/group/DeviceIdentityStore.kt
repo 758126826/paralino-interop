@@ -19,6 +19,13 @@ import java.util.UUID
  *
  * - deviceId：首次生成随机 id 存应用私有 prefs，之后不变
  *   （格式满足 relay DEVICE_ID_RE：字母数字与 _.:-）。
+ *   写入用 commit 同步落盘（任务 D）：覆盖安装保留应用数据，
+ *   deviceId 不变、群组不丢；apply 异步写在进程被杀时可能
+ *   丢失导致换 deviceId，故不用。卸载重装数据被清会生成新
+ *   deviceId，此时靠登录后 relay 按账号恢复群组。
+ * - 已绑定账号：设备成功登记到账号后把 accountId 存本机
+ *   （[rememberBoundAccount]），供换账号检测与诊断；只是本机
+ *   记录，群组归属以 relay 上账号绑定为准。
  * - 公钥：Android Keystore EC P-256 密钥对（别名 [KEY_ALIAS]），
  *   私钥不出 Keystore；公钥 SPKI DER base64 发给 relay。
  *   同 deviceId + 同公钥重复注册是幂等的（relay 返回新令牌），
@@ -41,8 +48,25 @@ class DeviceIdentityStore(context: Context) {
             ?.takeIf { it.isNotBlank() }
             ?.let { return it }
         val created = "dev-" + UUID.randomUUID().toString().replace("-", "")
-        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        // 同步落盘：进程随即被杀/覆盖安装也不能丢 deviceId。
+        prefs.edit().putString(KEY_DEVICE_ID, created).commit()
         return created
+    }
+
+    /** 本机设备上次成功绑定的账号 id；未绑定过为 null。 */
+    fun boundAccountId(): String? =
+        prefs.getString(KEY_BOUND_ACCOUNT_ID, null)?.takeIf { it.isNotBlank() }
+
+    /** 记录设备已绑定账号（relay 登记成功后调用）；null 表示解绑。 */
+    @Synchronized
+    fun rememberBoundAccount(accountId: String?) {
+        val editor = prefs.edit()
+        if (accountId.isNullOrBlank()) {
+            editor.remove(KEY_BOUND_ACCOUNT_ID)
+        } else {
+            editor.putString(KEY_BOUND_ACCOUNT_ID, accountId)
+        }
+        editor.commit()
     }
 
     /** 本机公钥（SPKI DER，base64 标准编码）；无密钥时在 Keystore 生成。 */
@@ -104,6 +128,7 @@ class DeviceIdentityStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "interop_device_identity"
         const val KEY_DEVICE_ID = "device_id"
+        const val KEY_BOUND_ACCOUNT_ID = "bound_account_id"
         const val KEY_ALIAS = "mylove_device_identity_ec"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
     }

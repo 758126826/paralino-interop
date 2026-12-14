@@ -4,9 +4,9 @@ import android.content.Context
 import android.content.SharedPreferences
 
 /**
- * 地图图层选择持久化：用户在共享位置地图选的标准 / 卫星 / 路况
+ * 地图图层选择持久化：用户在共享位置地图选的标准 / 卫星 / 谷歌 / 路况
  * 记在本机应用私有 SharedPreferences，下次进地图恢复上次选择；
- * 从没选过默认卫星图（与地图页初始图层一致）。只存图层名，
+ * 从没选过默认高德卫星图（与地图页初始图层一致）。只存图层名，
  * 不存位置、不上传。
  */
 class MapLayerStore(context: Context) {

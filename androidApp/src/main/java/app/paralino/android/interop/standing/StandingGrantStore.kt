@@ -276,7 +276,8 @@ class FileStandingGrantStore(
         val grants: List<StandingGrant> = emptyList(),
     )
 
-    override fun loadAll(): List<StandingGrant> {
+    // public：诊断侧需试读判文件损坏（基类 protected，显式放宽）。
+    public override fun loadAll(): List<StandingGrant> {
         if (!file.exists()) return emptyList()
         val text = file.readText(Charsets.UTF_8)
         if (text.isBlank()) return emptyList()

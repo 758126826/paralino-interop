@@ -38,6 +38,9 @@ fun GroupsInitEmptyScreenContent(
     paddingValues: PaddingValues,
     state: GroupsInitEmptyScreenState,
     onEvent: (GroupsInitEmptyScreenUiEvent) -> Unit,
+    // 「创建新群组」下方附加内容（安卓主页功能宫格，与群组页一致）；
+    // 默认空，iOS 等旧调用方不受影响。
+    extraContent: @Composable () -> Unit = {},
 ) {
 
     state.alertDialog?.let { dialog ->
@@ -135,6 +138,9 @@ fun GroupsInitEmptyScreenContent(
                 onEvent(GroupsInitEmptyScreenUiEvent.TryCreateGroup)
             }
         )
+
+        // 功能宫格同步到主页「创建新群组」下面（与群组页一致）。
+        extraContent()
 
         Spacer(modifier = Modifier.size(80.dp))
     }

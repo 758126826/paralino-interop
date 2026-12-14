@@ -73,6 +73,14 @@ sealed interface GroupResult<out T> {
  * 不因此卡死。地址单点 [ServerConfig]，HTTP 层共用
  * [BillingHttp]（与 BindClient/AccountClient 同模式）。
  *
+ * 群组以账号为准（任务 D）：覆盖安装保留 deviceId 与账号会话，
+ * 群组照常拉取；卸载重装/数据被清生成新 deviceId 后，重新
+ * 登录同一账号时设备登记自动绑回账号，relay 把该账号其它
+ * 设备已加入的群组恢复到本机（响应 restoredGroups，
+ * [lastRestoredGroupCount]），/group/list 随即拉到全部群组，
+ * 不用重新输邀请码。同进程内切换账号时强制重新登记设备，
+ * 防旧账号设备令牌串到新账号群组列表。
+ *
  * 所有失败都映射为中文 [GroupResult.Failed]，不抛异常给 UI。
  */
 class GroupClient(
@@ -89,6 +97,19 @@ class GroupClient(
 
     @Volatile
     private var deviceTokenExpiresAtMs: Long = 0L
+
+    /** 当前设备令牌登记时绑定的账号 id；null = 未绑账号登记。 */
+    @Volatile
+    private var deviceTokenAccountId: String? = null
+
+    /**
+     * 最近一次设备登记时 relay 按账号恢复的群组数（任务 D）：
+     * 卸载重装后重新登录同一账号，加入过的群组自动恢复，
+     * 此值 >0 表示本次恢复了这么多群组。仅供 UI 提示/诊断。
+     */
+    @Volatile
+    var lastRestoredGroupCount: Int = 0
+        private set
 
     private val http = BillingHttp(
         ServerConfig.serverConfig(authTokenProvider = { deviceToken }),
@@ -119,6 +140,7 @@ class GroupClient(
     suspend fun refreshedDeviceToken(): GroupResult<String> {
         deviceToken = null
         deviceTokenExpiresAtMs = 0L
+        deviceTokenAccountId = null
         ensureDeviceToken(forceRefresh = true)?.let {
             return GroupResult.Failed(it)
         }
@@ -236,6 +258,7 @@ class GroupClient(
             if (error.httpCode == 401) {
                 deviceToken = null
                 deviceTokenExpiresAtMs = 0L
+                deviceTokenAccountId = null
                 ensureDeviceToken(forceRefresh = true)?.let {
                     return GroupResult.Failed(it)
                 }
@@ -258,7 +281,14 @@ class GroupClient(
      */
     private suspend fun ensureDeviceToken(forceRefresh: Boolean): String? {
         val now = System.currentTimeMillis()
-        if (!forceRefresh && !deviceToken.isNullOrBlank() &&
+        // 换账号检测（任务 D）：同进程内退出旧账号、登录新账号后，
+        // 旧设备令牌绑定的是旧账号，必须重新登记绑回新账号，
+        // 否则群组列表还是旧账号的。未登录（游客）不触发。
+        val currentAccountId = runCatching { sessionStore.load() }
+            .getOrNull()?.accountId?.takeIf { it.isNotBlank() }
+        val accountSwitched = currentAccountId != null &&
+            deviceTokenAccountId != currentAccountId
+        if (!forceRefresh && !accountSwitched && !deviceToken.isNullOrBlank() &&
             (deviceTokenExpiresAtMs == 0L || deviceTokenExpiresAtMs > now + 60_000)
         ) {
             return null
@@ -319,6 +349,7 @@ class GroupClient(
         // 先清内存令牌，BillingHttp 的 provider 读到的即为空。
         deviceToken = null
         deviceTokenExpiresAtMs = 0L
+        deviceTokenAccountId = null
         val response = http.postJson(
             "/device/register",
             buildJsonObject {
@@ -335,6 +366,14 @@ class GroupClient(
         check(!token.isNullOrBlank()) { "device token missing" }
         deviceToken = token
         deviceTokenExpiresAtMs = response.longOrNull("expiresAt") ?: 0L
+        deviceTokenAccountId = accountId
+        // 按账号恢复的群组数（旧 relay 无此字段时为 0）。
+        lastRestoredGroupCount =
+            response.longOrNull("restoredGroups")?.toInt() ?: 0
+        // 本机记录已绑定账号（覆盖安装保留，换账号检测/诊断用）。
+        if (accountId != null) {
+            runCatching { identityStore.rememberBoundAccount(accountId) }
+        }
     }
 
     private fun parseGroup(obj: JsonObject): OwnGroup? {

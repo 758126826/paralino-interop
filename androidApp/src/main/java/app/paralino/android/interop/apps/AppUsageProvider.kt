@@ -2,7 +2,6 @@ package app.paralino.android.interop.apps
 
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
-import android.app.usage.UsageStats
 import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
@@ -140,16 +139,21 @@ class UsageStatsAppUsageProvider(
             )
         }
         if (mode != AppOpsManager.MODE_ALLOWED) return false
-        // 双重确认：部分 ROM 的 AppOps 状态与实际查询结果不一致，
-        // 用一次空区间查询兜底（无权限时 queryUsageStats 返回空列表或 null）。
+        // 双重确认且必须查到其他应用：未授予「使用情况访问」时
+        // queryUsageStats 不是返回空，而是只返回本应用自己的
+        // 统计。旧实现只判非空，本软件自己一条就误判已授权，
+        // 对方看到的永远只有 My Love（电话/微信全被系统过滤）。
+        // 探测窗口拉长到 30 天，避免短期没用其他应用误判未授权。
         val manager = usageStatsManager() ?: return false
         val now = System.currentTimeMillis()
-        val stats = manager.queryUsageStats(
-            UsageStatsManager.INTERVAL_DAILY,
-            now - PERMISSION_PROBE_WINDOW_MS,
-            now,
-        )
-        return !stats.isNullOrEmpty()
+        val stats = runCatching {
+            manager.queryUsageStats(
+                UsageStatsManager.INTERVAL_DAILY,
+                now - PERMISSION_PROBE_WINDOW_MS,
+                now,
+            )
+        }.getOrNull()
+        return stats.orEmpty().any { it.packageName != appContext.packageName }
     }
 
     override fun usageAccessSettingsIntent(): Intent =
@@ -194,11 +198,12 @@ class UsageStatsAppUsageProvider(
     override fun currentForegroundApp(): Result<AppUsageInfo?> {
         val gate = checkSessionGate("查询当前前台应用")
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
-        val info = inferCurrentForegroundPackage()?.let { packageName ->
-            // 前台时长取最近一天的聚合值，仅作参考，区间语义在 snapshot 中更完整。
+        val foreground = inferForeground()
+        val info = foreground?.let { (packageName, isCurrent) ->
             val now = System.currentTimeMillis()
-            val stat = queryStats(now - DAY_MS, now).firstOrNull { it.packageName == packageName }
-            toAppUsageInfo(packageName, stat, isCurrentForeground = true)
+            val stat = queryStats(now - 7 * DAY_MS, now)
+                .firstOrNull { it.packageName == packageName }
+            toAppUsageInfo(packageName, stat, isCurrentForeground = isCurrent)
         }
         audit(peerDeviceId!!, AuditAction.VIEWED, "查询当前前台应用")
         return Result.success(info)
@@ -211,9 +216,11 @@ class UsageStatsAppUsageProvider(
     ): Result<List<AppUsageInfo>> {
         val gate = checkSessionGate("查询最近使用应用")
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
-        val foregroundPackage = inferCurrentForegroundPackage()
+        val foregroundPackage = inferForeground()?.first
         val apps = queryStats(rangeStartMs, rangeEndMs)
-            .filter { it.lastTimeUsed > 0 }
+            // 排除本软件：同意瞬间本软件必然最近使用，排第一会
+            // 挤掉/遮住电话、微信等真正要看的其他应用。
+            .filter { it.lastTimeUsed > 0 && it.packageName != appContext.packageName }
             .sortedByDescending { it.lastTimeUsed }
             .take(limit.coerceAtLeast(0))
             .map { stat ->
@@ -230,10 +237,13 @@ class UsageStatsAppUsageProvider(
     ): Result<List<AppUsageInfo>> {
         val gate = checkSessionGate("查询后台应用近似列表")
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
-        val foregroundPackage = inferCurrentForegroundPackage()
+        val foregroundPackage = inferForeground()?.first
         // 近似定义：区间内用过、且不是当前前台。拿不到真实进程列表，见类注释。
         val apps = queryStats(rangeStartMs, rangeEndMs)
-            .filter { it.lastTimeUsed > 0 && it.packageName != foregroundPackage }
+            .filter {
+                it.lastTimeUsed > 0 && it.packageName != foregroundPackage &&
+                    it.packageName != appContext.packageName
+            }
             .sortedByDescending { it.lastTimeUsed }
             .take(limit.coerceAtLeast(0))
             .map { stat -> toAppUsageInfo(stat.packageName, stat, isCurrentForeground = false) }
@@ -248,20 +258,30 @@ class UsageStatsAppUsageProvider(
     ): Result<AppUsageSnapshot> {
         val gate = checkSessionGate("查询应用情况快照")
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
-        val foregroundPackage = inferCurrentForegroundPackage()
+        val foreground = inferForeground()
+        val foregroundPackage = foreground?.first
         val stats = queryStats(rangeStartMs, rangeEndMs)
-            .filter { it.lastTimeUsed > 0 }
+            .filter { it.lastTimeUsed > 0 && it.packageName != appContext.packageName }
             .sortedByDescending { it.lastTimeUsed }
         val recent = stats.take(limit.coerceAtLeast(0)).map { stat ->
-            toAppUsageInfo(stat.packageName, stat, stat.packageName == foregroundPackage)
+            toAppUsageInfo(
+                stat.packageName, stat,
+                stat.packageName == foregroundPackage && foreground?.second == true,
+            )
         }
         val backgroundApprox = stats
             .filter { it.packageName != foregroundPackage }
             .take(limit.coerceAtLeast(0))
             .map { stat -> toAppUsageInfo(stat.packageName, stat, isCurrentForeground = false) }
-        val foreground = foregroundPackage?.let { packageName ->
+        val foregroundInfo = foregroundPackage?.let { packageName ->
             val stat = stats.firstOrNull { it.packageName == packageName }
-            toAppUsageInfo(packageName, stat, isCurrentForeground = true)
+            // isCurrentForeground 只在真前台时为 true；同意瞬间
+            // 本软件在前台时回退到最近的其他应用并如实标 false，
+            // UI 显示「最近使用的其他应用」不冒充正在使用。
+            toAppUsageInfo(
+                packageName, stat,
+                isCurrentForeground = foreground?.second == true,
+            )
         }
         audit(peerDeviceId!!, AuditAction.VIEWED, "查询应用情况快照（最近 ${recent.size} 个）")
         return Result.success(
@@ -269,7 +289,7 @@ class UsageStatsAppUsageProvider(
                 queriedAtMs = System.currentTimeMillis(),
                 rangeStartMs = rangeStartMs,
                 rangeEndMs = rangeEndMs,
-                currentForeground = foreground,
+                currentForeground = foregroundInfo,
                 recentApps = recent,
                 backgroundApproxApps = backgroundApprox,
             ),
@@ -299,43 +319,85 @@ class UsageStatsAppUsageProvider(
     }
 
     /**
-     * 用 queryEvents 推断当前前台包名：取最近 [FOREGROUND_LOOKBACK_MS] 内
-     * 最后一次 ACTIVITY_RESUMED 且其后未被 ACTIVITY_PAUSED 的包。
-     * 事件可能延迟/缺失，推断不出返回 null，不用最近使用列表冒充。
-     * ACTIVITY_RESUMED/ACTIVITY_PAUSED 自 API 29 起可用（本项目 minSdk 29）；
-     * 更低版本需改用已弃用的 MOVE_TO_FOREGROUND/MOVE_TO_BACKGROUND。
+     * 用 queryEvents 推断前台包名，返回 (包名, 是否真在前台)。
+     * - 真前台是其他应用：(该包, true)。
+     * - 真前台是本软件（同意瞬间必然如此）或已锁屏无前台：
+     *   回退到最近一次进入前台的其他应用（电话/微信等），
+     *   标 false 如实区分，绝不把 My Love 当结果发给对方。
+     * - 事件里只有本软件：返回 null。
+     * ACTIVITY_RESUMED/PAUSED 自 API 29 起可用；同时兼容
+     * MOVE_TO_FOREGROUND/BACKGROUND（部分 ROM 只报旧事件）。
      */
-    private fun inferCurrentForegroundPackage(): String? {
+    private fun inferForeground(): Pair<String, Boolean>? {
         val manager = usageStatsManager() ?: return null
         val now = System.currentTimeMillis()
-        val events = manager.queryEvents(now - FOREGROUND_LOOKBACK_MS, now) ?: return null
+        val events = runCatching {
+            manager.queryEvents(now - FOREGROUND_LOOKBACK_MS, now)
+        }.getOrNull() ?: return null
         val event = UsageEvents.Event()
         var foregroundPackage: String? = null
+        var lastOtherResumed: String? = null
         while (events.hasNextEvent()) {
             events.getNextEvent(event)
+            val pkg = event.packageName ?: continue
             when (event.eventType) {
-                UsageEvents.Event.ACTIVITY_RESUMED -> foregroundPackage = event.packageName
-                UsageEvents.Event.ACTIVITY_PAUSED -> {
-                    if (event.packageName == foregroundPackage) foregroundPackage = null
+                UsageEvents.Event.ACTIVITY_RESUMED,
+                UsageEvents.Event.MOVE_TO_FOREGROUND,
+                -> {
+                    foregroundPackage = pkg
+                    if (pkg != appContext.packageName) lastOtherResumed = pkg
+                }
+                UsageEvents.Event.ACTIVITY_PAUSED,
+                UsageEvents.Event.MOVE_TO_BACKGROUND,
+                -> {
+                    if (pkg == foregroundPackage) foregroundPackage = null
                 }
             }
         }
-        return foregroundPackage
+        val current = foregroundPackage
+        return when {
+            current != null && current != appContext.packageName ->
+                current to true
+            lastOtherResumed != null -> lastOtherResumed to false
+            else -> null
+        }
     }
 
-    private fun queryStats(rangeStartMs: Long, rangeEndMs: Long): List<UsageStats> {
+    /**
+     * 区间统计并按包名合并。INTERVAL_BEST 在 24 小时区间
+     * 可能只落一个日桶、刚用过的应用尚未落账；改
+     * INTERVAL_DAILY 后同一包多条（每天一条），必须合并：
+     * lastTimeUsed 取最大、totalTimeInForeground 求和，
+     * 否则最近列表重复/时长被截断。返回合并后的轻量结构
+     * 以 UsageStats 字段语义承载（见 MergedStat）。
+     */
+    private fun queryStats(rangeStartMs: Long, rangeEndMs: Long): List<MergedStat> {
         val manager = usageStatsManager() ?: return emptyList()
-        // INTERVAL_BEST 由系统按区间长度选桶；结果为聚合值，边界不精确，见类注释。
-        return manager.queryUsageStats(
-            UsageStatsManager.INTERVAL_BEST,
-            rangeStartMs,
-            rangeEndMs,
-        ) ?: emptyList()
+        val raw = runCatching {
+            manager.queryUsageStats(
+                UsageStatsManager.INTERVAL_DAILY,
+                rangeStartMs,
+                rangeEndMs,
+            )
+        }.getOrNull().orEmpty()
+        return raw.groupBy { it.packageName }.map { (pkg, list) ->
+            MergedStat(
+                packageName = pkg,
+                lastTimeUsed = list.maxOf { it.lastTimeUsed },
+                totalTimeInForeground = list.sumOf { it.totalTimeInForeground },
+            )
+        }
     }
+
+    private data class MergedStat(
+        val packageName: String,
+        val lastTimeUsed: Long,
+        val totalTimeInForeground: Long,
+    )
 
     private fun toAppUsageInfo(
         packageName: String,
-        stat: UsageStats?,
+        stat: MergedStat?,
         isCurrentForeground: Boolean,
     ): AppUsageInfo = AppUsageInfo(
         packageName = packageName,
@@ -366,7 +428,8 @@ class UsageStatsAppUsageProvider(
         appContext.getSystemService(UsageStatsManager::class.java)
 
     private fun audit(peerDeviceId: String, action: AuditAction, detail: String) {
-        auditLog.append(
+        runCatching {
+            auditLog.append(
             AuditEntry(
                 id = UUID.randomUUID().toString(),
                 timestamp = System.currentTimeMillis(),
@@ -374,14 +437,15 @@ class UsageStatsAppUsageProvider(
                 scope = ConsentScope.APPS_USAGE,
                 action = action,
                 detail = detail,
-            ),
-        )
+            )
+            )
+        }
     }
 
     private companion object {
         const val DAY_MS: Long = 24L * 60 * 60 * 1000
         /** 权限探测窗口：最近一天有统计记录才认为使用情况访问已授予。 */
-        const val PERMISSION_PROBE_WINDOW_MS: Long = DAY_MS
+        const val PERMISSION_PROBE_WINDOW_MS: Long = 30 * DAY_MS
         /** 前台推断回望窗口：太短会漏掉长时间停留的应用，太长事件量过大。 */
         const val FOREGROUND_LOOKBACK_MS: Long = DAY_MS
     }

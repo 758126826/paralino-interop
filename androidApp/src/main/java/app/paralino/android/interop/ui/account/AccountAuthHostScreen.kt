@@ -25,7 +25,9 @@ import app.paralino.android.interop.account.AccountAuthResult
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.EmailCodePurpose
 import app.paralino.android.interop.account.EmailCodeSendResult
+import app.paralino.android.interop.account.AccountIdentifierType
 import app.paralino.android.interop.account.GuestModeStore
+import app.paralino.android.interop.account.RememberedAccountStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -70,15 +72,32 @@ fun AccountAuthHostScreen(
     val guestModeStore = remember(context) {
         GuestModeStore(context.applicationContext)
     }
+    // 记住账号（任务 D）：加密存账号标识（不存密码），登录页
+    // 自动填入；勾选状态与会话 rememberMe 一起决定自动登录。
+    val rememberedStore = remember(context) {
+        RememberedAccountStore(context.applicationContext)
+    }
     val client = remember(sessionStore) {
         ServerConfig.accountClient(sessionStore.authTokenProvider())
     }
     val serverConfigured = ServerConfig.isConfigured
 
-    var state by remember(sessionStore) {
+    var state by remember(sessionStore, rememberedStore) {
         val existing = sessionStore.load()
+        // 已记住账号自动填入（类型 + 标识），勾选保持选中，
+        // 用户只需输密码；没记住过默认勾选、邮箱页签。
+        val remembered = rememberedStore.load()
         mutableStateOf(
             AccountAuthUiState(
+                identifierType = remembered?.type
+                    ?: AccountIdentifierType.EMAIL,
+                phoneInput = remembered
+                    ?.takeIf { it.type == AccountIdentifierType.PHONE }
+                    ?.identifier.orEmpty(),
+                emailInput = remembered
+                    ?.takeIf { it.type == AccountIdentifierType.EMAIL }
+                    ?.identifier.orEmpty(),
+                rememberAccount = true,
                 submitState = when {
                     !serverConfigured -> AccountSubmitUiState.Failed(
                         "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
@@ -103,7 +122,7 @@ fun AccountAuthHostScreen(
         }
     }
 
-    val actions = remember(client, sessionStore, guestModeStore, serverConfigured, onGuestEnter) {
+    val actions = remember(client, sessionStore, guestModeStore, rememberedStore, serverConfigured, onGuestEnter) {
         object : AccountAuthActions {
             override fun onBack() = onBack()
 
@@ -147,6 +166,12 @@ fun AccountAuthHostScreen(
                 } else {
                     state.copy(emailInput = raw)
                 }
+            }
+
+            override fun onRememberAccountChange(remember: Boolean) {
+                // 取消勾选立即清除已记住账号，不等提交（任务 D）。
+                if (!remember) rememberedStore.clear()
+                state = state.copy(rememberAccount = remember)
             }
 
             override fun onPasswordInputChange(raw: String) {
@@ -253,9 +278,23 @@ fun AccountAuthHostScreen(
                         is AccountAuthResult.Success -> {
                             // 保存含删别名重试 + 降级备用保存，降级成功
                             // 即登录成功，绝不卡死已注册用户。
-                            val saveResult =
-                                sessionStore.saveWithResult(result.session)
+                            val saveResult = sessionStore.saveWithResult(
+                                result.session,
+                                rememberMe = submitting.rememberAccount,
+                            )
                             if (saveResult.saved) {
+                                // 记住账号（任务 D）：勾选才加密保存
+                                // 账号标识供下次自动填入（不存密码）；
+                                // 未勾选确保旧记录已清除。保存失败
+                                // 只影响下次预填，不卡本次登录。
+                                if (submitting.rememberAccount) {
+                                    rememberedStore.save(
+                                        submitting.identifierType,
+                                        submitting.identifierInput,
+                                    )
+                                } else {
+                                    rememberedStore.clear()
+                                }
                                 // 注册/登录成功清除游客标记（第二十二阶段）。
                                 guestModeStore.clear()
                                 onAuthSuccess?.invoke()

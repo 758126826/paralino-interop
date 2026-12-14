@@ -1,10 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
   明文（http）只放行地图瓦片域名，其余一律 https：
-  - ggmap01.bosim.top：谷歌卫星混合图国内镜像（端口 8880），
-    2026-12-15 实测 https 同端口空回复，只有 http 能加载；
-  - wprd01-04.is.autonavi.com：高德大字体标准图（用户模板 http:80）。
-  高德备用源（webst/webrd）与路况走 https，不需要放行。
+  - ggmap01.bosim.top：谷歌卫星混合图国内镜像（端口 8880，可选层/
+    备用源），2026-12-15 实测 https 同端口空回复，只有 http 能加载；
+  - wprd02/04.is.autonavi.com：高德大字体标准图（http:80），与
+    AmapMapStyle 模板及探活用的子域一致，不多放行。
+  高德卫星（webst02/04）、备用标准图（webrd02/04）与路况走 https，
+  不需要放行。
   MapLibre（OkHttp）与探活（HttpURLConnection）都受此配置约束；
   不放行则 targetSdk 37 默认拦截明文，瓦片整片空白。
 -->
@@ -12,9 +14,7 @@
     <base-config cleartextTrafficPermitted="false" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">ggmap01.bosim.top</domain>
-        <domain includeSubdomains="false">wprd01.is.autonavi.com</domain>
         <domain includeSubdomains="false">wprd02.is.autonavi.com</domain>
-        <domain includeSubdomains="false">wprd03.is.autonavi.com</domain>
         <domain includeSubdomains="false">wprd04.is.autonavi.com</domain>
     </domain-config>
 </network-security-config>

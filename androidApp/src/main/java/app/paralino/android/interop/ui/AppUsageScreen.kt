@@ -63,6 +63,8 @@ data class AppUsageItem(
     val usageText: String,
     /** 时长占比 0f..1f，用于列表里的占比条；调用方按最长者归一化。 */
     val usageFraction: Float = 0f,
+    /** 是否真在前台；false 表示最近使用的其他应用（同意瞬间本软件在前台时回退）。 */
+    val isCurrentForeground: Boolean = false,
 )
 
 /**
@@ -199,7 +201,7 @@ fun AppUsageScreen(
 
         // 当前前台应用大卡片
         Text(
-            text = "正在使用",
+            text = if (currentApp?.isCurrentForeground == true) "正在使用" else "当前 / 最近应用",
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(10.dp))
@@ -295,7 +297,7 @@ private fun CurrentAppCard(app: AppUsageItem) {
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    text = "当前前台应用",
+                    text = if (app.isCurrentForeground) "当前前台应用" else "最近使用的其他应用",
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White.copy(alpha = 0.85f),
                         fontWeight = FontWeight.SemiBold,
@@ -312,6 +314,16 @@ private fun CurrentAppCard(app: AppUsageItem) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!app.packageName.isNullOrBlank()) {
+                Text(
+                    text = app.packageName,
+                    style = MaterialTheme.typography.caption.copy(
+                        color = Color.White.copy(alpha = 0.75f),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(4.dp))
             Text(
                 text = "${app.lastUsedText} · ${app.usageText}",
@@ -342,6 +354,16 @@ private fun RecentAppRow(app: AppUsageItem) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
+            if (!app.packageName.isNullOrBlank()) {
+                Text(
+                    text = app.packageName,
+                    style = MaterialTheme.typography.caption.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
             Spacer(Modifier.height(2.dp))
             Text(
                 text = app.lastUsedText,

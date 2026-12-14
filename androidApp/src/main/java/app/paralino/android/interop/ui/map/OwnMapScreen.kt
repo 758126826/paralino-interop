@@ -174,7 +174,7 @@ fun OwnMapScreen(
         )
     }
     var locating by remember { mutableStateOf(false) }
-    // 图层三选一（标准/卫星/路况）：恢复上次选择（没选过默认卫星），
+    // 图层四选一（标准/高德卫星/谷歌可选/路况）：恢复上次选择（没选过默认高德卫星），
     // 点选立即生效并持久化；切到路况时刷新时间戳绕过瓦片缓存拿最新路况，
     // 已在路况时再点一次「路况」同样刷新。
     val mapLayerStore = remember(context) { MapLayerStore(context) }
@@ -188,7 +188,6 @@ fun OwnMapScreen(
     val tileFallback = rememberMapTileFallback(
         requestedLayer = mapLayer,
         reloadNonce = reloadNonce,
-        isMapLoaded = { mapLoaded },
     )
     val mapLoadFailed = tileFallback.failed
 
@@ -203,7 +202,8 @@ fun OwnMapScreen(
         }
         statusText = when (layer) {
             MapLayer.STANDARD -> "已切换到标准图。"
-            MapLayer.SATELLITE -> "已切换到卫星图。"
+            MapLayer.SATELLITE -> "已切换到高德卫星图。"
+            MapLayer.GOOGLE_SATELLITE -> "已切换到谷歌卫星图（加载较慢，失败会自动切回高德卫星）。"
             MapLayer.TRAFFIC -> "已切换到路况图：绿畅通、黄缓行、红拥堵、深红严重拥堵；" +
                 "再点一次「路况」可刷新。"
         }
@@ -332,7 +332,7 @@ fun OwnMapScreen(
         rememberMapLibreMapState(
             mapsSDKProvider = null,
             initialCameraPosition = savedCamera,
-            isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+            isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
             isSystemInDarkTheme = darkTheme,
             mapLayer = tileFallback.effectiveLayer,
             trafficTimestampMs = trafficTimestampMs,
@@ -347,7 +347,7 @@ fun OwnMapScreen(
                         accuracy = accuracyForMarker,
                         pinType = MapPinType.MEMBER,
                         isFocused = true,
-                        isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+                        isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
                         onClick = {
                             statusText = "圆圈是定位精度范围，位置只在本机显示。"
                         },
@@ -386,7 +386,7 @@ fun OwnMapScreen(
                             pinType = MapPinType.MEMBER,
                             isFocused = true,
                             isSatelliteMode =
-                                tileFallback.effectiveLayer == MapLayer.SATELLITE,
+                                tileFallback.effectiveLayer.isSatellite,
                             onClick = {
                                 statusText = "${marker.title}的位置精度范围" +
                                     "（${marker.ageSeconds()} 秒前）"
@@ -482,12 +482,14 @@ fun OwnMapScreen(
             },
             onMapLoaded = {
                 mapLoaded = true
-                tileFallback.clearTransientStatus()
+                tileFallback.onMapLoaded()
             },
             onMapAttributionExpanded = {},
             onMapLoadTimeout = {
-                tileFallback.onLoadTimeout(mapLoaded)
+                tileFallback.onLoadTimeout()
             },
+            loadAttemptKey = tileFallback.effectiveLayer.name +
+                tileFallback.source.name + reloadNonce + trafficTimestampMs,
         )
 
         // 顶部栏：返回 + 标题
@@ -519,7 +521,7 @@ fun OwnMapScreen(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
-                // 图层切换按钮组：标准 / 卫星 / 路况，选中高亮，点选即时生效并记住
+                // 图层切换按钮组：标准 / 卫星 / 谷歌 / 路况，选中高亮，点选即时生效并记住
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -681,7 +683,9 @@ fun OwnMapScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "可能是网络慢，或高德瓦片暂时连不上。" +
+                        text = (tileFallback.failureReason?.let {
+                            "失败原因：" + it + "。"
+                        } ?: "可能是网络慢，或地图瓦片暂时连不上。") +
                             "检查网络后点重试；也可以先切换标准/卫星图试试。",
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),

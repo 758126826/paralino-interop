@@ -72,7 +72,7 @@ fun rememberMapLibreMapState(
     mapsSDKProvider: MapsSDKProvider?,
     isSatelliteMode: Boolean,
     isSystemInDarkTheme: Boolean,
-    // 三图层（标准/卫星/路况）入口：非空时以它为准，isSatelliteMode 只作
+    // 图层（标准/高德卫星/谷歌可选/路况）入口：非空时以它为准，isSatelliteMode 只作
     // 标记样式参考；为空走旧布尔口径（主页/选点页）。图层变化即换样式
     // JSON，MapLibre 立即重载底图，相机与标记不动。
     mapLayer: MapLayer? = null,
@@ -89,8 +89,8 @@ fun rememberMapLibreMapState(
             ?: MapsSDKProvider.MAPLIBRE.MAPLIBRE_FREE()
     }
 
-    // 国内直连：谷歌卫星混合镜像与高德大字体标准图（中文标注、GCJ-02），
-    // 不直连境外样式/瓦片域名，图源与备用切换见 AmapMapStyle/MapTileProbe。
+    // 国内直连：默认高德卫星，谷歌镜像只作可选层/备用（中文标注、
+    // GCJ-02），图源与备用切换见 AmapMapStyle/MapTileProbe。
     // mapProvider 仅保留设置兼容，样式统一走 AmapMapStyle。
     // 样式对象必须 remember：每次重组新建 BaseStyle 可能被当成换样式，
     // 反复重载底图、瓦片永远加载不完、Idle 不触发（真机空白主因之一）。
@@ -138,9 +138,13 @@ fun GenericMapLibreMapWrapper(
     onMapLongClick: (LatLng) -> Unit,
     onMapLoaded: () -> Unit,
     onMapAttributionExpanded: (Boolean) -> Unit,
-    // 超时未等到 Idle（瓦片慢/失败）时回调，页面据此显示中文重试；
-    // 遮罩同时撤掉，已加载的部分地图照常可见可拖。
+    // 超时未等到 Idle（瓦片慢/失败）时回调，页面据此切备用源或
+    // 显示中文重试；遮罩同时撤掉，已加载的部分地图照常可见可拖。
     onMapLoadTimeout: () -> Unit = {},
+    // 本轮加载标识（图层+瓦片源+重试次数）：变化即重新武装 Idle
+    // 超时。此前超时只武装一次，切到备用源后备用源再挂死也不会
+    // 继续切标准图/报失败，地图一直灰空白（2026-12-15 真机）。
+    loadAttemptKey: Any? = null,
     placeholder: @Composable BoxScope.() -> Unit = {
         GenericMapLoadingStatePlaceholder(modifier = Modifier.fillMaxSize())
     },
@@ -177,7 +181,7 @@ fun GenericMapLibreMapWrapper(
     // (partially) loaded map indefinitely — the real-device blank-map bug.
     // After the timeout, drop the overlay, report the timeout so the page can
     // offer a retry, and still report loaded if Idle arrives later.
-    LaunchedEffect(mapData.mapState) {
+    LaunchedEffect(mapData.mapState, loadAttemptKey) {
         val loaded = withTimeoutOrNull(MAP_LOAD_TIMEOUT_MS) {
             mapData.mapState.events.first { it is MapEvent.Idle }
             true
