@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
@@ -66,7 +67,8 @@ import app.paralino.core.ui.theme.AppTheme
  * 自有账号登录注册页（第十五阶段 B 组）。
  *
  * 默认手机号页签（手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；
- * 邮箱注册在邮箱框下加 6 位验证码行（获取验证码 + 60 秒倒计时），
+ * 邮箱注册在邮箱框下加可选 6 位验证码行（获取验证码 + 60 秒倒计时，
+ * 留空可先注册、邮箱暂未验证配置后补验，暂未开通不挡提交），
  * 手机号注册明示不需要验证码，邮箱登录不显示验证码；
  * 登录 / 注册切换，注册可选填邀请码（ML 开头，页面明示只用于
  * 付费减免、与设备绑定无关）。中文界面，沿用互通模块主题与组件
@@ -91,6 +93,8 @@ fun AccountAuthScreen(
         modifier = modifier
             .fillMaxSize()
             .background(MaterialTheme.colors.background)
+            // 标题不被状态栏压住（第二十阶段真机证据）。
+            .statusBarsPadding()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 20.dp)
             .padding(top = 16.dp, bottom = 32.dp),
@@ -471,9 +475,10 @@ private fun AccountTextField(
 }
 
 /**
- * 邮箱验证码行（仅邮箱注册）：6 位数字输入框 +「获取验证码」按钮。
- * 倒计时中禁用显示「xx秒后重发」，发送中禁用，服务器未配置禁用
- * （提示文案由上层经 emailCodeNotice 明示）。触控 ≥48dp，
+ * 邮箱验证码行（仅邮箱注册，可选填）：6 位数字输入框 +「获取验证码」
+ * 按钮。留空可直接注册（邮箱暂未验证，配置后补验）；倒计时中禁用
+ * 显示「xx秒后重发」，发送中禁用，服务器未配置禁用显示「暂未开通」
+ * 但不挡提交（提示文案由上层经 emailCodeNotice 明示）。触控 ≥48dp，
  * 嫩粉白玉主题色沿用 interopAccentContent / AppColors.accent。
  */
 @Composable
@@ -495,8 +500,8 @@ private fun AccountEmailCodeRow(
                 .heightIn(min = 56.dp),
             enabled = !state.isSubmitting,
             singleLine = true,
-            label = { Text("邮箱验证码") },
-            placeholder = { Text("6 位数字") },
+            label = { Text("邮箱验证码（可选）") },
+            placeholder = { Text("6 位数字，可留空") },
             leadingIcon = {
                 Icon(
                     painter = CoreAppIcons.Email.asPainterResource(),
@@ -586,7 +591,7 @@ private fun AccountEmailCodeRow(
     }
     if (state.emailCodeInput.isNotEmpty() && !state.emailCodeValid) {
         Spacer(Modifier.height(8.dp))
-        AccountFieldHint("验证码是邮箱收到的 6 位数字，请填完整。")
+        AccountFieldHint("验证码填了就须是邮箱收到的 6 位数字，请填完整；也可以清空先注册。")
     }
 }
 

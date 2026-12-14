@@ -11,11 +11,16 @@ import app.paralino.android.interop.billing.normalizeEpochMs
 import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.vault.KeystoreVaultCrypto
 import app.paralino.android.interop.vault.VaultCrypto
+import java.security.SecureRandom
 import java.util.Base64
+import javax.crypto.Cipher
+import javax.crypto.spec.GCMParameterSpec
+import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
@@ -39,8 +44,11 @@ import okhttp3.OkHttpClient
  *   未配置 503 email_code_not_configured；重发太快 / 限速 429
  *   email_code_resend_too_soon / rate_limited（带 retryAfterSeconds）；
  *   发送失败 502 email_send_failed
- * - 邮箱注册 POST /account/register 必须带 emailCode（6 位数字），
- *   错 / 缺 / 过期 400 invalid_email_code；手机号注册不要求、不发送
+ * - 邮箱注册 POST /account/register 的 emailCode 可选（第二十阶段）：
+ *   填了须 6 位数字，错 / 过期 400 invalid_email_code；留空不发送该
+ *   字段，服务器建号并回 emailVerified=false（邮箱暂未验证，配置后
+ *   补验）；手机号注册不要求、不发送。响应 emailVerified（Boolean，
+ *   可缺失）解析进 [AccountSession.emailVerified] 并加密落盘
  * - POST /account/reset-password-by-email-code {email, emailCode, newPassword}
  *   邮箱账号自助重置；手机号账号仍联系作者处理
  * - POST /account/login {phone? | email?, password, deviceId?} → 同上
@@ -66,7 +74,11 @@ import okhttp3.OkHttpClient
  * - 会话令牌经 Android Keystore AES-256-GCM 加密存储
  *   （[AccountSessionStore]，与 billing/EntitlementStore 同模式，
  *   独立别名 interop_account_key）；账号手机号 / 邮箱一并加密存储，
- *   只用于脱敏展示与绑定手机号预填候选，不明文落盘。
+ *   只用于脱敏展示与绑定手机号预填候选，不明文落盘。Keystore 保存
+ *   失败时删失效别名重试一次，仍失败降级应用私有目录 AES-256-GCM
+ *   （随机密钥存独立私有 prefs、密文 fb1: 前缀），绝不因保存失败
+ *   卡死已注册用户；结果经 [AccountSessionSaveResult] 带降级标记
+ *   与诊断码（异常类名）回上层明示。
  * - 错误文案不区分「账号不存在 / 密码错误」（防枚举账号），
  *   统一「手机号/邮箱或密码不正确」；重复注册、限速锁定单独映射。
  */
@@ -90,6 +102,11 @@ data class AccountSession(
     val phoneTail: String?,
     /** 令牌过期 epoch 毫秒；null = 服务器未给，靠 401 判定失效。 */
     val expiresAtMs: Long?,
+    /**
+     * 邮箱是否已验证：true = 已验证，false = 邮箱注册未带验证码
+     * 建号、暂未验证（配置后补验），null = 服务器未给 / 手机号账号。
+     */
+    val emailVerified: Boolean? = null,
     val savedAtMs: Long,
 ) {
     /** 脱敏展示：手机号 138****1234，邮箱 a***@example.com，都无则「已登录账号」。 */
@@ -129,7 +146,8 @@ enum class EmailCodePurpose(val wireValue: String) {
 /**
  * 发送邮箱验证码结果。验证码本身服务器不回传、客户端不落盘不记日志；
  * [Failed.retryAfterSeconds] 供 UI 倒计时，[Failed.notConfigured] 供 UI
- * 禁用发送按钮并明示改用手机号注册。
+ * 禁用发送按钮并明示「邮箱暂未验证，可先注册，配置后补验」
+ * （不得挡邮箱注册提交）。
  */
 sealed interface EmailCodeSendResult {
     data class Sent(
@@ -179,9 +197,11 @@ class AccountClient(
     private val okHttpClientRef = okHttpClient
 
     /**
-     * 注册。[identifier] 按 [type] 解释；邮箱注册 [emailCode] 必填
-     * （6 位数字，本地先验，错 / 缺 / 过期服务器回 invalid_email_code），
-     * 手机号注册忽略 [emailCode] 且不发送该字段。[inviteCode] 可选填（ML 开头，
+     * 注册。[identifier] 按 [type] 解释；邮箱注册 [emailCode] 可选：
+     * 留空不发送 emailCode 字段（服务器建号回 emailVerified=false，
+     * 邮箱暂未验证、配置后补验），填了须 6 位数字（本地先验，
+     * 错 / 过期服务器回 invalid_email_code）；手机号注册忽略
+     * [emailCode] 且不发送该字段。[inviteCode] 可选填（ML 开头，
      * 只用于付费减免，与设备绑定无关），填了则本地先验格式，
      * 格式不对直接拦截不发请求（防把整段文字当码提交）。
      */
@@ -197,12 +217,15 @@ class AccountClient(
         validateNewPassword(password)?.let { return AccountAuthResult.Failed(it) }
         val normalizedEmailCode = if (type == AccountIdentifierType.EMAIL) {
             val code = emailCode?.trim().orEmpty()
-            if (!isValidEmailCode(code)) {
-                return AccountAuthResult.Failed(
-                    "请输入邮箱收到的 6 位数字验证码；没收到可重新获取",
+            when {
+                // 验证码可选：留空不发送字段，先注册、邮箱后补验。
+                code.isEmpty() -> null
+                !isValidEmailCode(code) -> return AccountAuthResult.Failed(
+                    "验证码填了就须是邮箱收到的 6 位数字；" +
+                        "也可以清空验证码先注册，邮箱暂未验证，配置后补验",
                 )
+                else -> code
             }
-            code
         } else {
             null
         }
@@ -421,6 +444,7 @@ class AccountClient(
                     response.longOrNull("expiresAt")
                         ?: response.longOrNull("tokenExpiresAt"),
                 ),
+                emailVerified = response.booleanOrNull("emailVerified"),
                 savedAtMs = nowProvider(),
             ),
         )
@@ -433,7 +457,7 @@ class AccountClient(
         error.serverCode == "invalid_email_code" ->
             "验证码不对或已过期，请重新获取"
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
-            "邮箱验证码还没配置好，请先用手机号注册"
+            "邮箱验证码还没配置好，可清空验证码先注册，邮箱暂未验证，配置后补验"
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
             "尝试太多次，账号已暂时锁定，请稍后再试"
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
@@ -467,7 +491,7 @@ class AccountClient(
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
             EmailCodeError(
                 message = if (purpose == EmailCodePurpose.REGISTER) {
-                    "邮箱验证码还没配置好，请先用手机号注册"
+                    "邮箱暂未验证，可先注册，配置后补验"
                 } else {
                     "邮箱验证码还没配置好，暂时不能自助重置密码，请联系作者"
                 },
@@ -495,7 +519,9 @@ class AccountClient(
             )
         }
         error.serverCode == "email_send_failed" || error.httpCode == 502 ->
-            EmailCodeError("验证码邮件发送失败，请稍后重试；也可以先用手机号注册")
+            EmailCodeError(
+                "验证码邮件发送失败，请稍后重试；也可以先注册，邮箱暂未验证，配置后补验",
+            )
         error.httpCode == 400 ->
             EmailCodeError("填写内容格式不对，请检查邮箱后重试")
         error.serverCode == "network_error" ->
@@ -643,12 +669,39 @@ class AccountClient(
 }
 
 /**
+ * 会话保存结果（第二十阶段）：[saved] 为 true 即登录成立（含降级保存），
+ * 上层不得再报保存失败；[degraded] 为 true 表示 Keystore 路径失败后
+ * 用备用方式（应用私有目录 AES-256-GCM）保存成功，UI 须明示；
+ * [diagnosticCode] 为失败异常类名 simpleName（可多个以 + 连接），
+ * 供真机定位，不含令牌 / 账号等敏感值。
+ */
+data class AccountSessionSaveResult(
+    val saved: Boolean,
+    val degraded: Boolean,
+    val diagnosticCode: String?,
+)
+
+/** 响应布尔字段容忍解析：缺失 / 非布尔一律 null，不抛错。 */
+private fun JsonObject.booleanOrNull(name: String): Boolean? =
+    (this[name] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+
+/**
  * 会话加密存储：与 billing/EntitlementStore 同模式——
  * Android Keystore AES-256-GCM（复用 vault 的 [KeystoreVaultCrypto]，
  * 独立别名 [KEY_ALIAS]）加密后存 SharedPreferences。
  * 令牌、完整手机号 / 邮箱都不明文落盘；解密失败（篡改 / 密钥失效）
  * 按未登录处理，不抛异常给 UI。退出登录 [clear] 只清本机，
  * 服务器侧令牌失效靠过期 / 撤销（联调确认是否提供登出接口）。
+ *
+ * 保存健壮化（第二十阶段，真机证据：服务器注册成功但 Keystore
+ * 保存抛异常被吞、用户被卡在「登录状态保存失败」）：[saveWithResult]
+ * 先走 Keystore；失败且注入的 crypto 是 [KeystoreVaultCrypto] 时
+ * 删失效别名重试一次（会话可重建，删别名无数据损失）；仍失败
+ * （或注入的不是 Keystore 实现）降级应用私有目录 AES-256-GCM：
+ * 随机 32 字节密钥存独立私有 prefs 文件（与令牌 prefs 分离），
+ * 密文加 fb1: 前缀与旧 Keystore 格式区分，[load] 兼容两种格式。
+ * 只有两种方式都失败才报失败。降级密钥与密文同在应用私有目录，
+ * 防护弱于 Keystore（root / 备份提取可解），故仅作兜底且 UI 明示。
  */
 class AccountSessionStore(
     context: Context,
@@ -656,7 +709,11 @@ class AccountSessionStore(
     private val nowProvider: () -> Long = { System.currentTimeMillis() },
 ) {
     private val prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    // 降级密钥独立私有 prefs，与令牌 prefs（interop_account）分离。
+    private val fallbackPrefs =
+        context.getSharedPreferences(FALLBACK_PREFS_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
+    private val secureRandom = SecureRandom()
 
     @Serializable
     private data class StoredSession(
@@ -666,38 +723,164 @@ class AccountSessionStore(
         val email: String? = null,
         val phoneTail: String? = null,
         val expiresAtMs: Long? = null,
+        val emailVerified: Boolean? = null,
         val savedAtMs: Long = 0,
     )
 
-    /** 保存会话（登录 / 注册成功后调用）。写入失败抛错，上层提示重试，不假装已登录。 */
+    /**
+     * 保存会话并返回结果，永不抛异常：Keystore 加密失败 → 删失效
+     * 别名重试一次 → 仍失败降级备用加密保存。降级成功即登录成功，
+     * 绝不因保存失败卡死已注册 / 已登录用户。
+     */
     @Synchronized
-    fun save(session: AccountSession) {
-        val stored = StoredSession(
-            token = session.token,
-            accountId = session.accountId,
-            phone = session.phone,
-            email = session.email,
-            phoneTail = session.phoneTail,
-            expiresAtMs = session.expiresAtMs,
-            savedAtMs = session.savedAtMs,
-        )
-        val committed = prefs.edit()
-            .putString(
-                KEY_SESSION,
-                Base64.getEncoder().encodeToString(
-                    crypto.encrypt(json.encodeToString(stored).toByteArray(Charsets.UTF_8)),
+    fun saveWithResult(session: AccountSession): AccountSessionSaveResult {
+        val plain = try {
+            json.encodeToString(
+                StoredSession(
+                    token = session.token,
+                    accountId = session.accountId,
+                    phone = session.phone,
+                    email = session.email,
+                    phoneTail = session.phoneTail,
+                    expiresAtMs = session.expiresAtMs,
+                    emailVerified = session.emailVerified,
+                    savedAtMs = session.savedAtMs,
                 ),
+            ).toByteArray(Charsets.UTF_8)
+        } catch (error: Exception) {
+            return AccountSessionSaveResult(
+                saved = false,
+                degraded = false,
+                diagnosticCode = error.javaClass.simpleName,
             )
-            .commit()
-        check(committed) { "登录状态保存失败（本地存储写入失败）" }
+        }
+        var diagnostic: String? = null
+        // 主路径：注入 crypto（默认 Keystore）加密存储，旧格式无前缀。
+        try {
+            commitSession(
+                Base64.getEncoder().encodeToString(crypto.encrypt(plain)),
+            )
+            return AccountSessionSaveResult(
+                saved = true,
+                degraded = false,
+                diagnosticCode = null,
+            )
+        } catch (error: Exception) {
+            diagnostic = error.javaClass.simpleName
+        }
+        // Keystore 密钥失效自愈：删别名后重试一次（下次加密自动重建）。
+        // 注入的不是 KeystoreVaultCrypto 时跳过，直接降级。
+        val keystoreCrypto = crypto as? KeystoreVaultCrypto
+        if (keystoreCrypto != null) {
+            try {
+                keystoreCrypto.deleteKey()
+                commitSession(
+                    Base64.getEncoder().encodeToString(keystoreCrypto.encrypt(plain)),
+                )
+                return AccountSessionSaveResult(
+                    saved = true,
+                    degraded = false,
+                    diagnosticCode = diagnostic,
+                )
+            } catch (error: Exception) {
+                diagnostic = "$diagnostic+${error.javaClass.simpleName}"
+            }
+        }
+        // 降级：应用私有目录 AES-256-GCM，fb1: 前缀区分格式。
+        return try {
+            commitSession(FALLBACK_PREFIX + fallbackEncrypt(plain))
+            AccountSessionSaveResult(
+                saved = true,
+                degraded = true,
+                diagnosticCode = diagnostic,
+            )
+        } catch (error: Exception) {
+            AccountSessionSaveResult(
+                saved = false,
+                degraded = true,
+                diagnosticCode = "$diagnostic+${error.javaClass.simpleName}",
+            )
+        }
     }
 
-    /** 加载会话；无会话 / 数据损坏 / 已过期（服务器给了 expiresAt）返回 null。 */
+    /**
+     * 保存会话（兼容旧调用方）：内部走 [saveWithResult]（含降级），
+     * 只有两种方式都失败才抛错；新调用方应改用 [saveWithResult]
+     * 以便明示降级与诊断码。
+     */
+    @Synchronized
+    fun save(session: AccountSession) {
+        val result = saveWithResult(session)
+        check(result.saved) {
+            "登录状态保存失败（诊断码 ${result.diagnosticCode ?: "未知"}）"
+        }
+    }
+
+    private fun commitSession(encoded: String) {
+        val committed = prefs.edit().putString(KEY_SESSION, encoded).commit()
+        check(committed) { "本地存储写入失败" }
+    }
+
+    /** 降级加密：IV(12) || GCM 密文，Base64 后由调用方加 fb1: 前缀。 */
+    private fun fallbackEncrypt(plain: ByteArray): String {
+        val iv = ByteArray(FALLBACK_IV_BYTES).also { secureRandom.nextBytes(it) }
+        val cipher = Cipher.getInstance(FALLBACK_TRANSFORMATION)
+        cipher.init(
+            Cipher.ENCRYPT_MODE,
+            SecretKeySpec(getOrCreateFallbackKey(), "AES"),
+            GCMParameterSpec(FALLBACK_TAG_BITS, iv),
+        )
+        return Base64.getEncoder().encodeToString(iv + cipher.doFinal(plain))
+    }
+
+    private fun fallbackDecrypt(encoded: String): ByteArray {
+        val key = loadFallbackKey()
+            ?: throw IllegalStateException("备用保存密钥不存在")
+        val bytes = Base64.getDecoder().decode(encoded)
+        require(bytes.size > FALLBACK_IV_BYTES) { "备用密文过短" }
+        val cipher = Cipher.getInstance(FALLBACK_TRANSFORMATION)
+        cipher.init(
+            Cipher.DECRYPT_MODE,
+            SecretKeySpec(key, "AES"),
+            GCMParameterSpec(
+                FALLBACK_TAG_BITS,
+                bytes.copyOfRange(0, FALLBACK_IV_BYTES),
+            ),
+        )
+        return cipher.doFinal(bytes.copyOfRange(FALLBACK_IV_BYTES, bytes.size))
+    }
+
+    /** 降级密钥：随机 32 字节，Base64 存独立私有 prefs；损坏则重建。 */
+    private fun getOrCreateFallbackKey(): ByteArray {
+        loadFallbackKey()?.let { return it }
+        val key = ByteArray(FALLBACK_KEY_BYTES).also { secureRandom.nextBytes(it) }
+        val committed = fallbackPrefs.edit()
+            .putString(KEY_FALLBACK_KEY, Base64.getEncoder().encodeToString(key))
+            .commit()
+        check(committed) { "备用保存密钥写入失败" }
+        return key
+    }
+
+    private fun loadFallbackKey(): ByteArray? {
+        val encoded = fallbackPrefs.getString(KEY_FALLBACK_KEY, null) ?: return null
+        val key = runCatching { Base64.getDecoder().decode(encoded) }.getOrNull()
+            ?: return null
+        return key.takeIf { it.size == FALLBACK_KEY_BYTES }
+    }
+
+    /**
+     * 加载会话；无会话 / 数据损坏 / 已过期（服务器给了 expiresAt）
+     * 返回 null。兼容旧 Keystore 格式（无前缀）与降级格式（fb1:）。
+     */
     @Synchronized
     fun load(): AccountSession? {
         val encoded = prefs.getString(KEY_SESSION, null) ?: return null
         val plain = runCatching {
-            crypto.decrypt(Base64.getDecoder().decode(encoded))
+            if (encoded.startsWith(FALLBACK_PREFIX)) {
+                fallbackDecrypt(encoded.removePrefix(FALLBACK_PREFIX))
+            } else {
+                crypto.decrypt(Base64.getDecoder().decode(encoded))
+            }
         }.getOrNull() ?: return null
         val stored = runCatching {
             json.decodeFromString<StoredSession>(plain.toString(Charsets.UTF_8))
@@ -710,6 +893,7 @@ class AccountSessionStore(
             email = stored.email,
             phoneTail = stored.phoneTail,
             expiresAtMs = stored.expiresAtMs,
+            emailVerified = stored.emailVerified,
             savedAtMs = stored.savedAtMs,
         )
         if (session.isExpiredAt(nowProvider())) {
@@ -735,15 +919,30 @@ class AccountSessionStore(
      */
     fun authTokenProvider(): () -> String? = { load()?.token }
 
-    /** 退出登录：清本机加密会话。不清权益令牌（EntitlementStore 独立，换账号流程另行决定）。 */
+    /**
+     * 退出登录：清本机加密会话与降级密钥。不清权益令牌
+     * （EntitlementStore 独立，换账号流程另行决定）。
+     */
     @Synchronized
     fun clear() {
         prefs.edit().remove(KEY_SESSION).commit()
+        fallbackPrefs.edit().remove(KEY_FALLBACK_KEY).commit()
     }
 
     companion object {
         private const val PREFS_NAME = "interop_account"
         private const val KEY_SESSION = "account_session_enc"
+
+        /** 降级密钥独立私有 prefs 文件（与令牌 prefs 分离）。 */
+        private const val FALLBACK_PREFS_NAME = "interop_account_fallback"
+        private const val KEY_FALLBACK_KEY = "fallback_key_b64"
+
+        /** 降级密文格式前缀，与旧 Keystore 格式（无前缀）区分。 */
+        private const val FALLBACK_PREFIX = "fb1:"
+        private const val FALLBACK_TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val FALLBACK_KEY_BYTES = 32
+        private const val FALLBACK_IV_BYTES = 12
+        private const val FALLBACK_TAG_BITS = 128
 
         /** Keystore 别名，与 vault / billing 密钥分离，互不影响。 */
         const val KEY_ALIAS: String = "interop_account_key"

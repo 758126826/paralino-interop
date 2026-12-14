@@ -6,6 +6,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -40,11 +41,17 @@ import kotlinx.coroutines.launch
  * 经 [onAuthSuccess] 通知导航层；bind-device 登记本机待设备
  * 标识来源接线后补（见 account/ACCOUNT.md 第 4 节），失败不回滚登录。
  *
- * 邮箱验证码（第十九阶段）：邮箱注册先获取验证码（60 秒倒计时
- * LaunchedEffect/delay 递减），注册带 emailCode；邮箱改动清旧
- * 验证码输入与提示防串号（倒计时保留，防换邮箱绕过重发间隔）；
- * 服务器地址未配置或服务器回未配置时发送按钮禁用并明示。
+ * 邮箱验证码（第十九阶段，第二十阶段改可选）：邮箱注册验证码
+ * 可选，留空可直接提交（邮箱暂未验证，配置后补验），填了带
+ * emailCode 提交；获取验证码 60 秒倒计时 LaunchedEffect/delay
+ * 递减；邮箱改动清旧验证码输入与提示防串号（倒计时保留，
+ * 防换邮箱绕过重发间隔）；服务器回未配置时发送按钮禁用
+ * （暂未开通）并明示可先注册补验，绝不挡提交。
  * 验证码不落盘、不记日志。
+ *
+ * 会话保存（第二十阶段）：saveWithResult 降级保存成功即登录成功，
+ * 成功文案明示备用方式与诊断码；两种方式都失败才报失败并带
+ * 诊断码。顶部 statusBarsPadding 防标题被状态栏压住。
  */
 @Composable
 fun AccountAuthHostScreen(
@@ -68,7 +75,7 @@ fun AccountAuthHostScreen(
             AccountAuthUiState(
                 emailCodeNotConfigured = !serverConfigured,
                 emailCodeNotice = if (!serverConfigured) {
-                    "服务器地址还没配置好，暂时不能获取验证码，请先用手机号注册。"
+                    "服务器地址还没配置好，暂时不能获取验证码。"
                 } else {
                     null
                 },
@@ -151,7 +158,7 @@ fun AccountAuthHostScreen(
                     state = state.copy(
                         emailCodeNotConfigured = true,
                         emailCodeNotice =
-                            "服务器地址还没配置好，暂时不能获取验证码，请先用手机号注册。",
+                            "服务器地址还没配置好，暂时不能获取验证码。",
                     )
                     return
                 }
@@ -213,8 +220,11 @@ fun AccountAuthHostScreen(
                             password = submitting.passwordInput,
                             inviteCode = submitting.inviteCodeInput
                                 .takeIf { it.isNotBlank() },
+                            // 验证码可选：留空不发送字段，先注册后补验。
                             emailCode = submitting.emailCodeInput
-                                .takeIf { submitting.needsEmailCode },
+                                .takeIf {
+                                    submitting.needsEmailCode && it.isNotBlank()
+                                },
                         )
                     } else {
                         client.login(
@@ -225,21 +235,36 @@ fun AccountAuthHostScreen(
                     }
                     state = when (result) {
                         is AccountAuthResult.Success -> {
-                            val saved = runCatching {
-                                sessionStore.save(result.session)
-                            }.isSuccess
-                            if (saved) {
+                            // 保存含删别名重试 + 降级备用保存，降级成功
+                            // 即登录成功，绝不卡死已注册用户。
+                            val saveResult =
+                                sessionStore.saveWithResult(result.session)
+                            if (saveResult.saved) {
                                 onAuthSuccess?.invoke()
+                                val baseMessage = if (submitting.isRegister) {
+                                    "注册成功，已登录：${result.session.maskedIdentifier}"
+                                } else {
+                                    "登录成功：${result.session.maskedIdentifier}"
+                                }
+                                val emailNotice = if (submitting.isRegister &&
+                                    result.session.emailVerified == false
+                                ) {
+                                    "。邮箱暂未验证，配置后补验"
+                                } else {
+                                    ""
+                                }
+                                val degradedNotice = if (saveResult.degraded) {
+                                    "。登录状态已用备用方式保存" +
+                                        "（诊断码 ${saveResult.diagnosticCode ?: "未知"}）"
+                                } else {
+                                    ""
+                                }
                                 submitting.copy(
                                     passwordInput = "",
                                     emailCodeInput = "",
                                     emailCodeNotice = null,
                                     submitState = AccountSubmitUiState.Success(
-                                        if (submitting.isRegister) {
-                                            "注册成功，已登录：${result.session.maskedIdentifier}"
-                                        } else {
-                                            "登录成功：${result.session.maskedIdentifier}"
-                                        },
+                                        baseMessage + emailNotice + degradedNotice,
                                     ),
                                 )
                             } else {
@@ -247,7 +272,9 @@ fun AccountAuthHostScreen(
                                     passwordInput = "",
                                     emailCodeInput = "",
                                     submitState = AccountSubmitUiState.Failed(
-                                        "登录状态保存失败，请重试。",
+                                        "登录状态保存失败，请重试" +
+                                            "（诊断码 ${saveResult.diagnosticCode ?: "未知"}）。" +
+                                            "账号本身不受影响，可稍后重新登录。",
                                     ),
                                 )
                             }
@@ -268,6 +295,7 @@ fun AccountAuthHostScreen(
                 modifier = Modifier
                     .fillMaxWidth()
                     .background(MaterialTheme.colors.error.copy(alpha = 0.12f))
+                    .statusBarsPadding()
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
                 Text(

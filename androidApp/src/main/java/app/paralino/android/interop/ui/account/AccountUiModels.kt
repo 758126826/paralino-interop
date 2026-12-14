@@ -20,9 +20,11 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
  * 提交后上层应清空 [AccountAuthUiState.passwordInput] 与
  * [AccountAuthUiState.emailCodeInput]，不落盘、不写日志。
  *
- * 邮箱验证码（第十九阶段）：邮箱注册必须先获取 6 位验证码
- * （10 分钟有效、60 秒后可重发）；手机号注册不需要验证码；
- * 邮箱登录不显示验证码。邮箱改动时上层须清旧验证码与提示防串号。
+ * 邮箱验证码（第十九阶段，第二十阶段改可选）：邮箱注册验证码
+ * 可选——留空可直接提交（邮箱暂未验证，配置后补验），填了须
+ * 6 位完整（10 分钟有效、60 秒后可重发）；手机号注册不需要
+ * 验证码；邮箱登录不显示验证码。邮箱改动时上层须清旧验证码
+ * 与提示防串号。
  */
 
 /** 登录 / 注册模式。 */
@@ -60,7 +62,7 @@ data class AccountAuthUiState(
      * （[emailCodeNotConfigured]）。
      */
     val emailCodeNotice: String? = null,
-    /** 服务器邮箱验证码未配置：发送按钮禁用并明示改用手机号注册。 */
+    /** 服务器邮箱验证码未配置：发送按钮禁用（暂未开通）并明示可先注册补验，不挡提交。 */
     val emailCodeNotConfigured: Boolean = false,
     val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
 ) {
@@ -93,13 +95,21 @@ data class AccountAuthUiState(
                 InviteClient.normalizeInviteCode(inviteCodeInput),
             )
 
-    /** 是否需要邮箱验证码：仅邮箱注册。手机号注册 / 邮箱登录不需要。 */
+    /**
+     * 是否展示邮箱验证码行：仅邮箱注册。只控制验证码行显示，
+     * 不代表必填（第二十阶段验证码可选）；手机号注册 / 邮箱
+     * 登录不显示。
+     */
     val needsEmailCode: Boolean
         get() = isRegister && identifierType == AccountIdentifierType.EMAIL
 
-    /** 验证码格式是否已填对（不需要时恒 true，不挡提交）。 */
+    /**
+     * 验证码是否可提交：不需要时恒 true；邮箱注册留空合法
+     * （先注册、邮箱暂未验证配置后补验），填了残缺码仍拦截。
+     */
     val emailCodeValid: Boolean
-        get() = !needsEmailCode || AccountClient.isValidEmailCode(emailCodeInput)
+        get() = !needsEmailCode || emailCodeInput.isBlank() ||
+            AccountClient.isValidEmailCode(emailCodeInput)
 
     /** 「获取验证码」是否可点：邮箱格式对、未在发送、倒计时结束、服务器已配置。 */
     val canSendEmailCode: Boolean
@@ -146,7 +156,8 @@ interface AccountAuthActions {
 
     /**
      * 提交登录 / 注册：上层调 AccountClient.login / register，
-     * 成功后 AccountSessionStore.save + AccountClient.bindDevice 登记本机，
+     * 成功后 AccountSessionStore.saveWithResult（含降级保存，明示
+     * 降级与诊断码）+ AccountClient.bindDevice 登记本机，
      * 并清空密码输入；失败把中文文案填回 submitState.Failed。
      */
     fun onSubmit()

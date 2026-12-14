@@ -46,9 +46,11 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 - `POST /account/register {phone? | email?, password, emailCode?, inviteCode?, deviceId?}`
   → `{token, accountId, phone?, email?, phoneTail?, expiresAt?}`
   （客户端容忍 token 别名 accessToken / authToken，accountId 别名 id / userId）。
-  邮箱注册必须带 `emailCode`（6 位数字，客户端本地先验），
-  错 / 缺 / 过期 400 `invalid_email_code`；手机号注册不要求，
-  客户端不发送该字段
+  邮箱注册 `emailCode` 可选（第二十阶段）：填了须 6 位数字
+  （客户端本地先验），错 / 过期 400 `invalid_email_code`；留空
+  客户端不发送该字段，服务器建号回 `emailVerified=false`
+  （邮箱暂未验证，配置后补验），客户端解析存入会话；手机号
+  注册不要求、不发送该字段
 - `POST /account/reset-password-by-email-code {email, emailCode, newPassword}`
   → 成功后用新密码重新登录（不回会话）；码错 / 过期同
   `invalid_email_code`，未配置 / 限速 / 发送失败同 email-code 口径
@@ -65,9 +67,9 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 - 新密码本地预检至少 8 位、至多 128 位；服务器规则若更严，
   以服务器错误码映射文案为准（weak_password 等）。
 - 邮箱验证码错误文案中文映射：未配置（503 /
-  email_code_not_configured）→「邮箱验证码还没配置好，请先用手机号注册」
+  email_code_not_configured）→「邮箱暂未验证，可先注册，配置后补验」
   （重置场景→「…暂时不能自助重置密码，请联系作者」），发送按钮
-  同时禁用明示；重发太快（429 email_code_resend_too_soon）→
+  同时禁用显示「暂未开通」但不挡邮箱注册提交；重发太快（429 email_code_resend_too_soon）→
   「发送太频繁，请 xx 秒后再获取验证码」并按秒数倒计时；
   码错 / 过期（400 invalid_email_code）→「验证码不对或已过期，
   请重新获取」；发送失败（502 email_send_failed）、网络错误单独提示。

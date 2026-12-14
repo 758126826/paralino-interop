@@ -77,6 +77,20 @@ class KeystoreVaultCrypto(
         return generator.generateKey()
     }
 
+    /**
+     * 删除本别名密钥（密钥失效 / 加密持续失败时由上层调用后重试，
+     * 下次 encrypt 会经 [getOrCreateKey] 重新生成）。注意：删除后
+     * 旧密文不可再解密——只许用于可重建数据（如登录会话，重新登录
+     * 即可），vault 保存库等不可重建数据不得调用本方法。
+     */
+    @Synchronized
+    fun deleteKey() {
+        val keyStore = KeyStore.getInstance(KEYSTORE_PROVIDER).apply { load(null) }
+        if (keyStore.containsAlias(keyAlias)) {
+            keyStore.deleteEntry(keyAlias)
+        }
+    }
+
     private fun getExistingKey(): SecretKey =
         loadKey() ?: throw IllegalStateException(
             "vault 密钥不存在（可能已清除应用数据），已保存内容无法解密",
