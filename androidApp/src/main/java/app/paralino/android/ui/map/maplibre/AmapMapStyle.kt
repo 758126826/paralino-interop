@@ -3,8 +3,10 @@ package app.paralino.android.ui.map.maplibre
 /**
  * 高德地图瓦片样式（国内直连、无需 VPN、中文标注、GCJ-02 坐标系）。
  *
- * 高清瓦片：scale=2（retina，512px 图填 256 逻辑瓦片，tileSize 保持 256），
- * 解决高分屏上 256px 瓦片被拉伸发糊。图层三选一（[MapLayer]，用户在共享
+ * 瓦片参数 size=1&scale=1（2026-12-14 curl 实测：webrd 标准图
+ * style=7 用 scale=2 或 size=2 一律 404，标准/路况底图整片空白；
+ * webst 卫星 scale=2 返回的仍是 256px 图，并不高清。故统一
+ * scale=1，tileSize 256，三图层均实测 200）。图层三选一（[MapLayer]，用户在共享
  * 位置地图顶部按钮组主动选择，选择持久化见 MapLayerStore，默认卫星）：
  * - 标准：webrd style=7（路网+中文标注）；
  * - 卫星：webst 影像 style=6 + 标注 style=8 叠加；
@@ -15,8 +17,7 @@ package app.paralino.android.ui.map.maplibre
  *   traffictile 透明层，必须叠在底图上，不能单独当底图。末尾 t=时间戳
  *   是防缓存参数：每次切到路况时由调用方传入新的
  *   [styleJson] trafficTimestampMs，绕过 MapLibre 瓦片缓存拿到最新路况；
- *   停留在路况图层期间不自动刷新，切走再切回即刷新。路况瓦片无 scale=2
- *   高清参数（未验证其支持），tileSize 256。
+ *   停留在路况图层期间不自动刷新，切走再切回即刷新。路况瓦片 tileSize 256（实测 200）。
  * 谷歌卫星国内直连不可靠（境外域名常被墙/超时、需 VPN），不采用，
  * 详见 MAP_CHINA.md。瓦片域名 webrd01-04 / webst01-04.is.autonavi.com
  * 与 tm.amap.com 为高德公开栅格瓦片服务，坐标口径 GCJ-02，展示坐标
@@ -47,12 +48,12 @@ object AmapMapStyle {
 
     private fun roadTiles(style: Int): String =
         (1..4).joinToString(",") { i ->
-            "\"https://webrd0$i.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=$style&x={x}&y={y}&z={z}\""
+            "\"https://webrd0$i.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=$style&x={x}&y={y}&z={z}\""
         }
 
     private fun satelliteTiles(style: Int): String =
         (1..4).joinToString(",") { i ->
-            "\"https://webst0$i.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=$style&x={x}&y={y}&z={z}\""
+            "\"https://webst0$i.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=$style&x={x}&y={y}&z={z}\""
         }
 
     /** 高德实时路况透明瓦片（叠在标准底图上）；时间戳防缓存，见类注释。 */
@@ -76,9 +77,9 @@ object AmapMapStyle {
             MapLayer.SATELLITE -> """
             {"version":8,"name":"MyLove Amap Satellite",
              "sources":{
-               "amap-sat":{"type":"raster","tiles":[${satelliteTiles(6)}],"tileSize":256,"minzoom":3,"maxzoom":18,
+               "amap-sat":{"type":"raster","tiles":[${satelliteTiles(6)}],"tileSize":256,"minzoom":0,"maxzoom":18,
                  "attribution":"© 高德地图 AutoNavi"},
-               "amap-label":{"type":"raster","tiles":[${satelliteTiles(8)}],"tileSize":256,"minzoom":3,"maxzoom":18,
+               "amap-label":{"type":"raster","tiles":[${satelliteTiles(8)}],"tileSize":256,"minzoom":0,"maxzoom":18,
                  "attribution":"© 高德地图 AutoNavi"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
@@ -89,7 +90,7 @@ object AmapMapStyle {
             MapLayer.STANDARD -> """
             {"version":8,"name":"MyLove Amap",
              "sources":{
-               "amap-road":{"type":"raster","tiles":[${roadTiles(7)}],"tileSize":256,"minzoom":3,"maxzoom":18,
+               "amap-road":{"type":"raster","tiles":[${roadTiles(7)}],"tileSize":256,"minzoom":0,"maxzoom":18,
                  "attribution":"© 高德地图 AutoNavi"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
@@ -99,9 +100,9 @@ object AmapMapStyle {
             MapLayer.TRAFFIC -> """
             {"version":8,"name":"MyLove Amap Traffic",
              "sources":{
-               "amap-road":{"type":"raster","tiles":[${roadTiles(7)}],"tileSize":256,"minzoom":3,"maxzoom":18,
+               "amap-road":{"type":"raster","tiles":[${roadTiles(7)}],"tileSize":256,"minzoom":0,"maxzoom":18,
                  "attribution":"© 高德地图 AutoNavi"},
-               "amap-traffic":{"type":"raster","tiles":[${trafficTiles(trafficTimestampMs)}],"tileSize":256,"minzoom":3,"maxzoom":18,
+               "amap-traffic":{"type":"raster","tiles":[${trafficTiles(trafficTimestampMs)}],"tileSize":256,"minzoom":0,"maxzoom":18,
                  "attribution":"© 高德地图 AutoNavi 实时路况"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
@@ -109,6 +110,20 @@ object AmapMapStyle {
                {"id":"traffic","type":"raster","source":"amap-traffic","paint":{"raster-opacity":1.0,"raster-resampling":"linear"}}]}
             """.trimIndent()
         }
+    }
+
+    /**
+     * 加载探活瓦片（中国中心 z4 单张）：地图页加载时请求一次，
+     * 失败即显示中文重试，不让用户对着空白等。探活只验连通，
+     * 不代表全部瓦片都成功。
+     */
+    fun probeTileUrl(layer: MapLayer): String = when (layer) {
+        MapLayer.SATELLITE ->
+            "https://webst02.is.autonavi.com/appmaptile" +
+                "?lang=zh_cn&size=1&scale=1&style=6&x=12&y=6&z=4"
+        MapLayer.STANDARD, MapLayer.TRAFFIC ->
+            "https://webrd02.is.autonavi.com/appmaptile" +
+                "?lang=zh_cn&size=1&scale=1&style=7&x=12&y=6&z=4"
     }
 
     /** 旧布尔口径兼容（主页/选点等未接三图层的页面）：true=卫星，false=标准。 */

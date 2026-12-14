@@ -174,9 +174,19 @@ internal class BillingHttp(
 
         fun defaultClient(): OkHttpClient =
             OkHttpClient.Builder()
-                .connectTimeout(15, TimeUnit.SECONDS)
-                .readTimeout(20, TimeUnit.SECONDS)
-                .writeTimeout(15, TimeUnit.SECONDS)
+                // 阶段 F 快速失败：连接 8s/读 12s/写 8s，超时给中文提示。
+                .connectTimeout(
+                    app.paralino.android.interop.extras.SpeedPolicy.HTTP_CONNECT_SECONDS,
+                    TimeUnit.SECONDS,
+                )
+                .readTimeout(
+                    app.paralino.android.interop.extras.SpeedPolicy.HTTP_READ_SECONDS,
+                    TimeUnit.SECONDS,
+                )
+                .writeTimeout(
+                    app.paralino.android.interop.extras.SpeedPolicy.HTTP_WRITE_SECONDS,
+                    TimeUnit.SECONDS,
+                )
                 .build()
     }
 }

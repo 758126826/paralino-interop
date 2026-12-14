@@ -179,7 +179,8 @@ private fun SaveConsentRow(
  * 发起请求底部弹窗内容。调用方把它放进 Dialog / ModalBottomSheet 均可；
  * 需要现成底部弹窗时用 [RequestConsentBottomSheet]。
  *
- * 理由必填：空白时发送按钮禁用——理由会原样展示给对方，这是互通确认的一部分。
+ * 理由可选（第二十七阶段 B）：预填「查看一下」，可改可清空；
+ * 清空发送时按「查看一下」发出。理由原样展示给对方。
  */
 @Composable
 fun RequestConsentSheetContent(
@@ -269,8 +270,8 @@ fun RequestConsentSheetContent(
             onValueChange = onReasonChange,
             modifier = Modifier.fillMaxWidth(),
             enabled = !isSending,
-            label = { Text("请求理由（对方能看到）") },
-            placeholder = { Text("例如：帮你看看手机为什么卡") },
+            label = { Text("请求理由（可选，对方能看到）") },
+            placeholder = { Text("查看一下") },
             singleLine = false,
             minLines = 2,
             maxLines = 3,
@@ -285,7 +286,7 @@ fun RequestConsentSheetContent(
         if (reason.isBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "写一句理由，对方才知道为什么要看",
+                text = "可不填，发送时按「查看一下」告诉对方",
                 style = MaterialTheme.typography.caption.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),
@@ -331,7 +332,7 @@ fun RequestConsentSheetContent(
                 InteropPrimaryButton(
                     text = "发送请求",
                     onClick = onSend,
-                    enabled = reason.isNotBlank(),
+                    enabled = true,
                     modifier = Modifier.weight(1.4f),
                 )
             }

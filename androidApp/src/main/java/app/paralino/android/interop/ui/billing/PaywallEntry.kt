@@ -6,16 +6,15 @@ import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Icon
@@ -33,15 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ServerConfig
@@ -80,7 +77,7 @@ import kotlinx.coroutines.withContext
  *
  * 此前 [PaywallScreen] 只有预览在调用：互通面板点付费功能只弹说明、
  * 主壳没有任何付费入口，用户找不到付款的地方。本文件补齐：
- * - [PaywallEntryCard]：主壳 / 互通面板顶部 / 成员选择页的显眼入口卡；
+ * - [PaywallEntryCard]：主壳 / 互通面板 / 成员选择页底部的低调小字入口卡；
  * - [rememberPaidFeaturesUnlockedState]：按本机验签权益判已开通与否，
  *   面板锁标识与入口卡状态共用，不再写死未购；
  * - [PaywallRoute]：把 [PaywallScreen] 接到既有 ClaimClient /
@@ -127,9 +124,10 @@ fun rememberPaidFeaturesUnlockedState(refreshKey: Any? = Unit): State<Boolean?> 
 }
 
 /**
- * 显眼付费入口卡：嫩红渐变、白字、锁图标。
- * 未开通写清 ¥50 解锁摄像头/屏幕/完整截屏与邀请减免；
- * 已开通显示「已开通」状态卡（点击进付费页看已购状态，不重复收费）。
+ * 低调付费入口小卡（第二十七阶段 D）：浅粉底、小字单行，放页面底部，
+ * 不占顶部、不抢功能卡。未开通「完整功能 ¥50 · 点此了解」，点击进完整
+ * 付费页（解锁项/邀请减免详情都在付费页内）；已开通低调显示状态，
+ * 点击看已购状态、不重复收费。点付费功能本身未开通仍由面板直接弹付费页。
  */
 @Composable
 fun PaywallEntryCard(
@@ -138,87 +136,68 @@ fun PaywallEntryCard(
     modifier: Modifier = Modifier,
     inviteDiscountText: String? = null,
 ) {
+    val contentColor = if (MaterialTheme.colors.isLight) {
+        AppColors.accentDark.copy(alpha = 0.82f)
+    } else {
+        AppColors.accent.copy(alpha = 0.9f)
+    }
     Row(
         modifier = modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .semantics {
                 contentDescription = if (unlocked) {
                     "完整功能已开通，点这里查看开通状态"
                 } else {
-                    "¥50 解锁完整功能，点这里去付款开通"
+                    "完整功能 ¥50，点这里了解并开通"
                 }
             }
-            .shadow(elevation = 8.dp, shape = RoundedCornerShape(20.dp), spotColor = AppColors.accent)
-            .clip(RoundedCornerShape(20.dp))
-            .background(
-                brush = Brush.linearGradient(
-                    listOf(Color(0xFFFF5D73), AppColors.accentDark),
-                ),
-            )
+            .clip(RoundedCornerShape(12.dp))
+            .background(AppColors.accent.copy(alpha = if (MaterialTheme.colors.isLight) 0.10f else 0.16f))
+            .border(1.dp, AppColors.accent.copy(alpha = 0.28f), RoundedCornerShape(12.dp))
             .clickable(onClick = onClick)
-            .padding(horizontal = 18.dp, vertical = 16.dp),
+            .padding(horizontal = 14.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Box(
-            modifier = Modifier
-                .size(48.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.22f))
-                .border(1.dp, Color.White.copy(alpha = 0.45f), CircleShape),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = if (unlocked) {
-                    CoreAppIcons.CheckCircle.asPainterResource()
-                } else {
-                    CoreAppIcons.Lock.asPainterResource()
-                },
-                contentDescription = null,
-                modifier = Modifier.size(26.dp),
-                tint = Color.White,
-            )
-        }
-        Spacer(Modifier.width(14.dp))
+        Icon(
+            painter = if (unlocked) {
+                CoreAppIcons.CheckCircle.asPainterResource()
+            } else {
+                CoreAppIcons.Lock.asPainterResource()
+            },
+            contentDescription = null,
+            modifier = Modifier.size(16.dp),
+            tint = contentColor,
+        )
+        Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (unlocked) "完整功能已开通" else "¥50 解锁完整功能",
-                style = MaterialTheme.typography.subtitle1.copy(
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                    fontSize = 18.sp,
-                ),
-            )
-            Spacer(Modifier.height(3.dp))
-            Text(
-                text = if (unlocked) {
-                    "前/后摄像头、实时屏幕、完整截屏已解锁 · 点这里查看开通状态"
-                } else {
-                    "解锁前/后摄像头、实时屏幕、完整截屏（免费截屏只显示右半边）"
-                },
+                text = if (unlocked) "完整功能已开通 · 点此查看" else "完整功能 ¥50 · 点此了解",
                 style = MaterialTheme.typography.body2.copy(
-                    color = Color.White.copy(alpha = 0.92f),
-                    lineHeight = 19.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
+                    fontWeight = FontWeight.SemiBold,
+                    fontSize = 13.sp,
                 ),
             )
-            if (!unlocked) {
-                Spacer(Modifier.height(3.dp))
+            if (!unlocked && inviteDiscountText != null) {
+                Spacer(Modifier.height(2.dp))
                 Text(
-                    text = inviteDiscountText
-                        ?: "邀请好友可减免：邀请一人减 ¥2，邀满 25 人免费开通 · 点这里付款",
-                    style = MaterialTheme.typography.body2.copy(
-                        color = Color.White.copy(alpha = 0.85f),
-                        fontSize = 12.5.sp,
-                        lineHeight = 17.sp,
+                    text = inviteDiscountText,
+                    style = MaterialTheme.typography.caption.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.52f),
+                        fontSize = 11.sp,
                     ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
         }
-        Spacer(Modifier.width(8.dp))
+        Spacer(Modifier.width(6.dp))
         Icon(
             painter = CoreAppIcons.ChevronRight.asPainterResource(),
             contentDescription = null,
-            modifier = Modifier.size(24.dp),
-            tint = Color.White,
+            modifier = Modifier.size(16.dp),
+            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.38f),
         )
     }
 }

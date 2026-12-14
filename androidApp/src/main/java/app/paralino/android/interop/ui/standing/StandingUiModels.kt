@@ -109,7 +109,10 @@ val InteropFeature.standingSystemDialogKind: StandingSystemDialogKind
             StandingSystemDialogKind.EVERY_TIME
         InteropFeature.LOCATION, InteropFeature.ALBUM,
         InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK,
-        InteropFeature.MIC, InteropFeature.APPS_USAGE ->
+        InteropFeature.MIC, InteropFeature.APPS_USAGE,
+        // 阶段 F 新功能不进长期授权（每次弹窗同意），此处仅补齐穷举。
+        InteropFeature.DEVICE_STATUS, InteropFeature.CLIPBOARD,
+        InteropFeature.FILE_SEND, InteropFeature.VOICE_MESSAGE ->
             StandingSystemDialogKind.FIRST_TIME_ONLY
     }
 
@@ -256,9 +259,17 @@ data class StandingFeatureItem(
     val systemDialogHint: String get() = feature.standingSystemDialogKind.hint
 }
 
-/** 八功能全关的默认开关表（顺序固定按 [InteropFeature] 枚举序，默认全关不预置）。 */
+/** 可常设授权的八功能（阶段 F 新功能每次弹窗同意，不进长期授权）。 */
+val STANDING_FEATURES: List<InteropFeature> = listOf(
+    InteropFeature.LOCATION, InteropFeature.ALBUM,
+    InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE,
+    InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK,
+    InteropFeature.MIC, InteropFeature.APPS_USAGE,
+)
+
+/** 八功能全关的默认开关表（默认全关不预置）。 */
 fun defaultStandingFeatureItems(): List<StandingFeatureItem> =
-    InteropFeature.entries.map { StandingFeatureItem(it, enabled = false) }
+    STANDING_FEATURES.map { StandingFeatureItem(it, enabled = false) }
 
 /**
  * 常设授权表单状态（配对设置与后续编辑共用同一模型）。
@@ -288,7 +299,7 @@ data class StandingGrantFormState(
     val orderedItems: List<StandingFeatureItem>
         get() {
             val byFeature = items.associateBy { it.feature }
-            return InteropFeature.entries.map {
+            return STANDING_FEATURES.map {
                 byFeature[it] ?: StandingFeatureItem(it, enabled = false)
             }
         }
@@ -406,6 +417,10 @@ object StandingAutoExecNotificationCopy {
         InteropFeature.CAMERA_BACK -> "正在查看你的后置摄像头画面"
         InteropFeature.MIC -> "正在收听你的麦克风声音"
         InteropFeature.APPS_USAGE -> "正在查看你的应用使用情况"
+        InteropFeature.DEVICE_STATUS -> "正在查看你的设备状态"
+        InteropFeature.CLIPBOARD -> "正在与你同步剪贴板"
+        InteropFeature.FILE_SEND -> "正在给你发送文件"
+        InteropFeature.VOICE_MESSAGE -> "正在给你发送语音消息"
     }
 
     /** 通知标题，如「妈妈 正在查看你的屏幕，点击停止」。 */

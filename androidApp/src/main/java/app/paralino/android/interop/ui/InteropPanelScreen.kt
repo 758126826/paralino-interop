@@ -103,8 +103,8 @@ enum class InteropFeature(
     ),
     SCREEN_CAPTURE(
         title = "截屏",
-        description = "免费半屏 · 付费完整",
-        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。未付费只显示右半边，左半边马赛克；付费后完整显示。",
+        description = "完整截屏 · 免费",
+        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，完整显示，截完立即停止。",
         scopeWireName = "screen.capture",
     ),
     CAMERA_FRONT(
@@ -130,6 +130,30 @@ enum class InteropFeature(
         description = "正在用与常用应用",
         consentDetail = "对方同意后，你可以看到对方当前正在用的应用和最近使用情况。对方可随时停止。",
         scopeWireName = "apps.usage",
+    ),
+    DEVICE_STATUS(
+        title = "设备状态",
+        description = "电量 · 充电 · 网络",
+        consentDetail = "对方同意后，你可以看到对方的电量、是否充电和网络状态，每 15 秒更新。对方可随时停止。",
+        scopeWireName = "device.status",
+    ),
+    CLIPBOARD(
+        title = "剪贴板同步",
+        description = "互发复制的文字",
+        consentDetail = "对方同意后，双方可以互发剪贴板文字。含验证码/卡号等敏感内容会先打码提示、确认后才发，收到后默认打码显示、手动复制。",
+        scopeWireName = "clipboard.share",
+    ),
+    FILE_SEND(
+        title = "文件发送",
+        description = "发文件给对方 · ≤10MB",
+        consentDetail = "对方同意接收后，你可以选一个不超过 10MB 的文件发给对方，文件保存在对方应用内。",
+        scopeWireName = "file.send",
+    ),
+    VOICE_MESSAGE(
+        title = "语音消息",
+        description = "录语音发给对方 · ≤60秒",
+        consentDetail = "对方同意接收后，你可以录最长 60 秒语音发给对方，录制需要系统录音权限。",
+        scopeWireName = "voice.message",
     );
 
     companion object {
@@ -197,6 +221,10 @@ internal fun InteropFeature.iconPainter(): Painter = when (this) {
     // 无麦克风图标：用「沟通/语音」语义的 Communication 替代
     InteropFeature.MIC -> CoreAppIcons.Communication.asPainterResource()
     InteropFeature.APPS_USAGE -> CoreAppIcons.BarChartStats.asPainterResource()
+    InteropFeature.DEVICE_STATUS -> CoreAppIcons.BatteryChargingFull.asPainterResource()
+    InteropFeature.CLIPBOARD -> CoreAppIcons.ContentCopy.asPainterResource()
+    InteropFeature.FILE_SEND -> CoreAppIcons.DownloadArrow.asPainterResource()
+    InteropFeature.VOICE_MESSAGE -> CoreAppIcons.Communication.asPainterResource()
 }
 
 internal fun formatInteropDuration(totalSeconds: Long): String {
@@ -433,6 +461,8 @@ fun InteropPanelScreen(
     inviteDiscountText: String? = null,
     onBindDeviceClick: (() -> Unit)? = null,
     bindDeviceText: String? = null,
+    onStandingClick: (() -> Unit)? = null,
+    standingText: String? = null,
     accountEntryState: AccountEntryUiState? = null,
     onAccountClick: (() -> Unit)? = null,
     onAccountLogoutClick: (() -> Unit)? = null,
@@ -509,17 +539,6 @@ fun InteropPanelScreen(
 
         Spacer(Modifier.height(18.dp))
 
-        // 顶部显眼付费入口：未开通「¥50 解锁完整功能」，已开通显示状态卡；
-        // 点击直达完整付费页（收款码/交易号/邀请减免），不再藏在功能卡后。
-        if (onPaywallClick != null) {
-            PaywallEntryCard(
-                unlocked = paidFeaturesUnlocked,
-                onClick = onPaywallClick,
-                inviteDiscountText = inviteDiscountText,
-            )
-            Spacer(Modifier.height(16.dp))
-        }
-
         // 共享中常驻提示（面板内版本；全局常驻条用 SharingStatusBar 挂在页面顶部）
         if (activeCount > 0) {
             Row(
@@ -559,7 +578,7 @@ fun InteropPanelScreen(
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "每一项都要单独请求，对方点「同意」后才会开始；拒绝或过期会明确告诉你。",
+            text = "每一项都要单独请求，对方点「同意」或长期授权命中后才会开始；拒绝或过期会明确告诉你。",
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             ),
@@ -605,6 +624,19 @@ fun InteropPanelScreen(
             Spacer(Modifier.height(12.dp))
         }
 
+        // 长期授权入口（第二十七阶段 B）：一次授权八项+保存+有效期，
+        // 命中后免弹直接执行（系统弹窗仍需），随时可撤销。
+        if (onStandingClick != null) {
+            InteropEntryActionCard(
+                icon = CoreAppIcons.ShieldLock.asPainterResource(),
+                title = "长期授权（免频繁点确定）",
+                subtitle = standingText
+                    ?: "一次授权、长期有效、随时可撤销 · 命中后不再弹同意窗",
+                onClick = onStandingClick,
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
         // 邀请 / 绑定两张入口卡严格区分：邀请码（ML 开头）只用于付费减免，
         // 绑定对方设备输入手机号、对方确认后绑定，不用邀请码。
         if (onInviteClick != null) {
@@ -646,12 +678,24 @@ fun InteropPanelScreen(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "没有静默查看：每次请求对方都会收到弹窗，共享期间双方都有常驻提示，" +
-                    "任何一方都能一键停止，每次开始、停止、拒绝都会留下记录。",
+                text = "没有静默查看：未设置长期授权时每次请求对方都会收到弹窗；" +
+                    "设置了长期授权的项目会按授权自动开始并常驻提示，可随时停止或撤销。" +
+                    "每次开始、停止、拒绝都会留下记录。",
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                     lineHeight = 20.sp,
                 ),
+            )
+        }
+
+        // 付费入口低调放页面最底部小字卡，不占顶部；点付费功能
+        // 未开通仍由 onPaidFeatureLockedClick 直接弹完整付费页。
+        if (onPaywallClick != null) {
+            Spacer(Modifier.height(12.dp))
+            PaywallEntryCard(
+                unlocked = paidFeaturesUnlocked,
+                onClick = onPaywallClick,
+                inviteDiscountText = inviteDiscountText,
             )
         }
     }

@@ -11,6 +11,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
+import app.paralino.android.interop.ui.InteropEntryCard
 import app.paralino.android.notification.rememberNotificationsPermissionHandler
 import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.navigation.AppScreen
@@ -46,6 +47,16 @@ fun SettingsScreen(
                 title = stringResource(resource = MR.strings.title_settings),
                 navigationIcon = { ToolbarButtons.Close { appState.navController.popBackStack() } }
             )
+        },
+        // 互通入口嵌入原设置页底部（定版）：进自有互通面板选
+        // 成员，账号 / 退出登录也在面板账号卡；游客被导航层
+        // 拦截注册。原设置列表本身保持不变。
+        bottomBar = {
+            InteropEntryCard(
+                onClick = {
+                    appState.navController.navigate(AppScreen.MainHome.OwnInterop)
+                }
+            )
         }
     ) {
         SettingsScreenCore(
@@ -55,8 +66,9 @@ fun SettingsScreen(
             openProfileDetails = {
                 appState.navController.navigate(AppScreen.Settings.ProfileDetails)
             },
+            // 个人码改道自有群组页（邀请码走自有 relay）。
             openPersonalCodes = {
-                appState.navController.navigate(AppScreen.Settings.PersonalCodes)
+                appState.navController.navigate(AppScreen.MainHome.OwnGroups)
             },
             openBlockList = {
                 appState.navController.navigate(AppScreen.Settings.BlockList)

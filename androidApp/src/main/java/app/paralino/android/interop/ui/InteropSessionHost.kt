@@ -165,6 +165,11 @@ fun InteropSessionHost(loggedIn: Boolean) {
                         },
                         modifier = Modifier.padding(top = 6.dp),
                     )
+                    // 共享方诊断：采集→已发送→对方已显示/失败+原因码。
+                    SessionDiagnosticsBar(
+                        diagnostics = sharing.diagnostics,
+                        modifier = Modifier.padding(top = 4.dp),
+                    )
                 }
             }
         }

@@ -5,7 +5,10 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.location.Location
+import android.location.LocationListener
 import android.location.LocationManager
+import android.os.Bundle
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -19,16 +22,26 @@ import app.paralino.android.interop.apps.AppUsageSnapshot
 import app.paralino.android.interop.apps.UsageStatsAppUsageProvider
 import app.paralino.android.interop.audit.FileAuditLog
 import app.paralino.android.interop.billing.BillingApiException
+import app.paralino.android.interop.billing.BillingFeatureSwitch
+import app.paralino.android.interop.billing.PaywallDecision
 import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.billing.CaptureQuality
 import app.paralino.android.interop.billing.EntitlementStore
 import app.paralino.android.interop.billing.EntitlementTokenCodec
 import app.paralino.android.interop.billing.ParasodiumEntitlementVerifier
-import app.paralino.android.interop.billing.PaywallDecision
 import app.paralino.android.interop.billing.PaywallGate
 import app.paralino.android.interop.billing.ScreenshotKeyClient
 import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.camera.CameraFacing
+import app.paralino.android.interop.extras.ClipboardGuard
+import app.paralino.android.interop.extras.ClipboardPayload
+import app.paralino.android.interop.extras.DeviceStatusProvider
+import app.paralino.android.interop.extras.DeviceStatusSnapshot
+import app.paralino.android.interop.extras.ExtrasLimits
+import app.paralino.android.interop.extras.FileMeta
+import app.paralino.android.interop.extras.ReceivedFileStore
+import app.paralino.android.interop.extras.SpeedPolicy
+import app.paralino.android.interop.extras.VoiceMeta
 import app.paralino.android.interop.camera.CameraShareController
 import app.paralino.android.interop.audio.MicShareController
 import app.paralino.android.interop.group.DeviceIdentityStore
@@ -50,6 +63,7 @@ import app.paralino.android.interop.signaling.SignalingEnvelope
 import app.paralino.android.interop.standing.FileStandingGrantStore
 import app.paralino.android.interop.standing.StandingAuthorizer
 import app.paralino.android.interop.standing.StandingCanonical
+import app.paralino.android.interop.standing.StandingIdentityStore
 import app.paralino.android.interop.webrtc.IceCandidateData
 import app.paralino.android.interop.webrtc.SdpDescription
 import app.paralino.android.interop.webrtc.TurnConfigClient
@@ -65,6 +79,7 @@ import java.io.File
 import java.security.KeyPair
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -76,6 +91,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -117,8 +134,36 @@ data class OutgoingSessionUi(
     val appsSnapshot: AppUsageSnapshot? = null,
     val appsPermissionGranted: Boolean = true,
     val locationText: String? = null,
+    /** 对方结构化位置（地图标记数据源）；旧版对端纯文本时为 null。 */
+    val peerLocation: PeerLocationData? = null,
     /** WebRTC 连接状态原文（connecting/connected/failed…），如实展示不假装。 */
     val viewerState: String = "",
+    /** 数据回传诊断阶段（已同意→对方采集→已发送→已收到→已解密→已显示/失败+原因码）。 */
+    val diagnostics: SessionDiagnostics = SessionDiagnostics(),
+    /** 阶段 F：对方设备状态快照（电量/充电/网络）。 */
+    val deviceStatus: DeviceStatusSnapshot? = null,
+    /** 阶段 F：对方发来的剪贴板（敏感默认打码显示）。 */
+    val clipboard: ClipboardPayload? = null,
+    /** 阶段 F：已接收文件（应用私有目录路径+原名）。 */
+    val receivedFilePath: String? = null,
+    val receivedFileName: String? = null,
+    /** 阶段 F：已接收语音（路径+秒数）。 */
+    val receivedVoicePath: String? = null,
+    val receivedVoiceSeconds: Int = 0,
+)
+
+/** 阶段 F 收件箱条目：同意接收方收到的剪贴板/文件/语音（面板内展示）。 */
+data class ExtrasInboxItem(
+    val id: String,
+    val peerDeviceId: String,
+    val peerName: String,
+    val scope: ConsentScope,
+    val title: String,
+    val body: String = "",
+    val filePath: String? = null,
+    val voiceSeconds: Int = 0,
+    val sensitive: Boolean = false,
+    val atMs: Long = System.currentTimeMillis(),
 )
 
 data class IncomingRequestUi(
@@ -138,6 +183,10 @@ data class SharingUi(
     val expiresAtMs: Long,
     val saveAllowed: Boolean,
     val startedAtMs: Long = System.currentTimeMillis(),
+    /** 共享方诊断（已同意→采集→已发送→对方已显示/失败+原因码）。 */
+    val diagnostics: SessionDiagnostics = SessionDiagnostics(
+        stage = DiagStage.CONSENTED,
+    ),
 )
 
 data class InteropUiState(
@@ -145,6 +194,8 @@ data class InteropUiState(
     val incoming: IncomingRequestUi? = null,
     val sharing: List<SharingUi> = emptyList(),
     val notice: String? = null,
+    /** 阶段 F：收到的剪贴板/文件/语音（最新在前）。 */
+    val extrasInbox: List<ExtrasInboxItem> = emptyList(),
 )
 
 /** 需要宿主 Activity 承接的系统动作（系统弹窗/权限申请不能绕过）。 */
@@ -203,7 +254,11 @@ internal data class StopPayload(
             .toByteArray(Charsets.UTF_8)
 }
 
-/** 会话数据内层消息（AES-GCM 密文内）。二进制走 chunk 分片。 */
+/** 会话数据内层消息（AES-GCM 密文内）。二进制走 chunk 分片。
+ * [sessionKey] 字段装的是双方一致的 commandId（线缆会话标识）：
+ * 本机 sessions 表的 key 是「对方deviceId|scope」，两端互为对方，
+ * 必然不一致，绝不能拿它做跨端校验（第二十七阶段 A 断点根因：
+ * 解密成功后因标识对不上被静默丢弃，四项数据全灭）。 */
 @Serializable
 internal data class SessionDataMessage(
     val kind: String,
@@ -229,8 +284,8 @@ internal data class SessionDataMessage(
 object InteropSessionManager {
 
     private const val REQUEST_TTL_MS = 5 * 60 * 1000L
-    private const val POLL_INTERVAL_MS = 4_000L
-    private const val CHUNK_BYTES = 90_000
+    // 阶段 F：WS 长连接优先，轮询兜底——有未决/进行中会话 1.5s，空闲 4s。
+    private const val CHUNK_BYTES = SpeedPolicy.CHUNK_BYTES
     private const val MAX_ALBUM_PHOTOS = 60
     private const val MAX_ALBUM_THUMBS = 30
 
@@ -274,6 +329,22 @@ object InteropSessionManager {
         var webRtcPeer: WebRtcScreenPeer? = null,
         var started: Boolean = false,
         var locationJob: Job? = null,
+        var deviceStatusJob: Job? = null,
+        /** 对方已回 ready（发起方会话密钥就绪，可接收数据）。 */
+        @Volatile var peerReady: Boolean = false,
+        /** 共享方：对方已 ack 的 kind；发起方：本机已 ack 的 kind。 */
+        val ackedKinds: MutableSet<String> = ConcurrentHashMap.newKeySet(),
+        /** 一次性数据（相册/应用情况）发送防重入。 */
+        val sendingData: AtomicBoolean = AtomicBoolean(false),
+        /** 截屏待 ack 的字节（ready 到达或重发时用），ack 后清掉并停会话。 */
+        @Volatile var pendingScreenshot: Pair<ByteArray, String>? = null,
+        @Volatile var pendingScreenshotCipher: Pair<ByteArray, String>? = null,
+        var locationListener: LocationListener? = null,
+        @Volatile var lastLocation: PeerLocationData? = null,
+        var readyRetryJob: Job? = null,
+        var ackTimeoutJob: Job? = null,
+        /** 回执首次变 CONSENTED 的时刻（grant 看门狗）。 */
+        @Volatile var consentedReceiptAtMs: Long = 0L,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -282,6 +353,18 @@ object InteropSessionManager {
     private val processedCommandIds = ConcurrentHashMap.newKeySet<String>()
     private val chunkBuffers = ConcurrentHashMap<String, MutableMap<Int, ByteArray>>()
     private val chunkMeta = ConcurrentHashMap<String, SessionDataMessage>()
+    private val pendingFileMeta = ConcurrentHashMap<String, FileMeta>()
+    private val pendingVoiceMeta = ConcurrentHashMap<String, VoiceMeta>()
+
+    /** 每对方一条串行处理链：grant 与紧随其后的数据不能并发乱序处理。 */
+    private val signalingMutexes = ConcurrentHashMap<String, Mutex>()
+
+    /** grant 到达前先到的数据密文暂存（按对方），grant 后重放，不丢弃。 */
+    private val pendingCipherByPeer =
+        ConcurrentHashMap<String, MutableList<String>>()
+
+    private val reconnectJobs = ConcurrentHashMap<String, Job>()
+    private val reconnectAttempts = ConcurrentHashMap<String, Int>()
 
     @Volatile
     private var webRtcFactory: WebRtcPeerConnectionFactory? = null
@@ -327,6 +410,62 @@ object InteropSessionManager {
         }
     }
 
+    // ---------------------------------------------------------------- 诊断
+
+    private fun setOutgoingDiag(
+        key: String,
+        stage: DiagStage,
+        code: String = "",
+        detail: String = "",
+    ) {
+        updateOutgoing(key) {
+            it.copy(
+                diagnostics = SessionDiagnostics(
+                    stage = stage, code = code, detail = detail,
+                ),
+            )
+        }
+    }
+
+    private fun setSharingDiag(
+        session: Session,
+        stage: DiagStage,
+        code: String = "",
+        detail: String = "",
+    ) {
+        _state.update { state ->
+            state.copy(
+                sharing = state.sharing.map { item ->
+                    if (item.peerDeviceId == session.peerDeviceId &&
+                        item.scope == session.scope
+                    ) {
+                        item.copy(
+                            diagnostics = SessionDiagnostics(
+                                stage = stage, code = code, detail = detail,
+                            ),
+                        )
+                    } else {
+                        item
+                    }
+                },
+            )
+        }
+    }
+
+    /** 按会话方向写诊断：发起方进 outgoing 卡片，共享方进常驻条。 */
+    private fun diag(
+        session: Session,
+        stage: DiagStage,
+        code: String = "",
+        detail: String = "",
+    ) {
+        if (session.outgoing) {
+            setOutgoingDiag(session.key, stage, code, detail)
+        } else {
+            setSharingDiag(session, stage, code, detail)
+        }
+    }
+
     /** 宿主（主壳/任意界面）调用：登录后启用轮询拉取请求，游客/退出停用。 */
     fun start(context: Context, loggedIn: Boolean) {
         appContext = context.applicationContext
@@ -342,7 +481,12 @@ object InteropSessionManager {
         pollJob = managerScope.launch {
             while (enabled) {
                 runCatching { pollOnce() }
-                delay(POLL_INTERVAL_MS)
+                val busy = sessions.isNotEmpty() ||
+                    _state.value.incoming != null
+                delay(
+                    if (busy) SpeedPolicy.POLL_ACTIVE_MS
+                    else SpeedPolicy.POLL_IDLE_MS,
+                )
             }
         }
     }
@@ -426,8 +570,12 @@ object InteropSessionManager {
     private fun paywallGate(): PaywallGate =
         PaywallGate(entitlementProvider = { entitlementStore().loadEntitlementOrNull() })
 
-    /** 本机是否已付费解锁（面板锁标识与发起前门禁共用同一判定）。 */
+    /**
+     * 付费开关关（当前定版）恒为已解锁：面板不显示锁、不拦截；
+     * 开关开时按本机权益判定。开关见 BillingFeatureSwitch。
+     */
     fun paidFeaturesUnlocked(): Boolean {
+        if (!BillingFeatureSwitch.ENABLED) return true
         if (appContext == null) return false
         val gate = paywallGate()
         return gate.check(ConsentScope.SCREEN_LIVE) is PaywallDecision.Allowed &&
@@ -437,13 +585,18 @@ object InteropSessionManager {
     // ---------------------------------------------------------------- 信令
 
     private suspend fun ensureSignaling(peerDeviceId: String): RelaySignalingClient {
-        signalingByPeer[peerDeviceId]?.let { existing ->
-            if (connectedPeers.contains(peerDeviceId)) return existing
+        val existing = signalingByPeer[peerDeviceId]
+        // 已连接或正在连接就不重连：旧实现每次发送前若 connected
+        // 标记不在就 disconnect+重连，把刚建好的连接反复打断，
+        // grant 后紧跟的数据消息在重连窗口里被 relay 判
+        // peer not in room 或直接丢失。
+        if (existing != null && (existing.isOpen || existing.isConnecting)) {
+            return existing
         }
         val token = ensureToken()
-        val client = signalingByPeer.getOrPut(peerDeviceId) {
-            RelaySignalingClient(ServerConfig.webSocketBaseUrl())
-        }
+        val client = existing ?: RelaySignalingClient(
+            ServerConfig.webSocketBaseUrl(),
+        ).also { signalingByPeer[peerDeviceId] = it }
         client.setListener(RelaySignalingClientListener(peerDeviceId))
         val myId = identityStore.deviceId()
         client.connect(
@@ -454,24 +607,94 @@ object InteropSessionManager {
         return client
     }
 
+    /**
+     * 阶段 F 预连接：选成员进面板时调用，提前刷新设备令牌并建 WS 长连接，
+     * 点功能发请求时 grant/数据可直达，省掉建连等待。失败静默（正式
+     * 发送时还会重试并快速失败提示），不弹同意、不产生任何授权。
+     */
+    fun prewarm(peerDeviceId: String) {
+        if (!enabled || peerDeviceId.isBlank()) return
+        managerScope.launch {
+            runCatching { ensureSignaling(peerDeviceId) }
+        }
+    }
+
+    /** 信令断开且仍有会话时自动重连（旧实现断了就永远断着）。 */
+    private fun scheduleReconnect(peerDeviceId: String) {
+        if (!enabled) return
+        if (sessions.values.none { it.peerDeviceId == peerDeviceId }) return
+        reconnectJobs[peerDeviceId]?.cancel()
+        val attempt = reconnectAttempts.getOrDefault(peerDeviceId, 0)
+        reconnectAttempts[peerDeviceId] = attempt + 1
+        reconnectJobs[peerDeviceId] = managerScope.launch {
+            // 阶段 F：指数退避+抖动（信令客户端自身也会重连，这里兜底刷新令牌）。
+            delay(
+                SpeedPolicy.reconnectDelayMs(
+                    attempt, jitterMs = (0L..400L).random(),
+                ),
+            )
+            if (enabled &&
+                sessions.values.any { it.peerDeviceId == peerDeviceId }
+            ) {
+                runCatching { ensureSignaling(peerDeviceId) }
+            }
+        }
+    }
+
     private class RelaySignalingClientListener(
         private val peerDeviceId: String,
     ) : app.paralino.android.interop.signaling.InteropSignalingClient.Listener {
         override fun onConnected() {
             connectedPeers.add(peerDeviceId)
+            reconnectAttempts.remove(peerDeviceId)
         }
 
         override fun onDisconnected(reason: String?) {
             connectedPeers.remove(peerDeviceId)
+            scheduleReconnect(peerDeviceId)
         }
 
         override fun onMessage(envelope: SignalingEnvelope) {
-            managerScope.launch { runCatching { handleSignaling(peerDeviceId, envelope) } }
+            // 同一对方的消息串行处理：旧实现每条消息各起协程并发，
+            // grant 与紧随其后的 album.index/location 谁先跑完看
+            // 调度，数据先跑时会话密钥还没派生，被静默丢弃且
+            // 一次性数据永不重发。
+            val mutex = signalingMutexes.getOrPut(peerDeviceId) { Mutex() }
+            managerScope.launch {
+                mutex.withLock {
+                    runCatching { handleSignaling(peerDeviceId, envelope) }
+                        .onFailure { error ->
+                            sessions.values
+                                .filter { it.peerDeviceId == peerDeviceId }
+                                .forEach { session ->
+                                    diag(
+                                        session, DiagStage.FAILED,
+                                        DiagCode.PARSE_FAILED,
+                                        "信令处理出错：${error.message ?: "未知错误"}",
+                                    )
+                                }
+                        }
+                }
+            }
         }
 
         override fun onError(error: Throwable) {
-            // peer not in room 等：对方还没连信令，命令队列仍会送达请求；
-            // 会话数据发送失败会在发送处如实报错，这里不弹扰民提示。
+            // peer not in room：对方信令不在房间，这条消息 relay
+            // 没送达。旧实现静默吞掉；现在写进诊断并触发重连，
+            // 一次性数据靠 ready/ack 重发兜底。
+            val message = error.message ?: ""
+            if (message.contains("peer not in room")) {
+                sessions.values
+                    .filter { it.peerDeviceId == peerDeviceId }
+                    .forEach { session ->
+                        diag(
+                            session, DiagStage.FAILED,
+                            DiagCode.PEER_NOT_IN_ROOM,
+                            "对方信令连接不在房间，消息未送达，正在重连等待对方上线",
+                        )
+                    }
+                scheduleReconnect(peerDeviceId)
+            }
         }
 
         override fun onWakeCommand(commandId: String, typeHint: String?) {
@@ -481,12 +704,13 @@ object InteropSessionManager {
 
     private suspend fun sendSignaling(peerDeviceId: String, type: String, payload: String): Boolean {
         val client = ensureSignaling(peerDeviceId)
-        // 给连接一点建立时间（OkHttp 发送队列通常会排队，但不赌）。
-        var waited = 0
-        while (!connectedPeers.contains(peerDeviceId) && waited < 3_000) {
-            delay(100)
-            waited += 100
+        // 等套接字真正打开再发（连接中排队的消息建连失败会静默丢）。
+        var waited = 0L
+        while (!client.isOpen && waited < SpeedPolicy.WS_OPEN_WAIT_MS) {
+            delay(50)
+            waited += 50
         }
+        if (!client.isOpen) return false
         return client.send(peerDeviceId, type, payload)
     }
 
@@ -535,15 +759,18 @@ object InteropSessionManager {
         saveRequested: Boolean,
     ) {
         check(ServerConfig.isConfigured) { "服务器地址还没配置好，暂时不能发起互通" }
-        val gate = paywallGate()
-        when (val decision = gate.check(scope)) {
-            is PaywallDecision.Allowed -> Unit
-            is PaywallDecision.NeedsPayment ->
-                throw IllegalStateException("「${scopeTitle(scope)}」是付费功能，¥50 解锁后才能发起")
-            is PaywallDecision.Expired ->
-                throw IllegalStateException("付费权益已过期，续费后才能发起")
-            is PaywallDecision.Revoked ->
-                throw IllegalStateException("付费权益已被撤销，不能发起")
+        // 付费开关关：不做付费门禁，屏幕/摄像头/截屏全免费发起；
+        // 同意流程不变（仍须对方同意+系统授权）。开关开恢复门禁。
+        if (BillingFeatureSwitch.ENABLED) {
+            when (val decision = paywallGate().check(scope)) {
+                is PaywallDecision.Allowed -> Unit
+                is PaywallDecision.NeedsPayment ->
+                    throw IllegalStateException("「${scopeTitle(scope)}」是付费功能，解锁后才能发起")
+                is PaywallDecision.Expired ->
+                    throw IllegalStateException("付费权益已过期，续费后才能发起")
+                is PaywallDecision.Revoked ->
+                    throw IllegalStateException("付费权益已被撤销，不能发起")
+            }
         }
         val myId = identityStore.deviceId()
         require(peerDeviceId != myId) { "不能向自己发起互通" }
@@ -554,7 +781,7 @@ object InteropSessionManager {
             fromDeviceId = myId,
             toDeviceId = peerDeviceId,
             scope = scope,
-            reason = reason.ifBlank { "想查看你的${scopeTitle(scope)}" },
+            reason = reason.ifBlank { "查看一下" },
             requestedAt = now,
             expiresAt = now + REQUEST_TTL_MS,
             saveRequested = saveRequested,
@@ -667,10 +894,21 @@ object InteropSessionManager {
                 grantNonce = ticket.nonce,
                 startedAtMs = System.currentTimeMillis(),
                 albumLoading = session.scope == ConsentScope.ALBUM_READ,
+                diagnostics = SessionDiagnostics(
+                    stage = DiagStage.CONSENTED,
+                    detail = "授权已收到，会话密钥已建立，等待对方采集回传",
+                ),
             )
         }
         notice("${session.peerName}已同意${scopeTitle(session.scope)}")
         startOutgoingSession(session)
+        // grant 之前先到的数据密文已暂存，现在密钥就绪，逐条重放。
+        val buffered = synchronized(pendingCipherByPeer) {
+            pendingCipherByPeer.remove(peerDeviceId)?.toList().orEmpty()
+        }
+        for (cipher in buffered) {
+            runCatching { handleSessionData(peerDeviceId, cipher) }
+        }
     }
 
     private suspend fun startOutgoingSession(session: Session) {
@@ -680,15 +918,65 @@ object InteropSessionManager {
             -> startWebRtcAsViewer(session)
             ConsentScope.ALBUM_READ, ConsentScope.APPS_USAGE,
             ConsentScope.LOCATION_SHARE, ConsentScope.SCREEN_CAPTURE,
+            ConsentScope.DEVICE_STATUS, ConsentScope.CLIPBOARD_SHARE,
             -> {
-                // 数据由对方同意后主动回传；这里发一个 ready 让对方知道可发。
-                sendSessionData(
-                    session,
-                    SessionDataMessage(kind = "ready", sessionKey = session.key),
-                )
                 updateOutgoing(session.key) {
                     it.copy(detail = "对方已同意，等待对方回传${scopeTitle(session.scope)}…")
                 }
+                setOutgoingDiag(
+                    session.key, DiagStage.COLLECTING,
+                    detail = "已通知对方可以回传，等待对方采集",
+                )
+                // ready 是对方重发一次性数据的触发器：发失败就重试，
+                // 直到收到数据（诊断进入已收到之后）或会话结束。
+                // 旧实现只发一次且不看结果，ready 丢了对方永不重发。
+                session.readyRetryJob?.cancel()
+                session.readyRetryJob = managerScope.launch {
+                    var attempts = 0
+                    while (sessions[session.key] === session && attempts < 10) {
+                        val sent = sendSessionData(
+                            session,
+                            SessionDataMessage(
+                                kind = "ready",
+                                sessionKey = session.commandId,
+                            ),
+                            quiet = true,
+                        )
+                        val stage = _state.value.outgoing[session.key]
+                            ?.diagnostics?.stage
+                        if (stage == DiagStage.RECEIVED ||
+                            stage == DiagStage.DECRYPTED ||
+                            stage == DiagStage.DISPLAYED
+                        ) {
+                            break
+                        }
+                        if (!sent) {
+                            setOutgoingDiag(
+                                session.key, DiagStage.FAILED,
+                                DiagCode.SEND_FAILED,
+                                "就绪通知没发出去，正在重试（第 ${attempts + 1} 次）",
+                            )
+                        }
+                        attempts += 1
+                        delay(SpeedPolicy.READY_RETRY_MS)
+                    }
+                }
+            }
+            ConsentScope.FILE_SEND, ConsentScope.VOICE_MESSAGE -> {
+                // 对方已同意接收：等本机用户在面板选文件/录语音后发送。
+                updateOutgoing(session.key) {
+                    it.copy(
+                        detail = if (session.scope == ConsentScope.FILE_SEND) {
+                            "对方已同意接收，点「选择文件发送」（上限 10MB）"
+                        } else {
+                            "对方已同意接收，点「开始录音」（最长 60 秒）"
+                        },
+                    )
+                }
+                setOutgoingDiag(
+                    session.key, DiagStage.CONSENTED,
+                    detail = "对方已同意接收，等待本机发送",
+                )
             }
             ConsentScope.VAULT_SAVE -> Unit
         }
@@ -790,13 +1078,33 @@ object InteropSessionManager {
         }.getOrNull()
         if (standingDecision is StandingAuthorizer.Decision.AutoExecute) {
             val ticket = standingDecision.ticket
-            approveIncoming(
-                session = session,
-                durationMs = (ticket.expiresAt - now).coerceAtLeast(60_000),
-                saveAllowed = ticket.saveAllowed,
-                standingTicket = ticket,
-            )
-            notice("已按长期授权自动同意${peerName}的${scopeTitle(scope)}请求（系统授权仍需确认）")
+            val autoResult = runCatching {
+                approveIncoming(
+                    session = session,
+                    durationMs = (ticket.expiresAt - now).coerceAtLeast(60_000),
+                    saveAllowed = ticket.saveAllowed,
+                    standingTicket = ticket,
+                )
+            }
+            if (autoResult.isSuccess) {
+                notice(
+                    "已按长期授权自动同意${peerName}的${scopeTitle(scope)}请求" +
+                        "（系统授权仍需确认）" +
+                        if (request.saveRequested && !ticket.saveAllowed) {
+                            "；未授权保存，只看不存"
+                        } else {
+                            ""
+                        },
+                )
+                return
+            }
+            // 自动执行失败 fail-closed：不降级弹窗重复同意、不静默重试，
+            // 明确回执失败，对方重新请求即可。
+            sessions.remove(key)
+            peerEphemeralKeys.remove(key)
+            reportReceipt(commandId, "FAILED", "standing auto-execute failed")
+            audit(fromDeviceId, scope, AuditAction.REJECTED, "长期授权自动执行失败，未开始")
+            notice("按长期授权自动同意${peerName}的${scopeTitle(scope)}失败，请让对方重新请求")
             return
         }
         val incomingUi = IncomingRequestUi(
@@ -844,15 +1152,11 @@ object InteropSessionManager {
                 identityStore.signBase64(StandingCanonical.consentTicketBytes(ticket))
             },
             grantVerifier = { grant ->
-                // 本机权威存储 + EC 验签防文件篡改；旧 Ed25519 签名验不过
-                // 按未命中处理，回到弹窗（fail-closed）。
-                val ownPublicKey = runCatching { identityStore.publicKeyBase64() }
-                    .getOrNull()
-                ownPublicKey != null && InteropSessionCrypto.verifyBase64(
-                    ownPublicKey,
-                    StandingCanonical.standingGrantBytes(grant),
-                    grant.signatureBase64,
-                )
+                // 本机权威存储 + Ed25519 验签防文件篡改（与 relay 同步
+                // 同一把长期授权身份钥匙）；验不过按未命中回到弹窗
+                // （fail-closed），绝不因验签出错自动执行。
+                runCatching { StandingIdentityStore(context()).verify(grant) }
+                    .getOrDefault(false)
             },
             auditLog = auditLog,
         )
@@ -887,8 +1191,10 @@ object InteropSessionManager {
             sessions.remove(session.key)
             return
         }
-        // 付费功能：被查看方也核对请求方权益（防改客户端绕过付费）。
-        if (session.scope in setOf(
+        // 付费开关关：被查看方不核对请求方权益，同意即放行；
+        // 开关开时核对请求方权益（防改客户端绕过付费）。
+        if (BillingFeatureSwitch.ENABLED &&
+            session.scope in setOf(
                 ConsentScope.SCREEN_LIVE, ConsentScope.CAMERA_FRONT,
                 ConsentScope.CAMERA_BACK,
             ) && !verifyPeerEntitlement(session.peerDeviceId, session.scope)
@@ -959,7 +1265,16 @@ object InteropSessionManager {
             json.encodeToString(grant),
         )
         if (!sent) {
+            diag(
+                session, DiagStage.FAILED, DiagCode.SEND_FAILED,
+                "授权信令没发出去，对方收不到同意，请检查网络后让对方重新请求",
+            )
             notice("已同意，但会话信令没发出去，请检查网络后让对方重新请求")
+        } else {
+            diag(
+                session, DiagStage.CONSENTED,
+                detail = "授权已发出，开始采集回传",
+            )
         }
         startSharingSession(session)
     }
@@ -1019,9 +1334,11 @@ object InteropSessionManager {
         }.getOrDefault(false)
     }
 
-    /** 截屏完整度：请求方付费且令牌含 screen.capture 才完整，否则免费半屏。 */
+    /** 截屏完整度：付费开关关恒完整显示；开关开按请求方权益判定。 */
     private suspend fun captureQualityFor(peerDeviceId: String): CaptureQuality =
-        if (verifyPeerEntitlement(peerDeviceId, ConsentScope.SCREEN_CAPTURE)) {
+        if (!BillingFeatureSwitch.ENABLED ||
+            verifyPeerEntitlement(peerDeviceId, ConsentScope.SCREEN_CAPTURE)
+        ) {
             CaptureQuality.FULL_PAID
         } else {
             CaptureQuality.HALF_FREE
@@ -1030,8 +1347,17 @@ object InteropSessionManager {
     // ---------------------------------------------------------------- 共享方会话
 
     private suspend fun startSharingSession(session: Session) {
+        diag(
+            session, DiagStage.COLLECTING,
+            detail = "本机开始采集${scopeTitle(session.scope)}",
+        )
         when (session.scope) {
             ConsentScope.SCREEN_CAPTURE -> {
+                diag(
+                    session, DiagStage.COLLECTING,
+                    DiagCode.PERMISSION_PENDING,
+                    "等待本机在系统弹窗中点「立即开始」",
+                )
                 _pendingSystemAction.value =
                     PendingSystemAction(SystemAction.PROJECTION_CAPTURE, session.key)
                 notice("已同意截屏，请在系统弹窗中点「立即开始」")
@@ -1060,6 +1386,11 @@ object InteropSessionManager {
             ConsentScope.ALBUM_READ -> {
                 val manager = AlbumAccessManager(context())
                 if (manager.permissionState() == AlbumPermissionState.NONE) {
+                    diag(
+                        session, DiagStage.COLLECTING,
+                        DiagCode.PERMISSION_PENDING,
+                        "等待本机允许读取照片",
+                    )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.ALBUM_PERMISSION, session.key)
                     notice("已同意相册，请允许读取照片后自动回传")
@@ -1074,9 +1405,25 @@ object InteropSessionManager {
                 ) {
                     startLocationSharing(session)
                 } else {
+                    diag(
+                        session, DiagStage.COLLECTING,
+                        DiagCode.PERMISSION_PENDING,
+                        "等待本机允许定位权限",
+                    )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.LOCATION_PERMISSION, session.key)
                 }
+            }
+            ConsentScope.DEVICE_STATUS -> startDeviceStatusSharing(session)
+            ConsentScope.CLIPBOARD_SHARE -> {
+                managerScope.launch { runCatching { sendOwnClipboard(session) } }
+            }
+            ConsentScope.FILE_SEND, ConsentScope.VOICE_MESSAGE -> {
+                diag(
+                    session, DiagStage.CONSENTED,
+                    detail = "已同意接收${scopeTitle(session.scope)}，等待对方发送",
+                )
+                notice("已同意接收${session.peerName}的${scopeTitle(session.scope)}")
             }
             ConsentScope.VAULT_SAVE -> Unit
         }
@@ -1088,6 +1435,10 @@ object InteropSessionManager {
         _pendingSystemAction.value = null
         if (data == null) {
             managerScope.launch {
+                diag(
+                    session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
+                    "本机未同意系统屏幕捕获授权",
+                )
                 audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未同意系统屏幕捕获授权")
                 sendSessionError(session, "对方未同意系统屏幕捕获授权")
                 stopSharing(session, "未同意系统授权")
@@ -1107,23 +1458,34 @@ object InteropSessionManager {
                                         AuditAction.CAPTURED,
                                         "截屏已回传（${capture.quality.label}，敏感内容已打码）",
                                     )
-                                    sendBinary(
-                                        session,
-                                        kind = "screenshot",
-                                        bytes = capture.previewJpeg,
-                                        meta = capture.quality.name,
-                                    )
-                                    // 免费半屏 + 同意保存：完整图密文一并回传，
-                                    // 密钥已托管服务器，观看方保存后付费解锁。
+                                    // 先存待确认字节：对方 ready/未 ack 时可重发。
+                                    // 旧实现发完立刻 stopSharing 删会话，数据
+                                    // 一旦丢失无人重发、对方 ack 也无处落。
+                                    session.pendingScreenshot =
+                                        capture.previewJpeg to capture.quality.name
                                     if (capture.hasEscrowedFullImage) {
-                                        sendBinary(
-                                            session,
-                                            kind = "screenshot.fullcipher",
-                                            bytes = capture.fullImageCiphertext!!,
-                                            meta = capture.screenshotId!!,
-                                        )
+                                        session.pendingScreenshotCipher =
+                                            capture.fullImageCiphertext!! to
+                                                capture.screenshotId!!
                                     }
-                                    stopSharing(session, "截屏完成")
+                                    sendPendingScreenshot(session)
+                                    // 等对方 ack 再停；30 秒未 ack 明示并停止，
+                                    // 不无限挂着共享条。
+                                    session.ackTimeoutJob?.cancel()
+                                    session.ackTimeoutJob = managerScope.launch {
+                                        delay(SpeedPolicy.SCREENSHOT_ACK_TIMEOUT_MS)
+                                        if (sessions[session.key] === session &&
+                                            "screenshot" !in session.ackedKinds
+                                        ) {
+                                            diag(
+                                                session, DiagStage.FAILED,
+                                                DiagCode.ACK_TIMEOUT,
+                                                "截屏已发出但对方 ${SpeedPolicy.SCREENSHOT_ACK_TIMEOUT_MS / 1000} 秒未确认收到",
+                                            )
+                                            notice("截屏已发出，但对方未确认收到，请让对方检查网络后重新请求")
+                                            stopSharing(session, "截屏未确认")
+                                        }
+                                    }
                                 },
                                 onFailure = { error ->
                                     sendSessionError(
@@ -1189,6 +1551,10 @@ object InteropSessionManager {
         _pendingSystemAction.value = null
         managerScope.launch {
             if (!granted) {
+                diag(
+                    session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
+                    "本机未授予${scopeTitle(session.scope)}所需的系统权限",
+                )
                 audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未授予系统权限")
                 sendSessionError(session, "对方未授予${scopeTitle(session.scope)}所需的系统权限")
                 stopSharing(session, "未授予系统权限")
@@ -1253,35 +1619,95 @@ object InteropSessionManager {
     private val micControllers = ConcurrentHashMap<String, MicShareController>()
 
     private suspend fun sendAlbumIndex(session: Session) {
-        val manager = AlbumAccessManager(context())
-        if (manager.permissionState() == AlbumPermissionState.NONE) {
-            sendSessionData(
+        // 防重入：同意时发一次、对方 ready 未 ack 时重发，两路不能并发交错。
+        if (!session.sendingData.compareAndSet(false, true)) return
+        try {
+            val manager = AlbumAccessManager(context())
+            if (manager.permissionState() == AlbumPermissionState.NONE) {
+                diag(
+                    session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
+                    "本机未允许读取相册",
+                )
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "album.error",
+                        sessionKey = session.commandId,
+                        text = "对方未允许读取相册",
+                    ),
+                )
+                return
+            }
+            diag(session, DiagStage.COLLECTING, detail = "本机正在读取相册索引")
+            val entries = withContext(Dispatchers.IO) {
+                manager.queryIndex(MAX_ALBUM_PHOTOS)
+            }
+            // 不发本机 Uri；对方只能凭 id 请求缩略图/原图。
+            val indexJson = json.encodeToString(
+                entries.map { it.copy(thumbnailRef = "") },
+            )
+            val sent = sendSessionData(
                 session,
                 SessionDataMessage(
-                    kind = "album.error",
-                    sessionKey = session.key,
-                    text = "对方未允许读取相册",
+                    kind = "album.index",
+                    sessionKey = session.commandId,
+                    text = indexJson,
                 ),
             )
-            return
+            if (!sent) {
+                diag(
+                    session, DiagStage.FAILED, DiagCode.SEND_FAILED,
+                    "相册索引没发出去，等待对方就绪通知后重发",
+                )
+                return
+            }
+            diag(
+                session, DiagStage.SENT,
+                detail = "相册索引 ${entries.size} 项已发出，正在发缩略图",
+            )
+            audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册索引 ${entries.size} 项")
+            sendAlbumThumbs(session, entries)
+        } finally {
+            session.sendingData.set(false)
         }
-        val entries = withContext(Dispatchers.IO) { manager.queryIndex(MAX_ALBUM_PHOTOS) }
-        // 不发本机 Uri；对方只能凭 id 请求缩略图/原图。
-        val indexJson = json.encodeToString(
-            entries.map { it.copy(thumbnailRef = "") },
-        )
+    }
+
+    /** 自动回传前若干张缩略图，其余点开时再请求；发完发 thumbs-done 供对方 ack。 */
+    private suspend fun sendAlbumThumbs(
+        session: Session,
+        entries: List<app.paralino.android.interop.album.AlbumIndexEntry>? = null,
+    ) {
+        val manager = AlbumAccessManager(context())
+        val list = entries ?: withContext(Dispatchers.IO) {
+            manager.queryIndex(MAX_ALBUM_PHOTOS)
+        }
+        var sentCount = 0
+        for (entry in list.take(MAX_ALBUM_THUMBS)) {
+            if (sessions[session.key] !== session) return
+            val thumb = withContext(Dispatchers.IO) {
+                manager.loadThumbnail(
+                        Uri.parse(entry.thumbnailRef),
+                        SpeedPolicy.ALBUM_THUMB_SIDE, SpeedPolicy.ALBUM_THUMB_SIDE,
+                    )?.let { bitmapToJpeg(it, SpeedPolicy.ALBUM_THUMB_QUALITY) }
+            } ?: continue
+            if (sendBinary(session, kind = "album.thumb", bytes = thumb, meta = entry.id)) {
+                sentCount += 1
+            }
+        }
         sendSessionData(
             session,
-            SessionDataMessage(kind = "album.index", sessionKey = session.key, text = indexJson),
+            SessionDataMessage(
+                kind = "album.thumbs-done",
+                sessionKey = session.commandId,
+                text = sentCount.toString(),
+            ),
+            quiet = true,
         )
-        audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册索引 ${entries.size} 项")
-        // 自动回传前若干张缩略图，其余点开时再请求。
-        for (entry in entries.take(MAX_ALBUM_THUMBS)) {
-            val thumb = withContext(Dispatchers.IO) {
-                manager.loadThumbnail(Uri.parse(entry.thumbnailRef), 256, 256)
-                    ?.let { bitmapToJpeg(it, 70) }
-            } ?: continue
-            sendBinary(session, kind = "album.thumb", bytes = thumb, meta = entry.id)
+        if ("album.index" !in session.ackedKinds) {
+            diag(
+                session, DiagStage.SENT,
+                detail = "相册索引与 $sentCount 张缩略图已发出，等待对方确认",
+            )
         }
     }
 
@@ -1302,7 +1728,7 @@ object InteropSessionManager {
                             context().contentResolver, uri,
                         ),
                     ) { decoder, info, _ ->
-                        val maxSide = 1600
+                        val maxSide = SpeedPolicy.ALBUM_FULL_MAX_LONG_SIDE
                         val scale = maxOf(info.size.width, info.size.height)
                             .toFloat() / maxSide
                         if (scale > 1f) {
@@ -1317,24 +1743,44 @@ object InteropSessionManager {
                     MediaStore.Images.Media.getBitmap(context().contentResolver, uri)
                 }
             }.getOrNull()
-            bitmap?.let { bitmapToJpeg(it, 82) }
+            bitmap?.let { bitmapToJpeg(it, SpeedPolicy.ALBUM_FULL_QUALITY) }
         } ?: run {
             sendSessionError(session, "照片读取失败")
             return
         }
         audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册照片一张")
-        sendBinary(session, kind = "album.photo", bytes = bytes, meta = photoId)
+        val sent = sendBinary(session, kind = "album.photo", bytes = bytes, meta = photoId)
+        diag(
+            session,
+            if (sent) DiagStage.SENT else DiagStage.FAILED,
+            if (sent) "" else DiagCode.SEND_FAILED,
+            if (sent) "相册原图已发出，等待对方确认" else "相册原图没发出去",
+        )
     }
 
     private suspend fun sendAppsSnapshot(session: Session) {
+        if (!session.sendingData.compareAndSet(false, true)) return
+        try {
+            sendAppsSnapshotInternal(session)
+        } finally {
+            session.sendingData.set(false)
+        }
+    }
+
+    private suspend fun sendAppsSnapshotInternal(session: Session) {
         val provider = UsageStatsAppUsageProvider(context(), auditLog)
         val ticket = session.ticket ?: return
+        diag(session, DiagStage.COLLECTING, detail = "本机正在读取应用使用情况")
         if (!provider.hasUsageAccessPermission()) {
+            diag(
+                session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
+                "本机还没开启系统「使用情况访问」",
+            )
             sendSessionData(
                 session,
                 SessionDataMessage(
                     kind = "apps.error",
-                    sessionKey = session.key,
+                    sessionKey = session.commandId,
                     text = "对方手机还没开启系统「使用情况访问」，请对方在系统设置里开启后重新请求",
                 ),
             )
@@ -1342,11 +1788,15 @@ object InteropSessionManager {
         }
         val begin = provider.beginSession(session.peerDeviceId, ticket)
         if (begin.isFailure) {
+            diag(
+                session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
+                begin.exceptionOrNull()?.message ?: "应用情况会话启动失败",
+            )
             sendSessionData(
                 session,
                 SessionDataMessage(
                     kind = "apps.error",
-                    sessionKey = session.key,
+                    sessionKey = session.commandId,
                     text = begin.exceptionOrNull()?.message ?: "应用情况会话启动失败",
                 ),
             )
@@ -1357,21 +1807,35 @@ object InteropSessionManager {
         provider.endSession("快照已回传")
         snapshot.fold(
             onSuccess = { data ->
-                sendSessionData(
+                val sent = sendSessionData(
                     session,
                     SessionDataMessage(
                         kind = "apps.snapshot",
-                        sessionKey = session.key,
+                        sessionKey = session.commandId,
                         text = json.encodeToString(data),
                     ),
                 )
+                diag(
+                    session,
+                    if (sent) DiagStage.SENT else DiagStage.FAILED,
+                    if (sent) "" else DiagCode.SEND_FAILED,
+                    if (sent) {
+                        "应用情况已发出（${data.recentApps.size} 个应用），等待对方确认"
+                    } else {
+                        "应用情况没发出去，等待对方就绪通知后重发"
+                    },
+                )
             },
             onFailure = { error ->
+                diag(
+                    session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
+                    error.message ?: "应用情况读取失败",
+                )
                 sendSessionData(
                     session,
                     SessionDataMessage(
                         kind = "apps.error",
-                        sessionKey = session.key,
+                        sessionKey = session.commandId,
                         text = error.message ?: "应用情况读取失败",
                     ),
                 )
@@ -1379,36 +1843,168 @@ object InteropSessionManager {
         )
     }
 
+    /**
+     * 位置共享（共享方）：主动请求定位更新（GPS+网络，5 秒一报）
+     * + 立即发一次 lastKnown；无可用位置时发 location.unavailable
+     * 明示原因，不发假坐标。旧实现只读 lastKnown 且发纯文本，
+     * 对方只能看一行字、无法上地图；现在发结构化 PeerLocationData
+     * （WGS-84 原始坐标，地图层转 GCJ-02，见 PeerMapMarker 约定）。
+     */
     private fun startLocationSharing(session: Session) {
         session.locationJob?.cancel()
-        session.locationJob = managerScope.launch {
-            while (sessions.containsKey(session.key) &&
-                System.currentTimeMillis() < session.expiresAtMs
-            ) {
-                val text = runCatching { lastKnownLocationText() }.getOrNull()
-                    ?: "对方手机暂时没有可用位置（请确认定位已开启）"
+        stopLocationUpdates(session)
+        val manager = context().getSystemService(LocationManager::class.java)
+        if (manager == null) {
+            diag(
+                session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
+                "本机取不到定位服务",
+            )
+            managerScope.launch {
                 sendSessionData(
                     session,
                     SessionDataMessage(
-                        kind = "location",
-                        sessionKey = session.key,
-                        text = text,
+                        kind = "location.unavailable",
+                        sessionKey = session.commandId,
+                        text = "对方手机取不到定位服务",
                     ),
                 )
+            }
+            return
+        }
+        diag(session, DiagStage.COLLECTING, detail = "本机正在定位")
+        val listener = object : LocationListener {
+            override fun onLocationChanged(location: Location) {
+                val data = location.toPeerLocationData(session)
+                session.lastLocation = data
+                managerScope.launch { sendLocation(session, data) }
+            }
+
+            @Deprecated("旧系统回调，保留空实现兼容")
+            override fun onStatusChanged(provider: String?, status: Int, extras: Bundle?) {
+            }
+
+            override fun onProviderEnabled(provider: String) = Unit
+
+            override fun onProviderDisabled(provider: String) {
+                diag(
+                    session, DiagStage.COLLECTING, DiagCode.NO_FIX,
+                    "本机定位开关或 $provider 已关闭，等待可用位置",
+                )
+            }
+        }
+        session.locationListener = listener
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+        ).filter { provider ->
+            runCatching { manager.isProviderEnabled(provider) }.getOrDefault(false)
+        }
+        if (providers.isEmpty()) {
+            diag(
+                session, DiagStage.COLLECTING, DiagCode.NO_FIX,
+                "本机定位开关没打开，打开后自动回传",
+            )
+            managerScope.launch {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "location.unavailable",
+                        sessionKey = session.commandId,
+                        text = "对方手机定位开关没打开，请对方打开定位后等待自动回传",
+                    ),
+                )
+            }
+        }
+        for (provider in providers) {
+            runCatching {
+                @Suppress("MissingPermission")
+                manager.requestLocationUpdates(provider, 5_000L, 0f, listener)
+            }
+        }
+        // 立即发一次最近位置（标明时刻，对方界面显示「x 秒前」），
+        // 之后靠主动更新 + 10 秒兜底重发最近一次（防单条丢失）。
+        session.locationJob = managerScope.launch {
+            val first = runCatching { lastKnownLocation(manager) }.getOrNull()
+            if (first != null) {
+                val data = first.toPeerLocationData(session)
+                session.lastLocation = data
+                sendLocation(session, data)
+            } else if (providers.isNotEmpty()) {
+                diag(
+                    session, DiagStage.COLLECTING, DiagCode.NO_FIX,
+                    "本机正在定位，拿到位置后自动回传",
+                )
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "location.unavailable",
+                        sessionKey = session.commandId,
+                        text = "对方手机正在定位，拿到位置后自动显示",
+                    ),
+                )
+            }
+            while (sessions[session.key] === session &&
+                System.currentTimeMillis() < session.expiresAtMs
+            ) {
                 delay(10_000)
+                val latest = session.lastLocation ?: continue
+                sendLocation(session, latest)
             }
         }
         audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始位置共享")
     }
 
-    private fun lastKnownLocationText(): String? {
-        val manager = context().getSystemService(LocationManager::class.java) ?: return null
+    private suspend fun sendLocation(session: Session, data: PeerLocationData) {
+        val sent = sendSessionData(
+            session,
+            SessionDataMessage(
+                kind = "location",
+                sessionKey = session.commandId,
+                text = json.encodeToString(data),
+            ),
+            quiet = true,
+        )
+        diag(
+            session,
+            if (sent) DiagStage.SENT else DiagStage.FAILED,
+            if (sent) "" else DiagCode.SEND_FAILED,
+            if (sent) {
+                "位置已发出（${data.ageSeconds()} 秒前的位置）"
+            } else {
+                "位置没发出去，正在重连，下一轮自动重发"
+            },
+        )
+    }
+
+    private fun Location.toPeerLocationData(session: Session): PeerLocationData =
+        PeerLocationData(
+            deviceId = identityStore.deviceId(),
+            displayName = myDisplayName(),
+            lat = latitude,
+            lng = longitude,
+            accuracyMeters = if (hasAccuracy()) accuracy else null,
+            capturedAtMs = time,
+            provider = provider,
+            speedMps = if (hasSpeed()) speed else null,
+            bearingDeg = if (hasBearing()) bearing else null,
+        )
+
+    private fun stopLocationUpdates(session: Session) {
+        val listener = session.locationListener ?: return
+        session.locationListener = null
+        runCatching {
+            context().getSystemService(LocationManager::class.java)
+                ?.removeUpdates(listener)
+        }
+    }
+
+    private fun lastKnownLocation(manager: LocationManager): Location? {
         val providers = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
             LocationManager.PASSIVE_PROVIDER,
         )
-        var best: android.location.Location? = null
+        var best: Location? = null
         for (provider in providers) {
             val location = runCatching {
                 @Suppress("MissingPermission")
@@ -1416,11 +2012,7 @@ object InteropSessionManager {
             }.getOrNull() ?: continue
             if (best == null || location.time > best.time) best = location
         }
-        val location = best ?: return null
-        val ageSeconds = (System.currentTimeMillis() - location.time) / 1000
-        return "纬度 %.6f，经度 %.6f（%d 秒前，精度约 %.0f 米）".format(
-            location.latitude, location.longitude, ageSeconds, location.accuracy,
-        )
+        return best
     }
 
     // ---------------------------------------------------------------- WebRTC
@@ -1449,7 +2041,7 @@ object InteropSessionManager {
                                 } else {
                                     "webrtc.answer"
                                 },
-                                sessionKey = session.key,
+                                sessionKey = session.commandId,
                                 text = json.encodeToString(
                                     mapOf("type" to description.type, "sdp" to description.sdp),
                                 ),
@@ -1464,7 +2056,7 @@ object InteropSessionManager {
                             session,
                             SessionDataMessage(
                                 kind = "webrtc.ice",
-                                sessionKey = session.key,
+                                sessionKey = session.commandId,
                                 text = json.encodeToString(
                                     mapOf(
                                         "sdpMid" to (candidate.sdpMid ?: ""),
@@ -1541,13 +2133,43 @@ object InteropSessionManager {
 
     // ---------------------------------------------------------------- 会话数据
 
-    private suspend fun sendSessionData(session: Session, message: SessionDataMessage) {
-        val key = session.sessionKey ?: return
+    /**
+     * 发送一条会话数据（加密后经信令）。返回是否真正发出；
+     * 失败写诊断（quiet 时不覆盖，如 ack/ready/位置周期重发）。
+     * 旧实现不看发送结果，失败静默，对方永远停在「正在建立会话」。
+     */
+    private suspend fun sendSessionData(
+        session: Session,
+        message: SessionDataMessage,
+        quiet: Boolean = false,
+    ): Boolean {
+        val key = session.sessionKey
+        if (key == null) {
+            if (!quiet) {
+                diag(
+                    session, DiagStage.FAILED, DiagCode.SEND_FAILED,
+                    "会话密钥还没建立，数据未发出",
+                )
+            }
+            return false
+        }
         val cipher = InteropSessionCrypto.encryptToBase64(
             key,
             json.encodeToString(message).toByteArray(Charsets.UTF_8),
         )
-        sendSignaling(session.peerDeviceId, InteropMessageType.SESSION_DATA, cipher)
+        val sent = sendSignaling(
+            session.peerDeviceId,
+            InteropMessageType.SESSION_DATA,
+            cipher,
+        )
+        if (!sent && !quiet) {
+            diag(
+                session, DiagStage.FAILED, DiagCode.SIGNALING_TIMEOUT,
+                "信令连接未建立，数据未发出，正在重连",
+            )
+            scheduleReconnect(session.peerDeviceId)
+        }
+        return sent
     }
 
     private suspend fun sendBinary(
@@ -1555,19 +2177,20 @@ object InteropSessionManager {
         kind: String,
         bytes: ByteArray,
         meta: String,
-    ) {
+    ): Boolean {
         val transferId = UUID.randomUUID().toString()
         val total = (bytes.size + CHUNK_BYTES - 1) / CHUNK_BYTES
+        var allSent = true
         for (index in 0 until total) {
             val chunk = bytes.copyOfRange(
                 index * CHUNK_BYTES,
                 minOf(bytes.size, (index + 1) * CHUNK_BYTES),
             )
-            sendSessionData(
+            val sent = sendSessionData(
                 session,
                 SessionDataMessage(
                     kind = kind,
-                    sessionKey = session.key,
+                    sessionKey = session.commandId,
                     text = meta,
                     transferId = transferId,
                     chunkIndex = index,
@@ -1575,45 +2198,214 @@ object InteropSessionManager {
                     chunkBase64 = Base64.encodeToString(chunk, Base64.NO_WRAP),
                 ),
             )
+            if (!sent) allSent = false
         }
+        return allSent
+    }
+
+    /** 发出待确认截屏（含免费半屏的完整图密文）；ack 前可重复调用重发。 */
+    private suspend fun sendPendingScreenshot(session: Session) {
+        val pending = session.pendingScreenshot ?: return
+        val sent = sendBinary(
+            session, kind = "screenshot",
+            bytes = pending.first, meta = pending.second,
+        )
+        session.pendingScreenshotCipher?.let { cipher ->
+            sendBinary(
+                session, kind = "screenshot.fullcipher",
+                bytes = cipher.first, meta = cipher.second,
+            )
+        }
+        diag(
+            session,
+            if (sent) DiagStage.SENT else DiagStage.FAILED,
+            if (sent) "" else DiagCode.SEND_FAILED,
+            if (sent) "截屏已发出，等待对方确认收到" else "截屏没发出去，等待对方就绪通知后重发",
+        )
     }
 
     private suspend fun sendSessionError(session: Session, text: String) {
         sendSessionData(
             session,
-            SessionDataMessage(kind = "error", sessionKey = session.key, text = text),
+            SessionDataMessage(
+                kind = "error",
+                sessionKey = session.commandId,
+                text = text,
+            ),
+            quiet = true,
         )
     }
 
-    private suspend fun handleSessionData(peerDeviceId: String, cipherBase64: String) {
-        // 找到与该对方的会话（可能多个 scope，逐个试解密，GCM 认证决定归属）。
-        val candidates = sessions.values.filter {
-            it.peerDeviceId == peerDeviceId && it.sessionKey != null
+    /** 回 ack：告诉对方这项数据已收到并显示，对方据此停重发/停会话。 */
+    private fun sendAck(session: Session, kind: String) {
+        if (!session.ackedKinds.add(kind)) return
+        managerScope.launch {
+            sendSessionData(
+                session,
+                SessionDataMessage(
+                    kind = "ack",
+                    sessionKey = session.commandId,
+                    text = kind,
+                ),
+                quiet = true,
+            )
         }
+    }
+
+    private suspend fun handleSessionData(peerDeviceId: String, cipherBase64: String) {
+        val peerSessions = sessions.values.filter { it.peerDeviceId == peerDeviceId }
+        val candidates = peerSessions.filter { it.sessionKey != null }
+        if (candidates.isEmpty()) {
+            // 数据比 grant 先到（对方同意后立刻回传）：暂存密文，
+            // grant 到达派生密钥后重放。旧实现直接丢弃，一次性
+            // 数据（相册索引/应用情况/截屏）就此永失。
+            val waiting = peerSessions.firstOrNull { it.outgoing }
+            if (waiting != null) {
+                synchronized(pendingCipherByPeer) {
+                    val list = pendingCipherByPeer.getOrPut(peerDeviceId) {
+                        mutableListOf()
+                    }
+                    if (list.size < 128) list.add(cipherBase64)
+                }
+                diag(
+                    waiting, DiagStage.RECEIVED, DiagCode.DATA_BEFORE_GRANT,
+                    "数据已先到，等待授权到达后解密显示",
+                )
+            }
+            return
+        }
+        // 可能多个 scope，逐个试解密，GCM 认证决定归属；
+        // 单个候选失败不能放弃其余候选（旧实现 return 退出全循环）。
+        var lastFailureCode = DiagCode.DECRYPT_FAILED
+        var lastFailureDetail = "收到数据但解密失败（密钥不一致或数据损坏）"
         for (session in candidates) {
             val plain = runCatching {
                 InteropSessionCrypto.decryptFromBase64(session.sessionKey!!, cipherBase64)
             }.getOrNull() ?: continue
             val message = runCatching {
                 json.decodeFromString<SessionDataMessage>(String(plain, Charsets.UTF_8))
-            }.getOrNull() ?: return
-            if (message.sessionKey != session.key) return
+            }.getOrNull()
+            if (message == null) {
+                lastFailureCode = DiagCode.PARSE_FAILED
+                lastFailureDetail = "数据已解密但内容解析失败"
+                continue
+            }
+            // 线缆会话标识 = commandId（两端一致）。兼容旧版对端：
+            // 旧版发的是发送方本机 key「接收方deviceId|scope」，
+            // 即本机 deviceId|scope，或发起方 key「对方deviceId|scope」。
+            val myId = identityStore.deviceId()
+            val acceptedIds = setOf(
+                session.commandId,
+                session.key,
+                "$myId|${session.scope.wireName}",
+            )
+            if (message.sessionKey !in acceptedIds) {
+                lastFailureCode = DiagCode.SESSION_ID_MISMATCH
+                lastFailureDetail = "数据会话标识对不上，已丢弃（请两台手机都更新到同一版本）"
+                continue
+            }
+            if (session.outgoing && message.kind !in setOf("ack", "ready")) {
+                setOutgoingDiag(
+                    session.key, DiagStage.DECRYPTED,
+                    detail = "已收到并解密对方数据（${message.kind}）",
+                )
+            }
             handleSessionMessage(session, message)
             return
+        }
+        // 全部候选都处理不了：写诊断，不再静默。
+        candidates.firstOrNull { it.outgoing }?.let { session ->
+            diag(session, DiagStage.FAILED, lastFailureCode, lastFailureDetail)
+        } ?: candidates.firstOrNull()?.let { session ->
+            diag(session, DiagStage.FAILED, lastFailureCode, lastFailureDetail)
         }
     }
 
     private suspend fun handleSessionMessage(session: Session, message: SessionDataMessage) {
         when (message.kind) {
             "ready" -> {
-                // 发起方已就绪：数据类会话在同意时已回传，这里无需动作；
-                // 若同意时回传失败，对方重新请求即可。
-                Unit
+                // 发起方会话密钥就绪。旧实现此处无动作：同意时若数据
+                // 没发出去/对方没收到，就永远没人重发。现在按 ack
+                // 状态补发一次性数据（异步，不堵信令串行链）。
+                if (session.outgoing) return
+                session.peerReady = true
+                managerScope.launch {
+                    runCatching {
+                        when (session.scope) {
+                            ConsentScope.ALBUM_READ -> {
+                                if ("album.index" !in session.ackedKinds) {
+                                    sendAlbumIndex(session)
+                                } else if ("album.thumbs-done" !in session.ackedKinds) {
+                                    sendAlbumThumbs(session)
+                                }
+                            }
+                            ConsentScope.APPS_USAGE -> {
+                                if ("apps.snapshot" !in session.ackedKinds) {
+                                    sendAppsSnapshot(session)
+                                }
+                            }
+                            ConsentScope.LOCATION_SHARE -> {
+                                session.lastLocation?.let { sendLocation(session, it) }
+                            }
+                            ConsentScope.SCREEN_CAPTURE -> {
+                                if ("screenshot" !in session.ackedKinds &&
+                                    session.pendingScreenshot != null
+                                ) {
+                                    sendPendingScreenshot(session)
+                                }
+                            }
+                            ConsentScope.DEVICE_STATUS ->
+                                sendDeviceStatusOnce(session)
+                            ConsentScope.CLIPBOARD_SHARE -> {
+                                if ("clipboard" !in session.ackedKinds) {
+                                    sendOwnClipboard(session)
+                                }
+                            }
+                            else -> Unit
+                        }
+                    }
+                }
+            }
+            "ack" -> {
+                // 对方确认收到并显示：停重发；截屏到此才停会话。
+                // 阶段 F 文件/语音/剪贴板是发起方发送，ack 回到发起方。
+                if (session.outgoing) {
+                    if (message.text in setOf("file.data", "voice.data", "clipboard")) {
+                        session.ackedKinds.add(message.text)
+                        setOutgoingDiag(
+                            session.key, DiagStage.DISPLAYED,
+                            detail = "对方已收到（${message.text}）",
+                        )
+                        updateOutgoing(session.key) {
+                            it.copy(detail = "对方已收到")
+                        }
+                    }
+                    return
+                }
+                session.ackedKinds.add(message.text)
+                diag(
+                    session, DiagStage.DISPLAYED,
+                    detail = "对方已收到并显示（${message.text}）",
+                )
+                if (message.text == "screenshot") {
+                    session.ackTimeoutJob?.cancel()
+                    session.pendingScreenshot = null
+                    session.pendingScreenshotCipher = null
+                    stopSharing(session, "截屏完成")
+                }
             }
             "error" -> {
                 if (session.outgoing) {
+                    setOutgoingDiag(
+                        session.key, DiagStage.FAILED,
+                        DiagCode.PEER_ERROR, message.text,
+                    )
                     failOutgoing(session, message.text)
                 } else {
+                    diag(
+                        session, DiagStage.FAILED,
+                        DiagCode.PEER_ERROR, message.text,
+                    )
                     notice(message.text)
                 }
             }
@@ -1622,9 +2414,18 @@ object InteropSessionManager {
                     json.decodeFromString<List<app.paralino.android.interop.album.AlbumIndexEntry>>(
                         message.text,
                     )
-                }.getOrDefault(emptyList())
-                updateOutgoing(session.key) {
-                    it.copy(
+                }.getOrNull()
+                if (entries == null) {
+                    setOutgoingDiag(
+                        session.key, DiagStage.FAILED,
+                        DiagCode.PARSE_FAILED, "相册索引解析失败",
+                    )
+                    return
+                }
+                updateOutgoing(session.key) { ui ->
+                    // 重发索引时保留已收到的缩略图/原图，不清零闪烁。
+                    val existing = ui.albumPhotos.associateBy { it.id }
+                    ui.copy(
                         albumLoading = false,
                         detail = "对方授权了 ${entries.size} 张照片（仅授权范围内）",
                         albumPhotos = entries.map { entry ->
@@ -1637,33 +2438,66 @@ object InteropSessionManager {
                                         java.util.Locale.CHINA,
                                     ).format(java.util.Date(t))
                                 },
+                                thumbJpeg = existing[entry.id]?.thumbJpeg,
+                                fullJpeg = existing[entry.id]?.fullJpeg,
                             )
                         },
                     )
                 }
+                setOutgoingDiag(
+                    session.key, DiagStage.DISPLAYED,
+                    detail = "相册索引 ${entries.size} 项已显示，缩略图陆续到达",
+                )
                 audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到相册索引 ${entries.size} 项")
+                sendAck(session, "album.index")
             }
-            "album.error" -> updateOutgoing(session.key) {
-                it.copy(albumLoading = false, detail = message.text)
+            "album.thumbs-done" -> {
+                val count = _state.value.outgoing[session.key]
+                    ?.albumPhotos?.count { it.thumbJpeg != null } ?: 0
+                setOutgoingDiag(
+                    session.key, DiagStage.DISPLAYED,
+                    detail = "缩略图已到达 $count 张，点开照片看原图",
+                )
+                sendAck(session, "album.thumbs-done")
             }
-            "album.thumb", "album.photo", "screenshot", "screenshot.fullcipher" -> {
-                val assembled = assembleChunk(message) ?: return
+            "album.error" -> {
+                updateOutgoing(session.key) {
+                    it.copy(albumLoading = false, detail = message.text)
+                }
+                setOutgoingDiag(
+                    session.key, DiagStage.FAILED,
+                    DiagCode.COLLECT_FAILED, message.text,
+                )
+            }
+            "album.thumb", "album.photo", "screenshot", "screenshot.fullcipher",
+            "file.data", "voice.data" -> {
+                val assembled = assembleChunk(message)
+                if (assembled == null) {
+                    val received = chunkBuffers[message.transferId]?.size ?: 0
+                    diag(
+                        session, DiagStage.RECEIVED,
+                        DiagCode.CHUNK_INCOMPLETE,
+                        "正在接收${message.kind}分片 $received/${message.chunkTotal}",
+                    )
+                    return
+                }
                 when (message.kind) {
                     "screenshot" -> {
                         updateOutgoing(session.key) {
                             it.copy(
                                 phase = OutgoingPhase.ACTIVE,
-                                detail = if (message.text == CaptureQuality.FULL_PAID.name) {
-                                    "完整截屏（敏感内容已打码）"
-                                } else {
-                                    "免费半屏截屏（左半马赛克，付费后完整；敏感内容已打码）"
-                                },
+                                // 免费开放验证期：截屏完整显示，不再半屏。
+                                detail = "截屏已回传（敏感内容已打码）",
                                 screenshotJpeg = assembled,
-                                screenshotFullPaid =
-                                    message.text == CaptureQuality.FULL_PAID.name,
+                                screenshotFullPaid = true,
                             )
                         }
+                        setOutgoingDiag(
+                            session.key, DiagStage.DISPLAYED,
+                            detail = "截屏已显示（${assembled.size / 1024} KB）",
+                        )
                         audit(session.peerDeviceId, session.scope, AuditAction.CAPTURED, "收到截屏")
+                        sendAck(session, "screenshot")
                     }
                     "screenshot.fullcipher" -> updateOutgoing(session.key) {
                         it.copy(
@@ -1671,37 +2505,66 @@ object InteropSessionManager {
                             screenshotId = message.text,
                         )
                     }
-                    "album.thumb" -> updateOutgoing(session.key) { ui ->
-                        ui.copy(
-                            albumPhotos = ui.albumPhotos.map { photo ->
-                                if (photo.id == message.text) {
-                                    photo.copy(thumbJpeg = assembled)
-                                } else {
-                                    photo
-                                }
-                            },
+                    "album.thumb" -> {
+                        updateOutgoing(session.key) { ui ->
+                            ui.copy(
+                                albumPhotos = ui.albumPhotos.map { photo ->
+                                    if (photo.id == message.text) {
+                                        photo.copy(thumbJpeg = assembled)
+                                    } else {
+                                        photo
+                                    }
+                                },
+                            )
+                        }
+                        val count = _state.value.outgoing[session.key]
+                            ?.albumPhotos?.count { it.thumbJpeg != null } ?: 0
+                        setOutgoingDiag(
+                            session.key, DiagStage.DISPLAYED,
+                            detail = "相册已显示，缩略图已到达 $count 张",
                         )
                     }
-                    "album.photo" -> updateOutgoing(session.key) { ui ->
-                        ui.copy(
-                            albumPhotos = ui.albumPhotos.map { photo ->
-                                if (photo.id == message.text) {
-                                    photo.copy(fullJpeg = assembled)
-                                } else {
-                                    photo
-                                }
-                            },
+                    "album.photo" -> {
+                        updateOutgoing(session.key) { ui ->
+                            ui.copy(
+                                albumPhotos = ui.albumPhotos.map { photo ->
+                                    if (photo.id == message.text) {
+                                        photo.copy(fullJpeg = assembled)
+                                    } else {
+                                        photo
+                                    }
+                                },
+                            )
+                        }
+                        setOutgoingDiag(
+                            session.key, DiagStage.DISPLAYED,
+                            detail = "相册原图已显示",
                         )
+                        sendAck(session, "album.photo")
                     }
+                    "file.data" -> handleReceivedFile(session, assembled)
+                    "voice.data" -> handleReceivedVoice(session, assembled)
                 }
             }
             "album.request-photo" -> {
-                if (!session.outgoing) sendAlbumPhoto(session, message.text)
+                if (!session.outgoing) {
+                    diag(session, DiagStage.COLLECTING, detail = "对方点开了照片，本机正在回传原图")
+                    managerScope.launch {
+                        runCatching { sendAlbumPhoto(session, message.text) }
+                    }
+                }
             }
             "apps.snapshot" -> {
                 val snapshot = runCatching {
                     json.decodeFromString<AppUsageSnapshot>(message.text)
                 }.getOrNull()
+                if (snapshot == null) {
+                    setOutgoingDiag(
+                        session.key, DiagStage.FAILED,
+                        DiagCode.PARSE_FAILED, "应用情况解析失败",
+                    )
+                    return
+                }
                 updateOutgoing(session.key) {
                     it.copy(
                         appsSnapshot = snapshot,
@@ -1709,13 +2572,149 @@ object InteropSessionManager {
                         detail = "对方应用情况已回传",
                     )
                 }
+                setOutgoingDiag(
+                    session.key, DiagStage.DISPLAYED,
+                    detail = "应用情况已显示（${snapshot.recentApps.size} 个应用）",
+                )
                 audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到应用情况")
+                sendAck(session, "apps.snapshot")
             }
-            "apps.error" -> updateOutgoing(session.key) {
-                it.copy(appsPermissionGranted = false, detail = message.text)
+            "apps.error" -> {
+                updateOutgoing(session.key) {
+                    it.copy(appsPermissionGranted = false, detail = message.text)
+                }
+                setOutgoingDiag(
+                    session.key, DiagStage.FAILED,
+                    DiagCode.COLLECT_FAILED, message.text,
+                )
             }
-            "location" -> updateOutgoing(session.key) {
-                it.copy(locationText = message.text, detail = "对方位置已回传")
+            "location" -> {
+                // 新版结构化 JSON；旧版纯文本兼容（只显示文本、无地图标记）。
+                val data = if (message.text.trimStart().startsWith("{")) {
+                    runCatching {
+                        json.decodeFromString<PeerLocationData>(message.text)
+                    }.getOrNull()
+                } else {
+                    null
+                }
+                if (data != null) {
+                    updateOutgoing(session.key) {
+                        it.copy(
+                            peerLocation = data,
+                            locationText = data.summaryText(),
+                            detail = "对方位置已回传，地图标记已更新",
+                        )
+                    }
+                    setOutgoingDiag(
+                        session.key, DiagStage.DISPLAYED,
+                        detail = "位置已显示在地图（${data.ageSeconds()} 秒前，${data.provider ?: "定位"}）",
+                    )
+                } else {
+                    updateOutgoing(session.key) {
+                        it.copy(locationText = message.text, detail = "对方位置已回传")
+                    }
+                    setOutgoingDiag(
+                        session.key, DiagStage.DISPLAYED,
+                        detail = "位置文本已显示（对方为旧版本，无地图标记）",
+                    )
+                }
+                sendAck(session, "location")
+            }
+            "location.unavailable" -> {
+                updateOutgoing(session.key) {
+                    it.copy(detail = message.text)
+                }
+                setOutgoingDiag(
+                    session.key, DiagStage.COLLECTING,
+                    DiagCode.NO_FIX, message.text,
+                )
+            }
+            "device.status" -> {
+                val snapshot = runCatching {
+                    json.decodeFromString<DeviceStatusSnapshot>(message.text)
+                }.getOrNull()
+                if (snapshot == null) {
+                    setOutgoingDiag(
+                        session.key, DiagStage.FAILED,
+                        DiagCode.PARSE_FAILED, "设备状态解析失败",
+                    )
+                    return
+                }
+                updateOutgoing(session.key) {
+                    it.copy(
+                        deviceStatus = snapshot,
+                        detail = "对方设备状态已回传",
+                    )
+                }
+                setOutgoingDiag(
+                    session.key, DiagStage.DISPLAYED,
+                    detail = "设备状态已显示（电量 ${snapshot.batteryPercent}%）",
+                )
+                audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到设备状态")
+                sendAck(session, "device.status")
+            }
+            "device.request" -> {
+                if (!session.outgoing &&
+                    session.scope == ConsentScope.DEVICE_STATUS
+                ) {
+                    managerScope.launch {
+                        runCatching { sendDeviceStatusOnce(session) }
+                    }
+                }
+            }
+            "clipboard" -> {
+                val payload = runCatching {
+                    json.decodeFromString<ClipboardPayload>(message.text)
+                }.getOrNull() ?: return
+                // 审计只记动作，绝不记剪贴板内容。
+                audit(
+                    session.peerDeviceId, session.scope, AuditAction.VIEWED,
+                    "收到剪贴板${if (payload.sensitive) "（含敏感内容，已打码显示）" else ""}",
+                )
+                if (session.outgoing) {
+                    updateOutgoing(session.key) {
+                        it.copy(clipboard = payload, detail = "对方剪贴板已同步")
+                    }
+                    setOutgoingDiag(
+                        session.key, DiagStage.DISPLAYED,
+                        detail = "剪贴板已显示${if (payload.sensitive) "（敏感内容打码）" else ""}",
+                    )
+                } else {
+                    addInbox(
+                        session, title = "${session.peerName}的剪贴板",
+                        body = payload.text, sensitive = payload.sensitive,
+                    )
+                    notice("收到${session.peerName}的剪贴板，在互通面板查看")
+                }
+                sendAck(session, "clipboard")
+            }
+            "file.meta" -> {
+                val meta = runCatching {
+                    json.decodeFromString<FileMeta>(message.text)
+                }.getOrNull() ?: return
+                if (meta.sizeBytes > ExtrasLimits.FILE_MAX_BYTES) {
+                    notice("对方发的文件超过 10MB 上限，已拒绝接收")
+                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "文件超限拒绝接收")
+                    return
+                }
+                pendingFileMeta[session.key] = meta
+                diag(
+                    session, DiagStage.RECEIVED,
+                    detail = "正在接收文件 ${meta.fileName}" +
+                        "（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
+                )
+            }
+            "voice.meta" -> {
+                val meta = runCatching {
+                    json.decodeFromString<VoiceMeta>(message.text)
+                }.getOrNull() ?: return
+                if (meta.sizeBytes > ExtrasLimits.VOICE_MAX_BYTES ||
+                    meta.durationSeconds > ExtrasLimits.VOICE_MAX_SECONDS
+                ) {
+                    notice("对方语音超过上限，已拒绝接收")
+                    return
+                }
+                pendingVoiceMeta[session.key] = meta
             }
             "webrtc.offer" -> {
                 if (!session.outgoing) {
@@ -1781,15 +2780,25 @@ object InteropSessionManager {
     /** 发起方点开相册照片：向对方请求原图（授权范围内）。 */
     fun requestAlbumPhoto(peerDeviceId: String, photoId: String) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)] ?: return
+        setOutgoingDiag(
+            session.key, DiagStage.COLLECTING,
+            detail = "已请求原图，等待对方采集回传",
+        )
         managerScope.launch {
-            sendSessionData(
+            val sent = sendSessionData(
                 session,
                 SessionDataMessage(
                     kind = "album.request-photo",
-                    sessionKey = session.key,
+                    sessionKey = session.commandId,
                     text = photoId,
                 ),
             )
+            if (!sent) {
+                setOutgoingDiag(
+                    session.key, DiagStage.FAILED, DiagCode.SEND_FAILED,
+                    "原图请求没发出去，请检查网络后重试",
+                )
+            }
         }
     }
 
@@ -1877,6 +2886,391 @@ object InteropSessionManager {
         }
     }
 
+
+    // ---------------------------------------------------------------- 阶段 F 新功能
+
+    private fun addInbox(
+        session: Session,
+        title: String,
+        body: String = "",
+        filePath: String? = null,
+        voiceSeconds: Int = 0,
+        sensitive: Boolean = false,
+    ) {
+        val item = ExtrasInboxItem(
+            id = UUID.randomUUID().toString(),
+            peerDeviceId = session.peerDeviceId,
+            peerName = session.peerName,
+            scope = session.scope,
+            title = title,
+            body = body,
+            filePath = filePath,
+            voiceSeconds = voiceSeconds,
+            sensitive = sensitive,
+        )
+        _state.update { state ->
+            state.copy(extrasInbox = (listOf(item) + state.extrasInbox).take(20))
+        }
+    }
+
+    fun dismissInboxItem(id: String) {
+        _state.update { state ->
+            state.copy(extrasInbox = state.extrasInbox.filterNot { it.id == id })
+        }
+    }
+
+    /** 设备状态：同意后立即回传一帧，之后每 15 秒一帧，停止/过期即停。 */
+    private fun startDeviceStatusSharing(session: Session) {
+        session.deviceStatusJob?.cancel()
+        session.deviceStatusJob = managerScope.launch {
+            while (sessions[session.key] === session) {
+                runCatching { sendDeviceStatusOnce(session) }
+                delay(ExtrasLimits.DEVICE_STATUS_INTERVAL_MS)
+            }
+        }
+    }
+
+    private suspend fun sendDeviceStatusOnce(session: Session) {
+        val snapshot = withContext(Dispatchers.IO) {
+            DeviceStatusProvider.snapshot(context())
+        }
+        val sent = sendSessionData(
+            session,
+            SessionDataMessage(
+                kind = "device.status",
+                sessionKey = session.commandId,
+                text = json.encodeToString(snapshot),
+            ),
+            quiet = true,
+        )
+        if (sent) {
+            diag(
+                session, DiagStage.SENT,
+                detail = "设备状态已回传（电量 ${snapshot.batteryPercent}%）",
+            )
+        }
+    }
+
+    /** 发起方手动刷新对方设备状态（对方立即回一帧）。 */
+    fun requestDeviceStatusRefresh(peerDeviceId: String) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.DEVICE_STATUS)]
+            ?: return
+        managerScope.launch {
+            sendSessionData(
+                session,
+                SessionDataMessage(
+                    kind = "device.request",
+                    sessionKey = session.commandId,
+                ),
+                quiet = true,
+            )
+        }
+    }
+
+    /**
+     * 本机剪贴板预览（面板点「发送我的剪贴板」时才读，前台用户动作）。
+     * 返回载荷含敏感标记；UI 敏感时必须打码预览+二次确认。
+     */
+    fun localClipboardPreview(): ClipboardPayload? {
+        val text = runCatching {
+            ClipboardGuard.readClipboardText(context())
+        }.getOrNull() ?: return null
+        return ClipboardGuard.payloadFor(text)
+    }
+
+    /** 同意回传本机剪贴板（共享方同意后自动发一次）。 */
+    private suspend fun sendOwnClipboard(session: Session) {
+        val payload = localClipboardPreview()
+        if (payload == null) {
+            sendSessionData(
+                session,
+                SessionDataMessage(
+                    kind = "clipboard",
+                    sessionKey = session.commandId,
+                    text = json.encodeToString(
+                        ClipboardPayload(text = "", sentAtMs = System.currentTimeMillis()),
+                    ),
+                ),
+                quiet = true,
+            )
+            diag(session, DiagStage.SENT, detail = "本机剪贴板为空，已告知对方")
+            return
+        }
+        // 敏感内容不自动发：等本机用户在面板确认后手动发送。
+        if (payload.sensitive) {
+            diag(
+                session, DiagStage.CONSENTED,
+                detail = "本机剪贴板含敏感内容，未自动发送；请在面板确认后再发",
+            )
+            notice("你的剪贴板含敏感内容（疑似验证码/卡号），未自动发送")
+            return
+        }
+        sendClipboardPayload(session, payload)
+    }
+
+    private suspend fun sendClipboardPayload(
+        session: Session,
+        payload: ClipboardPayload,
+    ): Boolean {
+        val sent = sendSessionData(
+            session,
+            SessionDataMessage(
+                kind = "clipboard",
+                sessionKey = session.commandId,
+                text = json.encodeToString(payload),
+            ),
+        )
+        if (sent) {
+            audit(
+                session.peerDeviceId, session.scope, AuditAction.VIEWED,
+                "发送剪贴板${if (payload.sensitive) "（敏感内容，已确认）" else ""}",
+            )
+            diag(session, DiagStage.SENT, detail = "剪贴板已发送，等待对方确认")
+        }
+        return sent
+    }
+
+    /**
+     * 面板手动发送本机剪贴板（任一方向会话内）。
+     * [confirmedSensitive]=false 且内容敏感时拒绝发送并提示，防误发验证码。
+     */
+    fun sendClipboardToPeer(peerDeviceId: String, confirmedSensitive: Boolean) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.CLIPBOARD_SHARE)]
+            ?: run {
+                notice("剪贴板会话还没建立，请先发起并等对方同意")
+                return
+            }
+        val payload = localClipboardPreview() ?: run {
+            notice("本机剪贴板是空的")
+            return
+        }
+        if (payload.sensitive && !confirmedSensitive) {
+            notice("剪贴板含敏感内容（疑似验证码/卡号），请确认后再发送")
+            return
+        }
+        managerScope.launch {
+            runCatching { sendClipboardPayload(session, payload) }
+                .onFailure { notice("剪贴板发送失败：${SpeedPolicy.friendlyError(it, "请检查网络后重试")}") }
+        }
+    }
+
+    /** 把收到的剪贴板写入本机（接收方手动点，不自动写入）。 */
+    fun copyTextToLocalClipboard(text: String) {
+        runCatching { ClipboardGuard.writeClipboardText(context(), text) }
+            .onSuccess { notice("已复制到本机剪贴板") }
+            .onFailure { notice("复制失败，请长按文本手动复制") }
+    }
+
+    /** 发送文件（对方已同意接收；≤10MB；先 meta 后分片）。 */
+    fun sendFileToPeer(peerDeviceId: String, uri: Uri) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.FILE_SEND)]
+            ?: run {
+                notice("文件会话还没建立，请先发起并等对方同意接收")
+                return
+            }
+        managerScope.launch {
+            try {
+                val resolver = context().contentResolver
+                val name = queryDisplayName(uri) ?: "文件"
+                val mime = resolver.getType(uri) ?: "application/octet-stream"
+                val bytes = withContext(Dispatchers.IO) {
+                    resolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        val buffer = ByteArray(64 * 1024)
+                        while (true) {
+                            val read = input.read(buffer)
+                            if (read < 0) break
+                            out.write(buffer, 0, read)
+                            if (out.size() > ExtrasLimits.FILE_MAX_BYTES) {
+                                throw IllegalStateException(
+                                    "文件超过 10MB 上限，不能发送",
+                                )
+                            }
+                        }
+                        out.toByteArray()
+                    } ?: throw IllegalStateException("文件读取失败")
+                }
+                require(bytes.isNotEmpty()) { "文件是空的，不能发送" }
+                val meta = FileMeta(
+                    fileName = ExtrasLimits.sanitizeFileName(name),
+                    sizeBytes = bytes.size.toLong(),
+                    mimeType = mime,
+                )
+                setOutgoingDiag(
+                    session.key, DiagStage.COLLECTING,
+                    detail = "正在发送 ${meta.fileName}" +
+                        "（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
+                )
+                val metaSent = sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "file.meta",
+                        sessionKey = session.commandId,
+                        text = json.encodeToString(meta),
+                    ),
+                )
+                val sent = metaSent && sendBinary(
+                    session, kind = "file.data", bytes = bytes, meta = meta.fileName,
+                )
+                audit(
+                    peerDeviceId, session.scope, AuditAction.VIEWED,
+                    "发送文件 ${meta.fileName}（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
+                )
+                setOutgoingDiag(
+                    session.key,
+                    if (sent) DiagStage.SENT else DiagStage.FAILED,
+                    if (sent) "" else DiagCode.SEND_FAILED,
+                    if (sent) "文件已发送，等待对方确认收到" else "文件没发出去，请检查网络后重试",
+                )
+                updateOutgoing(session.key) {
+                    it.copy(detail = if (sent) "文件已发送，等待对方确认" else "文件发送失败")
+                }
+            } catch (error: Throwable) {
+                val text = SpeedPolicy.friendlyError(error, "文件发送失败，请重试")
+                setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.SEND_FAILED, text)
+                notice(text)
+            }
+        }
+    }
+
+    private fun queryDisplayName(uri: Uri): String? = runCatching {
+        context().contentResolver.query(
+            uri,
+            arrayOf(android.provider.OpenableColumns.DISPLAY_NAME),
+            null, null, null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    }.getOrNull()
+
+    /** 发送语音（对方已同意接收；录制文件由面板 VoiceRecorder 产出）。 */
+    fun sendVoiceToPeer(peerDeviceId: String, file: File, durationSeconds: Int) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.VOICE_MESSAGE)]
+            ?: run {
+                notice("语音会话还没建立，请先发起并等对方同意接收")
+                return
+            }
+        managerScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) { file.readBytes() }
+                require(bytes.size <= ExtrasLimits.VOICE_MAX_BYTES) {
+                    "语音文件过大，请缩短后重录"
+                }
+                val meta = VoiceMeta(
+                    durationSeconds = durationSeconds
+                        .coerceAtMost(ExtrasLimits.VOICE_MAX_SECONDS),
+                    sizeBytes = bytes.size.toLong(),
+                )
+                val metaSent = sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "voice.meta",
+                        sessionKey = session.commandId,
+                        text = json.encodeToString(meta),
+                    ),
+                )
+                val sent = metaSent && sendBinary(
+                    session, kind = "voice.data", bytes = bytes,
+                    meta = meta.durationSeconds.toString(),
+                )
+                audit(
+                    peerDeviceId, session.scope, AuditAction.VIEWED,
+                    "发送语音消息 ${meta.durationSeconds} 秒",
+                )
+                setOutgoingDiag(
+                    session.key,
+                    if (sent) DiagStage.SENT else DiagStage.FAILED,
+                    if (sent) "" else DiagCode.SEND_FAILED,
+                    if (sent) "语音已发送，等待对方确认收到" else "语音没发出去，请检查网络后重试",
+                )
+                updateOutgoing(session.key) {
+                    it.copy(detail = if (sent) "语音已发送，等待对方确认" else "语音发送失败")
+                }
+            } catch (error: Throwable) {
+                val text = SpeedPolicy.friendlyError(error, "语音发送失败，请重试")
+                setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.SEND_FAILED, text)
+                notice(text)
+            } finally {
+                runCatching { file.delete() }
+            }
+        }
+    }
+
+    private fun handleReceivedFile(session: Session, assembled: ByteArray) {
+        val meta = pendingFileMeta.remove(session.key)
+        if (assembled.size > ExtrasLimits.FILE_MAX_BYTES) {
+            notice("收到的文件超过 10MB 上限，已丢弃")
+            return
+        }
+        val name = meta?.fileName ?: "文件"
+        val saved = runCatching {
+            ReceivedFileStore.save(context(), name, assembled)
+        }.getOrNull() ?: run {
+            notice("文件保存失败")
+            return
+        }
+        audit(
+            session.peerDeviceId, session.scope, AuditAction.VIEWED,
+            "收到文件 $name（${ExtrasLimits.humanBytes(assembled.size.toLong())}）",
+        )
+        if (session.outgoing) {
+            updateOutgoing(session.key) {
+                it.copy(
+                    receivedFilePath = saved.absolutePath,
+                    receivedFileName = name,
+                    detail = "已收到文件 $name",
+                )
+            }
+        } else {
+            addInbox(
+                session, title = "${session.peerName}发来的文件",
+                body = "$name（${ExtrasLimits.humanBytes(assembled.size.toLong())}）",
+                filePath = saved.absolutePath,
+            )
+            notice("收到${session.peerName}的文件 $name，在互通面板查看")
+        }
+        diag(session, DiagStage.DISPLAYED, detail = "文件已接收并保存到应用内")
+        sendAck(session, "file.data")
+    }
+
+    private fun handleReceivedVoice(session: Session, assembled: ByteArray) {
+        val meta = pendingVoiceMeta.remove(session.key)
+        if (assembled.size > ExtrasLimits.VOICE_MAX_BYTES) {
+            notice("收到的语音过大，已丢弃")
+            return
+        }
+        val seconds = meta?.durationSeconds ?: 0
+        val saved = runCatching {
+            ReceivedFileStore.saveVoice(context(), assembled)
+        }.getOrNull() ?: run {
+            notice("语音保存失败")
+            return
+        }
+        audit(
+            session.peerDeviceId, session.scope, AuditAction.VIEWED,
+            "收到语音消息 $seconds 秒",
+        )
+        if (session.outgoing) {
+            updateOutgoing(session.key) {
+                it.copy(
+                    receivedVoicePath = saved.absolutePath,
+                    receivedVoiceSeconds = seconds,
+                    detail = "已收到语音 $seconds 秒",
+                )
+            }
+        } else {
+            addInbox(
+                session, title = "${session.peerName}的语音消息",
+                body = "$seconds 秒，点播放收听",
+                filePath = saved.absolutePath,
+                voiceSeconds = seconds,
+            )
+            notice("收到${session.peerName}的语音消息，在互通面板播放")
+        }
+        diag(session, DiagStage.DISPLAYED, detail = "语音已接收")
+        sendAck(session, "voice.data")
+    }
+
     // ---------------------------------------------------------------- 停止/超时
 
     /** 发起方停止查看 / 共享方停止共享（任一方一键停止）。 */
@@ -1896,7 +3290,7 @@ object InteropSessionManager {
 
     private suspend fun sendStop(session: Session, reason: String) {
         val unsigned = StopPayload(
-            sessionKey = session.key,
+            sessionKey = session.commandId,
             scopeWireName = session.scope.wireName,
             reason = reason,
             timestamp = System.currentTimeMillis(),
@@ -1948,7 +3342,16 @@ object InteropSessionManager {
         session.webRtcPeer?.close()
         session.webRtcPeer = null
         session.locationJob?.cancel()
+        session.deviceStatusJob?.cancel()
+        session.readyRetryJob?.cancel()
+        session.ackTimeoutJob?.cancel()
+        stopLocationUpdates(session)
         sessions.remove(session.key)
+        if (sessions.values.none { it.peerDeviceId == session.peerDeviceId }) {
+            synchronized(pendingCipherByPeer) {
+                pendingCipherByPeer.remove(session.peerDeviceId)
+            }
+        }
         peerEphemeralKeys.remove(session.key)
         updateOutgoing(session.key) { it.copy(phase = phase, detail = detail) }
         if (phase == OutgoingPhase.REJECTED || phase == OutgoingPhase.EXPIRED ||
@@ -1965,6 +3368,10 @@ object InteropSessionManager {
 
     private fun stopSharing(session: Session, reason: String) {
         session.locationJob?.cancel()
+        session.deviceStatusJob?.cancel()
+        session.readyRetryJob?.cancel()
+        session.ackTimeoutJob?.cancel()
+        stopLocationUpdates(session)
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.SCREEN_CAPTURE -> {
                 ScreenShareService.stop(context())
@@ -2038,8 +3445,34 @@ object InteropSessionManager {
                 "WOKEN", "DELIVERED" -> updateOutgoing(session.key) {
                     it.copy(detail = "对方手机已收到，等待对方点「同意」")
                 }
-                "CONSENTED" -> updateOutgoing(session.key) {
-                    it.copy(detail = "对方已同意，正在建立会话…")
+                "CONSENTED" -> {
+                    // 对方已同意但 grant 信令未到：给 25 秒，超时明示
+                    // 失败可重发，不再无限停在「正在建立会话」。
+                    if (session.consentedReceiptAtMs == 0L) {
+                        session.consentedReceiptAtMs = now
+                    }
+                    if (now - session.consentedReceiptAtMs > SpeedPolicy.GRANT_WATCHDOG_MS) {
+                        setOutgoingDiag(
+                            session.key, DiagStage.FAILED,
+                            DiagCode.GRANT_NOT_RECEIVED,
+                            "对方已同意，但授权信令 ${SpeedPolicy.GRANT_WATCHDOG_MS / 1000} 秒未到达，请重新请求",
+                        )
+                        closeOutgoing(
+                            session, OutgoingPhase.FAILED,
+                            "对方已同意，但授权信令未到达（GRANT_NOT_RECEIVED），请重新请求",
+                        )
+                        audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "授权信令未到达")
+                    } else {
+                        updateOutgoing(session.key) {
+                            it.copy(
+                                detail = "对方已同意，正在建立会话…",
+                                diagnostics = SessionDiagnostics(
+                                    stage = DiagStage.CONSENTED,
+                                    detail = "对方已点同意，等待授权信令到达",
+                                ),
+                            )
+                        }
+                    }
                 }
             }
         }
@@ -2099,6 +3532,10 @@ object InteropSessionManager {
         ConsentScope.CAMERA_BACK -> "后置摄像头"
         ConsentScope.MIC_LIVE -> "麦克风"
         ConsentScope.APPS_USAGE -> "应用情况"
+        ConsentScope.DEVICE_STATUS -> "设备状态"
+        ConsentScope.CLIPBOARD_SHARE -> "剪贴板同步"
+        ConsentScope.FILE_SEND -> "文件发送"
+        ConsentScope.VOICE_MESSAGE -> "语音消息"
         ConsentScope.VAULT_SAVE -> "保存"
     }
 }

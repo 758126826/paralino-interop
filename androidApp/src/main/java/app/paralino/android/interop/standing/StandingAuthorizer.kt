@@ -20,9 +20,11 @@ import java.util.UUID
  * 2. 已撤销 → REVOKED
  * 3. 已过期（或尚未生效，issuedAt 在未来）→ EXPIRED
  * 4. 功能开关未开（含 VAULT_SAVE 被当作命令功能）→ NOT_GRANTED
- * 5. 申请保存但常设授权未允许保存 → SAVE_NOT_ALLOWED
- * 6. 不在允许时间段内 → OUTSIDE_TIME_WINDOW
- * 7. 全部通过 → AutoExecute：签发短期会话票据 ConsentGrant
+ * 5. 不在允许时间段内 → OUTSIDE_TIME_WINDOW
+ * 6. 全部通过 → AutoExecute：签发短期会话票据 ConsentGrant
+ *    申请保存但常设授权未允许保存时不弹窗：按只看不存自动执行
+ *    （票据 saveAllowed = 常设授权与本次申请的交集，fail-closed），
+ *    减少频繁点确定又不扩大授权。
  *
  * 铁律：
  * - AutoExecute 只免我方确认窗。屏幕共享/截屏的 MediaProjection 系统弹窗
@@ -150,8 +152,8 @@ class StandingAuthorizer(
         // 4. 功能开关：逐项判定，不可互相推导；VAULT_SAVE 永不在 scopes 内，
         //    故以保存为命令功能必然落到这里。
         if (commandScope !in grant.scopes) return need(Reason.NOT_GRANTED)
-        // 5. 保存开关：申请保存但常设未允许 → 弹确认，主人可只同意查看。
-        if (saveRequested && !grant.saveAllowed) return need(Reason.SAVE_NOT_ALLOWED)
+        // 5. 保存开关：申请保存但常设未允许 → 不弹窗，票据只看不存
+        //    （issueTicket 取交集）；查看本身已在授权内，保存绝不扩大。
         // 6. 时间段（含跨夜，时区以授权内存储为准，见 AllowedTimeWindow）。
         val window = grant.allowedTimeWindow
         if (window != null && !window.contains(now)) return need(Reason.OUTSIDE_TIME_WINDOW)

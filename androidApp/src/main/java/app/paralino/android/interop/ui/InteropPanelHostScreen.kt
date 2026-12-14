@@ -3,6 +3,7 @@ package app.paralino.android.interop.ui
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -53,10 +54,16 @@ import app.paralino.android.interop.session.OutgoingPhase
 import app.paralino.android.interop.session.OutgoingSessionUi
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.ui.account.AccountEntryCard
+import app.paralino.android.interop.ui.map.OwnMapScreen
+import app.paralino.android.interop.ui.map.toPeerMapMarker
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.PaywallRoute
 import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
+import app.paralino.android.interop.standing.StandingGrantRepository
+import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
+import app.paralino.android.interop.ui.extras.ExtrasInboxSection
+import app.paralino.android.interop.ui.extras.ExtrasViewerContent
 import app.paralino.core.models.Payload
 import app.paralino.core.presentation.groups.detail.GroupDetailViewModel
 import app.paralino.core.resources.CoreAppIcons
@@ -74,8 +81,8 @@ import org.koin.core.parameter.parametersOf
  * 成员数据复用既有 [GroupDetailViewModel]（与群组详情同一 VM），
  * 不新增数据层；排除自己（互通对象是对方设备）。
  *
- * 付费入口（2026-12-14 补齐）：成员选择页与互通面板顶部都有显眼
- * 「¥50 解锁完整功能」入口卡（已开通显示状态卡）；未开通点付费三项
+ * 付费入口：成员选择页与互通面板底部都有低调小字
+ * 「完整功能 ¥50 · 点此了解」入口卡（已开通显示低调状态）；未开通点付费三项
  * （实时屏幕/前置/后置摄像头）直接打开完整付费页（收款码、交易号
  * 提交、邀请减免），不再只弹说明找不到付款处。截屏免费半屏不受
  * 影响，截屏结果页同样有解锁完整截屏入口。paidFeaturesUnlocked
@@ -199,8 +206,8 @@ private fun UpstreamInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "选择一位成员。每一项都要对方点「同意」后才会开始，" +
-                        "没有静默查看；屏幕与摄像头为 ¥50 付费功能。",
+                    text = "选择一位成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
+                        "没有静默查看；全部功能免费开放，仍须对方同意。",
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         lineHeight = 20.sp,
@@ -235,18 +242,6 @@ private fun UpstreamInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(16.dp))
 
-                // 显眼付费入口：没选成员（甚至没成员）也能找到付款开通的地方。
-                PaywallEntrySection(
-                    guestWithoutSession = guestWithoutSession,
-                    onGuestBlock = { guestBlock("付费开通") },
-                    onOpenInvite = {
-                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
-                    },
-                )
-                Spacer(Modifier.height(16.dp))
-
                 when (val state = uiState) {
                     is Payload.Success -> {
                         val others = state.data.members
@@ -271,6 +266,18 @@ private fun UpstreamInteropPanelHostContent(
                     is Payload.Error -> InteropHostHint("成员加载失败，返回后重试。")
                     else -> InteropHostHint("正在加载成员…")
                 }
+
+                // 付费入口低调放成员列表底部，不占顶部。
+                Spacer(Modifier.height(16.dp))
+                PaywallEntrySection(
+                    guestWithoutSession = guestWithoutSession,
+                    onGuestBlock = { guestBlock("付费开通") },
+                    onOpenInvite = {
+                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
+                    },
+                )
             }
         }
     }
@@ -414,8 +421,8 @@ private fun OwnInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "选择一位群组成员。每一项都要对方点「同意」后才会开始，" +
-                        "没有静默查看；屏幕与摄像头为 ¥50 付费功能。",
+                    text = "选择一位群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
+                        "没有静默查看；全部功能免费开放，仍须对方同意。",
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         lineHeight = 20.sp,
@@ -450,18 +457,6 @@ private fun OwnInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(16.dp))
 
-                // 显眼付费入口：还没群组/成员时也能找到付款开通的地方。
-                PaywallEntrySection(
-                    guestWithoutSession = guestWithoutSession,
-                    onGuestBlock = { guestNotice = guestBlockText("付费开通") },
-                    onOpenInvite = {
-                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
-                    },
-                )
-                Spacer(Modifier.height(16.dp))
-
                 when {
                     loading -> InteropHostHint("正在从自己的服务器加载群组成员…")
                     loadError != null -> {
@@ -485,11 +480,25 @@ private fun OwnInteropPanelHostContent(
                             name = name,
                             onClick = {
                                 selectedMember = Triple(deviceId, name, publicKey)
+                                // 阶段 F 预连接：提前建 WS+刷新令牌，点功能少等建连。
+                                InteropSessionManager.prewarm(deviceId)
                             },
                         )
                         Spacer(Modifier.height(12.dp))
                     }
                 }
+
+                // 付费入口低调放成员列表底部，不占顶部。
+                Spacer(Modifier.height(4.dp))
+                PaywallEntrySection(
+                    guestWithoutSession = guestWithoutSession,
+                    onGuestBlock = { guestNotice = guestBlockText("付费开通") },
+                    onOpenInvite = {
+                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
+                    },
+                )
             }
         }
     }
@@ -536,8 +545,8 @@ private fun guestBlockText(actionTitle: String): String =
         "不会为游客创建账号，也不会发送任何注册信息。"
 
 /**
- * 成员选择页/截屏结果页的付费入口区：入口卡 + 完整付费页（内部切换）。
- * 游客点击先拦到注册/登录；已开通显示状态卡。
+ * 成员选择页底部/截屏结果页的低调付费入口区：小字卡 + 完整付费页（内部切换）。
+ * 游客点击先拦到注册/登录；已开通显示低调状态。
  */
 @Composable
 private fun PaywallEntrySection(
@@ -545,6 +554,10 @@ private fun PaywallEntrySection(
     onGuestBlock: () -> Unit,
     onOpenInvite: () -> Unit,
 ) {
+    // 免费开放验证期（方向定版）：付费入口全部隐藏停用，功能全免费。
+    // 收费恢复时删掉下面这行 return 即可恢复原入口。
+    @Suppress("UNREACHABLE_CODE")
+    if (true) return
     var showPaywall by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
     val unlocked by rememberPaidFeaturesUnlockedState(refreshKey)
@@ -597,7 +610,9 @@ private fun InteropPanelWithNotices(
     var notice by remember { mutableStateOf<String?>(null) }
     var guestNotice by remember { mutableStateOf<String?>(null) }
     var requestFeature by remember { mutableStateOf<InteropFeature?>(null) }
-    var requestReason by remember { mutableStateOf("") }
+    var requestReason by remember { mutableStateOf("查看一下") }
+    var showStanding by remember { mutableStateOf(false) }
+    var standingRefreshKey by remember { mutableStateOf(0) }
     var requestSave by remember { mutableStateOf(false) }
     var viewingFeature by remember { mutableStateOf<InteropFeature?>(null) }
     var showPaywall by remember { mutableStateOf(false) }
@@ -638,15 +653,49 @@ private fun InteropPanelWithNotices(
                 OutgoingPhase.FAILED -> InteropConsentState.REJECTED
                 OutgoingPhase.STOPPED, null -> InteropConsentState.IDLE
             },
-            detailText = ui?.detail,
+            detailText = ui?.let {
+                listOf(it.detail, it.diagnostics.displayText())
+                    .filter { text -> text.isNotBlank() }
+                    .joinToString("\n")
+            },
             elapsedSeconds = ui?.startedAtMs?.takeIf { it > 0 }?.let {
                 ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
             },
         )
     }
 
+    val standingSummary = remember(memberDeviceId, standingRefreshKey, showStanding) {
+        val deviceId = memberDeviceId
+        if (deviceId == null) {
+            null
+        } else {
+            runCatching {
+                StandingGrantRepository(context.applicationContext).load(deviceId)
+            }.getOrNull()?.let { grant ->
+                when {
+                    grant.revoked -> "已撤销 · 点这里可重新设置"
+                    grant.isExpiredAt(System.currentTimeMillis()) ->
+                        "已过期 · 点这里重新设置"
+                    else -> "已开 ${grant.scopes.size} 项" +
+                        (if (grant.saveAllowed) " · 允许保存" else " · 不允许保存") +
+                        " · 点这里修改或撤销"
+                }
+            } ?: "还没设置 · 一次授权后命中免弹，随时可撤销"
+        }
+    }
+
     val viewing = viewingFeature
-    if (showPaywall) {
+    if (showStanding && memberDeviceId != null) {
+        StandingGrantHostScreen(
+            peerDeviceId = memberDeviceId,
+            peerName = memberName,
+            onBack = {
+                showStanding = false
+                standingRefreshKey += 1
+            },
+            modifier = modifier,
+        )
+    } else if (showPaywall) {
         // 点付费功能/顶部入口卡直达完整付费页，不再只弹说明找不到付款处。
         PaywallRoute(
             onClose = {
@@ -664,15 +713,31 @@ private fun InteropPanelWithNotices(
             modifier = modifier,
         )
     } else if (viewing != null && memberDeviceId != null) {
-        InteropViewerContent(
-            feature = viewing,
-            memberDeviceId = memberDeviceId,
-            memberName = memberName,
-            ui = outgoing(viewing),
-            onBack = { viewingFeature = null },
-            modifier = modifier,
-        )
+        Column(modifier = modifier.fillMaxSize()) {
+            SessionDiagnosticsBar(
+                diagnostics = outgoing(viewing)?.diagnostics,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
+            )
+            Box(modifier = Modifier.weight(1f)) {
+                InteropViewerContent(
+                    feature = viewing,
+                    memberDeviceId = memberDeviceId,
+                    memberName = memberName,
+                    ui = outgoing(viewing),
+                    onBack = { viewingFeature = null },
+                    modifier = Modifier.fillMaxSize(),
+                )
+            }
+        }
     } else {
+        Column(modifier = modifier.fillMaxSize()) {
+            // 阶段 F 收件箱：同意接收的剪贴板/文件/语音嵌在面板顶部。
+            ExtrasInboxSection(
+                items = sessionState.extrasInbox.filter {
+                    memberDeviceId == null || it.peerDeviceId == memberDeviceId
+                },
+            )
+            Box(modifier = Modifier.weight(1f)) {
         InteropPanelScreen(
             memberName = memberName,
             memberSubtitle = "互通确认 · 对方同意后才能查看",
@@ -701,7 +766,7 @@ private fun InteropPanelWithNotices(
                                 ) {
                                     viewingFeature = feature
                                 } else {
-                                    requestReason = ""
+                                    requestReason = "查看一下"
                                     requestSave = false
                                     requestFeature = feature
                                 }
@@ -716,6 +781,16 @@ private fun InteropPanelWithNotices(
                     InteropSessionManager.stopSession(memberDeviceId, scope)
                 }
             },
+            onStandingClick = {
+                when {
+                    guestWithoutSession -> guestBlock("长期授权")
+                    memberDeviceId == null -> notice =
+                        "当前是上游群组模式，成员不是自有服务器设备，" +
+                            "不能设置长期授权。请回主界面从「互通」选自有群组成员。"
+                    else -> showStanding = true
+                }
+            },
+            standingText = standingSummary,
             onInviteClick = {
                 if (guestWithoutSession) {
                     guestBlock("邀请好友减免")
@@ -730,7 +805,7 @@ private fun InteropPanelWithNotices(
                 } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
                     "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
                     "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
-                    "授权在常设授权里设置。"
+                    "在成员页点「长期授权」一次设置八项开关，命中后免频繁点确定。"
             },
             accountEntryState = accountEntryState,
             onAccountClick = {
@@ -748,11 +823,14 @@ private fun InteropPanelWithNotices(
                 }
             },
             onBack = onBack,
-            modifier = modifier,
+            modifier = Modifier.fillMaxSize(),
         )
+            }
+        }
     }
 
-    // 发起请求：理由必填、保存申请默认关，对方弹窗单独决定是否同意保存。
+    // 发起请求：理由可选预填「查看一下」、保存申请默认关，
+    // 对方弹窗单独决定是否同意保存（长期授权命中则免弹）。
     requestFeature?.let { feature ->
         RequestConsentBottomSheet(
             feature = feature,
@@ -883,7 +961,7 @@ private fun InteropViewerContent(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                // 完整截屏解锁入口：免费半屏照常看，付费后完整显示。
+                // 完整截屏解锁入口（底部低调小卡）：免费半屏照常看，付费后完整显示。
                 PaywallEntrySection(
                     guestWithoutSession = false,
                     onGuestBlock = {},
@@ -1021,34 +1099,47 @@ private fun InteropViewerContent(
             )
         }
         InteropFeature.LOCATION -> {
-            Column(
-                modifier = modifier
-                    .fillMaxSize()
-                    .background(MaterialTheme.colors.background)
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp, bottom = 32.dp),
-            ) {
-                Text(
-                    text = "${memberName}的位置",
-                    style = MaterialTheme.typography.h6.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-                Spacer(Modifier.height(12.dp))
+            // 对方位置上高德地图（原源码 MapLibre 组件）：结构化
+            // PeerLocationData → PeerMapMarker 约定见 ui/map/PeerMapMarker.kt。
+            // 无数据时地图照常可浏览，顶部诊断条说明卡在哪一步。
+            Column(modifier = modifier.fillMaxSize()) {
                 Text(
                     text = ui?.locationText ?: ui?.detail
                         ?: "等待对方同意后回传位置…",
-                    style = MaterialTheme.typography.body1,
-                )
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = "位置每 10 秒更新一次，对方手机常驻提示，可随时停止。",
                     style = MaterialTheme.typography.body2,
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
-                Spacer(Modifier.height(16.dp))
-                TextButton(onClick = { stop() }) { Text("停止查看") }
-                TextButton(onClick = onBack) { Text("返回") }
+                Box(modifier = Modifier.weight(1f)) {
+                    OwnMapScreen(
+                        onBack = onBack,
+                        modifier = Modifier.fillMaxSize(),
+                        peerMarkers = listOfNotNull(
+                            ui?.peerLocation?.toPeerMapMarker(),
+                        ),
+                    )
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 8.dp),
+                ) {
+                    TextButton(onClick = { stop() }) { Text("停止查看") }
+                    Spacer(Modifier.width(12.dp))
+                    TextButton(onClick = onBack) { Text("返回") }
+                }
             }
+        }
+        InteropFeature.DEVICE_STATUS, InteropFeature.CLIPBOARD,
+        InteropFeature.FILE_SEND, InteropFeature.VOICE_MESSAGE,
+        -> {
+            ExtrasViewerContent(
+                feature = feature,
+                memberDeviceId = memberDeviceId,
+                memberName = memberName,
+                ui = ui,
+                onBack = onBack,
+                modifier = modifier,
+            )
         }
         InteropFeature.SCREEN_LIVE, InteropFeature.CAMERA_FRONT,
         InteropFeature.CAMERA_BACK, InteropFeature.MIC,
@@ -1172,7 +1263,7 @@ private fun InteropMemberRow(name: String, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "对方同意后才能查看 · 屏幕/摄像头 ¥50",
+                text = "对方同意后才能查看 · 全部免费",
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -1261,7 +1352,7 @@ fun InteropEntryCard(
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
             Text(
-                text = "对方同意后才能查看 · 屏幕/摄像头 ¥50",
+                text = "对方同意后才能查看 · 全部免费",
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),

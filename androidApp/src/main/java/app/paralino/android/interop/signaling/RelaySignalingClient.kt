@@ -1,5 +1,8 @@
 package app.paralino.android.interop.signaling
 
+import android.os.Handler
+import android.os.Looper
+import app.paralino.android.interop.extras.SpeedPolicy
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
@@ -27,8 +30,8 @@ import okhttp3.WebSocketListener
  * 定向消息必须带 to，否则一对多时会误广播。服务器系统消息 type 为
  * welcome/join/leave/error，不含 payload，本类内部消化不回调业务层。
  *
- * TODO(接入时)：指数退避重连、心跳超时判定、发送队列（断线期间缓存并在重连后补发
- * session.stop 等关键消息）、TLS 证书校验沿用系统默认即可，不要信任所有证书。
+ * 阶段 F：断线自动重连（指数退避+抖动，见 SpeedPolicy），WS 长连接优先、
+ * HTTP 轮询只做兜底。主动 disconnect 不重连。TLS 沿用系统默认校验。
  */
 class RelaySignalingClient(
     /** 例如 "wss://relay.example.com"（不带末尾斜杠）。 */
@@ -50,26 +53,91 @@ class RelaySignalingClient(
     @Volatile
     private var deviceId: String? = null
 
+    /** 最近一次 connect 参数（仅内存，供断线自动重连；令牌不落盘不打日志）。 */
+    @Volatile
+    private var authToken: String? = null
+
+    @Volatile
+    private var intentionalDisconnect = false
+
+    @Volatile
+    private var reconnectAttempt = 0
+
+    private val reconnectHandler = Handler(Looper.getMainLooper())
+    private var reconnectRunnable: Runnable? = null
+
+    /** 套接字已真正打开（onOpen）。连接中不算已连接，发送方据此等待。 */
+    @Volatile
+    var isOpen: Boolean = false
+        private set
+
+    /** 正在建连（已发起、未打开未失败）。重复 connect 同房间时不打断。 */
+    @Volatile
+    var isConnecting: Boolean = false
+        private set
+
     override val isConnected: Boolean
-        get() = webSocket != null
+        get() = isOpen
 
     override fun setListener(listener: InteropSignalingClient.Listener?) {
         this.listener = listener
     }
 
     override fun connect(roomId: String, deviceId: String, authToken: String?) {
-        disconnect()
+        // 同房间同设备且已连接/正在连接：不重连。旧实现每次发送前
+        // 若未标记 connected 就 disconnect+重连，会把刚建好的连接
+        // 反复打断，grant 之后的数据消息在重连窗口里丢失。
+        if (this.roomId == roomId && this.deviceId == deviceId &&
+            (isOpen || isConnecting) && webSocket != null
+        ) {
+            return
+        }
+        disconnectInternal()
         this.roomId = roomId
         this.deviceId = deviceId
-        val url = "$baseUrl/ws?room=${encode(roomId)}&device=${encode(deviceId)}"
+        this.authToken = authToken
+        intentionalDisconnect = false
+        reconnectAttempt = 0
+        openSocket()
+    }
+
+    private fun openSocket() {
+        val room = roomId ?: return
+        val device = deviceId ?: return
+        isConnecting = true
+        val url = "$baseUrl/ws?room=${encode(room)}&device=${encode(device)}"
         val requestBuilder = Request.Builder().url(url)
-        if (!authToken.isNullOrBlank()) {
-            requestBuilder.header("Authorization", "Bearer $authToken")
+        val token = authToken
+        if (!token.isNullOrBlank()) {
+            requestBuilder.header("Authorization", "Bearer $token")
         }
         webSocket = okHttpClient.newWebSocket(requestBuilder.build(), socketListener)
     }
 
+    /** 断线退避重连：等待期间 isConnecting=true，管理器不会重复建连。 */
+    private fun scheduleReconnect() {
+        if (intentionalDisconnect || roomId == null || deviceId == null) return
+        reconnectRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        isConnecting = true
+        val delayMs = SpeedPolicy.reconnectDelayMs(
+            reconnectAttempt,
+            jitterMs = (0L..400L).random(),
+        )
+        reconnectAttempt += 1
+        val runnable = Runnable {
+            reconnectRunnable = null
+            if (!intentionalDisconnect && !isOpen) openSocket()
+        }
+        reconnectRunnable = runnable
+        reconnectHandler.postDelayed(runnable, delayMs)
+    }
+
+
     override fun send(toDeviceId: String?, type: String, payloadJson: String): Boolean {
+        // 未真正打开时不假装发送成功：OkHttp 对已关闭套接字的
+        // send 返回 false，但连接中排队的消息在建连失败时会静默
+        // 丢弃。调用方（管理器）会等 isOpen 后再发，失败如实报错。
+        if (!isOpen) return false
         val socket = webSocket ?: return false
         if (deviceId == null || roomId == null) return false
         val wire = WireEnvelope(
@@ -82,12 +150,28 @@ class RelaySignalingClient(
     }
 
     override fun disconnect() {
-        webSocket?.close(NORMAL_CLOSURE, "client disconnect")
+        intentionalDisconnect = true
+        reconnectRunnable?.let { reconnectHandler.removeCallbacks(it) }
+        reconnectRunnable = null
+        authToken = null
+        disconnectInternal()
+    }
+
+    private fun disconnectInternal() {
+        val socket = webSocket
         webSocket = null
+        isOpen = false
+        isConnecting = false
+        socket?.close(NORMAL_CLOSURE, "client disconnect")
     }
 
     private val socketListener = object : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
+            // 旧套接字的迟到回调不能冒充当前连接。
+            if (this@RelaySignalingClient.webSocket !== webSocket) return
+            isOpen = true
+            isConnecting = false
+            reconnectAttempt = 0
             listener?.onConnected()
         }
 
@@ -132,18 +216,26 @@ class RelaySignalingClient(
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            if (this@RelaySignalingClient.webSocket === webSocket) {
-                this@RelaySignalingClient.webSocket = null
-            }
+            // 只有当前套接字的关闭才算断开；被新连接替换掉的旧
+            // 套接字迟到 onClosed 曾把 connected 标记误清，导致
+            // 发送方误判未连接并反复重连。
+            if (this@RelaySignalingClient.webSocket !== webSocket) return
+            this@RelaySignalingClient.webSocket = null
+            isOpen = false
+            isConnecting = false
             listener?.onDisconnected(reason.ifBlank { null })
+            // 非主动关闭（如 relay 重启/NAT 断开）自动退避重连。
+            if (code != NORMAL_CLOSURE) scheduleReconnect()
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
-            if (this@RelaySignalingClient.webSocket === webSocket) {
-                this@RelaySignalingClient.webSocket = null
-            }
+            if (this@RelaySignalingClient.webSocket !== webSocket) return
+            this@RelaySignalingClient.webSocket = null
+            isOpen = false
+            isConnecting = false
             listener?.onError(t)
             listener?.onDisconnected(t.message)
+            scheduleReconnect()
         }
     }
 
@@ -170,8 +262,9 @@ class RelaySignalingClient(
 
         private fun defaultClient(): OkHttpClient =
             OkHttpClient.Builder()
-                // WebSocket 心跳：中继与 NAT 都需要保活。
-                .pingInterval(25, TimeUnit.SECONDS)
+                // WebSocket 心跳：中继与 NAT 都需要保活（阶段 F：25s→20s）。
+                .pingInterval(SpeedPolicy.WS_PING_SECONDS, TimeUnit.SECONDS)
+                .connectTimeout(SpeedPolicy.HTTP_CONNECT_SECONDS, TimeUnit.SECONDS)
                 .build()
     }
 }

@@ -58,6 +58,7 @@ import app.paralino.android.interop.parity.parityBoolean
 import app.paralino.android.interop.parity.parityDouble
 import app.paralino.android.interop.parity.parityInt
 import app.paralino.android.interop.parity.parityString
+import app.paralino.android.interop.ui.borrowed.BorrowedSafetyCard
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -323,6 +324,10 @@ fun FeatureParityScreen(
             },
             myDeviceId = client.myDeviceId(),
         )
+
+        // ---------------- 安全与轨迹（阶段 G 借鉴开源） ----------------
+        Spacer(Modifier.height(12.dp))
+        BorrowedSafetyCard(groupId = gid)
 
         // ---------------- 隐私区 ----------------
         Spacer(Modifier.height(12.dp))

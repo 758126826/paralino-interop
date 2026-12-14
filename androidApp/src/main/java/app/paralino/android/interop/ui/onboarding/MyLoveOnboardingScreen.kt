@@ -167,11 +167,11 @@ private enum class MyLoveOnboardingPage(
     ),
     FREE_CAPTURE(
         tag = "免费截屏",
-        title = "免费截屏看一半",
-        info = "免费截屏只显示右半边，左半边是马赛克，先确认对方" +
-            "平安、方便说话。截屏同样要对方同意。",
+        title = "截屏完整显示",
+        info = "对方同意后可以完整截屏，先确认对方平安、方便说话。" +
+            "摄像头、屏幕、麦克风也都免费使用，同样要对方同意。",
         buttonText = "下一步",
-        chips = listOf("右半可见", "左半马赛克", "先同意"),
+        chips = listOf("完整截屏", "全部免费", "先同意"),
     ),
     PRIVACY(
         tag = "隐私保护",
@@ -185,10 +185,10 @@ private enum class MyLoveOnboardingPage(
         tag = "邀请好友",
         title = "邀请家人一起用",
         info = "把邀请发给家人朋友，对方注册绑定后，就能一起共享" +
-            "位置、互通查看。位置共享、免费截屏这些常用功能，" +
+            "位置、互通查看。位置共享、截屏、摄像头这些功能，" +
             "注册后就能免费使用。",
         buttonText = "下一步",
-        chips = listOf("邀请绑定", "位置共享", "免费截屏"),
+        chips = listOf("邀请绑定", "位置共享", "全部免费"),
     ),
     START(
         tag = "开始使用",

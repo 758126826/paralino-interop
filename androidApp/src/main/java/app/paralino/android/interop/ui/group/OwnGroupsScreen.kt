@@ -53,6 +53,7 @@ import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.core.ui.theme.AppColors
+import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
 import kotlinx.coroutines.launch
 
 /**
@@ -87,6 +88,7 @@ fun OwnGroupsScreen(
     }
     var membersLoadingGroupId by remember { mutableStateOf<String?>(null) }
     var leaveTarget by remember { mutableStateOf<OwnGroup?>(null) }
+    var standingTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun showMessage(text: String, isError: Boolean) {
         message = text
@@ -110,6 +112,17 @@ fun OwnGroupsScreen(
     }
 
     LaunchedEffect(client) { refreshGroups() }
+
+    val standing = standingTarget
+    if (standing != null) {
+        StandingGrantHostScreen(
+            peerDeviceId = standing.first,
+            peerName = standing.second,
+            onBack = { standingTarget = null },
+            modifier = modifier,
+        )
+        return
+    }
 
     Column(
         modifier = modifier
@@ -372,6 +385,10 @@ fun OwnGroupsScreen(
                         }
                     },
                     onLeaveClick = { leaveTarget = group },
+                    onStandingClick = { member ->
+                        standingTarget = member.deviceId to
+                            (member.displayName ?: "未命名设备")
+                    },
                 )
                 Spacer(Modifier.height(12.dp))
             }
@@ -461,6 +478,7 @@ private fun GroupCard(
     membersLoading: Boolean,
     onToggleMembers: () -> Unit,
     onLeaveClick: () -> Unit,
+    onStandingClick: (OwnGroupMember) -> Unit = {},
 ) {
     Card(
         modifier = Modifier.fillMaxWidth(),
@@ -568,6 +586,11 @@ private fun GroupCard(
                                     color = MaterialTheme.colors.onSurface
                                         .copy(alpha = 0.65f),
                                 )
+                            }
+                            if (!member.isMe) {
+                                TextButton(
+                                    onClick = { onStandingClick(member) },
+                                ) { Text("长期授权") }
                             }
                         }
                     }

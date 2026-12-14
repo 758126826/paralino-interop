@@ -47,7 +47,9 @@ import app.paralino.android.ui.map.GenericMapLoadingStatePlaceholder
 import app.paralino.core.models.location.LatLng
 import app.paralino.core.models.settings.MapsSDKProvider
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.withTimeoutOrNull
 import org.maplibre.compose.camera.CameraMoveReason
+import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.compose.interaction.ClickResult
 import org.maplibre.compose.interaction.MapInteractions
 import org.maplibre.compose.map.LocalMapState
@@ -76,6 +78,8 @@ fun rememberMapLibreMapState(
     mapLayer: MapLayer? = null,
     // 路况防缓存时间戳：切到路况时传新值拿最新路况，见 AmapMapStyle。
     trafficTimestampMs: Long = 0L,
+    // 重试重建地图时传入上次相机，避免视角跳回中国全境；为空用中国默认视角。
+    initialCameraPosition: CameraPosition? = null,
     content: @Composable @MaplibreComposable () -> Unit,
 ): MapState {
     val mapProvider = remember(mapsSDKProvider) {
@@ -85,21 +89,25 @@ fun rememberMapLibreMapState(
 
     // 国内直连：高德瓦片（中文标注、GCJ-02），不再依赖境外样式/瓦片域名。
     // mapProvider 仅保留设置兼容，样式统一走 AmapMapStyle。
-    val mapStyle = BaseStyle.Json(
-        if (mapLayer != null) {
-            AmapMapStyle.styleJson(
-                layer = mapLayer,
-                dark = isSystemInDarkTheme,
-                trafficTimestampMs = trafficTimestampMs,
-            )
-        } else {
-            AmapMapStyle.styleJson(satellite = isSatelliteMode, dark = isSystemInDarkTheme)
-        },
-    )
+    // 样式对象必须 remember：每次重组新建 BaseStyle 可能被当成换样式，
+    // 反复重载底图、瓦片永远加载不完、Idle 不触发（真机空白主因之一）。
+    val mapStyle = remember(mapLayer, isSatelliteMode, isSystemInDarkTheme, trafficTimestampMs) {
+        BaseStyle.Json(
+            if (mapLayer != null) {
+                AmapMapStyle.styleJson(
+                    layer = mapLayer,
+                    dark = isSystemInDarkTheme,
+                    trafficTimestampMs = trafficTimestampMs,
+                )
+            } else {
+                AmapMapStyle.styleJson(satellite = isSatelliteMode, dark = isSystemInDarkTheme)
+            },
+        )
+    }
 
     return rememberMapState(
         baseStyle = mapStyle,
-        initialCameraPosition = org.maplibre.compose.camera.CameraPosition(
+        initialCameraPosition = initialCameraPosition ?: CameraPosition(
             center = Position(
                 latitude = Gcj02.CHINA_CENTER.lat,
                 longitude = Gcj02.CHINA_CENTER.lng,
@@ -120,6 +128,9 @@ fun GenericMapLibreMapWrapper(
     onMapLongClick: (LatLng) -> Unit,
     onMapLoaded: () -> Unit,
     onMapAttributionExpanded: (Boolean) -> Unit,
+    // 超时未等到 Idle（瓦片慢/失败）时回调，页面据此显示中文重试；
+    // 遮罩同时撤掉，已加载的部分地图照常可见可拖。
+    onMapLoadTimeout: () -> Unit = {},
     placeholder: @Composable BoxScope.() -> Unit = {
         GenericMapLoadingStatePlaceholder(modifier = Modifier.fillMaxSize())
     },
@@ -129,6 +140,7 @@ fun GenericMapLibreMapWrapper(
     val currentOnMapClick by rememberUpdatedState(onMapClick)
     val currentOnMapLongClick by rememberUpdatedState(onMapLongClick)
     val currentOnMapLoaded by rememberUpdatedState(onMapLoaded)
+    val currentOnMapLoadTimeout by rememberUpdatedState(onMapLoadTimeout)
 
     val interactions = remember {
         MapInteractions {
@@ -150,11 +162,24 @@ fun GenericMapLibreMapWrapper(
     }
 
     // Style load state does not wait when tiles are loaded, so we block until first idle event
-    // this is when map is drawn
+    // this is when map is drawn. But never block forever: if tiles are slow or
+    // failing, Idle may not fire and the opaque placeholder would cover the
+    // (partially) loaded map indefinitely — the real-device blank-map bug.
+    // After the timeout, drop the overlay, report the timeout so the page can
+    // offer a retry, and still report loaded if Idle arrives later.
     LaunchedEffect(mapData.mapState) {
-        mapData.mapState.events.first { it is MapEvent.Idle }
-        currentOnMapLoaded()
+        val loaded = withTimeoutOrNull(MAP_LOAD_TIMEOUT_MS) {
+            mapData.mapState.events.first { it is MapEvent.Idle }
+            true
+        }
         mapOverlayShown = false
+        if (loaded == true) {
+            currentOnMapLoaded()
+        } else {
+            currentOnMapLoadTimeout()
+            mapData.mapState.events.first { it is MapEvent.Idle }
+            currentOnMapLoaded()
+        }
     }
 
     MaplibreMap(
@@ -322,3 +347,5 @@ class MapLibreMapUiControlledData(
     val contentPadding: PaddingValues,
     val isCompactAttribution: Boolean
 )
+/** 等首个 Idle 的上限；超时撤遮罩并回调页面显示重试，不无限空白。 */
+private const val MAP_LOAD_TIMEOUT_MS = 10_000L

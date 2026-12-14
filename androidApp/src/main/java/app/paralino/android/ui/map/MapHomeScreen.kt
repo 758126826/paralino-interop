@@ -10,7 +10,6 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -34,8 +33,6 @@ import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.map.google.GoogleMapHomeScreenMapComposable
 import app.paralino.android.ui.map.maplibre.HomeScreenMapLibreMapComposable
 import app.paralino.android.ui.navigation.AppScreen
-import app.paralino.android.ui.onboarding.AccountOnboardingScreen
-import app.paralino.core.models.Resource
 import app.paralino.core.models.base.asGroupOrSpaceId
 import app.paralino.core.models.settings.MapsSDKProvider
 import app.paralino.core.presentation.common.AlertDialogAction
@@ -47,7 +44,6 @@ import app.paralino.core.presentation.map.MapHomeScreenUiEvent
 import app.paralino.core.presentation.map.MapHomeViewModel
 import app.paralino.core.presentation.map.MapScreenViewSourceType
 import app.paralino.core.presentation.map.asReady
-import app.paralino.core.presentation.onboarding.AccountOnboardingViewModel
 import app.paralino.core.ui.components.MessageDispatcherEffect
 import app.paralino.core.ui.components.dialogs.Show
 import app.paralino.core.ui.history.LocationHistoryMapCardUi
@@ -65,32 +61,26 @@ import org.koin.core.annotation.KoinExperimentalAPI
 fun MapHomeScreen(
     appState: MainAppState,
     groupId: String?,
-    vm: AccountOnboardingViewModel = koinViewModel(),
     onClose: () -> Unit,
+    isGuest: Boolean = false,
 ) {
-    val groupState by vm.uiState.collectAsState(Resource.NotInitialized)
-    when (val state = groupState) {
-        Resource.NotInitialized -> {}
-        is Resource.Ready -> {
-            if (state.data.canDisplayMap) {
-                MapHomeContent(
-                    appState = appState,
-                    startGroupId = groupId,
-                )
-            } else {
-                AccountOnboardingScreen(
-                    appState = appState,
-                    vm = vm
-                )
-            }
-        }
-    }
+    // 方向定版（第二十七阶段 E）：门控后直接进原地图主页，
+    // 不再走原作者账号 onboarding（通知 / 建群 / 付费引导）挡
+    // 地图。自有群组数据经群组选择器喂入（GroupClient / relay），
+    // 家人位置未接通时原地图明示空状态；游客同样浏览原地图，
+    // 群组 / 互通在导航层拦截注册。
+    MapHomeContent(
+        appState = appState,
+        startGroupId = groupId,
+        isGuest = isGuest,
+    )
 }
 
 @Composable
 private fun MapHomeContent(
     appState: MainAppState,
     startGroupId: String?,
+    isGuest: Boolean = false,
     vm: MapHomeViewModel = koinViewModel(),
 ) {
     MessageDispatcherEffect(vm, appState)
@@ -185,6 +175,7 @@ private fun MapHomeContent(
 
     GroupBottomSheetPicker(
         state = pickerState,
+        isGuest = isGuest,
         onClick = {
             appState.uiScope.launch {
                 pickerState.hide()
@@ -201,17 +192,17 @@ private fun MapHomeContent(
                         vm.onEvent(MapHomeScreenUiEvent.OpenGroupDetails(it.group.id))
                     }
 
-                    GroupPickerAction.NewGroup -> {
-                        vm.onEvent(MapHomeScreenUiEvent.TryCreateGroup)
+                    // 建群 / 加入改道自有群组页（relay /group/），
+                    // 不再走原作者服务器的建群 / 个人码流程；
+                    // 游客在此被导航层拦截注册。
+                    GroupPickerAction.NewGroup,
+                    GroupPickerAction.JoinGroup,
+                    is GroupPickerAction.OwnGroupPicked -> {
+                        appState.navController.navigate(AppScreen.MainHome.OwnGroups)
                     }
 
-                    GroupPickerAction.JoinGroup -> {
-                        appState.navController.navigate(AppScreen.Settings.PersonalCodes)
-                    }
-
-                    GroupPickerAction.OpenSubscriptions -> {
-                        appState.navController.navigate(AppScreen.Common.BillingPaywall())
-                    }
+                    // 定版全免费：订阅入口不打开任何页面。
+                    GroupPickerAction.OpenSubscriptions -> {}
 
                     GroupPickerAction.Close -> {}
                 }

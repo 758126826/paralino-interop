@@ -30,8 +30,13 @@ class PaywallGate(
     val product: Product = Product.PAID_FEATURES_V1,
 ) {
 
-    /** 该 scope 是否付费功能（按当前配置）。UI 用它决定卡片是否显示「¥50」角标。 */
-    fun isPaidFeature(scope: ConsentScope): Boolean = config.isPaid(scope)
+    /**
+     * 该 scope 是否付费功能（按当前配置）。UI 用它决定卡片是否显示价格角标。
+     * [BillingFeatureSwitch] 关闭（当前定版全免费）时恒 false：不显示锁、
+     * 不显示价格文案，付费代码保留待开关恢复。
+     */
+    fun isPaidFeature(scope: ConsentScope): Boolean =
+        BillingFeatureSwitch.ENABLED && config.isPaid(scope)
 
     /** wireName 版，供 UI 层 InteropFeature.scopeWireName 直接调用。未知 wireName 按免费处理并放行前仍走授权门禁。 */
     fun isPaidFeature(wireName: String): Boolean =
@@ -45,6 +50,11 @@ class PaywallGate(
      * 令牌覆盖该功能且有效 → 放行。
      */
     fun check(scope: ConsentScope): PaywallDecision {
+        // 定版全免费：开关关闭直接放行，不查令牌、不进付费页。
+        // 放行只代表付费层通过，对方同意 / 系统授权 / 屏蔽照常。
+        if (!BillingFeatureSwitch.ENABLED) {
+            return PaywallDecision.Allowed(scope, paid = false)
+        }
         if (!config.isPaid(scope)) return PaywallDecision.Allowed(scope, paid = false)
         val entitlement = entitlementProvider()
             ?: return PaywallDecision.NeedsPayment(scope, product)
@@ -87,6 +97,8 @@ class PaywallGate(
      * 未能验签一律按 HALF_FREE（fail-safe，不给完整图）。
      */
     fun captureQuality(): CaptureQuality {
+        // 定版全免费：截屏完整显示，不走半屏马赛克（敏感屏蔽照常）。
+        if (!BillingFeatureSwitch.ENABLED) return CaptureQuality.FULL_PAID
         val entitlement = entitlementProvider() ?: return CaptureQuality.HALF_FREE
         val now = nowProvider()
         return if (entitlement.status != EntitlementStatus.REVOKED &&

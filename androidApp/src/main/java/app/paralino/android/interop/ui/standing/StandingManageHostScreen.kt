@@ -1,0 +1,181 @@
+package app.paralino.android.interop.ui.standing
+
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import app.paralino.android.interop.standing.StandingGrant
+import app.paralino.android.interop.standing.StandingGrantRepository
+import app.paralino.android.interop.standing.StandingSyncResult
+import app.paralino.android.interop.standing.StandingValidity
+import app.paralino.android.interop.ui.InteropFeature
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 长期授权管理宿主（设置页入口，第二十七阶段 B）：列出本机发出的
+ * 全部长期授权，修改跳 [StandingGrantHostScreen] 回填编辑，
+ * 续期/撤销直接落盘并同步 relay。成员显示名在设置页拿不到时
+ * 用设备尾号标识，不编造名字；成员页入口则带真实显示名。
+ */
+@Composable
+fun StandingManageHostScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val repository = remember(context) {
+        StandingGrantRepository(context.applicationContext)
+    }
+    val scope = rememberCoroutineScope()
+    var grants by remember {
+        mutableStateOf(runCatching { repository.listIssued() }.getOrDefault(emptyList()))
+    }
+    var editing by remember { mutableStateOf<StandingGrantSummary?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    fun refresh() {
+        grants = runCatching { repository.listIssued() }.getOrDefault(emptyList())
+    }
+
+    val target = editing
+    if (target != null) {
+        StandingGrantHostScreen(
+            peerDeviceId = target.deviceId,
+            peerName = target.deviceName,
+            onBack = {
+                editing = null
+                refresh()
+            },
+            modifier = modifier,
+        )
+        return
+    }
+
+    StandingGrantManageScreen(
+        grants = grants.map { it.toSummary() },
+        nowMillis = System.currentTimeMillis(),
+        callbacks = object : StandingGrantManageCallbacks {
+            override fun onEdit(grant: StandingGrantSummary) {
+                editing = grant
+            }
+
+            override fun onRenew(
+                grant: StandingGrantSummary,
+                option: StandingValidityOption,
+            ) {
+                scope.launch {
+                    val result = runCatching {
+                        val current = withContext(Dispatchers.IO) {
+                            repository.load(grant.deviceId)
+                        } ?: throw IllegalStateException("这份长期授权已不存在")
+                        val renewed = withContext(Dispatchers.IO) {
+                            repository.save(
+                                peerDeviceId = grant.deviceId,
+                                scopes = current.scopes,
+                                saveAllowed = current.saveAllowed,
+                                validity = option.toCoreValidity(),
+                                timeWindow = current.allowedTimeWindow,
+                                forceRenew = true,
+                            )
+                        }
+                        renewed to repository.sync(renewed)
+                    }
+                    refresh()
+                    notice = result.fold(
+                        onSuccess = { (_, sync) ->
+                            if (sync is StandingSyncResult.Failed) {
+                                "已续期并在本机生效。" + sync.message
+                            } else {
+                                "已续期并同步，命中后继续免弹直接执行。"
+                            }
+                        },
+                        onFailure = { it.message ?: "续期失败，请重试" },
+                    )
+                }
+            }
+
+            override fun onRevoke(grant: StandingGrantSummary) {
+                scope.launch {
+                    val result = runCatching {
+                        val revoked = withContext(Dispatchers.IO) {
+                            repository.revoke(grant.deviceId)
+                        }
+                        revoked to revoked?.let { repository.sync(it) }
+                    }
+                    refresh()
+                    notice = result.fold(
+                        onSuccess = { (revoked, sync) ->
+                            when {
+                                revoked == null -> "当前没有生效中的长期授权。"
+                                sync is StandingSyncResult.Failed ->
+                                    "已在本机撤销并立即生效。" + sync.message
+                                else -> "已撤销并同步，以后回到逐次确认弹窗。"
+                            }
+                        },
+                        onFailure = { it.message ?: "撤销失败，授权仍生效，请重试" },
+                    )
+                }
+            }
+
+            override fun onBack() = onBack()
+        },
+        modifier = modifier,
+        showAddDevice = false,
+    )
+
+    notice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text("长期授权") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { notice = null }) { Text("知道了") }
+            },
+        )
+    }
+}
+
+private fun StandingGrant.toSummary(): StandingGrantSummary {
+    val now = System.currentTimeMillis()
+    return StandingGrantSummary(
+        grantId = grantId,
+        deviceId = granteeDeviceId,
+        deviceName = "成员设备 ···" + granteeDeviceId.takeLast(6),
+        status = resolveStandingStatus(expiresAt, revokedAt, now),
+        enabledFeatures = scopes.mapNotNull {
+            InteropFeature.fromWireName(it.wireName)
+        },
+        saveAllowed = saveAllowed,
+        validity = when (validity) {
+            StandingValidity.DAYS_30 -> StandingValidityOption.THIRTY_DAYS
+            StandingValidity.DAYS_90 -> StandingValidityOption.NINETY_DAYS
+            StandingValidity.UNTIL_REVOKED -> StandingValidityOption.UNTIL_REVOKED
+        },
+        timeWindow = allowedTimeWindow?.let {
+            StandingTimeWindow(
+                enabled = true,
+                startMinuteOfDay = it.startMinuteOfDay,
+                endMinuteOfDay = it.endMinuteOfDay,
+            )
+        } ?: StandingTimeWindow(),
+        grantedAtMillis = issuedAt,
+        expiresAtMillis = expiresAt,
+        revokedAtMillis = revokedAt,
+        version = version.toInt(),
+    )
+}
+
+private fun StandingValidityOption.toCoreValidity(): StandingValidity = when (this) {
+    StandingValidityOption.THIRTY_DAYS -> StandingValidity.DAYS_30
+    StandingValidityOption.NINETY_DAYS -> StandingValidity.DAYS_90
+    StandingValidityOption.UNTIL_REVOKED -> StandingValidity.UNTIL_REVOKED
+}

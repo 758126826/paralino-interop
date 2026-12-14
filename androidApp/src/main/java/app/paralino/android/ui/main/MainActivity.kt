@@ -40,13 +40,10 @@ import app.paralino.android.interop.ui.InteropSessionHost
 import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.navigation.MainNavHost
-import app.paralino.android.ui.navigation.OwnShellNavHost
 import app.paralino.android.ui.navigation.loggedOutEntries
 import app.paralino.android.ui.navigation.rememberAppEntryDecorators
 import app.paralino.core.resources.moko.*
 import app.paralino.core.app_update.AppUpdateStatus
-import app.paralino.core.domain.user.AppAccountState
-import app.paralino.core.logg
 import app.paralino.core.models.Resource
 import app.paralino.core.presentation.main.MainActivityUiEvent
 import app.paralino.core.presentation.main.MainViewModel
@@ -57,7 +54,6 @@ import app.paralino.core.presentation.common.AlertDialogAction
 import app.paralino.core.ui.components.dialogs.LoadingDialog
 import app.paralino.core.ui.components.dialogs.Show
 import app.paralino.core.utils.DeeplinkType
-import app.paralino.core.presentation.billing.BillingScreenSourceType
 import app.paralino.core.ui.theme.AppTheme
 import dev.icerock.moko.resources.compose.stringResource
 import kotlinx.coroutines.delay
@@ -118,7 +114,7 @@ fun RootApp(
 
         // 主门控（第十七阶段 + 第二十二阶段游客）：自有会话或游客标记
         // 任一有效即进主界面；都无/会话过期进自有账号页；上游账号
-        // 状态不再决定进出。游客只进主壳游客版（浏览地图与功能），
+        // 状态不再决定进出。游客进原 UI 浏览地图，
         // 绑定/邀请/付费/互通拦截到注册/登录，不创建账号不上传信息。
         val context = LocalContext.current
         val sessionStore = remember(context) {
@@ -143,8 +139,8 @@ fun RootApp(
         var isGuest by remember(guestModeStore) {
             mutableStateOf(guestModeStore.isGuest())
         }
-        // 游客从主壳点「注册/登录」：临时回账号页，游客标记保留，
-        // 账号页返回即回游客主壳；注册/登录成功清除游客标记。
+        // 游客在原 UI 点「注册/登录」：临时回账号页，游客标记保留，
+        // 账号页返回即回游客原 UI；注册/登录成功清除游客标记。
         var guestWantsAuth by remember { mutableStateOf(false) }
         // 会话运行中过期：每分钟复查，过期即清会话回账号页。
         LaunchedEffect(sessionStore) {
@@ -179,23 +175,18 @@ fun RootApp(
         }
 
         val session = ownSession
+        // 方向定版（第二十七阶段 E）：自有账号门控保留，门控后
+        // 一律落原软件完整 UI（MainAppScreen：地图主页 / 群组 /
+        // 设置），不再用自制主壳替代原 UI，上游账号状态不再决定
+        // 落点。游客进原 UI 浏览地图，群组 / 互通等需账号功能在
+        // 导航层拦截弹注册 / 登录提示；数据走自有 ECS relay
+        // （群组选择器喂自有群组，见 GroupPickerScreen），原 UI
+        // 未接通的数据页明示空状态、不崩溃。
         if (showOnboarding) {
             MyLoveOnboardingScreen(
                 onFinish = { showOnboarding = false },
             )
-        } else if (session == null && isGuest && !guestWantsAuth) {
-            // 游客主界面（第二十四阶段三卡落点）：群组/互通点击拦截
-            // 弹注册/登录提示，位置共享直达真实高德地图浏览。
-            OwnShellNavHost(
-                scaffoldState = scaffoldState,
-                maskedIdentifier = "",
-                isGuest = true,
-                onLogout = onExitGuestMode,
-                onRegisterLoginClick = { guestWantsAuth = true },
-                onExitGuestMode = onExitGuestMode,
-                onOwnAccountLogout = onOwnLogout,
-            )
-        } else if (session == null) {
+        } else if (session == null && !(isGuest && !guestWantsAuth)) {
             AppStartScreen(
                 scaffoldState = scaffoldState,
                 start = AppScreen.LoggedOut.OwnAccount,
@@ -203,7 +194,7 @@ fun RootApp(
                 onDeeplinkComplete = { vm.setDeeplink(null) },
                 onAuthSuccess = onOwnAuthSuccess,
                 onGuestEnter = onGuestEnter,
-                // 游客从主壳来注册/登录时，账号页返回回游客主壳。
+                // 游客从原 UI 来注册/登录时，账号页返回回游客原 UI。
                 onAccountBack = if (isGuest) {
                     { guestWantsAuth = false }
                 } else {
@@ -211,27 +202,15 @@ fun RootApp(
                 },
             )
         } else {
-            val upstreamReady = (uiState.userState as? Resource.Ready)
-                ?.data is AppAccountState.USER_READY
-            if (upstreamReady) {
-                MainAppScreen(
-                    scaffoldState = scaffoldState,
-                    pendingDeeplink = uiState.pendingDeeplinkType,
-                    onAppClose = onAppClose,
-                    onDeeplinkComplete = { vm.setDeeplink(null) },
-                    onOwnAccountLogout = onOwnLogout,
-                )
-            } else {
-                // 上游数据层未就绪：自有主壳三卡直达群组/高德地图/
-                // 互通（自有服务器），不崩溃、不跳上游登录。
-                OwnShellNavHost(
-                    scaffoldState = scaffoldState,
-                    maskedIdentifier = session.maskedIdentifier,
-                    isGuest = false,
-                    onLogout = onOwnLogout,
-                    onOwnAccountLogout = onOwnLogout,
-                )
-            }
+            MainAppScreen(
+                scaffoldState = scaffoldState,
+                pendingDeeplink = uiState.pendingDeeplinkType,
+                onAppClose = onAppClose,
+                onDeeplinkComplete = { vm.setDeeplink(null) },
+                onOwnAccountLogout = onOwnLogout,
+                isGuest = session == null,
+                onGuestRegisterLogin = { guestWantsAuth = true },
+            )
         }
 
         // 互通全局宿主（第 3 项）：已登录时覆盖主壳/面板/任意前台界面，
@@ -326,6 +305,8 @@ fun MainAppScreen(
     onDeeplinkComplete: () -> Unit,
     onAppClose: () -> Unit,
     onOwnAccountLogout: () -> Unit = {},
+    isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
 ) {
     val appState = rememberAppState(startScreen = AppScreen.MainHome.MainMap(), scaffoldState = scaffoldState)
     LaunchedEffect(pendingDeeplink) {
@@ -343,13 +324,7 @@ fun MainAppScreen(
             }
 
             is DeeplinkType.PaywallScreen -> {
-                logg.w("billing", "Open billing deeplink -> type: ${pendingDeeplink.type} - action: ${pendingDeeplink.action}")
-                appState.navController.navigate(
-                    AppScreen.Common.BillingPaywall(
-                        groupId = null,
-                        type = BillingScreenSourceType.NORMAL
-                    )
-                )
+                // 定版全免费：付费深链直接消费，不进任何付费页。
                 onDeeplinkComplete()
             }
 
@@ -379,6 +354,8 @@ fun MainAppScreen(
                 appState = appState,
                 onAppClose = onAppClose,
                 onOwnAccountLogout = onOwnAccountLogout,
+                isGuest = isGuest,
+                onGuestRegisterLogin = onGuestRegisterLogin,
             )
         }
     }

@@ -88,7 +88,7 @@ fun OwnMainShellScreen(
         FeatureParityScreen(onBack = { showParity = false }, modifier = modifier)
         return
     }
-    // 主壳显眼付费入口：已登录直达完整付费页，游客先拦到注册/登录。
+    // 主壳底部低调付费入口：已登录直达完整付费页，游客先拦到注册/登录。
     var showPaywall by remember { mutableStateOf(false) }
     var paywallRefreshKey by remember { mutableStateOf(0) }
     val paidUnlocked by rememberPaidFeaturesUnlockedState(paywallRefreshKey)
@@ -149,11 +149,6 @@ fun OwnMainShellScreen(
             }
             Spacer(Modifier.height(20.dp))
 
-            PaywallEntryCard(
-                unlocked = false,
-                onClick = { guestBlockedFeature = "付费开通" },
-            )
-            Spacer(Modifier.height(12.dp))
             ClickableShellCard(
                 title = "群组",
                 body = "创建群组、邀请家人加入。游客模式不能使用群组，" +
@@ -301,6 +296,12 @@ fun OwnMainShellScreen(
             ) {
                 Text(text = "退出游客模式", fontSize = 15.sp)
             }
+            // 付费入口低调放底部，不占顶部。
+            Spacer(Modifier.height(16.dp))
+            PaywallEntryCard(
+                unlocked = false,
+                onClick = { guestBlockedFeature = "付费开通" },
+            )
         } else {
             Text(
                 text = "已登录：$maskedIdentifier",
@@ -309,11 +310,6 @@ fun OwnMainShellScreen(
             )
             Spacer(Modifier.height(20.dp))
 
-            PaywallEntryCard(
-                unlocked = paidUnlocked == true,
-                onClick = { showPaywall = true },
-            )
-            Spacer(Modifier.height(12.dp))
             ClickableShellCard(
                 title = "群组",
                 body = "创建群组、把邀请码发给家人，或输入邀请码加入。" +
@@ -366,6 +362,12 @@ fun OwnMainShellScreen(
             ) {
                 Text(text = "退出登录", fontSize = 15.sp)
             }
+            // 付费入口低调放底部，不占顶部；已开通显示低调状态。
+            Spacer(Modifier.height(16.dp))
+            PaywallEntryCard(
+                unlocked = paidUnlocked == true,
+                onClick = { showPaywall = true },
+            )
         }
     }
 

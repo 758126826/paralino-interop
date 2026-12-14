@@ -1,5 +1,6 @@
 package app.paralino.android.interop.ui.billing
 
+import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.ui.InteropFeature
 
 /**
@@ -114,10 +115,12 @@ val PAYWALL_UNLOCK_FEATURES: List<InteropFeature> =
 
 /** 截屏是否处于免费半屏（未付费）：面板标注「免费半屏」用。 */
 fun InteropFeature.isFreeHalfCapture(paidUnlocked: Boolean): Boolean =
-    this == InteropFeature.SCREEN_CAPTURE && !paidUnlocked
+    BillingFeatureSwitch.ENABLED &&
+        this == InteropFeature.SCREEN_CAPTURE && !paidUnlocked
 
 /** 该入口是否属于付费功能。面板锁标识与点击分流统一用本函数判定。 */
-fun InteropFeature.isPaidFeature(): Boolean = this in PAID_FEATURES
+fun InteropFeature.isPaidFeature(): Boolean =
+    BillingFeatureSwitch.ENABLED && this in PAID_FEATURES
 
 /** 支付渠道。wireName 供核心组与服务端约定，UI 只展示 [label]。 */
 enum class PayProvider(val label: String, val wireName: String) {

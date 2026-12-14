@@ -35,10 +35,15 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -49,15 +54,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
+import app.paralino.android.ui.map.maplibre.AmapMapStyle
 import app.paralino.android.ui.map.maplibre.GenericMapLibreMapWrapper
 import app.paralino.android.ui.map.maplibre.MapLayer
 import app.paralino.android.ui.map.maplibre.MapLayerStore
 import app.paralino.android.ui.map.maplibre.MapLibreMapCircle
+import app.paralino.android.ui.map.maplibre.MapLibreMarkerComposable
 import app.paralino.android.ui.map.maplibre.MapLibreMapUiControlledData
 import app.paralino.android.ui.map.maplibre.MapLibreMyLocationMarker
 import app.paralino.android.ui.map.maplibre.rememberMapLibreMapState
 import app.paralino.android.ui.map.maplibre.toMapLatLng
+import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.core.models.base.GroupOrSpaceId
 import app.paralino.core.models.location.LatLng
+import app.paralino.core.presentation.map.MapMarkerStyle
+import app.paralino.core.presentation.map.MapPinData
 import app.paralino.core.presentation.map.MapPinType
 import app.paralino.core.ui.theme.AppColors
 import org.maplibre.compose.sources.GeoJsonData
@@ -65,6 +77,10 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
+import java.net.HttpURLConnection
+import java.net.URL
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
 /**
  * 自有位置共享地图页（第二十四阶段）：真实高德瓦片地图
@@ -75,8 +91,10 @@ import org.maplibre.spatialk.geojson.Position
  * - 「我的位置」按钮：无定位权限先请求权限（拒绝给中文提示，
  *   地图仍可浏览）；有权限取本机位置、打个人标记并移动相机。
  *   位置只在本机显示，本页不上传任何坐标。
- * - 家人位置标记待位置共享数据层（/location/ 密文）接通后
- *   在此叠加；本页不伪造他人位置。
+ * - 家人位置标记：互通位置会话回传的 PeerLocationData 经
+ *   [PeerMapMarker] 约定（WGS-84 原始坐标，渲染层转 GCJ-02）
+ *   在此叠加精度圈+标记；[peerMarkers] 为 null 时自动从
+ *   InteropSessionManager 取正在查看的位置会话，无数据不伪造。
  *
  * 每个按钮都有反馈：返回、我的位置（权限/定位中/失败提示）。
  */
@@ -85,7 +103,13 @@ fun OwnMapScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
     isGuest: Boolean = false,
+    /** 对方标记；null=自动取互通位置会话，空列表=明确无标记。 */
+    peerMarkers: List<PeerMapMarker>? = null,
 ) {
+    val interopState by InteropSessionManager.state.collectAsState()
+    val effectivePeerMarkers = peerMarkers ?: interopState.outgoing.values
+        .filter { it.scope == ConsentScope.LOCATION_SHARE }
+        .mapNotNull { ui -> ui.peerLocation?.toPeerMapMarker() }
     val context = LocalContext.current
     var myLocation by remember { mutableStateOf<LatLng?>(null) }
     var myAccuracy by remember { mutableStateOf(0f) }
@@ -107,8 +131,16 @@ fun OwnMapScreen(
     var mapLayer by remember { mutableStateOf(mapLayerStore.load()) }
     var trafficTimestampMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var mapLoaded by remember { mutableStateOf(false) }
+    // 加载失败/超时：显示中文重试卡（不无限空白）；重试重建地图并保留相机。
+    var mapLoadFailed by remember { mutableStateOf(false) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var savedCamera by remember { mutableStateOf<CameraPosition?>(null) }
 
     fun selectMapLayer(layer: MapLayer) {
+        if (mapLoadFailed) {
+            mapLoaded = false
+        }
+        mapLoadFailed = false
         mapLayer = layer
         mapLayerStore.save(layer)
         if (layer == MapLayer.TRAFFIC) {
@@ -241,13 +273,15 @@ fun OwnMapScreen(
     val darkTheme = isSystemInDarkTheme()
     val locationForMarker = myLocation
     val accuracyForMarker = myAccuracy
-    val mapState = rememberMapLibreMapState(
-        mapsSDKProvider = null,
-        isSatelliteMode = mapLayer == MapLayer.SATELLITE,
-        isSystemInDarkTheme = darkTheme,
-        mapLayer = mapLayer,
-        trafficTimestampMs = trafficTimestampMs,
-        content = {
+    val mapState = key(reloadNonce) {
+        rememberMapLibreMapState(
+            mapsSDKProvider = null,
+            initialCameraPosition = savedCamera,
+            isSatelliteMode = mapLayer == MapLayer.SATELLITE,
+            isSystemInDarkTheme = darkTheme,
+            mapLayer = mapLayer,
+            trafficTimestampMs = trafficTimestampMs,
+            content = {
             if (locationForMarker != null) {
                 if (accuracyForMarker > 0f) {
                     MapLibreMapCircle(
@@ -280,8 +314,105 @@ fun OwnMapScreen(
                     },
                 )
             }
-        },
-    )
+            // 对方位置标记（同意后回传）：精度圈 + 标记，坐标在此转 GCJ-02。
+            effectivePeerMarkers.forEach { marker ->
+                val accuracy = marker.accuracyMeters ?: 0f
+                if (accuracy > 0f) {
+                    MapLibreMapCircle(
+                        markerId = marker.markerId,
+                        lat = marker.lat,
+                        lng = marker.lng,
+                        accuracy = accuracy,
+                        pinType = MapPinType.MEMBER,
+                        isFocused = true,
+                        isSatelliteMode = mapLayer == MapLayer.SATELLITE,
+                        onClick = {
+                            statusText = "${marker.title}的位置精度范围" +
+                                "（${marker.ageSeconds()} 秒前）"
+                        },
+                    )
+                }
+                val peerSource = rememberGeoJsonSource(
+                    data = remember(marker.lat, marker.lng) {
+                        GeoJsonData.Features(
+                            LatLng(marker.lat, marker.lng).toMapLatLng().let {
+                                Point(longitude = it.lng, latitude = it.lat)
+                            },
+                        )
+                    },
+                )
+                // 对方标记用原软件标记组件（图钉），与我的位置箭头区分；
+                // 旧写法复用箭头组件会与本人标记图层 id 重复。
+                MapLibreMarkerComposable(
+                    state = MapPinData(
+                        groupOrSpaceId = GroupOrSpaceId("own-peer"),
+                        markerId = marker.markerId,
+                        pinType = MapPinType.MEMBER,
+                        markerStyle = MapMarkerStyle.PIN,
+                        focused = true,
+                        active = !marker.isStale(),
+                        obsolete = marker.isStale(),
+                        hidden = false,
+                        image = null,
+                        lat = marker.lat,
+                        lng = marker.lng,
+                        isApproximate = false,
+                        title = marker.title,
+                        accuracy = accuracy,
+                        shouldShowApproximateCircle = false,
+                    ),
+                    source = peerSource,
+                    canTapOnMarker = true,
+                    zIndex = 19f,
+                    onClick = {
+                        statusText = "${marker.title}的位置" +
+                            "（${marker.ageSeconds()} 秒前" +
+                            (if (marker.isStale()) "，已过期" else "") + "）"
+                    },
+                )
+            }
+            },
+        )
+    }
+
+    // 瓦片探活：请求一张当前图层瓦片，失败且地图还没加载出来时
+    // 显示中文重试（探活只验连通；Idle 先到则不打扰）。
+    val currentMapLoaded by rememberUpdatedState(mapLoaded)
+    LaunchedEffect(mapLayer, reloadNonce) {
+        if (currentMapLoaded) return@LaunchedEffect
+        val probeUrl = AmapMapStyle.probeTileUrl(mapLayer)
+        // 单个瓦片域名可能被限流/抖动，失败再探备用域名，避免误报
+        val reachable = probeAmapTile(probeUrl) ||
+            probeAmapTile(probeUrl.replace("02.is.autonavi.com", "04.is.autonavi.com"))
+        if (!reachable && !currentMapLoaded) {
+            mapLoadFailed = true
+        }
+    }
+
+    // 对方位置到达后把相机移到对方标记（每台设备只自动移一次，
+    // 之后用户可自由拖动，不被 5 秒一报的位置拽走视角）。
+    var peerCameraMovedFor by remember { mutableStateOf<String?>(null) }
+    androidx.compose.runtime.LaunchedEffect(effectivePeerMarkers, mapLoaded) {
+        val marker = effectivePeerMarkers.firstOrNull() ?: return@LaunchedEffect
+        if (!mapLoaded || peerCameraMovedFor == marker.markerId) {
+            return@LaunchedEffect
+        }
+        val display = LatLng(marker.lat, marker.lng).toMapLatLng()
+        runCatching {
+            mapState.setCameraPosition(
+                CameraPosition(
+                    center = Position(latitude = display.lat, longitude = display.lng),
+                    zoom = 15.0,
+                    bearing = 0.0,
+                    pitch = 0.0,
+                ),
+            )
+        }
+        peerCameraMovedFor = marker.markerId
+        statusText = "${marker.title}的位置已显示" +
+            "（${marker.ageSeconds()} 秒前" +
+            (if (marker.isStale()) "，已过期" else "") + "）"
+    }
 
     // 定位成功后把相机移到本机位置（GCJ-02 展示坐标）。
     androidx.compose.runtime.LaunchedEffect(pendingCameraTarget, mapLoaded) {
@@ -324,8 +455,16 @@ fun OwnMapScreen(
             onMapLongClick = {
                 statusText = "长按位置暂不保存；家人位置需互相确认后才显示。"
             },
-            onMapLoaded = { mapLoaded = true },
+            onMapLoaded = {
+                mapLoaded = true
+                mapLoadFailed = false
+            },
             onMapAttributionExpanded = {},
+            onMapLoadTimeout = {
+                if (!mapLoaded) {
+                    mapLoadFailed = true
+                }
+            },
         )
 
         // 顶部栏：返回 + 标题
@@ -446,7 +585,7 @@ fun OwnMapScreen(
             }
         }
 
-        if (!mapLoaded) {
+        if (!mapLoaded && !mapLoadFailed) {
             Box(
                 modifier = Modifier
                     .align(Alignment.Center)
@@ -470,5 +609,75 @@ fun OwnMapScreen(
                 }
             }
         }
+
+        // 加载失败/瓦片不可达：中文说明 + 重试（重建地图、保留相机视角）
+        if (mapLoadFailed) {
+            Card(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 4.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "地图还没加载出来",
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "可能是网络慢，或高德瓦片暂时连不上。" +
+                            "检查网络后点重试；也可以先切换标准/卫星图试试。",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = {
+                            savedCamera = runCatching { mapState.cameraPosition }
+                                .getOrNull()
+                            mapLoaded = false
+                            mapLoadFailed = false
+                            reloadNonce += 1
+                            statusText = "正在重新加载地图…"
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = AppColors.accentDark,
+                            contentColor = Color.White,
+                        ),
+                    ) {
+                        Text("重试加载地图", fontSize = 15.sp)
+                    }
+                }
+            }
+        }
     }
+}
+
+/** 请求一张高德瓦片验连通（8 秒超时，只读响应头+少量字节）。 */
+private suspend fun probeAmapTile(url: String): Boolean = withContext(Dispatchers.IO) {
+    runCatching {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 8_000
+            connection.readTimeout = 8_000
+            connection.setRequestProperty("User-Agent", "MyLove Android")
+            val code = connection.responseCode
+            if (code in 200..299) {
+                connection.inputStream.use { it.read(ByteArray(64)) }
+                true
+            } else {
+                false
+            }
+        } finally {
+            connection.disconnect()
+        }
+    }.getOrDefault(false)
 }

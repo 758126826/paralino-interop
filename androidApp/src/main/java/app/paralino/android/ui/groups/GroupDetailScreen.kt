@@ -66,7 +66,7 @@ private fun GroupDetailScreen(
             )
         },
         // 互通入口（第八阶段 C 组）：底部常驻卡，跳互通面板选成员；
-        // 对方同意/付费/屏蔽门禁在面板与会话层执行，入口本身不产生访问。
+        // 对方同意/屏蔽门禁在面板与会话层执行，入口本身不产生访问。
         bottomBar = {
             InteropEntryCard(
                 onClick = {
@@ -127,9 +127,8 @@ private fun GroupDetailScreen(
                     AppScreen.MainHome.SharingStart(groupId)
                 )
             },
-            openPaywall = {
-                appState.navController.navigate(AppScreen.Common.BillingPaywall())
-            },
+            // 定版全免费：付费回调空操作，不打开任何付费页。
+            openPaywall = {},
             onNavigateBack = { appState.navController.popBackStack() },
             askNotificationPermission = { notificationPermissionHandler.askNotificationPermission() },
             askLocationService = { locationPermissionHandler.askLocationService() },

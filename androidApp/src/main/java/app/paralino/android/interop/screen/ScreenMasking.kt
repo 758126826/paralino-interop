@@ -7,6 +7,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Process
+import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.billing.CaptureQuality
 import app.paralino.android.interop.masking.FrameMasker
 import app.paralino.android.interop.masking.MaskSource
@@ -213,7 +214,14 @@ suspend fun prepareScreenshotBitmaps(
         )
         activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
     }
-    if (quality == CaptureQuality.FULL_PAID) {
+    // 定版全免费（BillingFeatureSwitch 关闭）：截屏完整显示，
+    // 调用方传入的半屏判定不生效；敏感内容屏蔽已在上面照常完成。
+    val effectiveQuality = if (BillingFeatureSwitch.ENABLED) {
+        quality
+    } else {
+        CaptureQuality.FULL_PAID
+    }
+    if (effectiveQuality == CaptureQuality.FULL_PAID) {
         return PreparedScreenshotBitmaps(preview = sensitiveMasked, fullMasked = null)
     }
     val half = FrameMasker.halfScreenMosaic(sensitiveMasked)

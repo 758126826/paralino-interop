@@ -66,13 +66,13 @@ internal fun MapHomeScreenEventHandler(
     LaunchedEffect(key1 = Unit) {
         vm.events.collectLatest { event ->
             when (event) {
+                // 建群改道自有群组页（relay），不用原作者服务器。
                 MapHomeScreenEvent.OpenGroupCreateScreen -> {
-                    appState.navController.navigate(AppScreen.MainHome.GroupCreate())
+                    appState.navController.navigate(AppScreen.MainHome.OwnGroups)
                 }
 
-                is MapHomeScreenEvent.OpenPaywall -> {
-                    appState.navController.navigate(AppScreen.Common.BillingPaywall(type = event.type))
-                }
+                // 定版全免费：付费墙事件直接忽略，不打开任何付费页。
+                is MapHomeScreenEvent.OpenPaywall -> {}
 
                 is MapHomeScreenEvent.OpenCreatePlace -> {
                     appState.navController.navigate(
@@ -144,12 +144,9 @@ internal fun MapHomeScreenEventHandler(
                     )
                 }
 
+                // 邀请成员改道自有群组页（邀请码在自有群组内）。
                 is MapHomeScreenEvent.OpenMemberInviteScreen -> {
-                    appState.navController.navigate(
-                        AppScreen.MainHome.GroupMemberAdd(
-                            groupId = event.groupId
-                        )
-                    )
+                    appState.navController.navigate(AppScreen.MainHome.OwnGroups)
                 }
 
                 MapHomeScreenEvent.OpenSettings -> {
@@ -160,21 +157,18 @@ internal fun MapHomeScreenEventHandler(
                     appState.navController.navigate(AppScreen.Settings.MapsProvider)
                 }
 
+                // 位置共享改道自有位置地图（本机定位 + 自有 relay），
+                // 不走原作者共享契约。
                 is MapHomeScreenEvent.OpenSharingStart -> {
-                    appState.navController.navigate(
-                        AppScreen.MainHome.SharingStart(event.groupId)
-                    )
+                    appState.navController.navigate(AppScreen.MainHome.OwnMap)
                 }
 
                 is MapHomeScreenEvent.OpenExternalNavigation -> {
                     context.openNavigation(event)
                 }
 
-                is MapHomeScreenEvent.ShowPlanLimitAlert -> {
-                    // This would need to be handled by showing an alert dialog
-                    // For now, we'll just navigate to paywall
-                    appState.navController.navigate(AppScreen.Common.BillingPaywall())
-                }
+                // 定版全免费：套餐上限提示不弹、不进付费页。
+                is MapHomeScreenEvent.ShowPlanLimitAlert -> {}
 
                 MapHomeScreenEvent.OpenPersonalSpace -> {
                     appState.navController.navigate(
@@ -202,8 +196,9 @@ internal fun MapHomeScreenEventHandler(
                     locationPermissionHandler.askBackgroundLocationPermission()
                 }
 
+                // 个人码改道自有群组页（邀请码加入走 relay）。
                 MapHomeScreenEvent.OpenPersonalCodes -> {
-                    appState.navController.navigate(AppScreen.Settings.PersonalCodes)
+                    appState.navController.navigate(AppScreen.MainHome.OwnGroups)
                 }
 
                 is MapHomeScreenEvent.OpenGroupJoinWelcome -> {

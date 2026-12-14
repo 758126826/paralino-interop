@@ -70,6 +70,10 @@ enum class WakeCommandType(val wireName: String) {
             ConsentScope.CAMERA_BACK -> CAMERA_BACK
             ConsentScope.MIC_LIVE -> MIC_LIVE
             ConsentScope.APPS_USAGE -> APPS_USAGE
+            // 阶段 F 新功能不走唤醒命令枚举：经 relay 命令队列 type=wireName 直达，
+            // 仍须对方弹窗同意；此处返回 null 表示不生成 WakeCommandType。
+            ConsentScope.DEVICE_STATUS, ConsentScope.CLIPBOARD_SHARE,
+            ConsentScope.FILE_SEND, ConsentScope.VOICE_MESSAGE -> null
             ConsentScope.VAULT_SAVE -> null
         }
     }

@@ -36,6 +36,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.masking.MaskReason
 import app.paralino.android.interop.ui.masking.MaskedPlaceholder
 import app.paralino.android.interop.ui.masking.MaskedRegionBanner
@@ -284,7 +285,8 @@ fun ViewerScreen(
         }
 
         // 免费半屏引导：未付费截屏只显示右半边，引导付费解锁完整截屏
-        if (captureFreeHalf && !isTerminal) {
+        // 定版全免费：不显示半屏付费引导条（截屏完整显示）。
+        if (BillingFeatureSwitch.ENABLED && captureFreeHalf && !isTerminal) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
@@ -376,7 +378,7 @@ fun ViewerScreen(
                 if (onScreenshot != null) {
                     ViewerControlButton(
                         icon = CoreAppIcons.Visibility.asPainterResource(),
-                        label = if (captureFreeHalf) "半屏截屏" else "截屏",
+                        label = if (BillingFeatureSwitch.ENABLED && captureFreeHalf) "半屏截屏" else "截屏",
                         onClick = onScreenshot,
                     )
                 }

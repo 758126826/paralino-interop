@@ -44,6 +44,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.android.interop.ui.InteropSecondaryButton
 import app.paralino.android.interop.ui.interopAccentContent
@@ -206,7 +207,8 @@ fun VaultDetailScreen(
             item.screenshotKeyState == ScreenshotKeyState.ESCROWED
         ) {
             VaultScreenshotEscrowBanner(
-                paid = screenshotPaid,
+                // 定版全免费：旧半屏托管图按可解锁处理，不引导付费。
+                paid = screenshotPaid || !BillingFeatureSwitch.ENABLED,
                 unlocking = screenshotUnlocking,
                 onRetryUnlock = onRetryScreenshotUnlock,
                 onOpenPaywall = onOpenPaywall,

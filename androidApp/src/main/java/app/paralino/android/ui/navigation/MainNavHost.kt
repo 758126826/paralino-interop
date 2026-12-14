@@ -3,7 +3,19 @@ package app.paralino.android.ui.navigation
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.Button
+import androidx.compose.material.MaterialTheme
 import androidx.compose.material.ScaffoldState
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.unit.dp
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -20,7 +32,6 @@ import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
-import app.paralino.android.interop.ui.billing.OwnChargeInfoScreen
 import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
@@ -80,6 +91,8 @@ fun MainNavHost(
     appState: MainAppState,
     onAppClose: () -> Unit,
     onOwnAccountLogout: () -> Unit = {},
+    isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
 ) {
     NavDisplay(
         modifier = modifier,
@@ -90,7 +103,7 @@ fun MainNavHost(
         popTransitionSpec = { slidePopTransition() },
         predictivePopTransitionSpec = { slidePopTransition() },
         entryProvider = entryProvider {
-            homeEntries(appState = appState, onAppClose = onAppClose, onOwnAccountLogout = onOwnAccountLogout)
+            homeEntries(appState = appState, onAppClose = onAppClose, onOwnAccountLogout = onOwnAccountLogout, isGuest = isGuest, onGuestRegisterLogin = onGuestRegisterLogin)
             settingsEntries(appState)
             commonEntries(appState)
         }
@@ -120,14 +133,30 @@ fun EntryProviderScope<NavKey>.homeEntries(
     appState: MainAppState,
     onAppClose: () -> Unit,
     onOwnAccountLogout: () -> Unit = {},
+    isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
 ) {
     entry<AppScreen.MainHome.MainMap> {
-        MapHomeScreen(appState = appState, groupId = it.groupId, onClose = onAppClose)
+        MapHomeScreen(appState = appState, groupId = it.groupId, onClose = onAppClose, isGuest = isGuest)
     }
     entry<AppScreen.MainHome.GroupDetails> {
-        GroupDetailScreen(appState = appState, groupId = it.groupId)
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+        } else {
+            GroupDetailScreen(appState = appState, groupId = it.groupId)
+        }
     }
     entry<AppScreen.MainHome.InteropPanel> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+            return@entry
+        }
         val context = LocalContext.current
         val sessionStore = remember(context) {
             AccountSessionStore(context.applicationContext)
@@ -148,14 +177,32 @@ fun EntryProviderScope<NavKey>.homeEntries(
             onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
-    // 第二十四阶段自有三页：群组 / 高德地图 / 互通（自有群组成员）。
+    // 自有数据页（原 UI 内嵌入口）：群组 / 位置地图 / 互通，
+    // 数据走自有 ECS relay。游客只浏览地图，群组 / 互通拦截注册。
     entry<AppScreen.MainHome.OwnGroups> {
-        OwnGroupsScreen(onBack = { appState.navController.popBackStack() })
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+        } else {
+            OwnGroupsScreen(onBack = { appState.navController.popBackStack() })
+        }
     }
     entry<AppScreen.MainHome.OwnMap> {
-        OwnMapScreen(onBack = { appState.navController.popBackStack() })
+        OwnMapScreen(
+            onBack = { appState.navController.popBackStack() },
+            isGuest = isGuest,
+        )
     }
     entry<AppScreen.MainHome.OwnInterop> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+            return@entry
+        }
         val context = LocalContext.current
         val sessionStore = remember(context) {
             AccountSessionStore(context.applicationContext)
@@ -228,9 +275,9 @@ fun EntryProviderScope<NavKey>.homeEntries(
             lng = key.lng.takeIf { key.lat != null }
         )
     }
-    // 上游免费套餐提示已屏蔽：落点为自有收费说明（只有 ¥50 一项）。
+    // 定版全免费：原免费套餐提示落中性空状态，零付费文案。
     entry<AppScreen.MainHome.FreePlanNoticeScreen> {
-        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
+        BillingDisabledScreen(onBack = { appState.navController.popBackStack() })
     }
     entry<AppScreen.MainHome.LocationHistoryDelete> {
         LocationHistoryDeleteScreen(
@@ -311,9 +358,9 @@ fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
     entry<AppScreen.Settings.Licences> {
         LicencesScreen(appState)
     }
-    // 上游授权码（订阅）已屏蔽，落自有收费说明。
+    // 定版全免费：原授权码入口落中性空状态，零付费文案。
     entry<AppScreen.Settings.LicenceCode> {
-        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
+        BillingDisabledScreen(onBack = { appState.navController.popBackStack() })
     }
     entry<AppScreen.Settings.AppStatusDebug> {
         AppStatusDebugScreen(appState)
@@ -391,13 +438,14 @@ fun EntryProviderScope<NavKey>.commonEntries(appState: MainAppState) {
     entry<AppScreen.Common.RawDataScreen> {
         RawDataScreen(appState = appState, type = it.type)
     }
-    // 上游订阅管理/Pro 付费墙（RevenueCat/Polar）已屏蔽：
-    // 所有旧入口统一落自有收费说明，收费只有摄像头+屏幕 ¥50。
+    // 定版全免费（BillingFeatureSwitch 关闭）：原订阅 / 付费墙
+    // 旧入口统一落中性空状态，不展示价格 / 订阅文案；付费代码
+    // 保留，开关恢复时再接回入口。
     entry<AppScreen.Common.Subscriptions> {
-        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
+        BillingDisabledScreen(onBack = { appState.navController.popBackStack() })
     }
     entry<AppScreen.Common.BillingPaywall> {
-        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
+        BillingDisabledScreen(onBack = { appState.navController.popBackStack() })
     }
 }
 
@@ -492,6 +540,65 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
             onAuthSuccess = onAuthSuccess,
             onGuestEnter = onGuestEnter,
         )
+    }
+}
+
+/**
+ * 定版全免费的中性空状态：原订阅 / 付费墙 / 套餐提示等旧路由
+ * 落到这里，明示暂未开放并可返回，不展示任何价格 / 订阅文案，
+ * 也不崩溃。付费代码保留在 interop/billing 与 ui/billing，
+ * 由 BillingFeatureSwitch 统一关闭。
+ */
+@Composable
+fun BillingDisabledScreen(onBack: () -> Unit) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "该功能暂未开放",
+            style = MaterialTheme.typography.h6,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "当前所有功能都可以免费使用。",
+            style = MaterialTheme.typography.body2,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onBack) { Text("返回") }
+    }
+}
+
+/**
+ * 游客拦截页：游客在原 UI 浏览地图，点群组 / 互通等需账号功能
+ * 落到这里，引导注册 / 登录（回自有账号页，游客标记保留，
+ * 账号页返回仍回游客原 UI），或返回继续浏览。不创建账号、
+ * 不上传任何信息。
+ */
+@Composable
+fun GuestRegisterPromptScreen(
+    onRegisterLogin: () -> Unit,
+    onBack: () -> Unit,
+) {
+    Column(
+        modifier = Modifier.fillMaxSize().padding(24.dp),
+        verticalArrangement = Arrangement.Center,
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Text(
+            text = "注册后就能使用",
+            style = MaterialTheme.typography.h6,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "群组和互通需要先注册或登录，地图可以继续浏览。",
+            style = MaterialTheme.typography.body2,
+        )
+        Spacer(Modifier.height(24.dp))
+        Button(onClick = onRegisterLogin) { Text("去注册 / 登录") }
+        Spacer(Modifier.height(8.dp))
+        TextButton(onClick = onBack) { Text("先看看地图") }
     }
 }
 

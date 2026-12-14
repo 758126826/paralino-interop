@@ -524,12 +524,36 @@ internal fun imageToBitmap(image: Image): Bitmap {
     }
 }
 
-/** 打码后 Bitmap 编码为 JPEG 字节。调用方负责回收 Bitmap。 */
-internal fun bitmapToJpeg(bitmap: Bitmap, quality: Int = 80): ByteArray =
-    ByteArrayOutputStream().use { out ->
-        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        out.toByteArray()
+/** 打码后 Bitmap 编码为 JPEG 字节。调用方负责回收 Bitmap。
+ * 阶段 F 提速：长边 >1280 先等比缩小、JPEG 质量 75，文字可读且体积大降；
+ * 缩放发生在打码之后，不影响敏感屏蔽。 */
+internal fun bitmapToJpeg(
+    bitmap: Bitmap,
+    quality: Int = app.paralino.android.interop.extras.SpeedPolicy.SCREENSHOT_JPEG_QUALITY,
+): ByteArray {
+    val maxSide =
+        app.paralino.android.interop.extras.SpeedPolicy.SCREENSHOT_MAX_LONG_SIDE
+    val longSide = maxOf(bitmap.width, bitmap.height)
+    val scaled = if (longSide > maxSide) {
+        val ratio = maxSide.toFloat() / longSide
+        Bitmap.createScaledBitmap(
+            bitmap,
+            (bitmap.width * ratio).toInt().coerceAtLeast(1),
+            (bitmap.height * ratio).toInt().coerceAtLeast(1),
+            true,
+        )
+    } else {
+        bitmap
     }
+    try {
+        return ByteArrayOutputStream().use { out ->
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality, out)
+            out.toByteArray()
+        }
+    } finally {
+        if (scaled !== bitmap && !scaled.isRecycled) scaled.recycle()
+    }
+}
 
 private inline fun <reified T : android.os.Parcelable> Intent.parcelableExtraCompat(
     name: String,
