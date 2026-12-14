@@ -1,0 +1,120 @@
+# 自有账号（手机号 / 邮箱 + 密码）说明
+
+第十五阶段 B 组（fork 安卓登录注册页）。relay 组并行实现服务器接口，
+own-app 组另行处理，本文件只管 fork 安卓侧。
+
+## 1. 页面与文件
+
+- `ui/account/AccountAuthScreen.kt`：登录注册页。默认手机号页签
+  （手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；登录 / 注册切换；
+  注册可选填邀请码（ML 开头，页面明示只用于付费减免、与设备绑定无关）。
+  中文界面，Material2 + AppColors，触控 ≥48dp，深浅主题，
+  大字体整页滚动（预览含深色 + fontScale 1.5）。
+- `ui/account/AccountUiModels.kt`：无状态 UI 状态 / 动作 / 入口卡状态，
+  输入过滤与提交可用性判定。
+- `ui/account/AccountEntryCard.kt`：账号入口卡（面板 / 宿主共用）。
+  未登录显示「登录 / 注册」，已登录显示脱敏账号 + 退出（二次确认）。
+- `account/AccountClient.kt`：`AccountClient`（register / login /
+  bind-device）+ `AccountSessionStore`（Keystore AES-256-GCM 加密会话，
+  与 `billing/EntitlementStore` 同模式，独立别名 `interop_account_key`，
+  prefs `interop_account`）。
+- 入口衔接：`ui/InteropPanelScreen.kt` 新增可选参数
+  `accountEntryState / onAccountClick / onAccountLogoutClick`
+  （null 不展示，不放死入口）；`ui/InteropPanelHostScreen.kt`
+  成员选择页顶部 + 成员面板内各一张账号卡，默认未登录态 +
+  接线说明弹窗（与邀请 / 绑定卡同口径）。
+- 绑定预填：`ui/bind/BindUiModels.kt` 新增
+  `BindUiState.withAccountPhoneCandidate(candidate)`，
+  账号手机号自动预填「我的手机号」输入框（未绑定、输入为空、
+  候选合法时才预填，不覆盖用户输入，仍须用户点绑定确认）。
+
+## 2. 服务器契约（relay 组实现，联调逐项确认）
+
+服务器地址与现有客户端一致：共用 `BillingServerConfig`（同一 relay host），
+共用 `BillingHttp`。
+
+- `POST /account/register {phone? | email?, password, inviteCode?, deviceId?}`
+  → `{token, accountId, phone?, email?, phoneTail?, expiresAt?}`
+  （客户端容忍 token 别名 accessToken / authToken，accountId 别名 id / userId）
+- `POST /account/login {phone? | email?, password, deviceId?}` → 同上
+- `POST /account/bind-device {deviceId, deviceName?}`（Bearer 账号令牌）
+  → `{deviceId?, status?}`，把本机登记到账号名下（设备注册；
+  与「绑定对方设备」`/bind/*` 手机号查找 + 对方确认是两回事）
+
+规则口径：
+
+- 邀请码可选填、ML 开头，只用于 ¥50 付费减免（一人减 ¥2、邀满 25 人
+  免费开通、被邀请人完成配对后计入、一机一码），与设备绑定无关；
+  绑定后不可改、不能绑自己的码，服务器判定。
+- 新密码本地预检至少 8 位、至多 128 位；服务器规则若更严，
+  以服务器错误码映射文案为准（weak_password 等）。
+- 错误文案中文映射：重复注册（409 / account_exists 等）→
+  「已经注册过了，请直接登录」；密码错误与账号不存在不区分
+  （401/403/404 / invalid_credentials 等）→「手机号/邮箱或密码不正确」，
+  防枚举账号；限速锁定（429 / account_locked 等）→
+  「尝试太多次，账号已暂时锁定，请稍后再试」；邀请码无效单独提示，
+  可清空后注册。
+- 服务器必须：只存密码哈希（bcrypt / argon2 等）不存明文；
+  登录失败限速 / 锁定；令牌可撤销、设过期；bind-device 以令牌身份
+  为准，不只信客户端传的 deviceId 声称归属。
+
+## 3. 与原 Appwrite 登录的关系（切换点）
+
+- 上游 Appwrite 登录代码全部保留，不删除、不改动：
+  `ui/login/LoggedOutScreen.kt`、`ui/login/LoginScreen.kt`、
+  `remote/appwrite/*`、core-presentation login 等。
+- 界面默认走自有账号的切换点（接线组执行，本组只留入口与文档）：
+  1. 未登录首屏：`LoggedOutScreen` 的登录入口默认跳自有账号页
+     （`ui/account/AccountAuthScreen`），不再默认跳
+     `AppScreen.LoggedOut.Login`（Appwrite）；Appwrite 路径保留为
+     代码内可达的备用入口（如设置里「旧版登录」），不删导航定义。
+  2. 互通面板 / 宿主账号卡：已在本组接好参数位，接线时传入真实
+     状态与跳转（见第 4 节）。
+  3. 鉴权令牌来源：`BillingServerConfig.authTokenProvider` 改接
+     `AccountSessionStore.authTokenProvider()`，邀请 / 绑定 / 付费 /
+     截屏密钥等客户端统一以自有账号 Bearer 令牌鉴权。
+- 两套账号不互通、不自动迁移：Appwrite 账号不能登录自有账号接口，
+  自有账号也不能登录 Appwrite；已用 Appwrite 的用户需重新注册
+  自有账号（群组 / 位置数据迁移不在本阶段范围，需另行决策）。
+
+## 4. 接线待做（导航 / ViewModel 组）
+
+1. 导航：新增账号页路由，`onAccountClick` 跳 `AccountAuthScreen`；
+   登录 / 注册成功后关页并刷新账号卡状态。
+2. 状态持有：ViewModel 持有 `AccountAuthUiState`，提交调
+   `AccountClient.login / register`；成功后依次
+   `AccountSessionStore.save(session)` →
+   `AccountClient.bindDevice(session, deviceId, deviceName)` 登记本机
+   （失败不回滚登录，提示稍后重试）→ 清空密码输入。
+   deviceId 用现有设备标识来源（与信令 / 权益同一 deviceId，勿另造）。
+3. 账号卡状态：`AccountEntryUiState.fromSession(store.load())`；
+   退出回调 `store.clear()` 后刷新（权益令牌不清，换账号流程另定）。
+4. 绑定预填：进绑定页时
+   `state.withAccountPhoneCandidate(store.bindPhoneCandidate())`。
+5. `BillingServerConfig` 构造处接 `store.authTokenProvider()`，
+   baseUrl 与中继同源配置，不要多处写死。
+6. 忘记密码：当前文案「联系作者处理」；服务器提供重置接口后再加页面，
+   不做短信验证码前不要承诺自助找回。
+
+## 5. 安全文案与过渡期风险（如实注明）
+
+- 密码只出现在 register / login 的 POST body，不进 URL、不写日志、
+  不落盘；本组代码不打任何日志。会话令牌与完整手机号 / 邮箱
+  Keystore 加密存储，UI 只展示脱敏（138****1234 / a***@example.com）。
+- 密码传输依赖 https：`BillingServerConfig` 默认拒绝 http，
+  仅本地调试可显式 `allowInsecureHttpForDebug`。
+- 过渡期风险：ECS 当前若只有 http + IP、域名与证书未就绪，
+  正式包绝不能放开明文 http 上线——密码与令牌在路上可被窃听 / 篡改，
+  窃听者可直接登录账号。上线前必须先上 https（域名 + 证书），
+  并确认 relay 只接受 https。同一风险已同步注明在 BILLING.md。
+- 登录只是身份确认，不自动开通任何互通授权；查看对方内容仍走
+  互通确认 / 常设授权 / 敏感内容屏蔽门禁。邀请码减免同样不改变门禁。
+- 客户端防破解边界同 EntitlementStore：本地加密与脱敏提高成本，
+  真正兜底是服务器侧限速锁定、令牌撤销、异常登录监控。
+
+## 6. 未验证项
+
+- 未编译、未真机、未联调（本组验收口径：静态自查）。
+- relay `/account/*` 字段与错误码为契约假设（容忍别名），
+  联调后回填本文件与 AccountClient 注释。
+- https 上线、密码重置、登出接口（服务器侧令牌撤销）待 relay 确认。

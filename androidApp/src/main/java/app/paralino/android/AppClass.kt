@@ -19,6 +19,7 @@ import app.paralino.android.di.KoinSetup
 import app.paralino.android.notification.NotificationSocketServiceLauncher
 import app.paralino.android.tracking.LocationService
 import app.paralino.android.tracking.LocationServiceLauncher
+import app.paralino.android.utils.AppLanguageManager
 import app.paralino.android.utils.extensions.applyAsNightMode
 import app.paralino.core.CoreAppManager
 import app.paralino.core.ParalinoCore
@@ -75,6 +76,8 @@ class AppClass : CoreAppClass(), ICoroutineScopeProvider, DefaultLifecycleObserv
     }
 
     private fun init() {
+        // 首次启动默认简体中文（无设置记录时）；须在 UI 创建前应用
+        AppLanguageManager.applyDefaultIfNeeded(this)
         instance = this
         CoreAppClass.instance = this
 

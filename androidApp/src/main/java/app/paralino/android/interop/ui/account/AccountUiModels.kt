@@ -1,0 +1,137 @@
+package app.paralino.android.interop.ui.account
+
+import app.paralino.android.interop.account.AccountClient
+import app.paralino.android.interop.account.AccountIdentifierType
+import app.paralino.android.interop.account.AccountSession
+import app.paralino.android.interop.bind.BindClient
+import app.paralino.android.interop.billing.InviteClient
+import app.paralino.android.interop.ui.bind.sanitizePhoneInput
+
+/**
+ * 自有账号登录注册 UI 状态（第十五阶段 B 组）。
+ *
+ * 默认手机号页签（手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；
+ * 登录 / 注册切换，注册可选填邀请码（ML 开头，只用于付费减免，
+ * 与设备绑定无关——绑定对方设备走手机号查找 + 对方确认）。
+ *
+ * 无状态 Composable 约定（同 ui/bind、ui/invite）：上层用
+ * account/AccountClient 调 relay，结果经本状态回流，动作经
+ * [AccountAuthActions] 上报。密码只存在于输入框状态，提交后上层
+ * 应清空 [AccountAuthUiState.passwordInput]，不落盘、不写日志。
+ */
+
+/** 登录 / 注册模式。 */
+enum class AccountAuthMode(val label: String) {
+    LOGIN("登录"),
+    REGISTER("注册"),
+}
+
+/** 提交状态。Success 后上层负责跳转 / 关页，本页只展示结果提示。 */
+sealed interface AccountSubmitUiState {
+    data object Idle : AccountSubmitUiState
+    data object Submitting : AccountSubmitUiState
+    data class Success(val message: String) : AccountSubmitUiState
+    data class Failed(val message: String) : AccountSubmitUiState
+}
+
+data class AccountAuthUiState(
+    val mode: AccountAuthMode = AccountAuthMode.LOGIN,
+    /** 默认手机号页签。 */
+    val identifierType: AccountIdentifierType = AccountIdentifierType.PHONE,
+    val phoneInput: String = "",
+    val emailInput: String = "",
+    val passwordInput: String = "",
+    /** 注册可选填邀请码（ML 开头）；登录模式不展示。 */
+    val inviteCodeInput: String = "",
+    val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
+) {
+    val isRegister: Boolean get() = mode == AccountAuthMode.REGISTER
+    val isSubmitting: Boolean get() = submitState is AccountSubmitUiState.Submitting
+
+    /** 当前页签的标识输入。 */
+    val identifierInput: String
+        get() = when (identifierType) {
+            AccountIdentifierType.PHONE -> phoneInput
+            AccountIdentifierType.EMAIL -> emailInput
+        }
+
+    /** 标识格式是否已填对（驱动输入框下方提示与提交按钮可用性）。 */
+    val identifierValid: Boolean
+        get() = AccountClient.validateIdentifier(identifierType, identifierInput) == null
+
+    /** 密码是否满足当前模式要求：登录非空，注册 ≥8 位。 */
+    val passwordValid: Boolean
+        get() = if (isRegister) {
+            AccountClient.validateNewPassword(passwordInput) == null
+        } else {
+            passwordInput.isNotEmpty()
+        }
+
+    /** 邀请码：留空合法；填了必须 ML 开头格式正确。 */
+    val inviteCodeValid: Boolean
+        get() = inviteCodeInput.isBlank() ||
+            AccountClient.isWellFormedInviteCode(
+                InviteClient.normalizeInviteCode(inviteCodeInput),
+            )
+
+    val canSubmit: Boolean
+        get() = !isSubmitting && identifierValid && passwordValid && inviteCodeValid
+}
+
+/** 手机号输入过滤复用绑定页口径：只留数字、最多 11 位。 */
+fun sanitizeAccountPhoneInput(raw: String): String = sanitizePhoneInput(raw)
+
+/** 邮箱输入过滤：去空白（粘贴带空格时自动修正），不改大小写展示。 */
+fun sanitizeAccountEmailInput(raw: String): String =
+    raw.filter { !it.isWhitespace() }.take(254)
+
+/** 邀请码输入过滤：只留字母数字与连字符，最多 32 位，展示转大写。 */
+fun sanitizeInviteCodeInput(raw: String): String =
+    raw.filter { it.isLetterOrDigit() || it == '-' }.uppercase().take(32)
+
+interface AccountAuthActions {
+    fun onBack()
+    fun onModeChange(mode: AccountAuthMode)
+    fun onIdentifierTypeChange(type: AccountIdentifierType)
+    fun onPhoneInputChange(raw: String)
+    fun onEmailInputChange(raw: String)
+    fun onPasswordInputChange(raw: String)
+    fun onInviteCodeInputChange(raw: String)
+
+    /**
+     * 提交登录 / 注册：上层调 AccountClient.login / register，
+     * 成功后 AccountSessionStore.save + AccountClient.bindDevice 登记本机，
+     * 并清空密码输入；失败把中文文案填回 submitState.Failed。
+     */
+    fun onSubmit()
+}
+
+/**
+ * 账号入口卡状态（互通面板 / 宿主共用）。
+ * 未登录显示「登录 / 注册」；已登录显示脱敏账号 + 退出。
+ * 完整手机号 / 邮箱不进本状态，只进脱敏文案。
+ */
+sealed interface AccountEntryUiState {
+    data object LoggedOut : AccountEntryUiState
+
+    data class LoggedIn(
+        /** 脱敏账号，如 138****1234 / a***@example.com。 */
+        val maskedIdentifier: String,
+        val identifierType: AccountIdentifierType = AccountIdentifierType.PHONE,
+    ) : AccountEntryUiState
+
+    companion object {
+        /** 从加密会话映射；无会话（null）即未登录。 */
+        fun fromSession(session: AccountSession?): AccountEntryUiState =
+            session?.let {
+                LoggedIn(
+                    maskedIdentifier = it.maskedIdentifier,
+                    identifierType = it.identifierType,
+                )
+            } ?: LoggedOut
+    }
+}
+
+/** 绑定手机号预填候选文案校验：候选必须是合法 11 位手机号才预填。 */
+fun isBindPhoneCandidateValid(candidate: String?): Boolean =
+    candidate != null && BindClient.isValidPhone(BindClient.normalizePhone(candidate))

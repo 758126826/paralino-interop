@@ -227,7 +227,7 @@ class SettingsViewModel(
         val providerInfo = when (notificationServiceManager.adjustedPushProvider()) {
             PushProvider.NOT_SET -> "not_set"
             PushProvider.DEVICE_NATIVE -> "Native"
-            PushProvider.PARALINO -> "Paralino"
+            PushProvider.PARALINO -> "My Love"
             PushProvider.UNIFIED_PUSH -> pushConfig?.distributor ?: "UnifiedPush"
         }
         return listOf(

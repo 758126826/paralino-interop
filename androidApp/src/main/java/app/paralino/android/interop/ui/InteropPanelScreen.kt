@@ -44,6 +44,8 @@ import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
+import app.paralino.android.interop.ui.account.AccountEntryCard
+import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.billing.PaidLockBadge
 import app.paralino.android.interop.ui.billing.FreeHalfCaptureBadge
 import app.paralino.android.interop.ui.billing.isFreeHalfCapture
@@ -407,6 +409,12 @@ internal fun InteropErrorBanner(
  *   为 null 时不展示绑定卡（未接线不放死入口）。
  * @param bindDeviceText 绑定状态补充文案，如「已绑定 2 台设备」，
  *   为 null 时卡片只展示规则文案。
+ * @param accountEntryState 自有账号入口状态（第十五阶段 B 组）：
+ *   未登录显示「登录 / 注册」，已登录显示脱敏账号 + 退出。
+ *   为 null 时不展示账号卡（未接线不放死入口）。
+ * @param onAccountClick 账号卡点击（未登录跳 ui/account 登录注册页；
+ *   已登录可跳账号页或无动作，由调用方决定）。
+ * @param onAccountLogoutClick 退出确认后回调（上层清 AccountSessionStore）。
  */
 @Composable
 fun InteropPanelScreen(
@@ -423,6 +431,9 @@ fun InteropPanelScreen(
     inviteDiscountText: String? = null,
     onBindDeviceClick: (() -> Unit)? = null,
     bindDeviceText: String? = null,
+    accountEntryState: AccountEntryUiState? = null,
+    onAccountClick: (() -> Unit)? = null,
+    onAccountLogoutClick: (() -> Unit)? = null,
 ) {
     val byFeature = statuses.associateBy { it.feature }
     val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
@@ -567,6 +578,17 @@ fun InteropPanelScreen(
                 }
                 if (rowItems.size == 1) Spacer(Modifier.weight(1f))
             }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        // 自有账号入口（第十五阶段 B 组）：未登录登录/注册，已登录脱敏+退出。
+        // 登录只是身份确认，不自动开通互通授权；账号手机号可预填绑定页。
+        if (accountEntryState != null && onAccountClick != null) {
+            AccountEntryCard(
+                state = accountEntryState,
+                onAccountClick = onAccountClick,
+                onLogoutClick = { onAccountLogoutClick?.invoke() },
+            )
             Spacer(Modifier.height(12.dp))
         }
 

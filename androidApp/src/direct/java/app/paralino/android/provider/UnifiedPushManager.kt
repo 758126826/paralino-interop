@@ -29,7 +29,7 @@ class UnifiedPushManager(
             unregisterApp()
             appPrefs.selectedUnifiedPushDistributor = distributor
             UnifiedPush.saveDistributor(context = appClass, distributor = distributor)
-            UnifiedPush.register(context = appClass, messageForDistributor = "Paralino")
+            UnifiedPush.register(context = appClass, messageForDistributor = "My Love")
             appPrefs.unifiedPushRegistrationTime = nowUTC()
             return true
         } catch (e: Exception) {

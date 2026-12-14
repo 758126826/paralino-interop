@@ -468,7 +468,7 @@ private fun UsagePermissionGuideCard(
         ) {
             GuideStep(number = "1", text = "请${memberName}打开手机「设置」")
             GuideStep(number = "2", text = "搜索并进入「使用情况访问」")
-            GuideStep(number = "3", text = "找到 Paralino，打开「允许使用情况访问」")
+            GuideStep(number = "3", text = "找到 My Love，打开「允许使用情况访问」")
             GuideStep(number = "4", text = "回到这里，重新发起请求并等对方同意")
         }
         if (onRequestPermission != null) {

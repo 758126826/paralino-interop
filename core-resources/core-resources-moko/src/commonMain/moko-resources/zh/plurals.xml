@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- My Love 简体中文复数资源：覆盖 18/18。中文无单复数变化，one/other 译文相同（保留占位符）。 -->
+<resources>
+    <plurals name="groups_sharing_duration_type_minutes">
+        <item quantity="one">%d 分钟</item>
+        <item quantity="other">%d 分钟</item>
+    </plurals>
+    <plurals name="groups_sharing_duration_type_hours">
+        <item quantity="one">%d 小时</item>
+        <item quantity="other">%d 小时</item>
+    </plurals>
+    <plurals name="groups_sharing_duration_type_days">
+        <item quantity="one">%d 天</item>
+        <item quantity="other">%d 天</item>
+    </plurals>
+    <plurals name="groups_sharing_duration_type_months">
+        <item quantity="one">%d 个月</item>
+        <item quantity="other">%d 个月</item>
+    </plurals>
+    <plurals name="groups_sharing_duration_type_years">
+        <item quantity="one">%d 年</item>
+        <item quantity="other">%d 年</item>
+    </plurals>
+    <plurals name="notifications_sharing_active_message">
+        <item quantity="one">正在向 1 个群组共享位置</item>
+        <item quantity="other">正在向 %d 个群组共享位置</item>
+    </plurals>
+    <plurals name="paywall_feature_summary_groups">
+        <item quantity="one">群组</item>
+        <item quantity="other">群组</item>
+    </plurals>
+    <plurals name="paywall_feature_summary_devices">
+        <item quantity="one">设备</item>
+        <item quantity="other">设备</item>
+    </plurals>
+    <plurals name="paywall_summary_groups">
+        <item quantity="one">%d 个群组</item>
+        <item quantity="other">%d 个群组</item>
+    </plurals>
+    <plurals name="paywall_summary_history_days">
+        <item quantity="one">%d 天历史记录</item>
+        <item quantity="other">%d 天历史记录</item>
+    </plurals>
+    <plurals name="paywall_summary_places">
+        <item quantity="one">%d 个地点</item>
+        <item quantity="other">%d 个地点</item>
+    </plurals>
+    <plurals name="paywall_summary_members">
+        <item quantity="one">%d 名成员</item>
+        <item quantity="other">%d 名成员</item>
+    </plurals>
+    <plurals name="paywall_summary_privacy_zones">
+        <item quantity="one">%d 个隐私区域</item>
+        <item quantity="other">%d 个隐私区域</item>
+    </plurals>
+    <plurals name="paywall_summary_devices">
+        <item quantity="one">%d 台设备</item>
+        <item quantity="other">%d 台设备</item>
+    </plurals>
+    <plurals name="paywall_intro_offer_first_months">
+        <item quantity="one">前 %d 个月</item>
+        <item quantity="other">前 %d 个月</item>
+    </plurals>
+    <plurals name="paywall_intro_offer_first_years">
+        <item quantity="one">前 %d 年</item>
+        <item quantity="other">前 %d 年</item>
+    </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">每 %d 个月</item>
+        <item quantity="other">每 %d 个月</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">每 %d 年</item>
+        <item quantity="other">每 %d 年</item>
+    </plurals>
+</resources>

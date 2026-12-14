@@ -37,6 +37,8 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.account.AccountEntryCard
+import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.core.models.Payload
 import app.paralino.core.presentation.groups.detail.GroupDetailViewModel
 import app.paralino.core.resources.CoreAppIcons
@@ -60,12 +62,23 @@ import org.koin.core.parameter.parametersOf
  * （PaywallGate → consent.request → 对方弹窗/常设授权 → 系统弹窗）
  * 待信令/权益接线后替换 [notice] 弹窗，见 WIRING_STAGE8C.md。
  * 本页不产生任何访问，不绕过同意、付费、屏蔽任一门禁。
+ *
+ * 自有账号入口（第十五阶段 B 组）：成员选择页顶部 + 成员面板内各一张
+ * 账号卡。默认未登录态、点击弹接线说明（与邀请 / 绑定卡同口径，
+ * 不放死入口）；真实接线时由上层传入 [accountEntryState]
+ * （AccountSessionStore.load 映射，脱敏展示）、[onAccountClick]
+ * （跳 ui/account 登录注册页）、[onAccountLogoutClick]
+ * （清 AccountSessionStore 后刷新状态），见 account/ACCOUNT.md。
+ * 原 Appwrite 登录保留代码，界面默认走自有账号，切换点见 ACCOUNT.md。
  */
 @Composable
 fun InteropPanelHostScreen(
     groupId: String,
     onBack: () -> Unit,
     vm: GroupDetailViewModel = koinViewModel { parametersOf(groupId) },
+    accountEntryState: AccountEntryUiState = AccountEntryUiState.LoggedOut,
+    onAccountClick: (() -> Unit)? = null,
+    onAccountLogoutClick: (() -> Unit)? = null,
 ) {
     val uiState by vm.uiState.collectAsState()
     var selectedMember by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -120,6 +133,21 @@ fun InteropPanelHostScreen(
                         "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
                         "授权在常设授权里设置。绑定页接线中，暂不能打开。"
                 },
+                accountEntryState = accountEntryState,
+                onAccountClick = {
+                    if (onAccountClick != null) {
+                        onAccountClick()
+                    } else {
+                        notice = accountNoticeText(accountEntryState)
+                    }
+                },
+                onAccountLogoutClick = {
+                    if (onAccountLogoutClick != null) {
+                        onAccountLogoutClick()
+                    } else {
+                        notice = "退出登录接线中，暂不能退出。"
+                    }
+                },
                 onBack = { selectedMember = null },
                 modifier = Modifier.padding(padding),
             )
@@ -144,6 +172,25 @@ fun InteropPanelHostScreen(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         lineHeight = 20.sp,
                     ),
+                )
+                Spacer(Modifier.height(16.dp))
+
+                AccountEntryCard(
+                    state = accountEntryState,
+                    onAccountClick = {
+                        if (onAccountClick != null) {
+                            onAccountClick()
+                        } else {
+                            notice = accountNoticeText(accountEntryState)
+                        }
+                    },
+                    onLogoutClick = {
+                        if (onAccountLogoutClick != null) {
+                            onAccountLogoutClick()
+                        } else {
+                            notice = "退出登录接线中，暂不能退出。"
+                        }
+                    },
                 )
                 Spacer(Modifier.height(16.dp))
 
@@ -335,4 +382,15 @@ fun InteropEntryCard(
             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
         )
     }
+}
+
+/** 账号卡未接线时的说明弹窗文案（接线后由 onAccountClick 真实跳转替代）。 */
+private fun accountNoticeText(state: AccountEntryUiState): String = when (state) {
+    AccountEntryUiState.LoggedOut ->
+        "登录 / 注册（手机号或邮箱 + 密码）：注册可选填邀请码" +
+            "（ML 开头，只用于付费减免，与设备绑定无关）。" +
+            "登录后账号手机号可自动预填到绑定页。账号页接线中，暂不能打开。"
+    is AccountEntryUiState.LoggedIn ->
+        "已登录 ${state.maskedIdentifier}。登录只是确认身份，" +
+            "不自动开通互通授权，查看对方内容仍要对方同意。"
 }

@@ -97,7 +97,7 @@ class InstallRequestReceiver : BroadcastReceiver() {
                     context = context,
                     title = "Update failed",
                     text = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE)
-                        ?: "System failed to update Paralino app."
+                        ?: "System failed to update My Love app."
                 )
                 updateComponent.appUpdateManager.cancelUpdate()
             }

@@ -240,7 +240,7 @@ private fun createDummyDeviceWithSession(
         osVersion = "17.2",
         clientType = "mobile",
         clientCode = "ios",
-        clientName = "Paralino iOS",
+        clientName = "My Love iOS",
         clientVersion = "1.0.0",
         clientEngine = "WebKit",
         clientEngineVersion = "17.2",

@@ -210,7 +210,7 @@ fun BatteryGuideScreen(
             }
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "不同系统版本菜单名称可能略有差别，找不到时在系统设置顶部搜索「电池」或「Paralino」。",
+                text = "不同系统版本菜单名称可能略有差别，找不到时在系统设置顶部搜索「电池」或「My Love」。",
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -276,7 +276,7 @@ private fun BatteryStatusCard(state: BatteryGuideUiState) {
             fg = interopAccentContent(),
             icon = CoreAppIcons.CheckCircle.asPainterResource(),
             title = "已加入白名单",
-            body = "系统允许 Paralino 被互通请求及时唤醒。仍建议按下方路径检查厂商的休眠名单，" +
+            body = "系统允许 My Love 被互通请求及时唤醒。仍建议按下方路径检查厂商的休眠名单，" +
                 "个别机型会另外把应用放进深度休眠。",
         )
         BatteryWhitelistStatus.NOT_GRANTED -> BatteryStatusStyle(
@@ -416,42 +416,42 @@ private fun BatteryGuideBullet(text: String) {
 internal fun batteryGuideSteps(manufacturer: DeviceManufacturer): List<String> =
     when (manufacturer) {
         DeviceManufacturer.SAMSUNG -> listOf(
-            "打开系统「设置 → 应用程序」，找到并点开 Paralino。",
+            "打开系统「设置 → 应用程序」，找到并点开 My Love。",
             "点「电池」，把使用方式改为「不受限制」。",
             "回到设置，打开「电池和设备维护 → 电池 → 后台使用限制」。",
-            "在「从未自动休眠的应用程序」里添加 Paralino；" +
+            "在「从未自动休眠的应用程序」里添加 My Love；" +
                 "如果它出现在「睡眠的应用程序」或「深度睡眠的应用程序」里，把它移除。",
             "回到本页点「重新检测状态」，确认显示「已加入白名单」。",
         )
         DeviceManufacturer.XIAOMI -> listOf(
-            "打开系统「设置 → 应用设置 → 应用管理」，找到 Paralino。",
+            "打开系统「设置 → 应用设置 → 应用管理」，找到 My Love。",
             "点「省电策略」，改为「无限制」。",
-            "在同一应用页打开「自启动」，允许 Paralino 自启动。",
-            "打开最近任务列表，长按 Paralino 卡片并锁定（加锁图标），防止一键清理杀掉。",
+            "在同一应用页打开「自启动」，允许 My Love 自启动。",
+            "打开最近任务列表，长按 My Love 卡片并锁定（加锁图标），防止一键清理杀掉。",
             "回到本页点「重新检测状态」确认。",
         )
         DeviceManufacturer.HUAWEI -> listOf(
-            "打开系统「设置 → 应用 → 应用启动管理」，找到 Paralino。",
+            "打开系统「设置 → 应用 → 应用启动管理」，找到 My Love。",
             "关闭「自动管理」，在弹窗里打开「允许自启动」「允许关联启动」「允许后台活动」。",
             "打开「设置 → 电池 → 更多电池设置（或应用耗电排行）」，" +
-                "确认 Paralino 没有被限制后台耗电。",
+                "确认 My Love 没有被限制后台耗电。",
             "回到本页点「重新检测状态」确认。",
         )
         DeviceManufacturer.OPPO -> listOf(
-            "打开系统「设置 → 电池 → 应用耗电管理」，找到 Paralino。",
+            "打开系统「设置 → 电池 → 应用耗电管理」，找到 My Love。",
             "打开「允许后台运行」和「允许自启动」（名称随 ColorOS 版本略有不同）。",
-            "打开「设置 → 应用管理 → Paralino → 耗电管理」，确认没有开启省电限制。",
+            "打开「设置 → 应用管理 → My Love → 耗电管理」，确认没有开启省电限制。",
             "回到本页点「重新检测状态」确认。",
         )
         DeviceManufacturer.VIVO -> listOf(
-            "打开系统「设置 → 电池 → 后台耗电管理」，找到 Paralino，改为「允许后台高耗电」或不限制。",
-            "打开「设置 → 应用与权限 → 应用管理 → Paralino」，打开「自启动」。",
+            "打开系统「设置 → 电池 → 后台耗电管理」，找到 My Love，改为「允许后台高耗电」或不限制。",
+            "打开「设置 → 应用与权限 → 应用管理 → My Love」，打开「自启动」。",
             "回到本页点「重新检测状态」确认。",
         )
         DeviceManufacturer.OTHER -> listOf(
-            "打开系统「设置 → 应用」，找到并点开 Paralino。",
+            "打开系统「设置 → 应用」，找到并点开 My Love。",
             "点「电池」（或「应用电池用量」），改为「不受限制」。",
-            "若有「特殊应用权限 → 忽略电池优化」，确认 Paralino 在允许列表里。",
+            "若有「特殊应用权限 → 忽略电池优化」，确认 My Love 在允许列表里。",
             "回到本页点「重新检测状态」确认。",
         )
     }

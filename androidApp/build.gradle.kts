@@ -68,7 +68,7 @@ android {
 
     applicationVariants.all {
         outputs.all {
-            val name = "Paralino"
+            val name = "MyLove"
             val sep = "_"
             val flavor = productFlavors[0].name.take(3)
             val buildType = buildType.name.take(1).uppercase()
@@ -85,7 +85,7 @@ android {
         versionCode = 1
         versionName = "1.0"
 
-        base.archivesName = "Paralino_v$versionName($versionCode)"
+        base.archivesName = "MyLove_v$versionName($versionCode)"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -276,7 +276,8 @@ android {
                 "sr",  // Serbian
                 "sv",  // Swedish
                 "tr",  // Turkish
-                "uk"   // Ukrainian
+                "uk",  // Ukrainian
+                "zh"   // Chinese (Simplified, default language)
             )
         )
     }
@@ -292,6 +293,8 @@ dependencies {
 
     // region android and kotlin
     implementation(libs.kotlin.stdlib)
+    // per-app 语言 AppCompatDelegate.setApplicationLocales（原仅传递依赖，显式声明）
+    implementation(libs.appcompat)
     implementation(libs.material)
     implementation(libs.legacy.support.core.utils)
 

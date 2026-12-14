@@ -1711,7 +1711,7 @@ private suspend fun saveQrImageToGallery(context: Context, provider: PayProvider
                 put(MediaStore.Images.Media.MIME_TYPE, "image/png")
                 put(
                     MediaStore.Images.Media.RELATIVE_PATH,
-                    Environment.DIRECTORY_PICTURES + "/Paralino",
+                    Environment.DIRECTORY_PICTURES + "/My Love",
                 )
                 put(MediaStore.Images.Media.IS_PENDING, 1)
             }

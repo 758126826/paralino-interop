@@ -66,7 +66,7 @@ fun Context.contactSupport() {
     val intent = Intent(Intent.ACTION_SENDTO)
     intent.setData(Uri.parse("mailto:")) // only email apps should handle this
     intent.putExtra(Intent.EXTRA_EMAIL, arrayOf(BackendResourceIDs.supportEmail))
-    intent.putExtra(Intent.EXTRA_SUBJECT, "Paralino support")
+    intent.putExtra(Intent.EXTRA_SUBJECT, "My Love support")
 
     val chooserIntent = Intent.createChooser(intent, MR.strings.setting_title_contactSupport.getString(this))
     chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)

@@ -83,6 +83,20 @@ data class BindUiState(
             BindClient.isValidPhone(BindClient.normalizePhone(lookupInput))
 }
 
+/**
+ * 账号手机号预填衔接（第十五阶段 B 组）：自有账号登录后，
+ * 账号手机号（AccountSessionStore.bindPhoneCandidate）自动作为
+ * 「我的手机号」绑定候选预填。只在尚未绑定、输入框为空、候选合法时
+ * 预填，不覆盖用户已输入内容；预填不等于已绑定，用户仍须点
+ * 绑定按钮确认，绑定成功也不自动开通互通授权。
+ */
+fun BindUiState.withAccountPhoneCandidate(candidate: String?): BindUiState {
+    if (myPhoneTail != null || myPhoneInput.isNotBlank()) return this
+    val normalized = candidate?.let { BindClient.normalizePhone(it) } ?: return this
+    if (!BindClient.isValidPhone(normalized)) return this
+    return copy(myPhoneInput = normalized)
+}
+
 /** 手机号输入过滤：只留数字、最多 11 位（粘贴 +86 时由 BindClient 规范化兜底）。 */
 fun sanitizePhoneInput(raw: String): String {
     val digits = raw.filter { it.isDigit() }
