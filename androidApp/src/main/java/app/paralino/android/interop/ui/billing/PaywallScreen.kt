@@ -72,6 +72,7 @@ import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
 import app.paralino.android.interop.screen.ScreenshotEscrowCopy
+import app.paralino.android.interop.ui.ContactWechatLink
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
@@ -1536,6 +1537,10 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             ),
         )
+
+        // 联系微信可点击行（点 JL39023 才弹窗二维码，不常驻显示图片；本屏仅此一处弹窗入口）
+        Spacer(Modifier.height(6.dp))
+        ContactWechatLink()
 
         // 闲鱼 / 爱发电入口（占位配置，未配置不展示，不放死链接）
         val configuredLinks = PurchaseLink.entries.filter { state.config.urlOf(it) != null }

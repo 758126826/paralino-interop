@@ -1,11 +1,15 @@
 package app.paralino.android.ui.settings
 
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.material.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.dp
+import app.paralino.android.interop.ui.ContactWechatLink
 import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.utils.extensions.contactSupport
@@ -44,6 +48,11 @@ fun GeneralInfoScreen(
             },
             onContactSupport = {
                 context.contactSupport()
+            },
+            contactWechatContent = {
+                Spacer(modifier = Modifier.height(4.dp))
+                ContactWechatLink()
+                Spacer(modifier = Modifier.height(4.dp))
             }
         )
     }

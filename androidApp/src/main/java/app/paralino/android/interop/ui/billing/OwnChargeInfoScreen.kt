@@ -25,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.paralino.android.interop.ui.ContactWechatLink
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 
@@ -115,5 +116,10 @@ fun OwnChargeInfoScreen(
                 style = MaterialTheme.typography.body1,
             )
         }
+
+        Spacer(Modifier.height(16.dp))
+
+        // 收费/退款问题联系作者微信（可点击行，点 JL39023 才弹窗二维码，不常驻显示图片）
+        ContactWechatLink()
     }
 }

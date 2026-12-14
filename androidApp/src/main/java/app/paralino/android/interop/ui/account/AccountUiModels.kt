@@ -150,6 +150,13 @@ interface AccountAuthActions {
      * 并清空密码输入；失败把中文文案填回 submitState.Failed。
      */
     fun onSubmit()
+
+    /**
+     * 游客进入：上层只写本机游客标记（GuestModeStore.setGuest）
+     * 并回调门控进主界面游客版；不创建账号、不发送任何注册信息。
+     * 游客可浏览地图与功能，绑定/邀请/付费/互通需注册/登录。
+     */
+    fun onGuestEnter()
 }
 
 /**

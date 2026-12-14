@@ -52,6 +52,8 @@ fun GeneralInfoScreenCore(
     onLicencesClick: () -> Unit,
     onShowOnboarding: () -> Unit,
     onContactSupport: () -> Unit,
+    // 联系微信可点击行插槽：common 层不引用安卓资源，由平台层注入（默认空，iOS 不受影响）
+    contactWechatContent: @Composable () -> Unit = {},
 ) {
     MessageDispatcherEffect(vm, appState)
     val uiState by vm.uiState.collectAsState()
@@ -82,6 +84,8 @@ fun GeneralInfoScreenCore(
         ) {
             onContactSupport()
         }
+        // 联系项下方：联系微信可点击行（点 JL39023 才弹窗二维码，平台层注入）
+        contactWechatContent()
         SettingsActionItem(
             name = stringResource(MR.strings.setting_title_libraries),
             icon = CoreAppIcons.LibraryBooks.asPainterResource(),

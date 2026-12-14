@@ -34,6 +34,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
 import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
+import app.paralino.android.interop.account.GuestModeStore
 import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.navigation.MainNavHost
@@ -112,15 +113,26 @@ fun RootApp(
 
         val uiState by vm.uiState.collectAsState()
 
-        // 主门控（第十七阶段）：只看自有会话。自有会话有效即进主界面，
-        // 无会话/已过期进自有账号页；上游账号状态不再决定进出。
+        // 主门控（第十七阶段 + 第二十二阶段游客）：自有会话或游客标记
+        // 任一有效即进主界面；都无/会话过期进自有账号页；上游账号
+        // 状态不再决定进出。游客只进主壳游客版（浏览地图与功能），
+        // 绑定/邀请/付费/互通拦截到注册/登录，不创建账号不上传信息。
         val context = LocalContext.current
         val sessionStore = remember(context) {
             AccountSessionStore(context.applicationContext)
         }
+        val guestModeStore = remember(context) {
+            GuestModeStore(context.applicationContext)
+        }
         var ownSession by remember(sessionStore) {
             mutableStateOf<AccountSession?>(sessionStore.load())
         }
+        var isGuest by remember(guestModeStore) {
+            mutableStateOf(guestModeStore.isGuest())
+        }
+        // 游客从主壳点「注册/登录」：临时回账号页，游客标记保留，
+        // 账号页返回即回游客主壳；注册/登录成功清除游客标记。
+        var guestWantsAuth by remember { mutableStateOf(false) }
         // 会话运行中过期：每分钟复查，过期即清会话回账号页。
         LaunchedEffect(sessionStore) {
             while (true) {
@@ -128,20 +140,56 @@ fun RootApp(
                 ownSession = sessionStore.load()
             }
         }
-        val onOwnAuthSuccess: () -> Unit = { ownSession = sessionStore.load() }
+        val onOwnAuthSuccess: () -> Unit = {
+            // 注册/登录成功清除游客标记，进已登录主界面。
+            guestModeStore.clear()
+            isGuest = false
+            guestWantsAuth = false
+            ownSession = sessionStore.load()
+        }
+        val onGuestEnter: () -> Unit = {
+            guestModeStore.setGuest()
+            isGuest = true
+            guestWantsAuth = false
+        }
+        val onExitGuestMode: () -> Unit = {
+            guestModeStore.clear()
+            isGuest = false
+            guestWantsAuth = false
+        }
         val onOwnLogout: () -> Unit = {
             sessionStore.clear()
+            guestModeStore.clear()
+            isGuest = false
+            guestWantsAuth = false
             ownSession = null
         }
 
         val session = ownSession
-        if (session == null) {
+        if (session == null && isGuest && !guestWantsAuth) {
+            // 游客主界面：游客模式标识、地图卡、互通八项（点击拦截）、
+            // 注册/登录入口、退出游客模式。
+            OwnMainShellScreen(
+                maskedIdentifier = "",
+                onLogout = onExitGuestMode,
+                isGuest = true,
+                onRegisterLoginClick = { guestWantsAuth = true },
+                onExitGuestMode = onExitGuestMode,
+            )
+        } else if (session == null) {
             AppStartScreen(
                 scaffoldState = scaffoldState,
                 start = AppScreen.LoggedOut.OwnAccount,
                 pendingDeeplink = null,
                 onDeeplinkComplete = { vm.setDeeplink(null) },
                 onAuthSuccess = onOwnAuthSuccess,
+                onGuestEnter = onGuestEnter,
+                // 游客从主壳来注册/登录时，账号页返回回游客主壳。
+                onAccountBack = if (isGuest) {
+                    { guestWantsAuth = false }
+                } else {
+                    null
+                },
             )
         } else {
             val upstreamReady = (uiState.userState as? Resource.Ready)
@@ -205,6 +253,8 @@ fun AppStartScreen(
     pendingDeeplink: DeeplinkType?,
     onDeeplinkComplete: () -> Unit,
     onAuthSuccess: () -> Unit = {},
+    onGuestEnter: () -> Unit = {},
+    onAccountBack: (() -> Unit)? = null,
 ) {
     // new back stack when start screen changes
     val appState = key(start) { rememberAppState(startScreen = start, scaffoldState = scaffoldState) }
@@ -232,7 +282,9 @@ fun AppStartScreen(
                 backStack = appState.navController.backStack,
                 onBack = { appState.navController.popBackStack() },
                 entryDecorators = rememberAppEntryDecorators(),
-                entryProvider = entryProvider { loggedOutEntries(appState, onAuthSuccess) }
+                entryProvider = entryProvider {
+                    loggedOutEntries(appState, onAuthSuccess, onGuestEnter, onAccountBack)
+                }
             )
         }
     }

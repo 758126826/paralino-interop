@@ -55,6 +55,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.account.AccountClient
 import app.paralino.android.interop.account.AccountIdentifierType
+import app.paralino.android.interop.ui.ContactWechatLink
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.interopAccentContent
@@ -349,6 +350,66 @@ fun AccountAuthScreen(
             if (!state.isRegister) {
                 AccountFieldHint("忘记密码：邮箱账号可用邮箱验证码重置；手机号账号请联系作者 JL39023。不要把密码发给任何人。")
             }
+        }
+
+        // 忘记密码联系作者：登录态下在表单卡下方放可点击联系行，点 JL39023 才弹窗二维码（注册态不展示，避免堆叠）
+        if (!state.isRegister) {
+            Spacer(Modifier.height(8.dp))
+            ContactWechatLink()
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        // 游客进入（第二十二阶段）：白玉底 + 嫩粉描边，按钮 ≥48dp。
+        // 只写本机游客标记进主界面游客版，不创建账号、不上传任何信息。
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colors.surface)
+                .border(
+                    1.dp,
+                    AppColors.accent.copy(alpha = 0.45f),
+                    RoundedCornerShape(20.dp),
+                )
+                .padding(20.dp),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(AppColors.accent.copy(alpha = 0.16f))
+                    .border(
+                        1.dp,
+                        AppColors.accent.copy(alpha = 0.55f),
+                        RoundedCornerShape(14.dp),
+                    )
+                    .clickable(enabled = !state.isSubmitting) {
+                        actions.onGuestEnter()
+                    }
+                    .padding(horizontal = 16.dp, vertical = 12.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "游客进入",
+                    style = MaterialTheme.typography.button.copy(
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 16.sp,
+                        color = interopAccentContent(),
+                    ),
+                    maxLines = 1,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "游客可浏览地图与功能介绍，不用注册、不会上传任何信息。" +
+                    "绑定对方设备、邀请好友、付费开通和互通请求需要先注册/登录。",
+                style = MaterialTheme.typography.body2.copy(
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                ),
+            )
         }
 
         Spacer(Modifier.height(16.dp))
@@ -703,6 +764,7 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onEmailCodeInputChange(raw: String) = Unit
     override fun onSendEmailCode() = Unit
     override fun onSubmit() = Unit
+    override fun onGuestEnter() = Unit
 }
 
 @Preview(name = "登录 · 手机号浅色", showBackground = true, heightDp = 900)

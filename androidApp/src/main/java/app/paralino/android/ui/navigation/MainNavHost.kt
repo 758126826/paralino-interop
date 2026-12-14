@@ -378,21 +378,30 @@ fun EntryProviderScope<NavKey>.commonEntries(appState: MainAppState) {
  * 上游 Appwrite 登录/注册/邮箱验证/找回/资料设置界面全部不可达——
  * 旧路由保留定义（深链/旧状态不崩），但一律落自有账号页，
  * 不渲染上游界面、不发上游验证邮件、注册数据只进自有 ECS relay。
+ *
+ * 第二十二阶段：onAuthSuccess 必须真正回调门控（此前误写成
+ * popBackStack，注册/登录成功后门控不刷新）；游客进入经
+ * [onGuestEnter] 回调门控进主界面游客版；游客从主壳来时
+ * [onAccountBack] 让账号页返回回游客主壳（null 时普通返回）。
  */
 fun EntryProviderScope<NavKey>.loggedOutEntries(
     appState: MainAppState,
     onAuthSuccess: () -> Unit = {},
+    onGuestEnter: () -> Unit = {},
+    onAccountBack: (() -> Unit)? = null,
 ) {
     entry<AppScreen.LoggedOut.OwnAccount> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.Welcome> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.WelcomeOnboarding> {
@@ -409,44 +418,51 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
     }
     entry<AppScreen.LoggedOut.Login> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.ProfileSetup> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.AccountRecovery> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.PasswordConfirmation> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.EmailVerification>(metadata = slideTransitionMetadata) {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.ChangeEmail>(metadata = slideTransitionMetadata) {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
     entry<AppScreen.LoggedOut.PasswordReset> {
         AccountAuthHostScreen(
-            onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onBack = { onAccountBack?.invoke() ?: appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+            onGuestEnter = onGuestEnter,
         )
     }
 }

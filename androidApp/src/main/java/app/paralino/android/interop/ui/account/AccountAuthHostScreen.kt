@@ -25,6 +25,7 @@ import app.paralino.android.interop.account.AccountAuthResult
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.EmailCodePurpose
 import app.paralino.android.interop.account.EmailCodeSendResult
+import app.paralino.android.interop.account.GuestModeStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -49,17 +50,25 @@ import kotlinx.coroutines.launch
  * 会话保存（第二十阶段）：saveWithResult 降级保存成功即登录成功，
  * 成功文案明示备用方式与诊断码；两种方式都失败才报失败并带
  * 诊断码。顶部 statusBarsPadding 防标题被状态栏压住。
+ *
+ * 游客进入（第二十二阶段）：「游客进入」只写本机游客标记
+ * （[GuestModeStore]）并经 [onGuestEnter] 回调门控进主界面游客版，
+ * 不创建账号、不发送任何注册信息；注册/登录成功清除游客标记。
  */
 @Composable
 fun AccountAuthHostScreen(
     onBack: () -> Unit,
     onAuthSuccess: (() -> Unit)? = null,
+    onGuestEnter: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val sessionStore = remember(context) {
         AccountSessionStore(context.applicationContext)
+    }
+    val guestModeStore = remember(context) {
+        GuestModeStore(context.applicationContext)
     }
     val client = remember(sessionStore) {
         ServerConfig.accountClient(sessionStore.authTokenProvider())
@@ -94,7 +103,7 @@ fun AccountAuthHostScreen(
         }
     }
 
-    val actions = remember(client, sessionStore, serverConfigured) {
+    val actions = remember(client, sessionStore, guestModeStore, serverConfigured, onGuestEnter) {
         object : AccountAuthActions {
             override fun onBack() = onBack()
 
@@ -223,6 +232,8 @@ fun AccountAuthHostScreen(
                             val saveResult =
                                 sessionStore.saveWithResult(result.session)
                             if (saveResult.saved) {
+                                // 注册/登录成功清除游客标记（第二十二阶段）。
+                                guestModeStore.clear()
                                 onAuthSuccess?.invoke()
                                 val baseMessage = if (submitting.isRegister) {
                                     "注册成功，已登录：${result.session.maskedIdentifier}"
@@ -267,6 +278,19 @@ fun AccountAuthHostScreen(
                             submitState = AccountSubmitUiState.Failed(result.message),
                         )
                     }
+                }
+            }
+
+            override fun onGuestEnter() {
+                // 游客进入：只写本机标记并回调门控，不创建账号、
+                // 不发送任何注册信息、不上传任何数据。
+                guestModeStore.setGuest()
+                if (onGuestEnter != null) {
+                    onGuestEnter()
+                } else {
+                    // 无门控回调（如主界面内打开账号页）：返回上一页，
+                    // 游客标记已落本机，门控下次判定生效。
+                    onBack()
                 }
             }
         }
