@@ -320,7 +320,7 @@ class FileVaultRepository(
     private fun persistIndexLocked(items: List<VaultItem>) {
         rootDir.mkdirs()
         val tmpFile = File(rootDir, "$INDEX_FILE_NAME.tmp")
-        val text = json.encodeToString(VaultIndex(items.toList()))
+        val text = json.encodeToString(VaultIndex(items = items.toList()))
         FileOutputStream(tmpFile).use { out ->
             out.write(text.toByteArray(Charsets.UTF_8))
             out.flush()
