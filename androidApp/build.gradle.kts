@@ -356,6 +356,12 @@ dependencies {
     implementation(libs.kotlinx.coroutines.core)
     implementation(libs.kotlinx.datetime)
     implementation(libs.kotlinx.serialization.json)
+
+    // 互通：WebRTC 实时屏幕/摄像头/麦克风 + DataChannel（DTLS-SRTP 默认加密）。
+    // 体积大、多 ABI .so：direct 已限 arm64-v8a/x86_64；playStore 靠 AAB 分包。
+    implementation(libs.webrtc.android)
+    // 互通：敏感内容屏蔽 OCR（捆绑中文模型，约数 MB/ABI，离线、无 GMS 依赖）。
+    implementation(libs.mlkit.text.recognition.chinese)
     // endregion
 }
 

@@ -75,6 +75,10 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data class GroupSettings(val groupId: String) : AppScreen
 
+        /** 互通面板宿主（选成员 → InteropPanelScreen）；只传 groupId，状态以会话层为准。 */
+        @Serializable
+        data class InteropPanel(val groupId: String) : AppScreen
+
         @Serializable
         data class BatteryNotificationSettings(val groupId: String) : AppScreen
 

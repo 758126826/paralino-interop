@@ -9,6 +9,7 @@ import androidx.compose.material.Scaffold
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import app.paralino.android.interop.ui.InteropEntryCard
 import app.paralino.android.notification.rememberNotificationsPermissionHandler
 import app.paralino.android.tracking.rememberLocationPermissionHandler
 import app.paralino.android.ui.main.MainAppState
@@ -62,6 +63,17 @@ private fun GroupDetailScreen(
             DefaultToolbar(
                 title = null,
                 navigationIcon = { ToolbarButtons.Close { appState.navController.popBackStack() } }
+            )
+        },
+        // 互通入口（第八阶段 C 组）：底部常驻卡，跳互通面板选成员；
+        // 对方同意/付费/屏蔽门禁在面板与会话层执行，入口本身不产生访问。
+        bottomBar = {
+            InteropEntryCard(
+                onClick = {
+                    appState.navController.navigate(
+                        AppScreen.MainHome.InteropPanel(groupId = groupId)
+                    )
+                }
             )
         }
     ) {

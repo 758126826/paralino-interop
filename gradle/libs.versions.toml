@@ -42,6 +42,11 @@ sqlite = "2.7.1"
 ksp = "2.3.12"
 googlePlayReview = "2.0.2"
 unifiedPushConnector = "3.3.5"
+# 互通（第八阶段 C 组）：org.webrtc:google-webrtc 已不在 Maven Central，
+# 用维护中的预编译线 io.github.webrtc-sdk:android（包名仍 org.webrtc.*，BSD-3-Clause）。
+webrtcAndroid = "150.7871.10"
+# ML Kit 捆绑中文模型（direct 去谷歌版离线可用，不依赖 GMS 下载）。
+mlkitTextRecognitionChinese = "16.0.1"
 
 [libraries]
 androidx-preference-ktx = { module = "androidx.preference:preference-ktx", version.ref = "preferenceKtx" }
@@ -119,6 +124,8 @@ sqlite-bundled = { module = "androidx.sqlite:sqlite-bundled", version.ref = "sql
 play-review = { module = "com.google.android.play:review-ktx", version.ref = "googlePlayReview" }
 
 unifiedPush-connector = { module = "org.unifiedpush.android:connector", version.ref = "unifiedPushConnector" }
+webrtc-android = { module = "io.github.webrtc-sdk:android", version.ref = "webrtcAndroid" }
+mlkit-text-recognition-chinese = { module = "com.google.mlkit:text-recognition-chinese", version.ref = "mlkitTextRecognitionChinese" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

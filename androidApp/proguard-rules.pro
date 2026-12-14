@@ -146,3 +146,8 @@
 
 #create a merged proguard file of all modules and default proguard rules
 -printconfiguration proguard-merged-config.txt
+# 互通 WebRTC / ML Kit：native JNI 回调类名不可混淆（AAR 自带 consumer rules 为主，此处兜底）
+-keep class org.webrtc.** { *; }
+-dontwarn org.webrtc.**
+-keep class com.google.mlkit.** { *; }
+-dontwarn com.google.mlkit.**

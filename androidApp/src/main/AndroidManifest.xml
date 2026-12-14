@@ -20,7 +20,59 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
+    <!-- 互通（interop）通知：API 33+ 运行时申请；拒绝时常驻提示不可见，
+         上层应提示用户并可选择不开始共享，不得静默共享。 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- 互通：屏幕共享/截屏（MediaProjection）。API 34+ 强制类型权限；
+         系统弹窗每次会话必弹，常设授权也不能免除。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PROJECTION" />
+
+    <!-- 互通：摄像头/麦克风。运行时申请；系统指示器不可隐藏。
+         付费门禁、对方同意、常设授权范围校验均在启动采集前由上层完成。 -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CAMERA" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MICROPHONE" />
+
+    <!-- 互通：相册。Photo Picker 路径不需要权限；仅用户选择共享整个相册时
+         运行时申请 READ_MEDIA_IMAGES。VISUAL_USER_SELECTED 是 API 34+
+         部分授权时系统授予的状态，不要当作全量申请目标。 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
+
+    <!-- 互通：应用使用情况 + 敏感 App 前台包名推断（本机屏蔽决策）。
+         特殊权限：声明后仍须用户在系统设置手动授予「使用情况访问」，
+         代码只能跳转 Settings.ACTION_USAGE_ACCESS_SETTINGS 引导，不能代开。
+         tools:ignore 仅抑制 lint 的 ProtectedPermissions 误报，不改变授予方式。 -->
+    <uses-permission
+        android:name="android.permission.PACKAGE_USAGE_STATS"
+        tools:ignore="ProtectedPermissions" />
+
+    <!-- 互通：应用锁生物识别（普通权限，安装时授予，无运行时弹窗）。
+         只调系统 BiometricPrompt，不采集/保存人脸或指纹模板。 -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
+    <!-- 互通：服务器唤醒后弹确认。Android 14+ 默认仅来电/闹钟类自动授予，
+         其余须用户在系统设置手动授予；被拒时降级高优先级通知，
+         绝不静默开始会话。Play 上架须申报用途。 -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT" />
+
+    <!-- 互通：唤醒短时处理（拉命令→解密→弹确认，限时 WakeLock）。
+         不是保活手段；会话期间禁止长期持有。 -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
+
+    <!-- REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 已在上方声明（定位后台用）：
+         互通唤醒复用同一权限做电池优化白名单引导，须用户手动设置；
+         不设置可能收不到唤醒，Play 上架须申报豁免理由。此处不重复声明。 -->
+
+    <!-- 摄像头/麦克风硬件非必需：无硬件设备仍可安装，其余互通功能可用。 -->
+    <uses-feature
+        android:name="android.hardware.camera"
+        android:required="false" />
+    <uses-feature
+        android:name="android.hardware.microphone"
+        android:required="false" />
 
     <uses-permission android:name="android.permission.WRITE_EXTERNAL_STORAGE" tools:node="remove"/>
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
@@ -140,6 +192,34 @@
             android:name="androidx.work.impl.foreground.SystemForegroundService"
             android:foregroundServiceType="shortService"
             tools:node="merge" />
+
+        <!-- 互通前台服务：全部 exported=false，只能由本应用在对方同意
+             （或常设授权覆盖）+ 系统弹窗/权限通过后启动；常驻小字通知
+             +「停止」action 见 notification/CompactShareNotification。 -->
+        <service
+            android:name=".interop.screen.ScreenShareService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
+        <service
+            android:name=".interop.camera.CameraShareService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="camera|microphone" />
+
+        <service
+            android:name=".interop.audio.MicShareService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="microphone" />
+
+        <!-- 互通唤醒通知「拒绝」/划掉动作：只认本应用 PendingIntent
+             （显式 Intent，无 intent-filter），外部应用发不进来。 -->
+        <receiver
+            android:name=".interop.wake.WakeActionReceiver"
+            android:enabled="true"
+            android:exported="false" />
 
         <receiver
             android:name=".tracking.LocationStartBroadcastReceiver"

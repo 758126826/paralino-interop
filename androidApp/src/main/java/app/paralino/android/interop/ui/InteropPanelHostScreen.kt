@@ -1,0 +1,316 @@
+package app.paralino.android.interop.ui
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Scaffold
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.core.models.Payload
+import app.paralino.core.presentation.groups.detail.GroupDetailViewModel
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
+import app.paralino.core.ui.components.DefaultToolbar
+import app.paralino.core.ui.components.ToolbarButtons
+import app.paralino.core.ui.theme.AppColors
+import org.koin.androidx.compose.koinViewModel
+import org.koin.core.parameter.parametersOf
+
+/**
+ * 互通入口宿主（第八阶段 C 组接线，未编译、未真机验证）。
+ *
+ * 路径：群组详情底部「互通」卡 → 本页选成员 → [InteropPanelScreen]。
+ * 成员数据复用既有 [GroupDetailViewModel]（与群组详情同一 VM），
+ * 不新增数据层；排除自己（互通对象是对方设备）。
+ *
+ * 门禁保持：面板传 paidFeaturesUnlocked=false —— 付费四项（屏幕/截屏/
+ * 前置/后置摄像头）锁 + ¥50 角标保留，点击只弹说明，不发起请求；
+ * 免费项点击同样只弹「对方同意后才能查看」说明。真实发起流程
+ * （PaywallGate → consent.request → 对方弹窗/常设授权 → 系统弹窗）
+ * 待信令/权益接线后替换 [notice] 弹窗，见 WIRING_STAGE8C.md。
+ * 本页不产生任何访问，不绕过同意、付费、屏蔽任一门禁。
+ */
+@Composable
+fun InteropPanelHostScreen(
+    groupId: String,
+    onBack: () -> Unit,
+    vm: GroupDetailViewModel = koinViewModel { parametersOf(groupId) },
+) {
+    val uiState by vm.uiState.collectAsState()
+    var selectedMember by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+
+    Scaffold(
+        modifier = Modifier
+            .background(MaterialTheme.colors.background)
+            .safeDrawingPadding(),
+        topBar = {
+            DefaultToolbar(
+                title = null,
+                navigationIcon = { ToolbarButtons.Close { onBack() } },
+            )
+        },
+    ) { padding ->
+        val member = selectedMember
+        if (member != null) {
+            InteropPanelScreen(
+                memberName = member.second,
+                memberSubtitle = "互通确认 · 对方同意后才能查看",
+                statuses = emptyList(),
+                paidFeaturesUnlocked = false,
+                onPaidFeatureLockedClick = { feature ->
+                    notice = "「${feature.title}」是付费功能，¥50 一次性解锁后才能发起。" +
+                        "买的是本机使用权，对方仍需同意后才能查看。"
+                },
+                onFeatureClick = { feature ->
+                    notice = "「${feature.title}」需要对方同意：${feature.consentDetail}" +
+                        "发起请求功能接线中，本页暂不发送请求。"
+                },
+                onStopFeature = { },
+                onBack = { selectedMember = null },
+                modifier = Modifier.padding(padding),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp, bottom = 32.dp),
+            ) {
+                Text(
+                    text = "互通",
+                    style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "选择一位成员。每一项都要对方点「同意」后才会开始，" +
+                        "没有静默查看；屏幕与摄像头为 ¥50 付费功能。",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                        lineHeight = 20.sp,
+                    ),
+                )
+                Spacer(Modifier.height(16.dp))
+
+                when (val state = uiState) {
+                    is Payload.Success -> {
+                        val others = state.data.members
+                            .map { it.memberState }
+                            .filter { !it.isCurrentUser }
+                            .distinctBy { it.memberId }
+                        if (others.isEmpty()) {
+                            InteropHostHint("这个群组里还没有其他成员，先邀请成员加入。")
+                        } else {
+                            others.forEach { memberState ->
+                                InteropMemberRow(
+                                    name = memberState.name,
+                                    onClick = {
+                                        selectedMember =
+                                            memberState.memberId to memberState.name
+                                    },
+                                )
+                                Spacer(Modifier.height(12.dp))
+                            }
+                        }
+                    }
+                    is Payload.Error -> InteropHostHint("成员加载失败，返回后重试。")
+                    else -> InteropHostHint("正在加载成员…")
+                }
+            }
+        }
+    }
+
+    notice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text("互通确认") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { notice = null }) { Text("知道了") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun InteropMemberRow(name: String, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                width = 1.dp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.08f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(
+                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
+                        listOf(AppColors.accent, AppColors.accentDark),
+                    ),
+                ),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = name.trim().take(1).ifEmpty { "?" },
+                style = MaterialTheme.typography.subtitle1.copy(
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name,
+                style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                text = "对方同意后才能查看 · 屏幕/摄像头 ¥50",
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            painter = CoreAppIcons.ChevronRight.asPainterResource(),
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+        )
+    }
+}
+
+@Composable
+private fun InteropHostHint(text: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(16.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = CoreAppIcons.ShieldLock.asPainterResource(),
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = interopAccentContent(),
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                lineHeight = 20.sp,
+            ),
+        )
+    }
+}
+
+/**
+ * 群组详情底部「互通」入口卡。风格与互通面板一致（surface 卡、accent 图标块），
+ * 文案中文明示对方同意与付费项，不误导为可直接查看。
+ */
+@Composable
+fun InteropEntryCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp, vertical = 10.dp)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                width = 1.dp,
+                color = AppColors.accent.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        androidx.compose.foundation.layout.Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(RoundedCornerShape(14.dp))
+                .background(AppColors.accent.copy(alpha = 0.16f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Icon(
+                painter = CoreAppIcons.Communication.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(24.dp),
+                tint = interopAccentContent(),
+            )
+        }
+        Spacer(Modifier.width(14.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "互通",
+                style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+            )
+            Text(
+                text = "对方同意后才能查看 · 屏幕/摄像头 ¥50",
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        Icon(
+            painter = CoreAppIcons.ChevronRight.asPainterResource(),
+            contentDescription = null,
+            modifier = Modifier.size(22.dp),
+            tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+        )
+    }
+}

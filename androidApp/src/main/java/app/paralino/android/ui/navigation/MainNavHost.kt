@@ -12,6 +12,7 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import app.paralino.android.interop.ui.InteropPanelHostScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
 import app.paralino.android.ui.groups.GroupCreateScreen
@@ -128,6 +129,12 @@ fun EntryProviderScope<NavKey>.homeEntries(
     }
     entry<AppScreen.MainHome.GroupDetails> {
         GroupDetailScreen(appState = appState, groupId = it.groupId)
+    }
+    entry<AppScreen.MainHome.InteropPanel> {
+        InteropPanelHostScreen(
+            groupId = it.groupId,
+            onBack = { appState.navController.popBackStack() },
+        )
     }
     entry<AppScreen.MainHome.GroupSettings> {
         GroupSettingsScreen(appState = appState, groupId = it.groupId)

@@ -669,3 +669,33 @@ notification/ 包而非 screen/，避免 camera/audio 反向依赖 screen 包）
 - 待接线：PaywallActions 的 ViewModel 实现（调 ClaimClient/
   LicenseRedeemClient、状态回流、打开自动查状态）；联系方式微信号/QQ
   TODO 待 Young 提供。未编译、未真机、claim 接口未联调。
+
+---
+
+## 第八阶段 C 组：安卓接线落地（2026-12-14，验证用）
+
+细节见同目录 `WIRING_STAGE8C.md`，本节只记要点。未编译、未提交、未部署。
+
+- Manifest（main）：新增 CAMERA/RECORD_AUDIO、FOREGROUND_SERVICE_CAMERA/
+  MICROPHONE/MEDIA_PROJECTION、PACKAGE_USAGE_STATS（tools:ignore）、
+  USE_BIOMETRIC、USE_FULL_SCREEN_INTENT、WAKE_LOCK、READ_MEDIA_IMAGES/
+  VISUAL_USER_SELECTED、uses-feature 非必需；POST_NOTIFICATIONS 与
+  REQUEST_IGNORE_BATTERY_OPTIMIZATIONS 已有不重复；三共享服务
+  （mediaProjection / camera|microphone / microphone，exported=false）+
+  WakeActionReceiver 已声明。flavor manifest 未改。
+- UI 入口：群组详情底部互通卡 → `AppScreen.MainHome.InteropPanel(groupId)` →
+  `InteropPanelHostScreen`（复用 GroupDetailViewModel 选成员）→
+  `InteropPanelScreen`（paidFeaturesUnlocked=false，付费锁+¥50 保留，
+  点击只弹门禁说明，不发送请求）。真实发起待信令/权益接线。
+- WebRTC：`org.webrtc:google-webrtc` 已不在 Maven Central，改用
+  `io.github.webrtc-sdk:android:150.7871.10`（BSD-3-Clause，包名 org.webrtc.*），
+  依赖已加。`webrtc/WebRtcPeerImpl.kt` 真实实现骨架：PeerConnectionFactory、
+  屏幕帧打码 hook 在编码前（无 hook 丢帧 fail-closed）、Camera2Capturer、
+  JavaAudioDeviceModule 麦克风、信令桥走 relay WebSocket、TURN 从
+  /turn/config 下发、DTLS-SRTP 默认加密、relayOnly 可选。
+- OCR：`com.google.mlkit:text-recognition-chinese:16.0.1` 捆绑中文模型
+  依赖已加；`masking/MlKitOcrEngine.kt` 实现 OcrEngine，失败抛
+  OcrUnavailableException 保持 fail-closed，敏感行无矩形整帧屏蔽。
+- 编译风险：WebRTC M150 Observer/API 签名、ML Kit 与 AGP 9.5/compileSdk 37
+  兼容、AAR 体积/ABI/16KB 对齐、宿主复用 GroupDetailViewModel——
+  云端编译后逐项核对，清单见 WIRING_STAGE8C.md 第 6 节。
