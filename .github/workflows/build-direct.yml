@@ -28,7 +28,7 @@ jobs:
           sdkmanager --list 2>/dev/null | grep -E 'platforms;android-3[67]' || true
           sdkmanager "platforms;android-37.0" "build-tools;37.0.0" "platform-tools" || sdkmanager "platforms;android-37" "build-tools;37.0.0" "platform-tools"
 
-      - name: Cache Gradle (incremental: resume from where it failed)
+      - name: Cache Gradle incremental
         uses: actions/cache@v4
         with:
           path: |
