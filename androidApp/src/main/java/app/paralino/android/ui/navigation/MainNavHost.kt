@@ -26,6 +26,7 @@ import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
 import app.paralino.android.interop.account.AccountSessionStore
+import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.InteropPanelHostScreen
 import app.paralino.android.interop.ui.account.AccountAuthHostScreen
 import app.paralino.android.interop.ui.account.AccountEntryUiState
@@ -33,6 +34,7 @@ import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
+import app.paralino.android.interop.ui.parity.FeatureParityScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
 import app.paralino.android.ui.groups.GroupCreateScreen
@@ -137,7 +139,13 @@ fun EntryProviderScope<NavKey>.homeEntries(
     onGuestRegisterLogin: () -> Unit = {},
 ) {
     entry<AppScreen.MainHome.MainMap> {
-        MapHomeScreen(appState = appState, groupId = it.groupId, onClose = onAppClose, isGuest = isGuest)
+        MapHomeScreen(
+            appState = appState,
+            groupId = it.groupId,
+            onClose = onAppClose,
+            isGuest = isGuest,
+            onGuestRegisterLogin = onGuestRegisterLogin,
+        )
     }
     entry<AppScreen.MainHome.GroupDetails> {
         if (isGuest) {
@@ -216,6 +224,46 @@ fun EntryProviderScope<NavKey>.homeEntries(
             },
             onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
         )
+    }
+    // 主界面宫格直达（第二十八阶段问题 3）：带功能参数进互通
+    // 面板宿主先选成员，选完直接发起该功能请求；游客在宫格内
+    // 已拦截，这里再兜底拦截注册。功能线名无效时 initialFeature
+    // 为空，退回普通选成员面板，不崩溃。
+    entry<AppScreen.MainHome.OwnInteropFeature> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+            return@entry
+        }
+        val context = LocalContext.current
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
+        InteropPanelHostScreen(
+            groupId = null,
+            onBack = { appState.navController.popBackStack() },
+            accountEntryState = AccountEntryUiState.fromSession(sessionStore.load()),
+            onAccountClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+            },
+            onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
+            initialFeature = InteropFeature.fromWireName(it.featureWireName),
+        )
+    }
+    // 主界面宫格「更多功能」：功能对照补齐页，游客拦截注册。
+    entry<AppScreen.MainHome.OwnMoreFeatures> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+        } else {
+            FeatureParityScreen(
+                onBack = { appState.navController.popBackStack() },
+            )
+        }
     }
     entry<AppScreen.MainHome.GroupSettings> {
         GroupSettingsScreen(appState = appState, groupId = it.groupId)

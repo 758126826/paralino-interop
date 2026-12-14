@@ -83,8 +83,77 @@ class BorrowedStore(context: Context) {
         prefs.edit().putString(KEY_EVENTS, json.encodeToString(next)).apply()
     }
 
+    /** 清除本机事件记录与家人动态；游标与已见集合保留，防重复弹通知。 */
     fun clearEvents() {
-        prefs.edit().remove(KEY_EVENTS).apply()
+        prefs.edit().remove(KEY_EVENTS).remove(KEY_RECEIVED).apply()
+    }
+
+    /** 发件箱里还没投递成功的本机事件（旧到新，逐条重试）。 */
+    fun pendingEvents(): List<BorrowedEvent> =
+        loadEvents()
+            .filter { !it.delivered && !it.isReceived }
+            .sortedBy { it.createdAtMs }
+
+    /** relay 信箱确认收下后回写投递状态（至少一个群组收下即算投递）。 */
+    fun markDelivered(eventId: String) {
+        val current = loadEvents()
+        if (current.none { it.id == eventId && !it.delivered }) return
+        val next = current.map {
+            if (it.id == eventId) it.copy(delivered = true) else it
+        }
+        prefs.edit().putString(KEY_EVENTS, json.encodeToString(next)).apply()
+    }
+
+    // ------------------------------------------------------------ 家人动态
+
+    fun loadReceived(): List<BorrowedEvent> {
+        val raw = prefs.getString(KEY_RECEIVED, null) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<BorrowedEvent>>(raw)
+        }.getOrDefault(emptyList())
+            .sortedByDescending { it.createdAtMs }
+    }
+
+    fun appendReceived(event: BorrowedEvent) {
+        val current = loadReceived()
+        if (current.any { it.id == event.id && it.groupId == event.groupId }) return
+        val next = (listOf(event) + current).take(MAX_EVENTS)
+        prefs.edit().putString(KEY_RECEIVED, json.encodeToString(next)).apply()
+    }
+
+    // ------------------------------------------------------------ 信箱游标与防重
+
+    /** 某群组已拉取到的服务器序号游标（0 = 还没拉过）。 */
+    fun groupCursor(groupId: String): Long =
+        prefs.getLong(KEY_CURSOR_PREFIX + groupId, 0L)
+
+    fun saveGroupCursor(groupId: String, cursor: Long) {
+        if (cursor > groupCursor(groupId)) {
+            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor).apply()
+        } else if (cursor < groupCursor(groupId)) {
+            // 服务器游标自愈（存储重置等）时允许回退，避免卡死漏收。
+            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor).apply()
+        }
+    }
+
+    /**
+     * 标记一条家人事件已见；返回 true 表示第一次见（应弹通知），
+     * false 表示已见过（重复拉取/回执失败重试时不重复弹）。
+     */
+    @Synchronized
+    fun markSeen(groupId: String, eventId: String): Boolean {
+        val key = groupId + "\n" + eventId
+        val seen = prefs.getStringSet(KEY_SEEN, emptySet())?.toMutableSet()
+            ?: mutableSetOf()
+        if (key in seen) return false
+        seen += key
+        val trimmed = if (seen.size > MAX_SEEN) {
+            seen.drop(seen.size - MAX_SEEN).toSet()
+        } else {
+            seen
+        }
+        prefs.edit().putStringSet(KEY_SEEN, trimmed).apply()
+        return true
     }
 
     fun newEventId(): String =
@@ -95,9 +164,13 @@ class BorrowedStore(context: Context) {
         const val KEY_TRACK = "track_points_v1"
         const val KEY_FENCE_STATE = "fence_presence_v1"
         const val KEY_EVENTS = "events_v1"
+        const val KEY_RECEIVED = "received_events_v1"
+        const val KEY_CURSOR_PREFIX = "group_event_cursor_"
+        const val KEY_SEEN = "group_event_seen_v1"
 
         /** 约 10 秒一个点时可存两天多；超限丢最旧。 */
         const val MAX_TRACK_POINTS = 20_000
         const val MAX_EVENTS = 200
+        const val MAX_SEEN = 1000
     }
 }

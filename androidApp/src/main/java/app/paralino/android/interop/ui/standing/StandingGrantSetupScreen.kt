@@ -35,7 +35,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
@@ -218,8 +217,8 @@ internal fun StandingGrantForm(
                 subtitle = if (state.saveAllowed) {
                     "已允许：对方可将自动执行的内容保存到其手机中随时查看，" +
                         "保存、查看、删除、导出都会留下双方可见的记录。" +
-                        // 第十一阶段：常设保存含截屏完整图加密托管，须明示。
-                        ScreenshotEscrowCopy.CONSENT_SAVE_SCREENSHOT
+                        "截屏完整显示；验证码等敏感内容在源头已屏蔽，" +
+                        "保存下来的也是屏蔽后的画面。"
                 } else {
                     "不允许：对方只能查看，不能把内容保存到其手机中随时查看"
                 },
@@ -257,7 +256,8 @@ internal fun StandingGrantForm(
         StandingSectionCard(
             icon = CoreAppIcons.NotificationsActive.asPainterResource(),
             title = "每天的时间段",
-            subtitle = "可选。只在时间段内自动执行；时间段外回到逐次确认窗，由你当场决定。",
+            subtitle = "可选，不选默认全天、照样能开通。选了则只在时间段内" +
+                "自动执行；时间段外回到逐次确认窗，由你当场决定。",
         ) {
             StandingSwitchRow(
                 icon = CoreAppIcons.AccessTime.asPainterResource(),
@@ -342,6 +342,18 @@ internal fun StandingGrantForm(
         }
         Spacer(Modifier.height(18.dp))
 
+        if (state.timeWindow.enabled && !state.timeWindow.isValid) {
+            Text(
+                text = "时间段开始和结束不能是同一时刻：改一下时间，" +
+                    "或关掉「限定时间段」按全天开通。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    lineHeight = 17.sp,
+                ),
+            )
+            Spacer(Modifier.height(10.dp))
+        }
         if (state.enabledCount == 0) {
             Text(
                 text = if (isEdit) {
@@ -402,7 +414,9 @@ internal fun StandingGrantForm(
                         "开通常设授权（${state.enabledCount} 项）"
                     },
                     onClick = callbacks::onConfirm,
-                    enabled = state.canConfirm,
+                    // 不用 disabled 静默吞点击：没开项/时间段不对时
+                    // 点下去由宿主弹窗说清原因（第二十八阶段问题 2）。
+                    enabled = !state.isSaving,
                     icon = CoreAppIcons.Check.asPainterResource(),
                     modifier = Modifier.weight(1.3f),
                 )

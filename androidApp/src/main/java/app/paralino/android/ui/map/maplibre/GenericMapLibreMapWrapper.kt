@@ -78,6 +78,8 @@ fun rememberMapLibreMapState(
     mapLayer: MapLayer? = null,
     // 路况防缓存时间戳：切到路况时传新值拿最新路况，见 AmapMapStyle。
     trafficTimestampMs: Long = 0L,
+    // 瓦片源：探活失败时页面切到备用源（换域名族），见 MapTileProbe。
+    tileSource: TileSource = TileSource.PRIMARY,
     // 重试重建地图时传入上次相机，避免视角跳回中国全境；为空用中国默认视角。
     initialCameraPosition: CameraPosition? = null,
     content: @Composable @MaplibreComposable () -> Unit,
@@ -91,13 +93,20 @@ fun rememberMapLibreMapState(
     // mapProvider 仅保留设置兼容，样式统一走 AmapMapStyle。
     // 样式对象必须 remember：每次重组新建 BaseStyle 可能被当成换样式，
     // 反复重载底图、瓦片永远加载不完、Idle 不触发（真机空白主因之一）。
-    val mapStyle = remember(mapLayer, isSatelliteMode, isSystemInDarkTheme, trafficTimestampMs) {
+    val mapStyle = remember(
+        mapLayer,
+        isSatelliteMode,
+        isSystemInDarkTheme,
+        trafficTimestampMs,
+        tileSource,
+    ) {
         BaseStyle.Json(
             if (mapLayer != null) {
                 AmapMapStyle.styleJson(
                     layer = mapLayer,
                     dark = isSystemInDarkTheme,
                     trafficTimestampMs = trafficTimestampMs,
+                    source = tileSource,
                 )
             } else {
                 AmapMapStyle.styleJson(satellite = isSatelliteMode, dark = isSystemInDarkTheme)
@@ -214,7 +223,8 @@ fun GenericMapLibreMapWrapper(
                     interactionSource = remember { MutableInteractionSource() },
                     indication = null,
                     onClick = {
-                        onMapLoaded()
+                        // 只撤遮罩，不冒充已加载：此前点遮罩就回调 onMapLoaded，
+                        // 相机与探活都误以为瓦片已到，空白图被当成正常地图。
                         mapOverlayShown = false
                     }
                 ),

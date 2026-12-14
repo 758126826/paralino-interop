@@ -1,6 +1,7 @@
 package app.paralino.android.interop.borrowed
 
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlin.math.asin
 import kotlin.math.cos
 import kotlin.math.pow
@@ -15,8 +16,8 @@ import kotlin.math.sqrt
  * - 只处理本机自己的位置；记录轨迹、围栏检测都必须由本机用户显式开启，
  *   可随时停止；绝不静默记录、绝不后台偷偷上报。
  * - SOS / 到达提醒是本机用户主动发出的一次性事件；事件先落本机发件箱，
- *   跨机投递走自有 relay 事件接口（契约见 BORROWED_IDEAS.md 第 4 节，
- *   接口接通前不假装已送达对方）。
+ *   再经自有 relay 群事件信箱投递给群组成员（见 GroupEventClient 与
+ *   GroupEventReceiver）；服务器确认收下前不假装已送达对方。
  * - 轨迹默认只存本机应用私有目录，不上送；清除入口在同一张卡片上。
  */
 
@@ -71,9 +72,10 @@ enum class BorrowedEventKind {
 }
 
 /**
- * 一条本机事件（围栏进出 / 到达 / SOS）。
- * [delivered] 只在 relay 事件接口确认收下后才可置 true；当前恒为 false，
- * UI 必须如实显示「待投递」，不得显示「已通知对方」。
+ * 一条事件（围栏进出 / 到达 / SOS）。
+ * 本机发出的：[delivered] 只在 relay 群事件信箱确认收下后才置 true，
+ * 未确认前 UI 如实显示「待投递」，不得显示「已通知对方」。
+ * 从信箱收到的家人事件：[senderDeviceId] 非空，[groupId] 为来源群组。
  */
 @Serializable
 data class BorrowedEvent(
@@ -86,7 +88,17 @@ data class BorrowedEvent(
     val batteryPercent: Int? = null,
     val createdAtMs: Long,
     val delivered: Boolean = false,
+    /** 收到的家人事件才有：发送方设备与昵称（本机事件为 null）。 */
+    val senderDeviceId: String? = null,
+    val senderDisplayName: String? = null,
+    /** 收到的家人事件来源群组（本机事件为 null）。 */
+    val groupId: String? = null,
 ) {
+    /** 是否为从信箱收到的家人事件（而非本机发出）。 */
+    @Transient
+    val isReceived: Boolean
+        get() = senderDeviceId != null
+
     fun titleText(): String = when (kind) {
         BorrowedEventKind.FENCE_ENTER -> "已进入「${placeName ?: "地点"}」"
         BorrowedEventKind.FENCE_EXIT -> "已离开「${placeName ?: "地点"}」"

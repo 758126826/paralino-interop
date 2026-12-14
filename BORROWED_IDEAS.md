@@ -25,7 +25,7 @@
 | Traccar（traccar/traccar） | Apache-2.0 | 历史轨迹回放、圆形围栏进出通知、事件通知分发、设备在线/电量状态 | **部分**：轨迹回放（滑杆+播放+里程/时长）、围栏事件已实现；多协议接入/车队报表不借。参考：https://www.opensourcefleet.com/docs/software-hub/fleet-management/traccar |
 | Home Assistant Companion Android（home-assistant/android） | Apache-2.0 | zone 到达/离开、手机传感器（电量/连接状态）上报到自有服务器、通知 | **部分**：到达提醒（家/公司等命名地点）、设备状态上报到自有 relay 已实现；自动化引擎不借。参考：https://topgit.dev/repo/home-assistant/android |
 | Dawarich（Freika/dawarich） | AGPL-3.0 | 位置历史可视化、停留点（visits）、里程统计 | **部分**：只做轨迹里程/时长统计；热力图/停留点聚类/导入导出未做（见第 5 节）。https://github.com/Freika/dawarich |
-| LocaPeer（daygle/LocaPeer） | MIT | SOS 一键广播给指定联系人、围栏进出、静默时段但 SOS 穿透、定位精度门 | **部分**：SOS 二次确认+精度门概念已实现；跨机投递待 relay 事件接口（第 4 节）；Nostr 协议不借。https://github.com/daygle/LocaPeer |
+| LocaPeer（daygle/LocaPeer） | MIT | SOS 一键广播给指定联系人、围栏进出、静默时段但 SOS 穿透、定位精度门 | **部分**：SOS 二次确认+精度门概念已实现；跨机投递已接自有 relay 群事件信箱（第 4 节）；Nostr 协议不借。https://github.com/daygle/LocaPeer |
 | flock（forgesworn/flock） | MIT | 本机围栏判定、事件时才披露位置、SOS 前轨迹缓冲 | **部分**：本机判定、到达事件不带坐标已实现；胁迫/ duress 模式未做（需单独安全评审） |
 | FamilyGuard（dreamagent-xyz/FamilyGuard） | MIT | SOS 长按防误触、围栏安全区、轨迹回放 | **部分**：SOS 防误触（二次确认弹窗）+回放已实现；长按手势未做。https://github.com/dreamagent-xyz/FamilyGuard |
 | KinderGuard（kinderguard） | AGPL-3.0 | 预期到达（到点没到才提醒）、断网轨迹补传且不误报围栏、SOS 持续位置 | **否**：预期到达需 relay 定时调度；补传需位置上报通道定版后再做。https://git.ishfam.ch/Kinderguard/kinderguard |
@@ -43,49 +43,66 @@
 | 功能 | 实现 | 文件 |
 |---|---|---|
 | 轨迹回放 | 本机显式开启记录（离开页面即停监听）、点位去重/限容、滑杆+播放回放、里程/时长统计、清除 | `interop/borrowed/BorrowedModels.kt`（GeoTrack）、`BorrowedStore.kt`、`ui/borrowed/BorrowedSafetyCard.kt` |
-| 围栏到达/离开提醒 | 复用既有地点围栏记录（本机能解开的）、迟滞半径、精度门、状态持久化防重复报、首次判定只建基线、本机通知 | `interop/borrowed/GeofenceEngine.kt`、`BorrowedNotifier.kt` |
+| 围栏到达/离开提醒 | 复用既有地点围栏记录（本机能解开的）、迟滞半径、精度门、状态持久化防重复报、首次判定只建基线、本机通知 + 群事件信箱投递给成员 | `interop/borrowed/GeofenceEngine.kt`、`BorrowedNotifier.kt`、`GroupEventClient.kt` |
 | 到达提醒（到家/到公司） | 命名含家/公司/学校等地点进入时生成 ARRIVED 事件，事件不带坐标 | 同上 |
-| SOS 求助 | 二次确认防误触、记录当前位置+电量、本机高优先级通知、事件落发件箱 | 同上 |
+| SOS 求助 | 二次确认防误触、记录当前位置+电量、本机高优先级通知、事件落发件箱并经群事件信箱投递给成员 | 同上 + `GroupEventReceiver.kt` |
 | 设备状态（电量/网络） | 复用阶段 F 的 DeviceStatusProvider 读本机状态，一键上报自有 relay（既有 `/device/status/report`），并展示群组成员状态/低电量 | `ui/borrowed/BorrowedSafetyCard.kt` + 既有 `ParityClient` |
 
 同意门禁一致性：只用本机自己的位置；记录/检测都要本机用户点开；
 SOS 要二次确认；轨迹默认只存本机应用私有目录、不上送；到达事件
 不带坐标。没有任何静默记录、后台常驻监听或绕过系统权限的路径。
 
-## 4. 跨机投递：待接的 relay 事件契约（未实现原因）
+## 4. 跨机投递：relay 群事件信箱（已接通，自研）
 
-SOS / 到达事件目前**只落本机发件箱 + 本机通知，UI 如实显示「待投递」**，
-没有冒充已通知对方。原因是现有通道都不能直接用：
+SOS / 到达 / 离开事件已接通跨机投递，走方案 A（自有 relay 群事件
+信箱），**全部自研实现，未复制任何上游代码、未引入上游依赖**
+（LocaPeer / flock / FamilyGuard 等只借了 SOS 广播、到达提醒的
+功能概念，见第 2 节；许可口径不变）。
 
-- relay `/command` 类型白名单没有 sos/arrival，且接收端在并行子任务
-  改的会话文件（InteropSessionManager）里，本阶段不碰以免冲突；
-- 既有群地点记录载荷是本机密钥加密，群成员解不开，不能当事件信箱；
-- 设备身份钥是签名钥（PURPOSE_SIGN），不能直接做 ECDH 解密，
-  存转发式端到端加密需要先登记一把专用协商公钥。
+relay 接口（`paralino-relay/server.js`，字段以代码为准）：
 
-建议集成阶段二选一接通（不要两条都做）：
+- `POST /group/event`：设备令牌鉴权 + 群成员校验（非成员/群不存在
+  统一 403）+ 限速（设备 30/分钟、SOS 10/分钟，env 可调）；
+  body `{eventId, groupId, kind, placeName?, lat?, lng?,
+  accuracyMeters?, batteryPercent?, ciphertext?, createdAt?,
+  expiresAt?}`，kind 为 `sos` / `arrived` / `left` / `fence_enter`。
+  发送方按令牌盖章不能冒充；**坐标只允许 SOS 带**（到达/离开带
+  坐标 400），载荷最小化；`ciphertext` 为可选不透明字段（未来
+  群密钥载荷预留，服务器不解析）；同群同 eventId 重发幂等，
+  同一 eventId 可发多个群组；过期服务器固定（SOS 24 小时、
+  其余 7 天，客户端只能缩短）；拉黑关系成员收不到；日志只记
+  eventId/group/kind/seq，不记地点名与坐标。
+- `GET /group/events?groupId=&since=&limit=&includeRead=1`：
+  按设备游标（服务器 seq）拉未读，响应带 `nextCursor`/`hasMore`；
+  自己发的/拉黑的/已读的不返回但推进游标；游标越界自动自愈。
+- `POST /group/event/ack`：批量已读回执，幂等。
+- WS 提示：在线成员经既有信令 WebSocket 收到最小提示
+  `{type:"group.event",eventId,groupId}` 后拉本体；离线成员
+  下次拉取补收。信箱随统一 store 持久化，重启不丢，过期清扫；
+  群组解散/删除时清掉该群信箱。
 
-**方案 A（推荐）relay 群事件信箱**
+Android（`interop/borrowed/GroupEventClient.kt` +
+`GroupEventReceiver.kt`）：SOS（二次确认保留）与到达/离开先落
+本机发件箱，再投递到全部群组信箱，至少一群确认收下才标记
+「已投递」，没群组/没网留在发件箱自动重试。接收端轮询
+（60 秒）+ WS 提示双通道，启动即补收离线事件；收到后弹中文
+通知（来源成员、时间、电量，SOS 带位置），点通知打开应用并
+携带群组/事件标识；已见集合 + 已读回执防重复弹，回执失败
+不推进游标、下轮重试。
 
-- `POST /borrowed/event`：设备令牌鉴权 + 群成员校验 + 限流；
-  body `{eventId, groupId, kind, ciphertext, createdAt, expiresAt}`，
-  服务器只存密文不解析（与 `/location/report` 同口径）。
-- `GET /borrowed/events?groupId=&since=`：群成员拉取；
-  `POST /borrowed/event/:id/ack`：已读回执。
-- 载荷加密：登记专用协商公钥后按接收人逐个 ECIES，或群密钥定版后
-  用群密钥；到达事件不带坐标，SOS 坐标只在用户确认后进密文。
-- 防骚扰：仅同群成员、SOS 冷却（如 60 秒）、拉黑名单生效、
-  事件过期自动删（SOS 建议 24 小时、到达 7 天）。
+真实边界（如实标注）：
 
-**方案 B 命令队列扩展**
-
-- relay 白名单加 `sos.alert` / `arrival.alert`，接收端在会话管理器
-  里处理这两类「发送方主动披露」命令：验签后直接弹通知，
-  不走查看同意弹窗（接收方不需要同意才能收到求助），但必须验
-  同群关系与签名防冒充。
-
-接通后客户端只需把 `BorrowedStore` 发件箱里 `delivered=false` 的
-事件逐条上送并回写状态，UI 文案再改成「已投递」。
+- 载荷是**最小明文字段到自有 ECS relay**（地点名、电量；
+  SOS 坐标只在用户确认后上送），还不是端到端加密——设备身份钥
+  是签名钥不能做 ECDH，群密钥/专用协商公钥定版后可迁到
+  `ciphertext` 字段，接口已预留。服务器日志不打印内容详情。
+- 接收器是进程内轮询+WS，不做前台服务常驻；进程被杀后靠下次
+  打开应用（进「安全与轨迹」卡启动接收器）补收，事件在信箱
+  保留到过期。点通知目前打开应用并带标识，界面层跳到对应
+  群组卡片的接线未做（家人动态列表可看）。
+- 未真机双机验证（本阶段不编译、不部署）；relay 冒烟已覆盖
+  成员/非成员、重复拉取、已读、过期、限速、WS 提示、多群
+  同 eventId、游标自愈与重启持久化。
 
 ## 5. 未实现及原因
 
@@ -103,6 +120,8 @@ SOS / 到达事件目前**只落本机发件箱 + 本机通知，UI 如实显示
 
 - 静态验收：本阶段不提交、不编译（按任务要求）。
 - 新增文件：`BORROWED_IDEAS.md`（本文件）、
-  `interop/borrowed/` 4 个文件、`ui/borrowed/BorrowedSafetyCard.kt`；
+  `interop/borrowed/` 6 个文件（含群事件信箱客户端与接收器）、
+  `ui/borrowed/BorrowedSafetyCard.kt`；
   既有文件只改 `FeatureParityScreen.kt` 一处入口（import + 一行调用）。
-- 未复制任何上游代码，未新增第三方依赖。
+- 未复制任何上游代码，未新增第三方依赖。群事件信箱为自研实现，
+  只借功能概念（见第 4 节）。

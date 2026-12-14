@@ -23,6 +23,7 @@ import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.standing.AllowedTimeWindow
 import app.paralino.android.interop.standing.StandingGrant
 import app.paralino.android.interop.standing.StandingGrantRepository
+import app.paralino.android.interop.standing.StandingSelfCheckReport
 import app.paralino.android.interop.standing.StandingSyncResult
 import app.paralino.android.interop.standing.StandingValidity
 import app.paralino.android.interop.ui.InteropFeature
@@ -60,6 +61,14 @@ fun StandingGrantHostScreen(
     }
     var notice by remember { mutableStateOf<String?>(null) }
     var confirmRevoke by remember { mutableStateOf(false) }
+    // 同步失败时保留已落盘授权，弹窗里可直接「重新同步」，不静默。
+    var retrySyncGrant by remember { mutableStateOf<StandingGrant?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var lastReport by remember(peerDeviceId) {
+        mutableStateOf<StandingSelfCheckReport?>(
+            runCatching { repository.lastSelfCheck(peerDeviceId) }.getOrNull(),
+        )
+    }
     val isActive = existing?.let {
         !it.revoked && !it.isExpiredAt(System.currentTimeMillis())
     } == true
@@ -117,7 +126,19 @@ fun StandingGrantHostScreen(
 
             override fun onConfirm() {
                 val current = form
-                if (!current.canConfirm) return
+                if (current.isSaving) return
+                // 点了必须有回音：不能开通的原因直接弹窗说清，不静默。
+                if (current.enabledCount == 0) {
+                    notice = "还没打开任何一项功能。至少打开一项再点开通；" +
+                        "一项都不想开，就点「暂不设置，跳过」。"
+                    return
+                }
+                if (!current.timeWindow.isValid) {
+                    notice = "时间段的开始和结束不能是同一时刻。" +
+                        "改一下时间，或者关掉「限定时间段」按全天开通" +
+                        "（不选时间段也能开通，默认全天）。"
+                    return
+                }
                 form = current.copy(isSaving = true, errorMessage = null)
                 scope.launch {
                     val result = runCatching {
@@ -146,19 +167,33 @@ fun StandingGrantHostScreen(
                     }
                     result.onSuccess { (grant, sync) ->
                         refreshFrom(grant)
+                        retrySyncGrant = if (sync is StandingSyncResult.Failed) {
+                            grant
+                        } else {
+                            null
+                        }
                         notice = when (sync) {
                             StandingSyncResult.Synced ->
-                                "长期授权已保存并同步。以后${peerName}发起已开的" +
+                                "开通成功：已签名保存到本机并同步到服务器。" +
+                                    "以后${peerName}发起已开的" +
                                     "${grant.scopes.size} 项功能，不再弹同意窗，" +
                                     "直接开始并常驻提示；屏幕/截屏仍会弹系统弹窗。" +
                                     "随时可回到这里修改或一键撤销。"
-                            is StandingSyncResult.Failed -> sync.message
+                            is StandingSyncResult.Failed ->
+                                "已签名保存到本机并已生效（对方请求命中即免弹），" +
+                                    "但" + sync.message +
+                                    "。可点「重新同步」再试一次。"
                         }
                     }.onFailure { error ->
+                        // 失败必须弹窗说清卡在哪一步；只在长表单顶部
+                        // 横幅报错，用户在底部根本看不见，等于点了没反应。
+                        val reason = error.message
+                            ?: "保存失败（${error.javaClass.simpleName}），请重试"
                         form = current.copy(
                             isSaving = false,
-                            errorMessage = error.message ?: "保存失败，请重试",
+                            errorMessage = reason,
                         )
+                        notice = "开通失败，授权没有保存：$reason"
                     }
                 }
             }
@@ -168,7 +203,63 @@ fun StandingGrantHostScreen(
         }
     }
 
+    fun runSelfCheck() {
+        if (checking) return
+        checking = true
+        scope.launch {
+            val report = runCatching { repository.selfCheck(peerDeviceId) }
+            checking = false
+            report.onSuccess {
+                lastReport = it
+                existing = runCatching { repository.load(peerDeviceId) }
+                    .getOrNull() ?: existing
+                notice = "自检结果（${it.summaryText}）：\n" + it.detailText
+            }.onFailure { error ->
+                notice = "自检没跑完：" +
+                    (error.message ?: error.javaClass.simpleName) +
+                    "。授权本身不受影响，可稍后再自检。"
+            }
+        }
+    }
+
     Column(modifier = modifier.fillMaxSize()) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 16.dp),
+        ) {
+            StandingSelfCheckCard(
+                statusText = when {
+                    existing == null ->
+                        "还没开通。打开下面的功能开关，点「开通常设授权」" +
+                            "即签名保存并同步；时间段不选默认全天。"
+                    existing?.revoked == true ->
+                        "已撤销，当前每次请求都弹确认窗。重新打开开关" +
+                            "点开通即可再次生效。"
+                    existing?.isExpiredAt(System.currentTimeMillis()) == true ->
+                        "已过期，当前每次请求都弹确认窗。点保存修改" +
+                            "即可重新生效。"
+                    else ->
+                        "生效中：已开 ${existing?.scopes?.size ?: 0} 项 · " +
+                            "版本 v${existing?.version ?: 0} · " +
+                            (if (existing?.allowedTimeWindow == null) {
+                                "全天"
+                            } else {
+                                "限定时间段"
+                            }) +
+                            "。对方请求命中即免弹（屏幕/截屏仍弹系统弹窗）。"
+                },
+                lastSyncText = existing?.let {
+                    runCatching { repository.lastSyncText(it.grantId) }
+                        .getOrNull()
+                },
+                lastReport = lastReport,
+                checking = checking,
+                onSelfCheck = { runSelfCheck() },
+            )
+            Spacer(Modifier.height(14.dp))
+        }
         if (isActive) {
             StandingGrantEditScreen(
                 state = form,
@@ -237,11 +328,13 @@ fun StandingGrantHostScreen(
                                             "回到逐次确认弹窗。"
                                 }
                             }.onFailure { error ->
+                                val reason = error.message
+                                    ?: "撤销失败（${error.javaClass.simpleName}）"
                                 form = form.copy(
                                     isSaving = false,
-                                    errorMessage = error.message
-                                        ?: "撤销失败，授权仍生效，请重试",
+                                    errorMessage = reason,
                                 )
+                                notice = "撤销失败，授权仍生效：$reason"
                             }
                         }
                     },
@@ -260,6 +353,31 @@ fun StandingGrantHostScreen(
             text = { Text(text) },
             confirmButton = {
                 TextButton(onClick = { notice = null }) { Text("知道了") }
+            },
+            dismissButton = if (retrySyncGrant == null) {
+                null
+            } else {
+                val grant = retrySyncGrant!!
+                @Composable {
+                    TextButton(
+                        onClick = {
+                            notice = null
+                            scope.launch {
+                                when (val sync = repository.sync(grant)) {
+                                    StandingSyncResult.Synced -> {
+                                        retrySyncGrant = null
+                                        notice = "重新同步成功：长期授权已" +
+                                            "同步到服务器，本机一直生效中。"
+                                    }
+                                    is StandingSyncResult.Failed ->
+                                        notice = "重新同步还是没成功：" +
+                                            sync.message +
+                                            "。本机授权已生效，不影响免弹。"
+                                }
+                            }
+                        },
+                    ) { Text("重新同步") }
+                }
             },
         )
     }

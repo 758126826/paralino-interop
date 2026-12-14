@@ -35,7 +35,6 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
@@ -43,7 +42,6 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -54,7 +52,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.ContextCompat
-import app.paralino.android.ui.map.maplibre.AmapMapStyle
+import app.paralino.android.ui.map.maplibre.rememberMapTileFallback
 import app.paralino.android.ui.map.maplibre.GenericMapLibreMapWrapper
 import app.paralino.android.ui.map.maplibre.MapLayer
 import app.paralino.android.ui.map.maplibre.MapLayerStore
@@ -77,10 +75,7 @@ import org.maplibre.compose.sources.rememberGeoJsonSource
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Position
-import java.net.HttpURLConnection
 import java.net.URL
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.withContext
 
 /**
  * 自有位置共享地图页（第二十四阶段）：真实高德瓦片地图
@@ -131,16 +126,21 @@ fun OwnMapScreen(
     var mapLayer by remember { mutableStateOf(mapLayerStore.load()) }
     var trafficTimestampMs by remember { mutableLongStateOf(System.currentTimeMillis()) }
     var mapLoaded by remember { mutableStateOf(false) }
-    // 加载失败/超时：显示中文重试卡（不无限空白）；重试重建地图并保留相机。
-    var mapLoadFailed by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var savedCamera by remember { mutableStateOf<CameraPosition?>(null) }
+    // 瓦片探活与自动切备用源（换域名族、卫星落标准图、中文状态）；
+    // 全部失败才显示中文重试卡，不无限空白。见 MapTileProbe。
+    val tileFallback = rememberMapTileFallback(
+        requestedLayer = mapLayer,
+        reloadNonce = reloadNonce,
+        isMapLoaded = { mapLoaded },
+    )
+    val mapLoadFailed = tileFallback.failed
 
     fun selectMapLayer(layer: MapLayer) {
-        if (mapLoadFailed) {
+        if (tileFallback.failed) {
             mapLoaded = false
         }
-        mapLoadFailed = false
         mapLayer = layer
         mapLayerStore.save(layer)
         if (layer == MapLayer.TRAFFIC) {
@@ -277,10 +277,11 @@ fun OwnMapScreen(
         rememberMapLibreMapState(
             mapsSDKProvider = null,
             initialCameraPosition = savedCamera,
-            isSatelliteMode = mapLayer == MapLayer.SATELLITE,
+            isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
             isSystemInDarkTheme = darkTheme,
-            mapLayer = mapLayer,
+            mapLayer = tileFallback.effectiveLayer,
             trafficTimestampMs = trafficTimestampMs,
+            tileSource = tileFallback.source,
             content = {
             if (locationForMarker != null) {
                 if (accuracyForMarker > 0f) {
@@ -291,7 +292,7 @@ fun OwnMapScreen(
                         accuracy = accuracyForMarker,
                         pinType = MapPinType.MEMBER,
                         isFocused = true,
-                        isSatelliteMode = mapLayer == MapLayer.SATELLITE,
+                        isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
                         onClick = {
                             statusText = "圆圈是定位精度范围，位置只在本机显示。"
                         },
@@ -325,7 +326,7 @@ fun OwnMapScreen(
                         accuracy = accuracy,
                         pinType = MapPinType.MEMBER,
                         isFocused = true,
-                        isSatelliteMode = mapLayer == MapLayer.SATELLITE,
+                        isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
                         onClick = {
                             statusText = "${marker.title}的位置精度范围" +
                                 "（${marker.ageSeconds()} 秒前）"
@@ -373,20 +374,6 @@ fun OwnMapScreen(
             }
             },
         )
-    }
-
-    // 瓦片探活：请求一张当前图层瓦片，失败且地图还没加载出来时
-    // 显示中文重试（探活只验连通；Idle 先到则不打扰）。
-    val currentMapLoaded by rememberUpdatedState(mapLoaded)
-    LaunchedEffect(mapLayer, reloadNonce) {
-        if (currentMapLoaded) return@LaunchedEffect
-        val probeUrl = AmapMapStyle.probeTileUrl(mapLayer)
-        // 单个瓦片域名可能被限流/抖动，失败再探备用域名，避免误报
-        val reachable = probeAmapTile(probeUrl) ||
-            probeAmapTile(probeUrl.replace("02.is.autonavi.com", "04.is.autonavi.com"))
-        if (!reachable && !currentMapLoaded) {
-            mapLoadFailed = true
-        }
     }
 
     // 对方位置到达后把相机移到对方标记（每台设备只自动移一次，
@@ -457,13 +444,11 @@ fun OwnMapScreen(
             },
             onMapLoaded = {
                 mapLoaded = true
-                mapLoadFailed = false
+                tileFallback.clearTransientStatus()
             },
             onMapAttributionExpanded = {},
             onMapLoadTimeout = {
-                if (!mapLoaded) {
-                    mapLoadFailed = true
-                }
+                tileFallback.onLoadTimeout(mapLoaded)
             },
         )
 
@@ -531,6 +516,15 @@ fun OwnMapScreen(
                             )
                         }
                     }
+                }
+                val tileStatus = tileFallback.statusText
+                if (tileStatus != null) {
+                    Text(
+                        text = tileStatus,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
+                        modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
+                    )
                 }
                 Spacer(Modifier.height(2.dp))
             }
@@ -642,7 +636,7 @@ fun OwnMapScreen(
                             savedCamera = runCatching { mapState.cameraPosition }
                                 .getOrNull()
                             mapLoaded = false
-                            mapLoadFailed = false
+                            tileFallback.prepareRetry()
                             reloadNonce += 1
                             statusText = "正在重新加载地图…"
                         },
@@ -659,25 +653,4 @@ fun OwnMapScreen(
             }
         }
     }
-}
-
-/** 请求一张高德瓦片验连通（8 秒超时，只读响应头+少量字节）。 */
-private suspend fun probeAmapTile(url: String): Boolean = withContext(Dispatchers.IO) {
-    runCatching {
-        val connection = URL(url).openConnection() as HttpURLConnection
-        try {
-            connection.connectTimeout = 8_000
-            connection.readTimeout = 8_000
-            connection.setRequestProperty("User-Agent", "MyLove Android")
-            val code = connection.responseCode
-            if (code in 200..299) {
-                connection.inputStream.use { it.read(ByteArray(64)) }
-                true
-            } else {
-                false
-            }
-        } finally {
-            connection.disconnect()
-        }
-    }.getOrDefault(false)
 }

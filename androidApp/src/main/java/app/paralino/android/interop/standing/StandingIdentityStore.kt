@@ -79,6 +79,23 @@ class StandingIdentityStore(context: Context) {
         )
     }.getOrDefault(false)
 
+    /**
+     * 自检探针：对固定探针字节签名再验签，确认私钥解包、签名、
+     * 公钥三者一致。返回失败原因（中文），成功返回 null。
+     */
+    fun probeSignVerify(): String? = runCatching {
+        val probe = "standing-selfcheck-probe".toByteArray(Charsets.UTF_8)
+        val signature = Base64.decode(signBase64(probe), Base64.DEFAULT)
+        val ok = ParasodiumEntitlementVerifier(parasodium).verify(
+            payloadBytes = probe,
+            signature = signature,
+            publicKeyRaw = publicKeyRaw(),
+        )
+        if (ok) null else "签名后验签不过，长期授权身份可能已损坏"
+    }.getOrElse { error ->
+        "签名失败：${error.message ?: error.javaClass.simpleName}"
+    }
+
     @Synchronized
     private fun loadSecretKey(): ByteArray {
         val wrapped = prefs.getString(KEY_WRAPPED_SECRET, null)

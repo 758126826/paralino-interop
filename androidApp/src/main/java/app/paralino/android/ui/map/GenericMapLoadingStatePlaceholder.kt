@@ -7,9 +7,11 @@ import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -36,6 +38,12 @@ fun BoxScope.GenericMapLoadingStatePlaceholder(modifier: Modifier = Modifier) {
                     color = MaterialTheme.colors.primary,
                     shape = RoundedCornerShape(8.dp)
                 )
+        )
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "地图加载中…",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )
     }
 }

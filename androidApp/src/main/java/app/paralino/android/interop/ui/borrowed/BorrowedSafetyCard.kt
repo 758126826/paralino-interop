@@ -53,6 +53,7 @@ import app.paralino.android.interop.borrowed.BorrowedNotifier
 import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.GeofenceEngine
+import app.paralino.android.interop.borrowed.GroupEventReceiver
 import app.paralino.android.interop.borrowed.PlaceFence
 import app.paralino.android.interop.borrowed.TrackPoint
 import app.paralino.android.interop.extras.DeviceStatusProvider
@@ -78,9 +79,9 @@ import kotlinx.coroutines.launch
  * 与原页一致。来源与许可见 BORROWED_IDEAS.md，均为概念借鉴后自研。
  *
  * 同意门禁：只用本机自己的位置；记录与检测都要本机用户点开，
- * 离开页面即停监听；SOS 要二次确认。事件先落本机发件箱并本机通知，
- * 跨机投递待 relay 事件接口（契约见 BORROWED_IDEAS.md 第 4 节），
- * 接口接通前文案如实写「待投递」，不冒充已通知对方。
+ * 离开页面即停监听；SOS 要二次确认。事件先落本机发件箱，再经
+ * relay 群事件信箱投递给群组成员（GroupEventReceiver 轮询加
+ * WebSocket 双通道收取）；服务器确认前文案如实写「待投递」。
  */
 @SuppressLint("MissingPermission")
 @Composable
@@ -99,6 +100,9 @@ fun BorrowedSafetyCard(
     }
     var track by remember { mutableStateOf<List<TrackPoint>>(emptyList()) }
     var events by remember { mutableStateOf<List<BorrowedEvent>>(emptyList()) }
+    var receivedEvents by remember {
+        mutableStateOf<List<BorrowedEvent>>(emptyList())
+    }
     var recording by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showSosConfirm by remember { mutableStateOf(false) }
@@ -115,7 +119,23 @@ fun BorrowedSafetyCard(
     fun refreshLocal() {
         track = store.loadTrack()
         events = store.loadEvents()
+        receivedEvents = store.loadReceived()
         presence = store.loadFencePresence()
+    }
+
+    // 把发件箱投递到群组信箱并拉一轮家人动态，完成后刷新列表。
+    // onDone 收到本轮投递成功条数，供 SOS/到达文案如实汇报。
+    fun syncMailbox(onDone: ((Int) -> Unit)? = null) {
+        scope.launch {
+            val delivered = runCatching {
+                GroupEventReceiver.flushOutbox(context.applicationContext)
+            }.getOrDefault(0)
+            runCatching {
+                GroupEventReceiver.syncOnce(context.applicationContext)
+            }
+            refreshLocal()
+            onDone?.invoke(delivered)
+        }
     }
 
     fun hasLocationPermission(): Boolean =
@@ -169,7 +189,15 @@ fun BorrowedSafetyCard(
         presence = nextPresence
         if (newEvents > 0) {
             events = store.loadEvents()
-            message = "检测到 $newEvents 条到达/离开事件，已记录在本机（待投递对方）。"
+            message = "检测到 $newEvents 条到达/离开事件，正在投递给群组成员…"
+            syncMailbox { delivered ->
+                message = if (delivered > 0) {
+                    "到达/离开事件已投递到群组信箱，成员联网后会收到提醒。"
+                } else {
+                    "到达/离开事件已记录在本机，暂未投递成功" +
+                        "（没加入群组或没网），联网后自动重试。"
+                }
+            }
         }
     }
 
@@ -223,11 +251,22 @@ fun BorrowedSafetyCard(
         BorrowedNotifier.notifyEvent(context, event)
         events = store.loadEvents()
         message = if (point == null) {
-            "SOS 已记录在本机（没取到位置）。跨机投递接口接通前，" +
+            "SOS 已记录在本机（没取到位置），正在投递给群组成员…" +
                 "请同时用电话或微信联系家人，不要只等这个按钮。"
         } else {
-            "SOS 已记录在本机（含当前位置）。跨机投递接口接通前，" +
+            "SOS 已记录在本机（含当前位置），正在投递给群组成员…" +
                 "请同时用电话或微信联系家人，不要只等这个按钮。"
+        }
+        syncMailbox {
+            val deliveredNow = store.loadEvents()
+                .firstOrNull { it.id == event.id }?.delivered == true
+            message = if (deliveredNow) {
+                "SOS 已投递到群组信箱，成员联网后会收到提醒；" +
+                    "紧急情况请同时打电话或发微信给家人。"
+            } else {
+                "SOS 已记录在本机，暂未投递成功（没加入群组或没网），" +
+                    "联网后自动重试；请同时打电话或发微信给家人。"
+            }
         }
     }
 
@@ -315,7 +354,11 @@ fun BorrowedSafetyCard(
     }
 
     LaunchedEffect(groupId) {
+        // 启动信箱接收器（轮询加 WebSocket，进程内一份）并立即
+        // 同步一轮：投递发件箱、补收离线期间的家人事件。
+        GroupEventReceiver.start(context.applicationContext)
         refreshLocal()
+        syncMailbox()
         deviceStatus = runCatching {
             DeviceStatusProvider.snapshot(context.applicationContext)
         }.getOrNull()
@@ -356,8 +399,8 @@ fun BorrowedSafetyCard(
             title = { Text("发出 SOS 求助？") },
             text = {
                 Text(
-                    "会把你当前的位置和电量记成一条 SOS 事件。" +
-                        "跨机投递接口接通前它只存在本机，请同时用电话或微信联系家人。",
+                    "会把你当前的位置和电量发到群组信箱，通知群组成员。" +
+                        "紧急情况请同时打电话或发微信给家人，不要只等这个按钮。",
                 )
             },
             confirmButton = {
@@ -394,8 +437,8 @@ fun BorrowedSafetyCard(
             Text(
                 "轨迹回放、到达/离开提醒、设备状态和 SOS。" +
                     "只用你自己的位置：记录和检测都要你点开，可随时停止；" +
-                    "轨迹只存本机。到达/SOS 事件先记在本机发件箱，" +
-                    "通知对方的投递接口接通前会如实显示「待投递」。",
+                    "轨迹只存本机。到达/SOS 事件经群组信箱通知成员，" +
+                    "还没投递成功的会如实显示「待投递」。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -587,8 +630,8 @@ fun BorrowedSafetyCard(
             Spacer(Modifier.height(12.dp))
             SectionTitle("SOS 求助")
             Text(
-                "遇到紧急情况点下面按钮并确认，会记录当前位置和电量。" +
-                    "跨机投递接通前请同时打电话或发微信给家人。",
+                "遇到紧急情况点下面按钮并确认，会把当前位置和电量" +
+                    "发到群组信箱通知成员。紧急情况请同时打电话或发微信给家人。",
                 style = MaterialTheme.typography.body2,
             )
             Spacer(Modifier.height(8.dp))
@@ -618,6 +661,37 @@ fun BorrowedSafetyCard(
                 )
             }
 
+            // ---------------- 家人动态 ----------------
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("家人动态")
+            if (receivedEvents.isEmpty()) {
+                Text(
+                    "还没收到家人的到达/SOS 动态。成员发出后，" +
+                        "联网时会自动收到并弹通知。",
+                    style = MaterialTheme.typography.body2,
+                )
+            } else {
+                receivedEvents.take(10).forEach { event ->
+                    val sender = event.senderDisplayName
+                        ?.takeIf { it.isNotBlank() } ?: "家人"
+                    Text(
+                        "· ${formatTime(event.createdAtMs)} $sender " +
+                            event.titleText(),
+                        style = MaterialTheme.typography.body2,
+                    )
+                }
+            }
+            OutlinedButton(
+                onClick = {
+                    message = "正在收取家人动态并投递发件箱…"
+                    syncMailbox {
+                        message = "已同步：家人动态和待投递事件都处理完了。"
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("立即收取家人动态") }
+
             // ---------------- 事件记录 ----------------
             if (events.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
@@ -632,7 +706,8 @@ fun BorrowedSafetyCard(
                 TextButton(onClick = {
                     store.clearEvents()
                     events = emptyList()
-                    message = "本机事件记录已清除。"
+                    receivedEvents = emptyList()
+                    message = "本机事件记录和家人动态已清除。"
                 }) { Text("清除事件记录") }
             }
         }

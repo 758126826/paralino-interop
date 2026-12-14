@@ -1,6 +1,9 @@
 package app.paralino.android.ui.map
 
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -17,6 +20,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.material.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -63,6 +67,7 @@ fun MapHomeScreen(
     groupId: String?,
     onClose: () -> Unit,
     isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
 ) {
     // 方向定版（第二十七阶段 E）：门控后直接进原地图主页，
     // 不再走原作者账号 onboarding（通知 / 建群 / 付费引导）挡
@@ -73,6 +78,7 @@ fun MapHomeScreen(
         appState = appState,
         startGroupId = groupId,
         isGuest = isGuest,
+        onGuestRegisterLogin = onGuestRegisterLogin,
     )
 }
 
@@ -81,6 +87,7 @@ private fun MapHomeContent(
     appState: MainAppState,
     startGroupId: String?,
     isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
     vm: MapHomeViewModel = koinViewModel(),
 ) {
     MessageDispatcherEffect(vm, appState)
@@ -153,6 +160,31 @@ private fun MapHomeContent(
         }
     }
 
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background),
+    ) {
+        // 主界面功能宫格（第二十八阶段问题 3）：地图上方直接放
+        // 八项入口。点功能进带功能参数的互通路由先选成员，
+        // 选完直接发起请求；更多功能进功能对照补齐页；
+        // 游客在宫格内先弹注册或登录提示。地图、群组选择器、
+        // 设置与底部抽屉原入口全部保留，只占地图上方一截。
+        HomeFeatureGrid(
+            isGuest = isGuest,
+            onFeatureClick = { feature ->
+                appState.navController.navigate(
+                    AppScreen.MainHome.OwnInteropFeature(feature.scopeWireName)
+                )
+            },
+            onMoreClick = {
+                appState.navController.navigate(
+                    AppScreen.MainHome.OwnMoreFeatures
+                )
+            },
+            onGuestRegisterLogin = onGuestRegisterLogin,
+        )
+        Box(modifier = Modifier.weight(1f)) {
     MainMapSheet(
         appState = appState,
         swipeableState = sheetState,
@@ -172,6 +204,8 @@ private fun MapHomeContent(
             )
         }
     )
+        }
+    }
 
     GroupBottomSheetPicker(
         state = pickerState,

@@ -117,6 +117,9 @@ fun InteropPanelHostScreen(
     accountEntryState: AccountEntryUiState = AccountEntryUiState.LoggedOut,
     onAccountClick: (() -> Unit)? = null,
     onAccountLogoutClick: (() -> Unit)? = null,
+    // 主界面宫格直达（第二十八阶段问题 3）：非空时先选成员，
+    // 选完直接发起该功能请求，不再在面板里二次点功能。
+    initialFeature: InteropFeature? = null,
 ) {
     if (groupId.isNullOrBlank()) {
         OwnInteropPanelHostContent(
@@ -124,6 +127,7 @@ fun InteropPanelHostScreen(
             accountEntryState = accountEntryState,
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
+            initialFeature = initialFeature,
         )
     } else if (vm != null) {
         UpstreamInteropPanelHostContent(
@@ -133,6 +137,7 @@ fun InteropPanelHostScreen(
             accountEntryState = accountEntryState,
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
+            initialFeature = initialFeature,
         )
     } else {
         UpstreamInteropPanelHostContent(
@@ -141,6 +146,7 @@ fun InteropPanelHostScreen(
             accountEntryState = accountEntryState,
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
+            initialFeature = initialFeature,
         )
     }
 }
@@ -153,6 +159,7 @@ private fun UpstreamInteropPanelHostContent(
     accountEntryState: AccountEntryUiState = AccountEntryUiState.LoggedOut,
     onAccountClick: (() -> Unit)? = null,
     onAccountLogoutClick: (() -> Unit)? = null,
+    initialFeature: InteropFeature? = null,
 ) {
     val uiState by vm.uiState.collectAsState()
     var selectedMember by remember { mutableStateOf<Pair<String, String>?>(null) }
@@ -190,6 +197,7 @@ private fun UpstreamInteropPanelHostContent(
                 onAccountClick = onAccountClick,
                 onAccountLogoutClick = onAccountLogoutClick,
                 modifier = Modifier.padding(padding),
+                initialFeature = initialFeature,
             )
         } else {
             Column(
@@ -201,13 +209,22 @@ private fun UpstreamInteropPanelHostContent(
                     .padding(top = 16.dp, bottom = 32.dp),
             ) {
                 Text(
-                    text = "互通",
+                    text = if (initialFeature != null) {
+                        "选择成员 · ${initialFeature.title}"
+                    } else {
+                        "互通"
+                    },
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "选择一位成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
-                        "没有静默查看；全部功能免费开放，仍须对方同意。",
+                    text = if (initialFeature != null) {
+                        "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
+                            "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
+                    } else {
+                        "选择一位成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
+                            "没有静默查看；全部功能免费开放，仍须对方同意。"
+                    },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         lineHeight = 20.sp,
@@ -331,6 +348,7 @@ private fun OwnInteropPanelHostContent(
     accountEntryState: AccountEntryUiState,
     onAccountClick: (() -> Unit)?,
     onAccountLogoutClick: (() -> Unit)?,
+    initialFeature: InteropFeature? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) {
@@ -405,6 +423,7 @@ private fun OwnInteropPanelHostContent(
                 onAccountClick = onAccountClick,
                 onAccountLogoutClick = onAccountLogoutClick,
                 modifier = Modifier.padding(padding),
+                initialFeature = initialFeature,
             )
         } else {
             Column(
@@ -416,13 +435,22 @@ private fun OwnInteropPanelHostContent(
                     .padding(top = 16.dp, bottom = 32.dp),
             ) {
                 Text(
-                    text = "互通",
+                    text = if (initialFeature != null) {
+                        "选择成员 · ${initialFeature.title}"
+                    } else {
+                        "互通"
+                    },
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "选择一位群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
-                        "没有静默查看；全部功能免费开放，仍须对方同意。",
+                    text = if (initialFeature != null) {
+                        "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
+                            "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
+                    } else {
+                        "选择一位群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
+                            "没有静默查看；全部功能免费开放，仍须对方同意。"
+                    },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         lineHeight = 20.sp,
@@ -605,6 +633,7 @@ private fun InteropPanelWithNotices(
     onAccountClick: (() -> Unit)?,
     onAccountLogoutClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
+    initialFeature: InteropFeature? = null,
 ) {
     val context = LocalContext.current
     var notice by remember { mutableStateOf<String?>(null) }
@@ -639,6 +668,47 @@ private fun InteropPanelWithNotices(
         val deviceId = memberDeviceId ?: return null
         val scope = ConsentScope.fromWireName(feature.scopeWireName) ?: return null
         return sessionState.outgoing["$deviceId|${scope.wireName}"]
+    }
+
+    // 主界面宫格直达：选完成员直接发起请求（默认理由「查看一下」，
+    // 不申请保存；仍须对方同意或长期授权命中）。已在共享中直接进
+    // 查看，已在等待不重复发，截屏已有结果图直接看图。游客与
+    // 上游群组模式只提示，不发假请求。
+    LaunchedEffect(memberDeviceId, initialFeature) {
+        val feature = initialFeature ?: return@LaunchedEffect
+        if (guestWithoutSession) {
+            guestBlock(feature.title)
+            return@LaunchedEffect
+        }
+        val deviceId = memberDeviceId
+        if (deviceId == null) {
+            notice = "当前是上游群组模式，成员不是自有服务器设备，" +
+                "不能真实互通。请回主界面从功能宫格选自有群组成员。"
+            return@LaunchedEffect
+        }
+        val ui = outgoing(feature)
+        when (ui?.phase) {
+            OutgoingPhase.ACTIVE -> viewingFeature = feature
+            OutgoingPhase.WAITING -> Unit
+            else -> {
+                if (feature == InteropFeature.SCREEN_CAPTURE &&
+                    ui?.screenshotJpeg != null
+                ) {
+                    viewingFeature = feature
+                } else {
+                    val scope = ConsentScope.fromWireName(feature.scopeWireName)
+                    if (scope != null) {
+                        InteropSessionManager.sendRequest(
+                            peerDeviceId = deviceId,
+                            peerName = memberName,
+                            scope = scope,
+                            reason = "查看一下",
+                            saveRequested = false,
+                        )
+                    }
+                }
+            }
+        }
     }
 
     val statuses = InteropFeature.entries.map { feature ->

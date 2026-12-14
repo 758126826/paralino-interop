@@ -5,10 +5,12 @@ import dev.icerock.moko.resources.StringResource
 
 // 国内直连口径：样式统一由安卓层 AmapMapStyle 内联 JSON 提供（高德瓦片、GCJ-02），
 // 此处 styleUri 仅保留设置兼容，返回高德瓦片模板，不再指向任何境外地图域名。
+// 2026-12-14 实测：webrd style=7 带 scale=2 一律 404（底图空白）；
+// 高清标准图用 wprd scl=2（512px），卫星影像只有 256px（scale=1）。
 private const val AMAP_ROAD_TILE =
-    "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=7&x={x}&y={y}&z={z}"
+    "https://wprd01.is.autonavi.com/appmaptile?x={x}&y={y}&z={z}&lang=zh_cn&size=1&scl=2&style=7"
 private const val AMAP_SATELLITE_TILE =
-    "https://webst01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=2&style=6&x={x}&y={y}&z={z}"
+    "https://webst01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=6&x={x}&y={y}&z={z}"
 
 sealed interface MapsSDKProvider {
     val key: String
@@ -51,7 +53,9 @@ sealed interface MapsSDKProvider {
             override val title = MR.strings.setting_mapsProvider_mapLibreFree_title
             override val description = MR.strings.setting_mapsProvider_mapLibreFree_info
             override val tag = MR.strings.setting_mapsProvider_mapLibreFree_tag
-            override val hasSatelliteMaps = false
+            // 高德卫星瓦片国内直连可用：此前 false 会让主页 isSatelliteModeActive
+            // 恒为 false，默认卫星与卫星开关被整体关掉（主界面地图问题根因之一）。
+            override val hasSatelliteMaps = true
             override val isPremium = false
 
             override fun lightStyleUri(isSatelliteMaps: Boolean): String {

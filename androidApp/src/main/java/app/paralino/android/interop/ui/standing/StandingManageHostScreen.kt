@@ -1,5 +1,10 @@
 package app.paralino.android.interop.ui.standing
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
@@ -10,9 +15,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import app.paralino.android.interop.standing.StandingGrant
 import app.paralino.android.interop.standing.StandingGrantRepository
+import app.paralino.android.interop.standing.StandingSelfCheckReport
 import app.paralino.android.interop.standing.StandingSyncResult
 import app.paralino.android.interop.standing.StandingValidity
 import app.paralino.android.interop.ui.InteropFeature
@@ -41,6 +48,12 @@ fun StandingManageHostScreen(
     }
     var editing by remember { mutableStateOf<StandingGrantSummary?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
+    var checking by remember { mutableStateOf(false) }
+    var lastReport by remember {
+        mutableStateOf<StandingSelfCheckReport?>(
+            runCatching { repository.lastSelfCheck(null) }.getOrNull(),
+        )
+    }
 
     fun refresh() {
         grants = runCatching { repository.listIssued() }.getOrDefault(emptyList())
@@ -60,7 +73,59 @@ fun StandingManageHostScreen(
         return
     }
 
-    StandingGrantManageScreen(
+    Column(modifier = modifier) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 20.dp)
+                .padding(top = 16.dp),
+        ) {
+            val active = grants.filter {
+                !it.revoked && !it.isExpiredAt(System.currentTimeMillis())
+            }
+            StandingSelfCheckCard(
+                statusText = if (grants.isEmpty()) {
+                    "还没有长期授权。到成员页点「长期授权」，打开开关" +
+                        "点开通即可；时间段不选默认全天。"
+                } else {
+                    "共 ${grants.size} 份授权，生效中 ${active.size} 份。" +
+                        "生效中的命中即免弹（屏幕/截屏仍弹系统弹窗），" +
+                        "随时可修改或一键撤销。"
+                },
+                lastSyncText = active.firstOrNull()?.let {
+                    runCatching { repository.lastSyncText(it.grantId) }
+                        .getOrNull()
+                },
+                lastReport = lastReport,
+                checking = checking,
+                onSelfCheck = {
+                    if (!checking) {
+                        checking = true
+                        scope.launch {
+                            // 优先自检第一份生效授权；没有则查身份与服务器。
+                            val peer = active.firstOrNull()?.granteeDeviceId
+                            val report = runCatching {
+                                repository.selfCheck(peer)
+                            }
+                            checking = false
+                            report.onSuccess {
+                                lastReport = it
+                                refresh()
+                                notice = "自检结果（${it.summaryText}）：\n" +
+                                    it.detailText
+                            }.onFailure { error ->
+                                notice = "自检没跑完：" +
+                                    (error.message
+                                        ?: error.javaClass.simpleName) +
+                                    "。授权本身不受影响，可稍后再自检。"
+                            }
+                        }
+                    }
+                },
+            )
+            Spacer(Modifier.height(14.dp))
+        }
+        StandingGrantManageScreen(
         grants = grants.map { it.toSummary() },
         nowMillis = System.currentTimeMillis(),
         callbacks = object : StandingGrantManageCallbacks {
@@ -129,8 +194,10 @@ fun StandingManageHostScreen(
             override fun onBack() = onBack()
         },
         modifier = modifier,
-        showAddDevice = false,
-    )
+            showAddDevice = false,
+            modifier = Modifier.weight(1f),
+        )
+    }
 
     notice?.let { text ->
         AlertDialog(

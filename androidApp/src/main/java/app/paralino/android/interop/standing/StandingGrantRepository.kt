@@ -16,6 +16,7 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 长期授权接线层（第二十七阶段 B）：设置 UI ↔ 本机落盘 ↔ relay 同步。
@@ -113,14 +114,43 @@ class StandingGrantRepository(context: Context) {
             )
         }
         val signed = draft.copy(
-            signatureBase64 = standingIdentity.signBase64(
-                StandingCanonical.standingGrantBytes(draft),
-            ),
+            signatureBase64 = try {
+                standingIdentity.signBase64(
+                    StandingCanonical.standingGrantBytes(draft),
+                )
+            } catch (error: Exception) {
+                throw IllegalStateException(
+                    "签名这一步失败，授权没有保存："
+                        + (error.message ?: error.javaClass.simpleName),
+                    error,
+                )
+            },
         )
-        return when (val result = store().putLocalAuthoritative(signed)) {
+        val accepted = when (val result = try {
+            store().putLocalAuthoritative(signed)
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "落盘这一步失败，授权没有保存："
+                    + (error.message ?: error.javaClass.simpleName),
+                error,
+            )
+        }) {
             is StandingPutResult.Accepted -> result.grant
-            else -> throw IllegalStateException("长期授权保存失败：$result")
+            else -> throw IllegalStateException(
+                "长期授权保存被拒绝：" + describePutRejection(result),
+            )
         }
+        // 落盘后立即读回 + 验签：读不回或验不过绝不报成功，
+        // 避免「点了开通以为好了、对方请求还是弹确认窗」。
+        val readBack = load(peerDeviceId)
+        check(
+            readBack != null && readBack.grantId == accepted.grantId
+                && readBack.version == accepted.version,
+        ) { "授权已写入但读回不一致，请重新开通；若反复出现请重启应用再试" }
+        check(standingIdentity.verify(readBack)) {
+            "授权已保存但签名校验不过，请重新开通；若反复出现请重启应用再试"
+        }
+        return accepted
     }
 
     /**
@@ -147,9 +177,12 @@ class StandingGrantRepository(context: Context) {
      */
     suspend fun sync(grant: StandingGrant): StandingSyncResult {
         if (!ServerConfig.isConfigured) {
-            return StandingSyncResult.Failed(
-                "服务器地址还没配置好，长期授权已保存在本机并已生效，" +
-                    "只是还没同步到服务器",
+            return recordSync(
+                grant,
+                StandingSyncResult.Failed(
+                    "服务器地址还没配置好，长期授权已保存在本机并已生效，" +
+                        "只是还没同步到服务器",
+                ),
             )
         }
         val body = buildJsonObject {
@@ -159,15 +192,30 @@ class StandingGrantRepository(context: Context) {
         }
         val path = if (grant.revoked) "/standing/revoke" else "/standing/verify"
         val response = try {
-            BillingHttp(ServerConfig.serverConfig()).postJson(path, body)
+            withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                BillingHttp(ServerConfig.serverConfig()).postJson(path, body)
+            } ?: return recordSync(
+                grant,
+                StandingSyncResult.Failed(
+                    "同步到服务器超时（等了 ${SYNC_TIMEOUT_MS / 1000} 秒没回应），" +
+                        "长期授权已保存在本机并已生效，可稍后点「重新同步」",
+                ),
+            )
         } catch (error: BillingApiException) {
-            return StandingSyncResult.Failed(
-                "同步到服务器失败（${error.serverCode ?: error.httpCode}），" +
-                    "长期授权已保存在本机并已生效",
+            return recordSync(
+                grant,
+                StandingSyncResult.Failed(
+                    "同步到服务器失败（${error.userMessage}），" +
+                        "长期授权已保存在本机并已生效",
+                ),
             )
         } catch (error: Exception) {
-            return StandingSyncResult.Failed(
-                "同步到服务器失败，长期授权已保存在本机并已生效",
+            return recordSync(
+                grant,
+                StandingSyncResult.Failed(
+                    "同步到服务器失败（${error.message ?: error.javaClass.simpleName}），" +
+                        "长期授权已保存在本机并已生效",
+                ),
             )
         }
         val ok = if (grant.revoked) {
@@ -175,11 +223,14 @@ class StandingGrantRepository(context: Context) {
         } else {
             (response["valid"] as? JsonPrimitive)?.content == "true"
         }
-        if (ok) return StandingSyncResult.Synced
+        if (ok) return recordSync(grant, StandingSyncResult.Synced)
         val code = response.stringOrNull("code") ?: response.stringOrNull("reason")
-        return StandingSyncResult.Failed(
-            "服务器没接受这次同步（${code ?: "未知原因"}），" +
-                "长期授权已保存在本机并已生效",
+        return recordSync(
+            grant,
+            StandingSyncResult.Failed(
+                "服务器没接受这次同步（${describeSyncCode(code)}），" +
+                    "长期授权已保存在本机并已生效",
+            ),
         )
     }
 
@@ -214,13 +265,241 @@ class StandingGrantRepository(context: Context) {
         if (revokedAt == null) put("revokedAt", JsonNull) else put("revokedAt", revokedAt)
     }
 
+    /** 最近一次同步状态文案（管理页/设置页展示）；从未同步返回 null。 */
+    fun lastSyncText(grantId: String): String? {
+        val prefs = appContext.getSharedPreferences(
+            SYNC_PREFS_NAME, Context.MODE_PRIVATE,
+        )
+        val raw = prefs.getString("grant:$grantId", null) ?: return null
+        val parts = raw.split("|", limit = 3)
+        if (parts.size < 2) return null
+        val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
+            .format(java.util.Date(parts[1].toLongOrNull() ?: return null))
+        return if (parts[0] == "ok") {
+            "已同步到服务器 · $time"
+        } else {
+            "还没同步成功 · $time" + (parts.getOrNull(2)?.let { "：$it" } ?: "")
+        }
+    }
+
+    private fun recordSync(
+        grant: StandingGrant,
+        result: StandingSyncResult,
+    ): StandingSyncResult {
+        val now = System.currentTimeMillis()
+        val value = when (result) {
+            StandingSyncResult.Synced -> "ok|$now|"
+            is StandingSyncResult.Failed -> "fail|$now|" + result.message
+        }
+        appContext.getSharedPreferences(SYNC_PREFS_NAME, Context.MODE_PRIVATE)
+            .edit().putString("grant:${grant.grantId}", value).apply()
+        return result
+    }
+
+    /** 最近一次自检报告（界面展示）；从未自检返回 null。 */
+    fun lastSelfCheck(peerDeviceId: String?): StandingSelfCheckReport? =
+        StandingSelfCheckStore.load(appContext, peerDeviceId)
+
+    /**
+     * 全链路自检：身份签名/验签 → 本机授权落盘读回 → 授权验签 →
+     * 免弹判定干跑 → relay 同步（生效授权真同步登记；无授权只查
+     * 服务器连通，不写登记）。逐项给结果并落盘最近一次报告。
+     * 干跑用占位票据签名，不签发真票据、不发通知、不执行任何功能。
+     */
+    suspend fun selfCheck(peerDeviceId: String?): StandingSelfCheckReport {
+        val now = System.currentTimeMillis()
+        val items = mutableListOf<StandingSelfCheckItem>()
+
+        val probeError = withContextIo { standingIdentity.probeSignVerify() }
+        items += StandingSelfCheckItem(
+            name = "签名/验签",
+            ok = probeError == null,
+            detail = probeError ?: "本机长期授权身份签名、验签正常",
+        )
+
+        val grant = peerDeviceId?.let { runCatching { load(it) }.getOrNull() }
+        if (peerDeviceId == null) {
+            items += StandingSelfCheckItem(
+                name = "本机授权", ok = true,
+                detail = "未指定设备，只查身份与服务器",
+            )
+        } else if (grant == null) {
+            items += StandingSelfCheckItem(
+                name = "本机授权", ok = false,
+                detail = "本机没有这台设备的长期授权记录，请先点「开通常设授权」",
+            )
+        } else {
+            val problems = grant.validate(requireSignature = true)
+            items += StandingSelfCheckItem(
+                name = "落盘读回",
+                ok = problems.isEmpty(),
+                detail = if (problems.isEmpty()) {
+                    "已开 ${grant.scopes.size} 项 · 版本 v${grant.version}" +
+                        (if (grant.revoked) " · 已撤销" else "") +
+                        (if (grant.allowedTimeWindow == null) {
+                            " · 全天"
+                        } else {
+                            " · 限定时间段"
+                        })
+                } else {
+                    "记录不完整：" + problems.joinToString("、")
+                },
+            )
+            val verified = runCatching { standingIdentity.verify(grant) }
+                .getOrDefault(false)
+            items += StandingSelfCheckItem(
+                name = "授权验签",
+                ok = verified,
+                detail = if (verified) {
+                    "授权签名有效，对方请求命中时可免弹"
+                } else {
+                    "授权签名验不过，会回到逐次确认窗，请重新开通"
+                },
+            )
+            items += dryRunItem(grant, now)
+        }
+
+        items += relayItem(grant)
+        val report = StandingSelfCheckReport(
+            checkedAtMs = now,
+            peerDeviceId = peerDeviceId,
+            grantVersion = grant?.version,
+            items = items,
+        )
+        StandingSelfCheckStore.save(appContext, report)
+        return report
+    }
+
+    /** 免弹判定干跑：拿已开的第一项功能模拟对方请求，看判定结果。 */
+    private fun dryRunItem(grant: StandingGrant, now: Long): StandingSelfCheckItem {
+        val scope = grant.scopes.minByOrNull { it.ordinal }
+            ?: return StandingSelfCheckItem(
+                "免弹判定", false, "没有已开的功能项，判定必然弹确认窗",
+            )
+        val decision = runCatching {
+            StandingAuthorizer(
+                store = store(),
+                localDeviceId = deviceIdentity.deviceId(),
+                ticketSigner = { "selfcheck-dry-run" },
+                grantVerifier = { standingIdentity.verify(it) },
+            ).evaluate(grant.granteeDeviceId, scope, saveRequested = false, now = now)
+        }.getOrElse { error ->
+            return StandingSelfCheckItem(
+                "免弹判定", false,
+                "判定出错：${error.message ?: error.javaClass.simpleName}",
+            )
+        }
+        return when (decision) {
+            is StandingAuthorizer.Decision.AutoExecute -> StandingSelfCheckItem(
+                "免弹判定", true,
+                "模拟对方请求「${scope.wireName}」命中授权，会免弹直接执行" +
+                    "（屏幕/截屏仍弹系统弹窗）",
+            )
+            is StandingAuthorizer.Decision.NeedConfirmation ->
+                StandingSelfCheckItem(
+                    "免弹判定", false,
+                    "模拟请求会弹确认窗，原因：" + when (decision.reason) {
+                        StandingAuthorizer.Reason.NO_GRANT ->
+                            "本机查不到有效授权或验签不过"
+                        StandingAuthorizer.Reason.NOT_GRANTED ->
+                            "该功能开关没开"
+                        StandingAuthorizer.Reason.SAVE_NOT_ALLOWED ->
+                            "未允许保存"
+                        StandingAuthorizer.Reason.EXPIRED ->
+                            "授权已过期或还没生效（检查手机时间）"
+                        StandingAuthorizer.Reason.OUTSIDE_TIME_WINDOW ->
+                            "当前不在设置的时间段内，段外弹确认窗属正常"
+                        StandingAuthorizer.Reason.REVOKED ->
+                            "授权已撤销"
+                    },
+                )
+        }
+    }
+
+    /** relay 同步自检：有生效授权真登记一次；否则只查连通。 */
+    private suspend fun relayItem(grant: StandingGrant?): StandingSelfCheckItem {
+        if (!ServerConfig.isConfigured) {
+            return StandingSelfCheckItem(
+                "服务器同步", false, "服务器地址还没配置好",
+            )
+        }
+        if (grant != null && !grant.revoked
+            && !grant.isExpiredAt(System.currentTimeMillis())
+        ) {
+            return when (val result = sync(grant)) {
+                StandingSyncResult.Synced -> StandingSelfCheckItem(
+                    "服务器同步", true,
+                    "已同步登记到服务器（版本 v${grant.version}）",
+                )
+                is StandingSyncResult.Failed -> StandingSelfCheckItem(
+                    "服务器同步", false, result.message,
+                )
+            }
+        }
+        // 无生效授权：查状态接口连通性（只读，不写登记、不冒充已同步）。
+        val probeId = grant?.grantId ?: "selfcheck-probe"
+        val response = try {
+            withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                BillingHttp(ServerConfig.serverConfig())
+                    .getJson("/standing/status?grantId=" + probeId)
+            }
+        } catch (error: Exception) {
+            null
+        }
+        return if (response != null) {
+            StandingSelfCheckItem(
+                "服务器同步", true,
+                "服务器连通正常（当前无生效授权，未做登记）",
+            )
+        } else {
+            StandingSelfCheckItem(
+                "服务器同步", false,
+                "连不上服务器或超时，本机授权不受影响，可稍后再自检",
+            )
+        }
+    }
+
+    private suspend fun <T> withContextIo(block: () -> T): T =
+        kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { block() }
+
     companion object {
         /** 与 InteropSessionManager 判定侧同一文件，改名必须两处一起改。 */
         const val STORE_FILE_NAME = "interop-standing-grants.json"
 
         /** 本机时区（设置时间段时存入授权，判定按存下时区）。 */
         fun localTimeZoneId(): String = ZoneId.systemDefault().id
+
+        /** 同步等待上限：超时如实报失败，不让「保存中」无限转。 */
+        const val SYNC_TIMEOUT_MS: Long = 15_000
+
+        private const val SYNC_PREFS_NAME = "interop_standing_sync"
     }
+}
+
+/** 落盘拒绝原因中文说明（不把内部对象原样甩给主人）。 */
+private fun describePutRejection(result: StandingPutResult): String =
+    when (result) {
+        is StandingPutResult.Accepted -> "已保存"
+        is StandingPutResult.RejectedInvalid ->
+            "授权内容不完整（" + result.problems.joinToString("、") + "）"
+        is StandingPutResult.RejectedStaleVersion ->
+            "版本冲突（本机已有 v${result.currentVersion}，" +
+                "这次是 v${result.attemptedVersion}），请退出重进再保存"
+        is StandingPutResult.RejectedGrantIdMismatch ->
+            "本机已有另一份授权记录，请退出重进再保存"
+        is StandingPutResult.RejectedNotOwner ->
+            "只能在主人本机设置长期授权"
+    }
+
+/** relay 同步拒绝码中文说明，保留原码便于排查。 */
+private fun describeSyncCode(code: String?): String = when (code) {
+    null -> "未知原因"
+    "SIGNATURE_INVALID" -> "服务器验签不过（SIGNATURE_INVALID），请重新开通"
+    "EXPIRED" -> "授权已过期（EXPIRED）"
+    "REVOKED" -> "服务器登记为已撤销（REVOKED），请重新开通"
+    "STALE_VERSION" -> "服务器已有更新版本（STALE_VERSION）"
+    "RATE_LIMITED" -> "操作太频繁（RATE_LIMITED），稍后再同步"
+    else -> code
 }
 
 /** relay 同步结果；失败不影响本机授权生效，但必须如实展示。 */
