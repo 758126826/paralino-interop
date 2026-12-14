@@ -86,7 +86,7 @@ fun MapLibreMapCircle(
 ) {
     val circlePolygon = remember(lat, lng, accuracy) {
         buildAccuracyCirclePolygon(
-            center = LatLng(lat = lat, lng = lng),
+            center = LatLng(lat = lat, lng = lng).toMapLatLng(),
             radiusMeters = accuracy.toDouble()
         )
     }

@@ -3,6 +3,13 @@ package app.paralino.core.models.settings
 import app.paralino.core.resources.moko.*
 import dev.icerock.moko.resources.StringResource
 
+// 国内直连口径：样式统一由安卓层 AmapMapStyle 内联 JSON 提供（高德瓦片、GCJ-02），
+// 此处 styleUri 仅保留设置兼容，返回高德瓦片模板，不再指向任何境外地图域名。
+private const val AMAP_ROAD_TILE =
+    "https://webrd01.is.autonavi.com/appmaptile?lang=zh_cn&size=1&scale=1&style=7&x={x}&y={y}&z={z}"
+private const val AMAP_SATELLITE_TILE =
+    "https://webst01.is.autonavi.com/appmaptile?style=6&x={x}&y={y}&z={z}"
+
 sealed interface MapsSDKProvider {
     val key: String
     val title: StringResource
@@ -54,9 +61,9 @@ sealed interface MapsSDKProvider {
                     MapStyle.Light.MAPTILER_STREET_LIGHT,
                     MapStyle.Light.MAPTILER_BACKDROP_LIGHT,
                     MapStyle.Light.MAPTILER_BASE_LIGHT,
-                    MapStyle.Light.OPEN_FREE_MAP_LIBERTY -> "https://tiles.openfreemap.org/styles/liberty"
-                    MapStyle.Light.OPEN_FREE_MAP_BRIGHT -> "https://tiles.openfreemap.org/styles/bright"
-                    MapStyle.Light.OPEN_FREE_MAP_POSITRON -> "https://tiles.openfreemap.org/styles/positron"
+                    MapStyle.Light.OPEN_FREE_MAP_LIBERTY -> AMAP_ROAD_TILE
+                    MapStyle.Light.OPEN_FREE_MAP_BRIGHT -> AMAP_ROAD_TILE
+                    MapStyle.Light.OPEN_FREE_MAP_POSITRON -> AMAP_ROAD_TILE
                 }
             }
 
@@ -67,8 +74,8 @@ sealed interface MapsSDKProvider {
                     MapStyle.Dark.MAPTILER_STREET_DARK,
                     MapStyle.Dark.MAPTILER_BACKDROP_DARK,
                     MapStyle.Dark.MAPTILER_BASE_DARK,
-                    MapStyle.Dark.OPEN_FREE_MAP_DARK -> "https://tiles.openfreemap.org/styles/dark"
-                    MapStyle.Dark.OPEN_FREE_MAP_FIORD -> "https://tiles.openfreemap.org/styles/fiord"
+                    MapStyle.Dark.OPEN_FREE_MAP_DARK -> AMAP_ROAD_TILE
+                    MapStyle.Dark.OPEN_FREE_MAP_FIORD -> AMAP_ROAD_TILE
                 }
             }
         }
@@ -88,34 +95,34 @@ sealed interface MapsSDKProvider {
 
             override fun lightStyleUri(isSatelliteMaps: Boolean): String {
                 if (isSatelliteMaps) {
-                    return "https://api.maptiler.com/maps/hybrid-v4/style.json?key=${mapTilerSatelliteToken}"
+                    return AMAP_SATELLITE_TILE
                 }
 
                 return when (lightStyle) {
-                    MapStyle.Light.MAPTILER_DATAVIZ_LIGHT -> "https://api.maptiler.com/maps/dataviz-v4/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Light.MAPTILER_OUTDOOR_LIGHT -> "https://api.maptiler.com/maps/outdoor-v4/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Light.MAPTILER_STREET_LIGHT -> "https://api.maptiler.com/maps/streets-v4/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Light.OPEN_FREE_MAP_LIBERTY -> "https://tiles.openfreemap.org/styles/liberty"
-                    MapStyle.Light.OPEN_FREE_MAP_BRIGHT -> "https://tiles.openfreemap.org/styles/bright"
-                    MapStyle.Light.OPEN_FREE_MAP_POSITRON -> "https://tiles.openfreemap.org/styles/positron"
-                    MapStyle.Light.MAPTILER_BACKDROP_LIGHT -> "https://api.maptiler.com/maps/backdrop-v4-light/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Light.MAPTILER_BASE_LIGHT -> "https://api.maptiler.com/maps/base-v4-light/style.json?key=${mapTilerStyleToken}"
+                    MapStyle.Light.MAPTILER_DATAVIZ_LIGHT -> AMAP_SATELLITE_TILE
+                    MapStyle.Light.MAPTILER_OUTDOOR_LIGHT -> AMAP_SATELLITE_TILE
+                    MapStyle.Light.MAPTILER_STREET_LIGHT -> AMAP_SATELLITE_TILE
+                    MapStyle.Light.OPEN_FREE_MAP_LIBERTY -> AMAP_ROAD_TILE
+                    MapStyle.Light.OPEN_FREE_MAP_BRIGHT -> AMAP_ROAD_TILE
+                    MapStyle.Light.OPEN_FREE_MAP_POSITRON -> AMAP_ROAD_TILE
+                    MapStyle.Light.MAPTILER_BACKDROP_LIGHT -> AMAP_SATELLITE_TILE
+                    MapStyle.Light.MAPTILER_BASE_LIGHT -> AMAP_SATELLITE_TILE
                 }
             }
 
             override fun darkStyleUri(isSatelliteMaps: Boolean): String {
                 if (isSatelliteMaps) {
-                    return "https://api.maptiler.com/maps/hybrid-v4/style.json?key=${mapTilerSatelliteToken}"
+                    return AMAP_SATELLITE_TILE
                 }
 
                 return when (darkStyle) {
-                    MapStyle.Dark.MAPTILER_DATAVIZ_DARK -> "https://api.maptiler.com/maps/dataviz-v4-dark/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Dark.MAPTILER_OUTDOOR_DARK -> "https://api.maptiler.com/maps/outdoor-v4-dark/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Dark.MAPTILER_STREET_DARK -> "https://api.maptiler.com/maps/streets-v4-dark/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Dark.OPEN_FREE_MAP_DARK -> "https://tiles.openfreemap.org/styles/dark"
-                    MapStyle.Dark.OPEN_FREE_MAP_FIORD -> "https://tiles.openfreemap.org/styles/fiord"
-                    MapStyle.Dark.MAPTILER_BACKDROP_DARK -> "https://api.maptiler.com/maps/backdrop-v4-dark/style.json?key=${mapTilerStyleToken}"
-                    MapStyle.Dark.MAPTILER_BASE_DARK -> "https://api.maptiler.com/maps/base-v4-dark/style.json?key=${mapTilerStyleToken}"
+                    MapStyle.Dark.MAPTILER_DATAVIZ_DARK -> AMAP_SATELLITE_TILE
+                    MapStyle.Dark.MAPTILER_OUTDOOR_DARK -> AMAP_SATELLITE_TILE
+                    MapStyle.Dark.MAPTILER_STREET_DARK -> AMAP_SATELLITE_TILE
+                    MapStyle.Dark.OPEN_FREE_MAP_DARK -> AMAP_ROAD_TILE
+                    MapStyle.Dark.OPEN_FREE_MAP_FIORD -> AMAP_ROAD_TILE
+                    MapStyle.Dark.MAPTILER_BACKDROP_DARK -> AMAP_SATELLITE_TILE
+                    MapStyle.Dark.MAPTILER_BASE_DARK -> AMAP_SATELLITE_TILE
                 }
             }
         }

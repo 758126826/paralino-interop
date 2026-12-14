@@ -77,13 +77,25 @@ fun rememberMapLibreMapState(
             ?: MapsSDKProvider.MAPLIBRE.MAPLIBRE_FREE()
     }
 
-    val mapStyle = if (isSystemInDarkTheme) {
-        BaseStyle.Uri(mapProvider.darkStyleUri(isSatelliteMaps = isSatelliteMode))
-    } else {
-        BaseStyle.Uri(mapProvider.lightStyleUri(isSatelliteMaps = isSatelliteMode))
-    }
+    // 国内直连：高德瓦片（中文标注、GCJ-02），不再依赖境外样式/瓦片域名。
+    // mapProvider 仅保留设置兼容，样式统一走 AmapMapStyle。
+    val mapStyle = BaseStyle.Json(
+        AmapMapStyle.styleJson(satellite = isSatelliteMode, dark = isSystemInDarkTheme)
+    )
 
-    return rememberMapState(baseStyle = mapStyle, content = content)
+    return rememberMapState(
+        baseStyle = mapStyle,
+        initialCameraPosition = org.maplibre.compose.camera.CameraPosition(
+            center = Position(
+                latitude = Gcj02.CHINA_CENTER.lat,
+                longitude = Gcj02.CHINA_CENTER.lng,
+            ),
+            zoom = Gcj02.CHINA_ZOOM,
+            bearing = 0.0,
+            pitch = 0.0,
+        ),
+        content = content,
+    )
 }
 
 @Composable
@@ -287,7 +299,7 @@ private fun Position.toLatLng(): LatLng {
     } else {
         (longitude + 180.0).mod(360.0) - 180.0
     }
-    return LatLng(lat = latitude, lng = wrappedLongitude)
+    return LatLng(lat = latitude, lng = wrappedLongitude).fromMapLatLng()
 }
 
 @Stable

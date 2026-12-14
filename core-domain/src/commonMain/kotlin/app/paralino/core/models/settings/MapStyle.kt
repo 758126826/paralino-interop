@@ -10,7 +10,7 @@ sealed class MapStyle {
         data object OPEN_FREE_MAP_LIBERTY : Light() {
             override val key: String = "ofm_liberty"
             override val title: String = "OpenFreeMap Liberty"
-            override val themeAlias: List<String> = listOf("openfreemap")
+            override val themeAlias: List<String> = listOf("amap")
             override val isPremium: Boolean = false
         }
 
@@ -29,7 +29,7 @@ sealed class MapStyle {
         data object MAPTILER_STREET_LIGHT : Light() {
             override val key: String = "maptiler_street_light"
             override val title: String = "MapTiler Street"
-            override val themeAlias: List<String> = listOf("maptiler")
+            override val themeAlias: List<String> = listOf("amap")
             override val isPremium: Boolean = true
         }
 
@@ -75,7 +75,7 @@ sealed class MapStyle {
         data object OPEN_FREE_MAP_DARK : Dark() {
             override val key: String = "ofm_dark"
             override val title: String = "OpenFreeMap Dark"
-            override val themeAlias: List<String> = listOf("openfreemap")
+            override val themeAlias: List<String> = listOf("amap")
             override val isPremium: Boolean = false
         }
 
@@ -88,7 +88,7 @@ sealed class MapStyle {
         data object MAPTILER_STREET_DARK : Dark() {
             override val key: String = "maptiler_street_dark"
             override val title: String = "MapTiler Street"
-            override val themeAlias: List<String> = listOf("maptiler")
+            override val themeAlias: List<String> = listOf("amap")
             override val isPremium: Boolean = true
         }
 

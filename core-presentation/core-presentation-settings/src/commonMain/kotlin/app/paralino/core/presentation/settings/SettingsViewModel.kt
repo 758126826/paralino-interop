@@ -168,7 +168,7 @@ class SettingsViewModel(
                             userPlan = userPlans.highestValidPlanConfig,
                             showUpgradeBanner = !userPlans.highestValidPlanConfig.isPremium && !premiumStatusManager.highestGroupPlan(remoteConfig).isPremium,
                             // 原作者商店评价链接已清除，不再引导评价。
-                            appReviewUrl = null,
+                            appReviewUrl = "",
                             isAppReviewExpanded = previousState?.isAppReviewExpanded ?: false,
                             isAppReviewVisible = false,
                             email = userStateData.email.takeIf { !userStateData.isGuestUser },

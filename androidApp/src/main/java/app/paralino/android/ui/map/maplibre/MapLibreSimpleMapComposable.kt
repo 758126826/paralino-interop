@@ -107,7 +107,8 @@ fun MapLibreSimpleMapComposable(
                 val source = rememberGeoJsonSource(
                     data = remember(latValue, lngValue) {
                         GeoJsonData.Features(
-                            Point(longitude = lngValue, latitude = latValue)
+                            LatLng(lat = latValue, lng = lngValue).toMapLatLng()
+                                .let { Point(longitude = it.lng, latitude = it.lat) }
                         )
                     }
                 )
@@ -138,10 +139,9 @@ fun MapLibreSimpleMapComposable(
             if (markers.isEmpty() && fallbackCenterLatLng != null) {
                 mapState.setCameraPosition(
                     mapState.cameraPosition.copy(
-                        center = Position(
-                            latitude = fallbackCenterLatLng.lat,
-                            longitude = fallbackCenterLatLng.lng,
-                        ),
+                        center = fallbackCenterLatLng.toMapLatLng().let {
+                            Position(latitude = it.lat, longitude = it.lng)
+                        },
                         zoom = zoomLevel
                     )
                 )
@@ -171,7 +171,7 @@ fun MapLibreSimpleMapComposable(
                         LatLng(
                             lat = mapState.cameraPosition.center.latitude,
                             lng = mapState.cameraPosition.center.longitude,
-                        )
+                        ).fromMapLatLng()
                     )
                 } catch (e: Exception) {
                 }

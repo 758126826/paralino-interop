@@ -107,7 +107,8 @@ private fun MapHomeMarkerComposable(
     val source = rememberGeoJsonSource(
         data = remember(latValue, lngValue) {
             GeoJsonData.Features(
-                Point(longitude = lngValue, latitude = latValue)
+                LatLng(lat = latValue, lng = lngValue).toMapLatLng()
+                    .let { Point(longitude = it.lng, latitude = it.lat) }
             )
         }
     )

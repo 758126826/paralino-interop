@@ -35,6 +35,8 @@ import app.paralino.android.ui.map.maplibre.MapLibreMapCircle
 import app.paralino.android.ui.map.maplibre.MapLibreMapUiControlledData
 import app.paralino.android.ui.map.maplibre.MapLibreMarkerComposable
 import app.paralino.android.ui.map.maplibre.refocus
+import app.paralino.android.ui.map.maplibre.toMapLatLng
+import app.paralino.core.models.location.LatLng
 import app.paralino.android.ui.map.maplibre.rememberComposeImageBitmap
 import app.paralino.core.models.location.LocationHistoryPointState
 import app.paralino.core.presentation.history.LocationHistoryDataViewType
@@ -245,12 +247,12 @@ private fun HistoryPolyline(
                         coordinates = uiState.selectedLocations.mapNotNull {
                             when (it) {
                                 is LocationHistoryPointState.Cluster -> {
-                                    Position(longitude = it.lng, latitude = it.lat)
+                                    LatLng(it.lat, it.lng).toMapLatLng().let { m -> Position(longitude = m.lng, latitude = m.lat) }
                                 }
 
                                 is LocationHistoryPointState.Point -> {
                                     it.point.loc?.let {
-                                        Position(longitude = it.lng, latitude = it.lat)
+                                        LatLng(it.lat, it.lng).toMapLatLng().let { m -> Position(longitude = m.lng, latitude = m.lat) }
                                     }
                                 }
                             }
@@ -302,10 +304,9 @@ private fun HistoryStartStopPointPins(
                         Feature(
                             id = JsonPrimitive(point.pointId),
                             geometry = Point(
-                                Position(
-                                    longitude = lng,
-                                    latitude = lat
-                                )
+                                LatLng(lat, lng).toMapLatLng().let { m ->
+                                    Position(longitude = m.lng, latitude = m.lat)
+                                }
                             ),
                             properties = JsonObject(
                                 mapOf(
@@ -365,7 +366,7 @@ private fun SelectedHistoryPointMarker(
                 val source = rememberGeoJsonSource(
                     data = remember(latValue, lngValue) {
                         GeoJsonData.Features(
-                            Point(longitude = lngValue, latitude = latValue)
+                            LatLng(latValue, lngValue).toMapLatLng().let { Point(longitude = it.lng, latitude = it.lat) }
                         )
                     }
                 )
@@ -412,10 +413,9 @@ private fun HistoryPins(
                         Feature(
                             id = JsonPrimitive(point.pointId),
                             geometry = Point(
-                                Position(
-                                    longitude = point.lng!!,
-                                    latitude = point.lat!!
-                                )
+                                LatLng(point.lat!!, point.lng!!).toMapLatLng().let { m ->
+                                    Position(longitude = m.lng, latitude = m.lat)
+                                }
                             ),
                             properties = JsonObject(
                                 mapOf(
