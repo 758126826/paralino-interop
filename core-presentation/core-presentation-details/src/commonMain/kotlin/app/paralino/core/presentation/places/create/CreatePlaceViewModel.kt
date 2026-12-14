@@ -140,7 +140,7 @@ class CreatePlaceViewModel(
                             ),
                             actionLoading = false,
                             fullLoading = false,
-                            isSatelliteModeEnabled = true // 默认卫星图，可切换标准图,
+                            isSatelliteModeEnabled = true, // 默认卫星图，可切换标准图
                             androidMapSDKProvider = premiumStatusManager.defaultMapProvider(),
                             alertDialog = null,
                         )

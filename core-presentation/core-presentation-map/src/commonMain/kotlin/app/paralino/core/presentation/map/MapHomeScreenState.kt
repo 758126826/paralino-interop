@@ -90,7 +90,7 @@ sealed class MapHomeScreenState {
         override val isNewAppUpdateAvailable: Boolean,
         override val androidMapSDKProvider: MapsSDKProvider,
         override val alertDialog: MainAlertDialog?,
-        override val isSatelliteModeEnabled: Boolean = true // 默认卫星图，可切换标准图,
+        override val isSatelliteModeEnabled: Boolean = true, // 默认卫星图，可切换标准图
         override val isPersonalSpaceEnabled: Boolean = true,
     ) : MapHomeScreenState() {
         override val isPersonalSpace = groupOrSpaceId.isPersonalSpace
@@ -207,7 +207,7 @@ sealed class MapHomeScreenState {
         override val isPersonalSpaceEnabled: Boolean = true,
         override val isNewAppUpdateAvailable: Boolean,
         override val androidMapSDKProvider: MapsSDKProvider?,
-        override val isSatelliteModeEnabled: Boolean = true // 默认卫星图，可切换标准图,
+        override val isSatelliteModeEnabled: Boolean = true, // 默认卫星图，可切换标准图
         override val alertDialog: MainAlertDialog? = null,
     ) : MapHomeScreenState() {
         override val isSheetEnabled: Boolean = false
