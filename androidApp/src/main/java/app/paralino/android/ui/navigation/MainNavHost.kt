@@ -266,19 +266,19 @@ fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
     entry<AppScreen.Settings.ProfileDetails.ChangeEmail> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.Settings.ProfileDetails.ChangePassword> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.Settings.ProfileDetails.ConvertAccount> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.Settings.Licences> {
@@ -386,13 +386,13 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
     entry<AppScreen.LoggedOut.OwnAccount> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.Welcome> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.WelcomeOnboarding> {
@@ -410,43 +410,43 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
     entry<AppScreen.LoggedOut.Login> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.ProfileSetup> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.AccountRecovery> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.PasswordConfirmation> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.EmailVerification>(metadata = slideTransitionMetadata) {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.ChangeEmail>(metadata = slideTransitionMetadata) {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.PasswordReset> {
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = onAuthSuccess,
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
 }
