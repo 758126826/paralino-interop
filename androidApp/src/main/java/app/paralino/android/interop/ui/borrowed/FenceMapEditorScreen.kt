@@ -978,7 +978,7 @@ private fun FenceDraftPolygon(vertices: List<FenceVertex>, closed: Boolean) {
     }
     if (closed && displayPoints.size >= 3) {
         val polygon: Polygon = remember(displayPoints) {
-            Polygon(coordinates = listOf(displayPoints + displayPoints.first()))
+            Polygon(coordinates = listOf<List<Position>>(displayPoints + listOf(displayPoints.first())))
         }
         val fillSource = rememberGeoJsonSource(
             data = remember(polygon) { GeoJsonData.Features(polygon) },
@@ -993,7 +993,7 @@ private fun FenceDraftPolygon(vertices: List<FenceVertex>, closed: Boolean) {
     }
     if (displayPoints.size >= 2) {
         val linePoints: List<Position> = if (closed) {
-            displayPoints + displayPoints.first()
+            displayPoints + listOf(displayPoints.first())
         } else {
             displayPoints
         }
