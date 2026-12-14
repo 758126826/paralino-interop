@@ -315,3 +315,78 @@ ui/UI_INTEGRATION.md。接线要点：
   审计同步信令消息类型（vault.* 事件）待与信令层对齐后补入 InteropMessageType。
   中继侧 vault.save 白名单 + saveAllowed canonical 兼容已由 smoke 覆盖
   （见 paralino-relay README），安卓侧签名/验签实现须按同一约定落地。
+
+---
+
+## 第四阶段：应用锁 + 服务器唤醒/低功耗后台（2026-12-14）
+
+新增目录：`applock/`（核心）、`wake/`（唤醒协议）、`ui/applock/`（UI）。
+细节见各目录 APPLOCK.md / WAKE.md / APPLOCK_UI_INTEGRATION.md，本节只记接线要点。
+
+### 应用锁
+
+- 三种解锁：自定义密码/PIN、手势图案（3x3）、系统生物识别（人脸/指纹）。
+  生物识别只调框架 `android.hardware.biometrics.BiometricPrompt`，系统只回成功/失败，
+  拿不到人脸/指纹数据，禁止自采生物特征模板；允许设备凭据（锁屏密码）兜底。
+  API 29 无法强制强生物识别（`setAllowedAuthenticators` 为 API 30+），接入时产品抉择。
+- 密码/图案存盐 + PBKDF2WithHmacSHA256 600,000 次慢哈希（algo 字段预留迁移 Argon2），
+  轨迹明文不落盘；连续失败阶梯锁定（5 次起 30s 翻倍至 15 分钟），锁定状态持久化。
+- 保存写入与查看解锁分离：`interop_vault_key` 不绑生物识别，已同意会话在锁定期间
+  照常后台保存；应用锁只门禁查看/导出/删除/改设置。禁止在保存路径加 isUnlocked 检查。
+  严格模式（DEK 双包裹）为可选骨架，启用代价见 applock/APPLOCK.md。
+- 自动上锁：立即/1 分钟/5 分钟/手动（核心）；UI 侧四档含 30 分钟，接入映射时对齐。
+  导出/删除二次验证带 60 秒新鲜度窗口。进程重启默认锁定。
+- 待补 Manifest：`USE_BIOMETRIC`（普通权限，当前缺失）；两个 applock prefs 文件
+  排除出备份/迁移规则。保存库设置卡原「应用锁」单开关与新设置卡总开关只保留一处。
+
+### 服务器唤醒 / 低功耗
+
+- 平时无常驻轮询、无保活黑科技（双进程/无障碍/悬浮窗保活全禁）；只有原有推送通道
+  （direct 版 UnifiedPush/WebSocket、playStore 版 FCM，复用既有入口不另起注册）
+  + 可选原有定位前台服务。命令到达才短时唤醒，超时释放 WakeLock 回睡。
+- 中继新增命令队列：`POST /command`、`GET /command?device=`、
+  `POST /command/:id/receipt`、`GET /command/:id`。载荷端到端加密不透明，
+  推送只带 commandId+typeHint 最小提示，唤醒后向服务器拉取；TTL≤10 分钟、
+  nonce 去重、每设备上限+限速、回执状态机合法迁移校验。smoke 49/49 全过。
+  推送触发为接口钩子（WS 在线直达 / WAKE_PUSH_WEBHOOK_URL），未配真实凭据时
+  响应 pushTriggered:false 仅暂存。
+- 唤醒只弹确认，绝不静默开摄像头/麦克风/屏幕：全屏意图通知
+  （`USE_FULL_SCREEN_INTENT`，Android 14+ 默认仅来电/闹钟类授予，被拒降级
+  高优先级通知为常态路径）+「查看并确认」/「拒绝」，通知文案不泄露请求者与范围；
+  对方同意后才走既有确认→系统弹窗→前台服务流程，满足 Android 14+ 后台启动限制。
+- 真实边界：强行停止后任何推送唤不醒；厂商杀后台/Doze/Standby 可延迟至命令过期
+  （回执 EXPIRED，需重新发起）；FCM 高优先级有配额会被降级。电池优化白名单
+  引导页已做（三星优先），需用户手动设置，不设置可能收不到唤醒。
+- 待补 Manifest：`USE_FULL_SCREEN_INTENT`、`WAKE_LOCK`、WakeActionReceiver、
+  确认界面 Activity；`POST_NOTIFICATIONS` 与 `REQUEST_IGNORE_BATTERY_OPTIMIZATIONS`
+  按现有权限流程，Play 政策申报（全屏意图/电池优化豁免）上架前处理。
+- 中继 /command 与既有端点一样暂无设备鉴权（上限+限速+短 TTL 缓解），
+  上线前加短期令牌鉴权，客户端已预留 Authorization 头；命令队列内存态，
+  重启丢未完成命令。
+
+### 真机清单（第四阶段新增）
+
+- 三种解锁各自设置/修改/验证；错误 5 次锁定与倒计时；杀进程后锁定状态保持；
+  切后台按策略上锁；导出/删除二次验证；锁定期间已同意会话后台保存照常落盘。
+- 杀后台（非强行停止）后推送唤醒弹确认；拒绝/超时回执正确；Doze 下命令过期；
+  全屏意图被拒时降级通知；功耗观察：`adb shell dumpsys batterystats` +
+  `dumpsys power` 对比开/关唤醒的唤醒锁与耗电。
+
+### 常设授权（一次同意、长期有效）
+
+- 配对/添加设备时主人一次性设置：八功能逐项开关、是否允许保存、有效期
+  （30 天/90 天/长期直至撤销）、可选时间段（含跨夜）。只能主人本机
+  设置/修改/撤销，远程命令不得创建或扩大授权。
+- 覆盖范围内命令不再弹我方确认窗，直接执行；保留共享中常驻通知+状态条
+  （“XX 正在查看你的屏幕，点击停止”）、每次执行双方审计、一键停止当前会话、
+  一键撤销、到期自动失效+续期提醒（到期前 7 天/1 天/当天，只提醒主人）。
+  超出范围（未开功能/未同意保存/已过期/不在时间段/已撤销）才弹确认窗。
+- 系统硬弹窗无法免除：屏幕共享/截屏 MediaProjection 每次会话必弹（安卓规则）；
+  摄像头/麦克风/相册/定位/使用情况访问首次授予后不再弹（可被系统设置撤掉）。
+  常设授权只免我方确认窗，不与系统弹窗叠加重复。
+- 模型：standing/StandingGrant（版本递增防回放、墓碑防撤销后复活、fail-closed）；
+  常设授权是长期策略，ConsentGrant 是单次会话票据，自动执行时签发 30 分钟
+  短期票据（saveAllowed 取交集、不过授权到期与时间段结束）。
+  服务器 /standing/verify、/standing/revoke、/standing/status 仅辅助验签与
+  撤销登记，执行决策永远在被控手机本地，服务器不替代主人授权。
+- UI：ui/standing/ 设置页（配对流程）、管理页（查看/修改/续期/撤销）、编辑页。
