@@ -124,7 +124,7 @@ fun InteropPanelHostScreen(
                         "输入对方手机号。邀请页接线中，暂不能打开。"
                 },
                 // TODO 接线：绑定页（ui/bind/BindDeviceScreen）+ BindClient
-                // （/device/bind-phone、/device/lookup-by-phone、/bind/*）
+                // （/device/bind-phone、/device/lookup-by-phone、/bind/＊）
                 // 后替换本说明弹窗为真实跳转，并把 bindDeviceText 填为
                 // 「已绑定 N 台设备」等状态文案。
                 onBindDeviceClick = {

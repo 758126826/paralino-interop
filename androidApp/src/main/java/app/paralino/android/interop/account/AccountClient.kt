@@ -24,7 +24,7 @@ import okhttp3.OkHttpClient
  * 自有账号客户端（第十五阶段 B 组）：手机号 / 邮箱 + 密码登录注册。
  *
  * 与原 Appwrite 登录的关系：上游 Appwrite 登录代码全部保留不删
- * （ui/login/LoggedOutScreen、LoginScreen、remote/appwrite/*），
+ * （ui/login/LoggedOutScreen、LoginScreen、remote/appwrite/＊），
  * 本客户端是界面默认走的自有账号路径，切换点见 account/ACCOUNT.md。
  * 两套账号不互通、不自动迁移：Appwrite 账号不能登录本接口，反之亦然。
  *
@@ -37,7 +37,7 @@ import okhttp3.OkHttpClient
  * - POST /account/login {phone? | email?, password, deviceId?} → 同上
  * - POST /account/bind-device {deviceId, deviceName?}（Bearer 账号令牌）
  *   → {deviceId?, bound? / status?}，把本机登记到账号名下
- *   （设备注册；与「绑定对方设备」/bind/* 是两回事，勿混淆）
+ *   （设备注册；与「绑定对方设备」/bind/＊ 是两回事，勿混淆）
  *
  * 服务器地址与现有客户端一致：共用 [BillingServerConfig]（同一 relay host），
  * 共用 [BillingHttp]。注册 / 登录请求不带旧令牌（显式置空 authTokenProvider，
@@ -198,7 +198,7 @@ class AccountClient(
     /**
      * 把本机登记到账号名下（设备注册）。用会话令牌鉴权，
      * 不用 serverConfig 里的 provider（登录刚完成时 provider 可能还没接上）。
-     * 与「绑定对方设备」（/bind/*，手机号查找 + 对方确认）无关。
+     * 与「绑定对方设备」（/bind/＊，手机号查找 + 对方确认）无关。
      */
     suspend fun bindDevice(
         session: AccountSession,
