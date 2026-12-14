@@ -1,5 +1,9 @@
 package app.paralino.android.interop.vault
 
+import android.graphics.Bitmap
+import app.paralino.android.interop.masking.MaskSource
+import app.paralino.android.interop.masking.MaskingGate
+import app.paralino.android.interop.masking.MaskingSettings
 import java.io.File
 import kotlinx.serialization.Serializable
 
@@ -18,6 +22,13 @@ import kotlinx.serialization.Serializable
  * - 真实编码随 WebRTC/MediaCodec 接入：屏幕/摄像头为 MP4（H.264 视频 + AAC 音频），
  *   录音为 M4A（AAC）。当前只有占位实现，调用即抛 UnsupportedOperationException，
  *   不假装录制、不生成空文件冒充产物。
+ * - 屏蔽在源头（第五阶段）：屏幕录制每一帧在进编码器前必须经 MaskingGate
+ *   打码（[MaskSource.SCREEN_RECORD]，见 [maskScreenRecordingFrame]）；
+ *   原文帧不编码、不落盘、不进日志。屏蔽启用而 gate 未注入/打码失败时
+ *   丢帧或拒绝开始录制（fail-closed），绝不录原文。
+ *   保存库只接收打码后编码的字节：FileVaultRepository.save() 面对的是
+ *   已编码的 opaque ByteArray，无法在该层打码，故打码必须在编码前完成，
+ *   保存路径不做二次处理（缩略图同理，生成方先打码再编码传入）。
  */
 interface SessionRecorder {
     /** 是否正在录制。占位实现恒为 false。 */
@@ -37,6 +48,47 @@ interface SessionRecorder {
 interface ScreenRecorder : SessionRecorder {
     /** 产物容器说明：MP4 / H.264 + AAC。 */
     val containerDescription: String get() = "MP4 (H.264 + AAC)"
+
+    /**
+     * 帧打码门（A 组 masking/ 实现），真实编码实现注入。
+     * 默认 null：屏蔽启用（默认）时真实实现必须拒绝 start() 或逐帧丢弃，
+     * 不得在无打码情况下录制原文；占位实现 start() 本就抛异常，不受影响。
+     */
+    val maskingGate: MaskingGate? get() = null
+
+    /** 屏蔽设置读取；默认按 [MaskingSettings] 默认值（启用、fail-closed）。 */
+    val maskingSettingsProvider: (() -> MaskingSettings)? get() = null
+}
+
+/**
+ * 屏幕录制单帧打码（编码前调用）：返回可进编码器的打码后 Bitmap，
+ * 返回 null 表示丢弃该帧（fail-closed），调用方不得改录原帧。
+ *
+ * - 屏蔽关闭（主人设置 enabled=false）：原样返回 [bitmap]。
+ * - 屏蔽启用而 [gate] 为 null 或打码抛异常：返回 null 丢帧；
+ *   连续丢帧时录制层应暂停并提示「屏蔽不可用」，不要静默录出黑屏文件冒充正常。
+ * - 敏感 App / OCR 不确定：gate 返回整帧占位图，录占位图保持时间轴连续。
+ * - 节流同实时路径：OCR 判断至多每 500ms 一次、区间复用、前台包名变化
+ *   立即重判（见 screen/ScreenMaskingPolicy）；本函数只做单帧决策，
+ *   节流状态由录制管线持有。
+ * - 返回图可能与 [bitmap] 相同或为新图；编码后调用方回收返回图，
+ *   且返回图 !== [bitmap] 时回收原文图。原文不落盘、不进日志。
+ */
+suspend fun maskScreenRecordingFrame(
+    bitmap: Bitmap,
+    gate: MaskingGate?,
+    settings: MaskingSettings,
+    foregroundPackage: String?,
+): Bitmap? {
+    if (!settings.enabled) return bitmap
+    val activeGate = gate ?: return null
+    return try {
+        activeGate.process(bitmap, MaskSource.SCREEN_RECORD, foregroundPackage).bitmap
+    } catch (e: kotlinx.coroutines.CancellationException) {
+        throw e
+    } catch (e: Throwable) {
+        null
+    }
 }
 
 /** 摄像头录制：前置/后置画面编码为 MP4；朝向须与票据 scope 一致，切换朝向须重新确认。 */

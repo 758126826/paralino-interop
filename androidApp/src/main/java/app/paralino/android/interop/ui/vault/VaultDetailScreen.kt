@@ -2,7 +2,6 @@ package app.paralino.android.interop.ui.vault
 
 import android.content.res.Configuration
 import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -16,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -40,7 +40,6 @@ import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -128,7 +127,7 @@ fun VaultDetailScreen(
             if (onBack != null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colors.surface)
                         .clickable(onClick = onBack),
@@ -730,7 +729,7 @@ private fun VaultGrantInfoCard(item: VaultItem) {
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),
-                modifier = Modifier.width(84.dp),
+                modifier = Modifier.widthIn(min = 84.dp),
             )
             Icon(
                 painter = if (item.saveAllowed) {
@@ -793,17 +792,19 @@ private fun VaultInfoRow(
             Text(
                 text = label,
                 style = MaterialTheme.typography.body2.copy(
-                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
-                modifier = Modifier.width(84.dp),
+                // 比例宽度而非固定 84dp：大字体 / 小屏下标签不截断、值不被挤没
+                modifier = Modifier.weight(0.34f),
             )
+            Spacer(Modifier.width(10.dp))
             Text(
                 text = value,
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                     fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
                 ),
-                modifier = Modifier.weight(1f),
+                modifier = Modifier.weight(0.66f),
             )
         }
         if (!last) {

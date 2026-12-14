@@ -2,7 +2,6 @@ package app.paralino.android.interop.camera
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -12,8 +11,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.notification.CompactShareNotification
 
 /**
  * 摄像头（可带麦克风）实时共享的前台服务。
@@ -101,7 +100,13 @@ class CameraShareService : Service() {
             return
         }
 
-        createNotificationChannel()
+        CompactShareNotification.ensureChannel(
+            context = this,
+            channelId = CHANNEL_ID,
+            channelName = "摄像头共享",
+            description = "互通摄像头/麦克风共享进行中时显示，可随时停止",
+            legacyChannelId = LEGACY_CHANNEL_ID,
+        )
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_CAMERA / FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
@@ -192,39 +197,27 @@ class CameraShareService : Service() {
             switchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val peerText = peerDeviceId?.let { "正在与 $it 共享${facing.displayName}" }
-            ?: "正在共享${facing.displayName}"
-        val micText = if (includeMicrophone) "（含麦克风）" else ""
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_camera)
-            .setContentTitle("正在共享${facing.displayName}$micText")
-            .setContentText("$peerText，点「停止」可随时结束")
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(
-                android.R.drawable.ic_menu_revert,
-                "切换到${facing.opposite().displayName}",
-                switchPendingIntent,
-            )
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopPendingIntent)
-            .build()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "摄像头共享",
-            // 常驻提示必须可见，不使用低重要性把提示压下去。
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "互通摄像头/麦克风共享进行中时显示，可随时停止"
-            setShowBadge(false)
+        // 紧凑小字：一行标题 + subText 状态（朝向/含麦克风）；不写对方标识。
+        val subText = if (includeMicrophone) {
+            "${facing.displayName} · 含麦克风"
+        } else {
+            facing.displayName
         }
-        manager.createNotificationChannel(channel)
+        return CompactShareNotification.build(
+            context = this,
+            channelId = CHANNEL_ID,
+            smallIconRes = android.R.drawable.ic_menu_camera,
+            title = "摄像头共享中 · 点击停止",
+            subText = subText,
+            stopPendingIntent = stopPendingIntent,
+            extraActions = listOf(
+                CompactShareNotification.Action(
+                    iconRes = android.R.drawable.ic_menu_revert,
+                    title = "切换到${facing.opposite().displayName}",
+                    pendingIntent = switchPendingIntent,
+                ),
+            ),
+        )
     }
 
     companion object {
@@ -236,7 +229,8 @@ class CameraShareService : Service() {
         private const val EXTRA_PEER_DEVICE_ID = "extra_peer_device_id"
         private const val EXTRA_FACING = "extra_facing"
         private const val EXTRA_INCLUDE_MICROPHONE = "extra_include_microphone"
-        private const val CHANNEL_ID = "interop_camera_share"
+        private const val CHANNEL_ID = "interop_camera_share_v2"
+        private const val LEGACY_CHANNEL_ID = "interop_camera_share"
         private const val NOTIFICATION_ID = 0x1A7F
         private const val REQUEST_STOP = 1
         private const val REQUEST_SWITCH = 2

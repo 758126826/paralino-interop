@@ -42,6 +42,7 @@ import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
 import app.paralino.android.interop.ui.interopAccentContent
+import app.paralino.android.interop.ui.interopGoldContent
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -339,7 +340,7 @@ private fun StandingGrantCard(
                 modifier = Modifier.size(16.dp),
                 tint = when (grant.status) {
                     StandingGrantStatus.EXPIRING_SOON ->
-                        if (MaterialTheme.colors.isLight) Color(0xFF8D6E00) else AppColors.highlightGold
+                        interopGoldContent()
                     StandingGrantStatus.EXPIRED -> AppColors.redMain
                     else -> MaterialTheme.colors.onSurface.copy(alpha = 0.55f)
                 },
@@ -354,7 +355,7 @@ private fun StandingGrantCard(
                     color = when (grant.status) {
                         StandingGrantStatus.EXPIRING_SOON ->
                             if (MaterialTheme.colors.isLight) {
-                                Color(0xFF8D6E00)
+                                interopGoldContent()
                             } else {
                                 AppColors.highlightGold
                             }
@@ -486,7 +487,7 @@ private fun StandingRenewDialog(
             elevation = 8.dp,
             modifier = Modifier.fillMaxWidth(),
         ) {
-            Column(modifier = Modifier.padding(22.dp)) {
+            Column(modifier = Modifier.verticalScroll(rememberScrollState()).padding(22.dp)) {
                 Box(
                     modifier = Modifier
                         .size(52.dp)

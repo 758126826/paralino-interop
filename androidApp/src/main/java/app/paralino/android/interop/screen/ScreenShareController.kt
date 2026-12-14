@@ -8,6 +8,8 @@ import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
 import androidx.fragment.app.Fragment
+import app.paralino.android.interop.masking.MaskingGate
+import app.paralino.android.interop.masking.MaskingSettings
 
 /**
  * 屏幕共享发起控制器（被共享方一侧）。
@@ -33,11 +35,19 @@ import androidx.fragment.app.Fragment
  * ```
  * Compose 中可用 rememberLauncherForActivityResult(StartActivityForResult()) 等价实现，
  * 契约 Intent 由 [createScreenCaptureIntent] 提供。
+ *
+ * 屏蔽（第五阶段）：实时帧经帧接收端打码挂钩处理（[LiveFrameMaskingHook]，
+ * 节流见 [ScreenMaskingPolicy]）。[maskingGate] 可空注入：未注入且屏蔽启用
+ * （默认）时 Service 丢弃全部帧（fail-closed），对方看到画面暂停提示，
+ * 原文帧不进 WebRTC 视频轨；帧接收端还须声明 supportsMasking=true。
  */
 class ScreenShareController(
     activity: AppCompatActivity,
     private val onConsentDenied: () -> Unit = {},
     private val onSharingStarted: (peerDeviceId: String) -> Unit = {},
+    private val maskingGate: MaskingGate? = null,
+    private val maskingSettingsProvider: (() -> MaskingSettings)? = null,
+    private val foregroundPackageProvider: ForegroundPackageProvider? = null,
 ) {
     private var pendingPeerDeviceId: String? = null
     private val appContext: Context = activity.applicationContext
@@ -60,6 +70,14 @@ class ScreenShareController(
 
     /** 拉起系统屏幕共享授权弹窗。必须在用户已在应用内弹窗同意之后调用。 */
     fun launchScreenCaptureConsent(peerDeviceId: String) {
+        // 注入屏蔽依赖到 Service 运行时（只覆盖非空值，同 SingleShotCapture）。
+        if (maskingGate != null) ScreenShareRuntime.maskingGate = maskingGate
+        if (maskingSettingsProvider != null) {
+            ScreenShareRuntime.maskingSettingsProvider = maskingSettingsProvider
+        }
+        if (foregroundPackageProvider != null) {
+            ScreenShareRuntime.foregroundPackageProvider = foregroundPackageProvider
+        }
         pendingPeerDeviceId = peerDeviceId
         launcher.launch(createScreenCaptureIntent(appContext))
     }

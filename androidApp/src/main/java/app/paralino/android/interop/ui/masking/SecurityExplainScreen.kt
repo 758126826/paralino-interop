@@ -1,0 +1,316 @@
+package app.paralino.android.interop.ui.masking
+
+import android.content.res.Configuration
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Surface
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.interopAccentContent
+import app.paralino.android.interop.ui.interopGoldContent
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
+import app.paralino.core.ui.theme.AppColors
+import app.paralino.core.ui.theme.AppTheme
+
+/**
+ * 安全说明页（第五阶段 C 组追加）：用通俗中文讲清四件事——
+ * 系统弹窗为什么每次都弹、验证码如何被屏蔽、谁能看到什么、如何撤销授权。
+ *
+ * 放在 ui/masking/ 与屏蔽设置卡同包：设置卡「为什么要屏蔽？」入口直达本页；
+ * 常设授权设置页入口接法见 ui/UI_INTEGRATION.md（本页无状态，只需 onBack）。
+ *
+ * 文案诚实原则：不写「绝对保证 / 百分之百防黑客」；写清手机已被植入木马
+ * 或被 root 时，任何软件都防不住。识别不是百分之百准确也明说。
+ */
+@Composable
+fun SecurityExplainScreen(
+    modifier: Modifier = Modifier,
+    onBack: (() -> Unit)? = null,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp, bottom = 32.dp),
+    ) {
+        // 顶部：返回 + 标题
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            if (onBack != null) {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colors.surface)
+                        .clickable(onClick = onBack),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Icon(
+                        painter = CoreAppIcons.ChevronLeft.asPainterResource(),
+                        contentDescription = "返回",
+                        modifier = Modifier.size(22.dp),
+                        tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+            }
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "安全说明",
+                    style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "共享时，你的验证码和密码是怎么被保护的",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+        }
+        Spacer(Modifier.height(18.dp))
+
+        // 导语卡
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(
+                    AppColors.accentDark.copy(
+                        alpha = if (MaterialTheme.colors.isLight) 0.10f else 0.26f,
+                    ),
+                )
+                .padding(16.dp),
+        ) {
+            Icon(
+                painter = CoreAppIcons.ShieldLock.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+                tint = interopAccentContent(),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = "一句话：每次共享都要你亲手点同意；验证码等敏感内容在离开" +
+                    "你的手机之前就被打码；你随时可以一键停止、随时撤销授权。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = interopAccentContent(),
+                    lineHeight = 20.sp,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+
+        SecuritySectionCard(
+            icon = CoreAppIcons.NotificationsActive.asPainterResource(),
+            title = "一、为什么每次共享都弹系统窗？",
+            bullets = listOf(
+                "这是安卓系统自带的保护：防止恶意软件在你不知道的时候偷看你的屏幕。",
+                "每次开始屏幕共享，系统都会弹窗让你确认，点「允许」才开始；" +
+                    "这次的允许只管这一次，下次还要重新点。",
+                "这个弹窗是系统弹的，任何软件都伪造不了、也绕不过去——" +
+                    "包括本软件自己。所以它才是保护验证码的第一道门：你不点同意，谁都看不到。",
+                "如果哪天你没在共享，却突然弹出这个窗，千万别点允许，点取消并检查手机。",
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+
+        SecuritySectionCard(
+            icon = CoreAppIcons.VisibilityOff.asPainterResource(),
+            title = "二、验证码是怎么被屏蔽的？",
+            bullets = listOf(
+                "源头打码：画面在你的手机里先打码，再发出去。验证码的原文" +
+                    "不传输、也不保存，对方收到的从一开始就是打码版。",
+                "敏感应用整屏屏蔽：你打开银行、支付、密码管理这类应用时，" +
+                    "对方整屏只看到「敏感内容已屏蔽」的占位图。",
+                "普通画面局部打码：短信、通知里出现验证码、银行卡号、" +
+                    "身份证号时，只把那一小块打码，其余画面照常。",
+                "认不准就整屏打码：自动识别不是百分之百准确。拿不准这块" +
+                    "内容安不安全时，宁可整屏挡住，也不冒险漏放。",
+                "你这边会有小字提示「敏感内容已屏蔽」，让你知道屏蔽正在生效。",
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+
+        SecuritySectionCard(
+            icon = CoreAppIcons.Lock.asPainterResource(),
+            title = "三、谁能看到什么？",
+            bullets = listOf(
+                "对方：只能看到打码后的画面。保存也要你事先单独同意，" +
+                    "没同意就只能看、不能存；获准保存的也是打码后的内容。",
+                "服务器：只负责转发加密后的数据，看不到画面内容，" +
+                    "也解不开。就像快递员只送密封的箱子，不知道里面是什么。",
+                "保存库：保存在对方手机里的内容是加密存放的，" +
+                    "打开前还要过应用锁（指纹 / 面容 / 密码）。",
+                "记录：每次请求、同意、拒绝、停止、保存都会留下记录，" +
+                    "事后能查是谁在什么时候看的。",
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+
+        SecuritySectionCard(
+            icon = CoreAppIcons.Block.asPainterResource(),
+            title = "四、怎么撤销授权？",
+            bullets = listOf(
+                "共享中一键停止：共享期间两边都有常驻提示条，点红色「停止」" +
+                    "立刻结束，不用等对方同意。",
+                "常设授权随时撤销：开通了「免确认」的设备，在常设授权管理页" +
+                    "一键撤销，立即生效，之后每次都要重新走确认窗。",
+                "拒绝就是拒绝：收到请求时点拒绝、或不理会到过期，" +
+                    "对方什么都看不到，也不会偷偷开始。",
+                "关闭屏蔽要主人二次确认：屏蔽只能由手机主人在设置里调整，" +
+                    "关闭时还会弹窗提醒并留下记录，对方改不了你的屏蔽设置。",
+            ),
+        )
+        Spacer(Modifier.height(16.dp))
+
+        // 诚实边界：不夸大
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(AppColors.highlightGold.copy(alpha = 0.18f))
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+        ) {
+            Icon(
+                painter = CoreAppIcons.Warning.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(19.dp),
+                tint = interopGoldContent(),
+            )
+            Spacer(Modifier.width(9.dp))
+            Text(
+                text = "实话实说：以上保护的前提是手机本身干净。如果手机已经" +
+                    "被植入木马、或被 root（拿到最高权限），对方能在系统层面" +
+                    "偷看一切，任何软件都防不住——这时要先清理手机、改密码，" +
+                    "而不是指望某个应用。平时不乱装来路不明的应用、不点陌生" +
+                    "链接，就是最好的保护。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 13.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = interopGoldContent(),
+                    lineHeight = 19.sp,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** 一节说明卡：图标方块 + 标题 + 条目列表。 */
+@Composable
+private fun SecuritySectionCard(
+    icon: Painter,
+    title: String,
+    bullets: List<String>,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(3.dp, RoundedCornerShape(20.dp), spotColor = Color.Black.copy(alpha = 0.3f))
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(18.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.accent.copy(alpha = 0.16f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = icon,
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = interopAccentContent(),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = title,
+                style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        bullets.forEachIndexed { index, bullet ->
+            if (index > 0) Spacer(Modifier.height(8.dp))
+            Row {
+                Box(
+                    modifier = Modifier
+                        .padding(top = 7.dp)
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.accent),
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = bullet,
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                        lineHeight = 20.sp,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "安全说明 · 浅色", showBackground = true, heightDp = 1200)
+@Composable
+private fun SecurityExplainPreviewLight() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            SecurityExplainScreen(onBack = {})
+        }
+    }
+}
+
+@Preview(
+    name = "安全说明 · 深色",
+    showBackground = true,
+    heightDp = 1200,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun SecurityExplainPreviewDark() {
+    AppTheme(useDarkTheme = true) {
+        Surface(color = MaterialTheme.colors.background) {
+            SecurityExplainScreen(onBack = {})
+        }
+    }
+}

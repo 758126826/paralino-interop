@@ -225,3 +225,76 @@ androidApp 侧 `ui/groups/GroupDetailScreen.kt`），导航是 Navigation3
 - 第三阶段保存开关/结果明示与 `ui/vault/` 保存库界面未编译、未真机；
   Material2 `Switch` 颜色 API、保存库入口挂载、ViewerScreen 录制开关
   （接入时新增）均待首次编译与真机清单（见 ../INTEGRATION.md 第 7 节）确认。
+
+## 8. 敏感内容屏蔽 UI（第五阶段 C 组）+ 安全说明页
+
+新增 `ui/masking/` 三文件（审计结论见同目录 `UI_AUDIT.md`）：
+
+| 文件 | 内容 |
+|---|---|
+| `masking/MaskingSettingsCard.kt` | 屏蔽设置卡：总开关（默认开）+ 敏感应用整屏 / OCR 识别 / 相册保存打码三子开关；关总开关二次确认 + 审计回调接口；「为什么要屏蔽？」入口行 |
+| `masking/MaskedPlaceholder.kt` | 观看端整屏占位 `MaskedPlaceholder`、区域打码提示条 `MaskedRegionBanner`、被看端小字 `MaskedStatusHint` |
+| `masking/SecurityExplainScreen.kt` | 安全说明页（四节：系统弹窗 / 验证码屏蔽 / 谁能看到什么 / 如何撤销 + 诚实边界）。放 ui/masking/ 与设置卡同包，入口直达 |
+
+### 8.1 屏蔽设置卡入口与接线
+
+入口建议（主人一侧）：互通面板底部或成员页「互通」区下加设置区，
+与保存库设置卡 / 应用锁设置卡同列挂载；或个人设置页独立入口。
+**只能在被看端手机主人自己的界面出现**，观看端不得出现可改的屏蔽设置。
+
+```kotlin
+// 上层持有：val store: MaskingSettingsStore（A 组契约）
+// var settings by remember { mutableStateOf(store.load()) }
+MaskingSettingsCard(
+    settings = settings,
+    onSettingsChange = { next ->
+        settings = next
+        store.save(next)          // 持久化
+        maskingEngine.apply(next) // 下发 A 组引擎，立即生效
+    },
+    canEdit = isDeviceOwner,      // 非主人传 false：全部禁用并明示
+    auditCallback = object : MaskingSettingsAuditCallback {
+        override fun onMaskingMasterDisabledConfirmed() {
+            auditLog.record("MASKING_DISABLED") // 关总开关必记审计
+        }
+        override fun onMaskingMasterEnabled() {
+            auditLog.record("MASKING_ENABLED")
+        }
+        override fun onMaskingOptionChanged(option: String, enabled: Boolean) {
+            auditLog.record("MASKING_OPTION", "$option=$enabled")
+        }
+    },
+    onOpenSecurityExplain = { nav.push(SecurityExplain) },
+)
+```
+
+约定：`failClosed` 不在 UI 暴露（识别不确定默认整屏屏蔽，文案已明示）；
+关总开关的二次确认在卡内完成，`onSettingsChange(enabled=false)` 只在
+主人确认后才回调，取消则设置不变；审计回调在关闭生效前触发。
+
+### 8.2 占位与状态条接法（观看端 / 被看端）
+
+- **观看端整屏屏蔽**：`ViewerScreen(..., maskedReason = reason)`，
+  reason 为 A 组 `MaskReason`，非空且 LIVE 时整屏 `MaskedPlaceholder`，
+  即使 videoContent 非空也不渲染真实画面；解除传 null 恢复。
+  选参数而非新 `ViewerConnectionState` 枚举值：屏蔽是 LIVE 子状态，
+  时长/停止照常。B 组信令收到屏蔽事件后映射 reason 传入即可，
+  占位文案只说大类（不写应用名/数字）。
+- **观看端区域打码**：`ViewerScreen(..., regionMaskReason = reason)`，
+  画面上方叠小字提示条；整屏屏蔽时自动不显示区域条。
+- **被看端小字提示**：`SharingStatusBar(..., maskedHint = true)` 或
+  `ActiveSharingItem(..., maskedHint = true)`，状态条小字行追加
+  「敏感内容已屏蔽」；通知栏小字由 B 组通知侧处理，文案与此一致即可。
+  状态条已小字化（主文案 12.5sp 单行 + 11sp 次行），停止按钮 ≥48dp。
+
+### 8.3 安全说明页入口
+
+- **屏蔽设置卡内**：已挂「为什么要屏蔽？安全说明」入口行，
+  `onOpenSecurityExplain` 回调 push 本页即可（见 8.1）。
+- **常设授权设置页**（只写接法，未改 standing UI 文件）：在
+  `standing/StandingGrantSetupScreen.kt` 的 `StandingIronLawCard`
+  下方加一行入口（仿 MaskingSettingsCard 入口行骨架：InfoCircle 图标
+  +「为什么每次都要确认？安全说明」+ ChevronRight，整行 ≥48dp），
+  点击 push `SecurityExplainScreen(onBack = { pop() })`；导航目的地
+  仿第 4 节加 `@Serializable data object InteropSecurityExplain : AppScreen`。
+  本页无状态、无参数（仅 onBack），两处入口共用同一页。

@@ -99,8 +99,11 @@ class WakeNotificationPresenter(
         val notification = NotificationCompat.Builder(context, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             // 通用文案：不写谁、不写什么范围、不写理由（见类注释）。
-            .setContentTitle("互通请求")
-            .setContentText("对方请求与你开始一次互通会话，点开查看并确认或拒绝")
+            // 第五阶段紧凑化只缩短文案、去时间显示；唤醒确认不是常驻提示，
+            // 保留 IMPORTANCE_HIGH/heads-up/全屏意图与醒目确认操作，不弱化。
+            .setContentTitle("互通请求 · 待确认")
+            .setContentText("点开确认或拒绝")
+            .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)

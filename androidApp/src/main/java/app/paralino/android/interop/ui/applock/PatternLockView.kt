@@ -7,11 +7,13 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
@@ -125,7 +127,10 @@ fun PatternLockView(
 
     Canvas(
         modifier = modifier
-            .size(288.dp)
+            // 小屏不溢出：宽度随父容器收缩（上限 288dp），保持正方形
+            .widthIn(max = 288.dp)
+            .fillMaxWidth()
+            .aspectRatio(1f)
             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
             .semantics {
                 contentDescription = "手势图案绘制区，在九个点上滑动连成图案"

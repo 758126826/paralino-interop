@@ -19,6 +19,8 @@
 | `screen/ScreenShareController.kt` | createScreenCaptureIntent 契约、每次会话重新授权 |
 | `screen/SingleShotCapture.kt` | 单帧截屏（复用服务单帧模式，截完立即停） |
 | `screen/ScreenFrameSink.kt` | 帧接口 + ScreenShareRuntime 注入点 |
+| `screen/ScreenMasking.kt` | 屏蔽接入：前台包名提供者、实时帧打码挂钩/节流策略、截屏打码（第五阶段 B 组） |
+| `notification/CompactShareNotification.kt` | 共享常驻通知紧凑小字 helper，三服务共用（第五阶段 B 组） |
 | `album/AlbumAccessManager.kt` | Photo Picker、媒体权限检查、索引查询、缩略图 |
 | `album/AlbumTransfer.kt` | InteropCipher 接口、64KB 分片、SHA-256、断点续传收发骨架 |
 | `webrtc/WebRtcPeer.kt` | PeerConnection/ScreenPeer 抽象、IceServerConfig、占位实现（TODO） |
@@ -390,3 +392,173 @@ ui/UI_INTEGRATION.md。接线要点：
   服务器 /standing/verify、/standing/revoke、/standing/status 仅辅助验签与
   撤销登记，执行决策永远在被控手机本地，服务器不替代主人授权。
 - UI：ui/standing/ 设置页（配对流程）、管理页（查看/修改/续期/撤销）、编辑页。
+
+---
+
+## 第五阶段：敏感内容屏蔽接入 + 通知紧凑小字（2026-12-14，B 组）
+
+分工：A 组 `masking/`（MaskingGate/OCR/敏感 App/设置存储）、B 组接入点 +
+通知、C 组 `ui/masking/` 设置界面。本节只记 B 组接入与验收。
+
+### 屏蔽铁律与 fail-closed 决策
+
+- 屏蔽在被看手机源头：原文 Bitmap 不传输、不保存、不进日志、不进审计 detail；
+  审计只记事件类型与打码区域数（A 组 MaskingAuditEvents）。
+- MaskingGate 可空注入。未注入且屏蔽启用（默认）时 fail-closed，二选一取
+  「拒绝」：截屏失败报错不发送、实时帧丢弃、录制帧丢弃、相册保存抛错拒绝。
+  不采用「整屏占位发送」兜底未注入场景——占位图应由 gate 在判定
+  WholeFrame 时生成；gate 缺失说明屏蔽链路没接通，必须暴露为错误，
+  不能用占位图掩盖接线缺失。
+- 唯一放行原文的路径是主人自己关闭屏蔽（enabled=false；相册另有
+  maskAlbumOnSave 开关）。关闭须二次确认 + 审计（C 组 UI + A 组
+  MaskingSettingsPolicy/MaskingAuditEvents）。`failClosed=false` 不打开发送/
+  保存路径，只影响 gate 内部对 OCR 不确定区域的处理（A 组定义）。
+- 设置 provider 未注入时按 MaskingSettings 默认值（启用、fail-closed），
+  不因设置没接上就默认关闭。接线：`{ maskingSettingsStore.load() }`。
+
+### 屏蔽时序
+
+截屏（SCREENSHOT）：
+
+```
+对方请求 → 本机弹窗同意 → 系统 MediaProjection 弹窗同意
+  → ScreenShareService 取一帧 → 立即停 projection（不持续采集）
+  → 取前台包名（UsageStats 推断；无权限=null，降级纯 OCR）
+  → MaskingGate.process(bitmap, SCREENSHOT, foregroundPackage)（超时 15s）
+      ├─ Pass/Regions → 打码后 Bitmap 编码 JPEG → 加密回传 → 双方审计
+      ├─ WholeFrame   → 占位图编码回传（对方看到「已屏蔽」）
+      └─ gate 未注入/抛错/超时 → 截屏失败报错，不发送任何画面
+  → 原文与打码图编码后立即 recycle
+```
+
+实时屏幕（SCREEN_LIVE）：帧接收端（WebRTC 适配层）实现打码挂钩
+`LiveFrameMaskingHook` 并声明 `ScreenFrameSink.supportsMasking=true`；
+节流策略 `LiveMaskingPolicy`：OCR 判断至多每 500ms 一次、区间复用、
+前台包名变化立即重判、切敏感 App 立即整帧、判断超时（1s）/失败整帧
+占位或丢帧、不阻塞采集线程。Service 侧门禁：屏蔽启用而 gate 未注入或
+接收端未声明 supportsMasking → 逐帧丢弃 + `onMaskingUnavailable` 回调
+一次（状态条提示「屏蔽不可用，画面已暂停」），原文帧不进视频轨。
+已知残余风险：区间复用窗口内新出现的敏感内容最长暴露一个 OCR 周期。
+
+屏幕录制（SCREEN_RECORD）：真实编码管线每帧进编码器前调
+`vault/maskScreenRecordingFrame()`；返回 null 丢帧，连续丢帧暂停并提示；
+敏感/不确定录占位图保持时间轴。`ScreenRecorder.maskingGate` 注入点已加
+（默认 null，占位实现不受影响）。保存库 `FileVaultRepository.save()` 接收
+已编码 opaque 字节、无法在该层打码，故不改保存路径——打码必须在编码前，
+缩略图同理（生成方先打码再编码传入）。
+
+相册保存（ALBUM_SAVE）：`album/AlbumSaveMasker.maskForSave/maskBytesForSave`
+在存入保存库前打码，受 enabled + maskAlbumOnSave 双开关控制（默认都开）；
+gate 未注入/解码失败/打码失败抛错拒绝保存。字节版重编码 JPEG 并剥离
+EXIF；PNG→JPEG、动图丢帧须在保存 UI 明示。相册索引/缩略图/原图传输是
+授权范围内实时查看，不在此打码；保存是落盘留存，单独开关默认开。
+
+前台包名：`screen/UsageStatsForegroundPackageProvider` 复用
+apps/AppUsageProvider 的 UsageStats queryEvents 推断法。未直接调用
+`AppUsageProvider.currentForegroundApp()` 的原因：该接口是 APPS_USAGE
+会话内的对外查询（无会话失败、每次记审计 VIEWED），截屏/共享会话通常
+无此会话。包名只在本机做屏蔽决策，不发送、不记日志；无使用情况访问
+权限返回 null 降级 OCR。后续建议 apps 组提供无会话/无审计的轻量查询，
+届时删除本类并经 `ScreenShareRuntime.foregroundPackageProvider` 注入。
+注入点：SingleShotCapture / ScreenShareController 构造参数
+（maskingGate / maskingSettingsProvider / foregroundPackageProvider，
+只覆盖非空值）或直接赋值 ScreenShareRuntime；正式版换 Koin。
+
+摄像头画面不走屏蔽管线（物理世界 OCR 不可靠，见 A 组 MaskingModels
+注释）；麦克风无画面。两者靠同意弹窗 + 常驻通知 + 随时停止。
+
+### 通知紧凑小字样式
+
+三共享服务共用 `notification/CompactShareNotification`（选独立
+notification/ 包而非 screen/，避免 camera/audio 反向依赖 screen 包）：
+
+- 一行小标题：「屏幕共享中 · 点击停止」「摄像头共享中 · 点击停止」
+  「麦克风共享中 · 点击停止」（单帧截屏为「屏幕截取中 · 点击停止」）；
+  状态细节只放 subText 单行（前置摄像头 · 含麦克风 / 已静音 / 截取一帧）。
+- 无 contentText、无大图标、无展开样式（禁止 BigText/BigPicture/Inbox）；
+  setShowWhen(false)、setOnlyAlertOnce(true)；文案不写对方 deviceId/昵称。
+- 渠道 IMPORTANCE_LOW（API 25 以下 PRIORITY_LOW）：常驻通知栏、状态栏
+  图标可见、无声音/振动/横幅。不用 IMPORTANCE_MIN（会被折叠隐藏，
+  等于绕过前台服务通知要求），不用 DEFAULT/HIGH（声音/heads-up 打扰）。
+  ongoing 不可划掉，「停止」action 始终保留；VISIBILITY_PUBLIC 保证锁屏
+  也能看能停（文案为通用状态，无隐私泄露）。切换朝向/静音 action 保留。
+- 渠道迁移：程序不能降低已创建渠道的 importance，旧 HIGH 渠道沿用同 ID
+  紧凑化对老用户不生效。故三服务改用 `interop_*_share_v2` 渠道并在
+  ensureChannel 时删除旧渠道；代价是用户旧渠道自定义设置被重置一次。
+- 唤醒确认通知（wake/WakeNotificationPresenter）只缩短文案
+  （「互通请求 · 待确认」/「点开确认或拒绝」）+ setShowWhen(false)；
+  它不是常驻提示，保留 IMPORTANCE_HIGH、heads-up/全屏意图与
+  「查看并确认/拒绝」醒目操作，不弱化到看不见。
+
+### 真机清单（第五阶段新增）
+
+- [ ] 短信验证码截屏：被看手机打开含验证码的短信（用测试验证码），对方
+      请求截屏——回传图验证码区域已打码，其余内容可见；审计有打码记录，
+      detail 无验证码原文。
+- [ ] 银行 App 整屏：被看手机停在银行/支付 App（或敏感名单内 App），
+      截屏与实时共享均整屏占位，原文一像素不出手机；切回普通 App 后
+      恢复正常画面（实时路径一个 OCR 周期内）。
+- [ ] 通知栏验证码：共享中下拉通知栏/验证码横幅弹出——验证码区域打码；
+      实时路径记录暴露时长（应 ≤ 一个 OCR 节流周期 + 判断耗时）。
+- [ ] OCR 失败 fail-closed：模拟 OCR 不可用（关 ocrEnabled 或注入失败
+      gate）——截屏报错不发送 / 实时整帧占位或暂停 / 录制丢帧提示 /
+      相册保存拒绝；任何路径不出现未打码画面。
+- [ ] MaskingGate 未注入：不注入 gate 启动截屏/共享/录制/相册保存——
+      全部按上条 fail-closed，状态条有「屏蔽不可用」提示，不静默放行。
+- [ ] 关闭屏蔽二次确认 + 审计：设置里关 enabled（及 maskAlbumOnSave、
+      failClosed 等弱化项）——弹二次确认、审计有 SETTINGS_WEAKENED；
+      关闭后截屏为原文（主人明确决定）；重新打开审计有
+      SETTINGS_STRENGTHENED。
+- [ ] 相册保存打码：保存含验证码/银行卡号的相册图进保存库——库内为
+      打码版、EXIF 已剥离；关 maskAlbumOnSave 后保存为原图且 UI 明示；
+      gate 未注入时保存被拒绝、无新条目。
+- [ ] 通知小字与停止可点：三服务通知均为一行小字、无展开、无声音横幅；
+      通知栏与锁屏均可见，「停止」可点且立即停采集；切换朝向/静音
+      action 正常；老版本升级后旧 HIGH 渠道被 v2 LOW 渠道替换。
+- [ ] 唤醒通知：文案紧凑但 heads-up/全屏确认仍醒目，「查看并确认/拒绝」
+      可点；锁屏不泄露请求者与范围。
+- [ ] FLAG_SECURE 空白帧：被看手机打开 FLAG_SECURE 页面（银行密码页等）
+      共享/截屏——系统给出黑/空白帧，不崩溃、不误判为屏蔽故障；
+      对方看到空白并有合理提示，离开该页后恢复。
+- [ ] 无使用情况访问权限：不授予时截屏/共享靠 OCR 打码（验证码仍打码），
+      不因拿不到前台包名放行原文；授予后敏感 App 整屏生效。
+
+### 安全验证三项（抓包 / 保存库 / 服务器日志）
+
+统一用测试验证码（如自备测试短信或记事本显示固定串 `483920`，不要用
+真实银行验证码做测试），三项共用同一串便于搜索。
+
+1. 抓包验证传输无明文验证码：
+   - 步骤：被看手机显示测试验证码画面；在路由器镜像口用 Wireshark，
+     或在查看方手机用 PCAPdroid，或被看手机 adb tcpdump（需 root/调试
+     构建时）抓包；期间分别做一次截屏回传与一段实时共享（含验证码
+     画面）；停止抓包后在 Wireshark 用「查找分组 → 字符串」搜索
+     `483920`，再搜索带空格变体 `483 920` 与十六进制编码；同时确认
+     载荷为 TLS（信令/中继）与 DTLS-SRTP（WebRTC 媒体）密文。
+   - 通过标准：验证码数字串零命中；抓包中看不到可读画面载荷/信令明文
+     （只见连接元数据与密文）。任一命中即失败，停止发布并排查加密接线。
+2. 保存库文件搜不到验证码明文：
+   - 步骤：把含测试验证码的截屏/相册图/屏幕录制保存进保存库；用
+     `adb shell run-as <包名>`（调试构建）或设备文件管理器导出应用
+     私有目录 `files/vault/`（含内容文件、缩略图、`index.json`）；
+     对全部文件执行 `grep -r "483920"` 与 `strings` 后搜索；再在应用内
+     打开该条目确认显示的是打码版。
+   - 通过标准：文件与索引中验证码串零命中；条目内容为打码版且落盘为
+     加密字节（strings 无可读图片/文本内容）。任一命中即失败。
+3. 服务器日志无内容：
+   - 步骤：上述截屏/共享/保存全程后，查看中继服务器日志（journalctl/
+     日志文件），搜索测试验证码串与画面相关字段；抽查会话时段日志行，
+     确认只有连接/房间/设备/消息类型/时间/字节数等元数据。
+   - 通过标准：日志中无验证码、无画面/载荷原文、无解密后内容；
+     只有元数据。任一内容命中即失败，排查中继日志打印 payload 的代码。
+
+### 未验证项（第五阶段 B 组）
+
+- 未编译（工具链未装）：masking 契约按 A 组约定编码，A 组
+  FrameMasker.kt（MaskingGate/MaskResult）落地后需核对签名；
+  LiveMaskingPolicy 与 A 组 gate 内部节流需对齐，避免双重节流。
+- 实时帧打码挂钩只有接口与 Service 丢帧门禁，WebRTC 帧适配层实现
+  （supportsMasking=true 的 sink）随 WebRTC 接入落地，未真机验证帧率
+  与 OCR 周期暴露时长。
+- 通知 LOW 渠道在各厂商 ROM 的折叠/排序表现、锁屏停止可点性待真机确认；
+  若某 ROM 把 LOW 通知折叠到不可见，须升回 DEFAULT（无声音配置）并记录。

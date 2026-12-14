@@ -6,6 +6,8 @@ import android.content.Intent
 import androidx.activity.result.ActivityResultLauncher
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.appcompat.app.AppCompatActivity
+import app.paralino.android.interop.masking.MaskingGate
+import app.paralino.android.interop.masking.MaskingSettings
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlin.coroutines.resume
 import kotlin.coroutines.resumeWithException
@@ -20,9 +22,17 @@ import kotlin.coroutines.resumeWithException
  * 实现复用 [ScreenShareService] 的单帧模式，因为 Android 14+ 要求
  * getMediaProjection() 前已有 mediaProjection 类型前台服务在运行；
  * 截帧期间同样有常驻通知提示。
+ *
+ * 屏蔽（第五阶段）：截到的帧在被看手机源头经 MaskingGate 打码后才编码回传
+ * （见 ScreenShareService.maskAndEncodeScreenshot），原文不传输/不保存/不进日志。
+ * [maskingGate] 可空注入：未注入且屏蔽启用（默认）时 fail-closed——
+ * 截屏失败报错、不发送任何画面；只有主人自己关闭屏蔽才发送未打码画面。
  */
 class SingleShotCapture(
     activity: AppCompatActivity,
+    private val maskingGate: MaskingGate? = null,
+    private val maskingSettingsProvider: (() -> MaskingSettings)? = null,
+    private val foregroundPackageProvider: ForegroundPackageProvider? = null,
 ) {
     private val appContext: Context = activity.applicationContext
     private var pendingPeerDeviceId: String? = null
@@ -51,10 +61,20 @@ class SingleShotCapture(
 
     /**
      * 发起一次单帧截屏。调用前上层必须已完成应用内弹窗同意并签发 ConsentGrant。
-     * [onResult] 返回 JPEG 字节或失败原因；成功后上层负责加密回传并记审计。
+     * [onResult] 返回打码后 JPEG 字节或失败原因（含屏蔽不可用/打码失败的
+     * fail-closed 失败，此时没有任何画面发出）；成功后上层负责加密回传并记审计。
      */
     fun capture(peerDeviceId: String, onResult: (Result<ByteArray>) -> Unit) {
         check(pendingCallback == null) { "已有单帧截屏进行中" }
+        // 注入屏蔽依赖到 Service 运行时（骨架阶段静态注入，正式版换 Koin）。
+        // 只在传了非空值时覆盖，避免把实时共享已注入的 gate 冲掉。
+        if (maskingGate != null) ScreenShareRuntime.maskingGate = maskingGate
+        if (maskingSettingsProvider != null) {
+            ScreenShareRuntime.maskingSettingsProvider = maskingSettingsProvider
+        }
+        if (foregroundPackageProvider != null) {
+            ScreenShareRuntime.foregroundPackageProvider = foregroundPackageProvider
+        }
         pendingPeerDeviceId = peerDeviceId
         pendingCallback = onResult
         launcher.launch(ScreenShareController.createScreenCaptureIntent(appContext))

@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -166,6 +167,15 @@ data class InteropFeatureStatus(
 internal fun interopAccentContent(): Color =
     if (MaterialTheme.colors.isLight) AppColors.accentDark else AppColors.accentLight
 
+/**
+ * 金色（等待 / 警告）在当前主题下的可读版本：AppColors.highlightGold 在浅色底上
+ * 对比度不足，浅色用深金、深色用 highlightGold。全 UI 只在此处写死该色值，
+ * 其余文件一律调用本函数（审计结论，见 UI_AUDIT.md）。
+ */
+@Composable
+internal fun interopGoldContent(): Color =
+    if (MaterialTheme.colors.isLight) Color(0xFF8D6E00) else AppColors.highlightGold
+
 /** 入口图标。无专用图标的入口用已有图标替代，接入补图标时只改这里。 */
 @Composable
 internal fun InteropFeature.iconPainter(): Painter = when (this) {
@@ -206,7 +216,7 @@ internal fun InteropStatusPill(
         )
         InteropConsentState.WAITING -> Triple(
             AppColors.highlightGold.copy(alpha = 0.20f),
-            if (MaterialTheme.colors.isLight) Color(0xFF8D6E00) else AppColors.highlightGold,
+            interopGoldContent(),
             AppColors.highlightGold,
         )
         InteropConsentState.REJECTED, InteropConsentState.EXPIRED -> Triple(
@@ -263,7 +273,7 @@ internal fun InteropPrimaryButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         shape = RoundedCornerShape(percent = 50),
         elevation = ButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 2.dp),
@@ -294,7 +304,7 @@ internal fun InteropSecondaryButton(
     val content = if (danger) AppColors.redMain else MaterialTheme.colors.onSurface.copy(alpha = 0.82f)
     OutlinedButton(
         onClick = onClick,
-        modifier = modifier.height(48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         enabled = enabled,
         shape = RoundedCornerShape(percent = 50),
         colors = ButtonDefaults.outlinedButtonColors(contentColor = content),
@@ -304,6 +314,66 @@ internal fun InteropSecondaryButton(
         ),
     ) {
         Text(text = text, style = MaterialTheme.typography.button.copy(fontWeight = FontWeight.SemiBold))
+    }
+}
+
+/**
+ * 错误横幅：红淡底 + 警告图标 + 文案 + 可选「重试」胶囊（≥48dp）。
+ * 加载失败必须明确展示，不与空状态混淆（审计补齐，见 UI_AUDIT.md）。
+ */
+@Composable
+internal fun InteropErrorBanner(
+    text: String,
+    modifier: Modifier = Modifier,
+    onRetry: (() -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(AppColors.redMain.copy(alpha = 0.10f))
+            .border(1.dp, AppColors.redMain.copy(alpha = 0.40f), RoundedCornerShape(16.dp))
+            .padding(start = 14.dp, end = 8.dp, top = 8.dp, bottom = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(
+            painter = CoreAppIcons.Warning.asPainterResource(),
+            contentDescription = null,
+            modifier = Modifier.size(20.dp),
+            tint = AppColors.redMain,
+        )
+        Spacer(Modifier.width(10.dp))
+        Text(
+            text = text,
+            style = MaterialTheme.typography.body2.copy(
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.redMain,
+                lineHeight = 19.sp,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        if (onRetry != null) {
+            Spacer(Modifier.width(8.dp))
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(AppColors.redMain)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 16.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "重试",
+                    style = MaterialTheme.typography.button.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.Bold,
+                        fontSize = 13.sp,
+                    ),
+                    maxLines = 1,
+                )
+            }
+        }
     }
 }
 
@@ -344,7 +414,7 @@ fun InteropPanelScreen(
             if (onBack != null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colors.surface)
                         .clickable(onClick = onBack),
@@ -581,7 +651,7 @@ private fun InteropFeatureCard(
             ),
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.height(34.dp),
+            modifier = Modifier.heightIn(min = 34.dp),
         )
         Spacer(Modifier.height(10.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -603,7 +673,7 @@ private fun InteropFeatureCard(
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(38.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(AppColors.redMain)
                     .clickable(onClick = onStop),

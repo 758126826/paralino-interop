@@ -36,6 +36,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.masking.MaskReason
+import app.paralino.android.interop.ui.masking.MaskedPlaceholder
+import app.paralino.android.interop.ui.masking.MaskedRegionBanner
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -71,8 +74,8 @@ enum class ViewerConnectionState(val label: String) {
     STOPPED("已停止"),
 }
 
-private val ViewerControlBarColor = Color(0xB30A1512) // 半透明深绿黑，贴合 darkSurface 色系
-private val ViewerBackground = Color(0xFF000E0A) // AppColors.darkBackground
+private val ViewerControlBarColor = AppColors.darkSurface.copy(alpha = 0.70f) // 半透明深色控制栏
+private val ViewerBackground = AppColors.darkBackground // 观看页全屏深色底（深浅主题下一致）
 
 /**
  * @param feature 正在观看的入口（CAMERA_FRONT / CAMERA_BACK / SCREEN_LIVE / MIC）。
@@ -80,6 +83,12 @@ private val ViewerBackground = Color(0xFF000E0A) // AppColors.darkBackground
  * @param onToggleMute 静音切换（本地播放静音），传 null 不显示。
  * @param onScreenshot 截取当前画面一帧，传 null 不显示。
  * @param videoContent 真实视频画面注入点；为 null 时显示占位区。
+ * @param maskedReason 整屏屏蔽原因（第五阶段）：非空且 LIVE 时整屏显示
+ *   [MaskedPlaceholder]，即使 [videoContent] 非空也不渲染真实画面
+ *   （绝不透出最后一帧）；连接状态仍为 LIVE，屏蔽解除传 null 即恢复。
+ *   选参数而非新枚举值：屏蔽是 LIVE 的子状态，不是终态，停止/时长照常。
+ * @param regionMaskReason 区域打码原因：非空且 LIVE 且未整屏屏蔽时，
+ *   画面上方叠 [MaskedRegionBanner] 小字提示条。
  */
 @Composable
 fun ViewerScreen(
@@ -95,19 +104,25 @@ fun ViewerScreen(
     onScreenshot: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     videoContent: (@Composable () -> Unit)? = null,
+    maskedReason: MaskReason? = null,
+    regionMaskReason: MaskReason? = null,
 ) {
     val isTerminal = connectionState == ViewerConnectionState.REJECTED ||
         connectionState == ViewerConnectionState.EXPIRED ||
         connectionState == ViewerConnectionState.STOPPED
     val isCamera = feature == InteropFeature.CAMERA_FRONT || feature == InteropFeature.CAMERA_BACK
+    val isMasked = maskedReason != null &&
+        connectionState == ViewerConnectionState.LIVE && !isTerminal
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(ViewerBackground),
     ) {
-        // 全屏视频区 / 占位区
-        if (videoContent != null && !isTerminal) {
+        // 全屏视频区 / 占位区；整屏屏蔽优先于真实画面，绝不透出最后一帧
+        if (isMasked) {
+            MaskedPlaceholder(reason = maskedReason)
+        } else if (videoContent != null && !isTerminal) {
             Box(modifier = Modifier.fillMaxSize()) { videoContent() }
         } else {
             ViewerPlaceholder(
@@ -134,7 +149,7 @@ fun ViewerScreen(
             if (onBack != null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(ViewerControlBarColor)
                         .clickable(onClick = onBack),
@@ -180,8 +195,10 @@ fun ViewerScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = when (connectionState) {
-                        ViewerConnectionState.LIVE ->
+                    text = when {
+                        isMasked ->
+                            "敏感内容已屏蔽 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
+                        connectionState == ViewerConnectionState.LIVE ->
                             "共享中 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
                         else -> connectionState.label
                     },
@@ -194,9 +211,36 @@ fun ViewerScreen(
                         },
                     ),
                     maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
-            if (connectionState == ViewerConnectionState.LIVE) {
+            if (isMasked) {
+                // 已屏蔽徽章替代 LIVE：金底锁图标，小字明示
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(AppColors.highlightGold)
+                        .padding(horizontal = 10.dp, vertical = 5.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        painter = CoreAppIcons.Lock.asPainterResource(),
+                        contentDescription = null,
+                        modifier = Modifier.size(12.dp),
+                        tint = Color.Black.copy(alpha = 0.78f),
+                    )
+                    Spacer(Modifier.width(5.dp))
+                    Text(
+                        text = "已屏蔽",
+                        style = MaterialTheme.typography.caption.copy(
+                            color = Color.Black.copy(alpha = 0.78f),
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 11.sp,
+                        ),
+                        maxLines = 1,
+                    )
+                }
+            } else if (connectionState == ViewerConnectionState.LIVE) {
                 Row(
                     modifier = Modifier
                         .clip(RoundedCornerShape(percent = 50))
@@ -223,18 +267,31 @@ fun ViewerScreen(
             }
         }
 
+        // 区域打码提示条：叠在画面上方小字明示，不遮主体
+        if (!isMasked && regionMaskReason != null &&
+            connectionState == ViewerConnectionState.LIVE && !isTerminal
+        ) {
+            MaskedRegionBanner(
+                reason = regionMaskReason,
+                modifier = Modifier
+                    .align(Alignment.TopCenter)
+                    .statusBarsPadding()
+                    .padding(top = 76.dp, start = 16.dp, end = 16.dp),
+            )
+        }
+
         // 底部控制栏：半透明深色胶囊，停止按钮红色居中放大
         if (!isTerminal) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 20.dp, vertical = 20.dp)
+                    .padding(horizontal = 12.dp, vertical = 20.dp)
                     .clip(RoundedCornerShape(28.dp))
                     .background(ViewerControlBarColor)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                    .padding(horizontal = 18.dp, vertical = 14.dp),
-                horizontalArrangement = Arrangement.spacedBy(20.dp),
+                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 if (isCamera && onSwitchCamera != null) {
@@ -483,6 +540,23 @@ private fun ViewerPreviewRejected() {
             elapsedSeconds = 0,
             onStop = {},
             onBack = {},
+        )
+    }
+}
+
+@Preview(name = "观看页 · 敏感内容已屏蔽", showBackground = true, heightDp = 760)
+@Composable
+private fun ViewerPreviewMasked() {
+    AppTheme(useDarkTheme = true) {
+        ViewerScreen(
+            feature = InteropFeature.SCREEN_LIVE,
+            memberName = "妈妈",
+            connectionState = ViewerConnectionState.LIVE,
+            elapsedSeconds = 754,
+            onStop = {},
+            onToggleMute = {},
+            onBack = {},
+            maskedReason = MaskReason.SENSITIVE_APP,
         )
     }
 }

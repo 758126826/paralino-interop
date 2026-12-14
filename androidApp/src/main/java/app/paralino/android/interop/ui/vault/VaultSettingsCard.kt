@@ -140,17 +140,22 @@ fun VaultSettingsCard(
             },
         )
         Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            RetentionDayOptions.forEach { days ->
-                VaultFilterChip(
-                    label = if (days == 0) "不限" else "$days 天",
-                    selected = policy.retentionDays == days,
-                    onClick = { onPolicyChange(policy.copy(retentionDays = days)) },
-                    modifier = Modifier.weight(1f),
-                )
+        // 小屏 / 大字体：一行最多 3 个 chip，避免 6 个挤一行截断文案
+        RetentionDayOptions.chunked(3).forEachIndexed { rowIndex, rowOptions ->
+            if (rowIndex > 0) Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowOptions.forEach { days ->
+                    VaultFilterChip(
+                        label = if (days == 0) "不限" else "$days 天",
+                        selected = policy.retentionDays == days,
+                        onClick = { onPolicyChange(policy.copy(retentionDays = days)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowOptions.size) { Spacer(Modifier.weight(1f)) }
             }
         }
         Spacer(Modifier.height(20.dp))
@@ -162,17 +167,21 @@ fun VaultSettingsCard(
             subtitle = "当前上限 ${formatVaultBytes(policy.maxTotalBytes)}，超限时按清理规则处理",
         )
         Spacer(Modifier.height(10.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            CapacityOptions.forEach { bytes ->
-                VaultFilterChip(
-                    label = formatVaultBytes(bytes),
-                    selected = policy.maxTotalBytes == bytes,
-                    onClick = { onPolicyChange(policy.copy(maxTotalBytes = bytes)) },
-                    modifier = Modifier.weight(1f),
-                )
+        CapacityOptions.chunked(3).forEachIndexed { rowIndex, rowOptions ->
+            if (rowIndex > 0) Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                rowOptions.forEach { bytes ->
+                    VaultFilterChip(
+                        label = formatVaultBytes(bytes),
+                        selected = policy.maxTotalBytes == bytes,
+                        onClick = { onPolicyChange(policy.copy(maxTotalBytes = bytes)) },
+                        modifier = Modifier.weight(1f),
+                    )
+                }
+                repeat(3 - rowOptions.size) { Spacer(Modifier.weight(1f)) }
             }
         }
         Spacer(Modifier.height(20.dp))

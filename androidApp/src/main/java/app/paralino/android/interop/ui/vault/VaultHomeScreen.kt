@@ -134,7 +134,7 @@ fun VaultHomeScreen(
                 if (onBack != null) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colors.surface)
                             .clickable(onClick = onBack),
@@ -166,7 +166,7 @@ fun VaultHomeScreen(
                 if (onOpenSettings != null) {
                     Box(
                         modifier = Modifier
-                            .size(40.dp)
+                            .size(48.dp)
                             .clip(CircleShape)
                             .background(MaterialTheme.colors.surface)
                             .clickable(onClick = onOpenSettings),
@@ -244,7 +244,7 @@ fun VaultHomeScreen(
                     {
                         Box(
                             modifier = Modifier
-                                .size(32.dp)
+                                .size(48.dp)
                                 .clip(CircleShape)
                                 .clickable { onSearchQueryChange("") },
                             contentAlignment = Alignment.Center,
@@ -649,7 +649,7 @@ fun VaultLockedScreen(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .padding(20.dp)
-                    .size(40.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .background(MaterialTheme.colors.surface)
                     .clickable(onClick = onBack),

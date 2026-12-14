@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -86,6 +87,9 @@ fun AlbumGridScreen(
     modifier: Modifier = Modifier,
     expiresText: String? = null,
     isLoading: Boolean = false,
+    /** 加载失败文案，非空时展示错误横幅（与空状态区分）；可空。 */
+    errorText: String? = null,
+    onRetry: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
     thumbnailContent: (@Composable (AlbumPhotoItem) -> Unit)? = null,
 ) {
@@ -105,7 +109,7 @@ fun AlbumGridScreen(
             if (onBack != null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colors.surface)
                         .clickable(onClick = onBack),
@@ -175,7 +179,7 @@ fun AlbumGridScreen(
             }
             Box(
                 modifier = Modifier
-                    .height(36.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(AppColors.redMain)
                     .clickable(onClick = onStopViewing)
@@ -195,6 +199,11 @@ fun AlbumGridScreen(
         Spacer(Modifier.height(16.dp))
 
         when {
+            errorText != null -> {
+                Column(modifier = Modifier.padding(horizontal = 20.dp)) {
+                    InteropErrorBanner(text = errorText, onRetry = onRetry)
+                }
+            }
             isLoading -> {
                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                     Column(horizontalAlignment = Alignment.CenterHorizontally) {
@@ -265,7 +274,7 @@ fun AlbumGridScreen(
                         Text(
                             text = "每次打开照片都会留下查看记录，对方可以随时收回授权",
                             style = MaterialTheme.typography.caption.copy(
-                                color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                             ),
                             textAlign = TextAlign.Center,
                             modifier = Modifier
@@ -365,10 +374,10 @@ private fun placeholderBrush(id: String): Brush {
     val palettes = listOf(
         listOf(AppColors.accent, AppColors.accentDark),
         listOf(AppColors.accentLight, AppColors.accent),
-        listOf(Color(0xFF4DB6AC), Color(0xFF00695C)),
-        listOf(Color(0xFF80CBC4), Color(0xFF26A69A)),
-        listOf(Color(0xFF00897B), Color(0xFF12423D)),
-        listOf(Color(0xFFA7D8D2), Color(0xFF4DB6AC)),
+        listOf(AppColors.accentLight, AppColors.accentDark),
+        listOf(AppColors.accent, AppColors.lightThemePrimary),
+        listOf(AppColors.accentLight, AppColors.lightThemePrimary),
+        listOf(AppColors.accent, AppColors.darkThemePrimary),
     )
     val colors = palettes[(id.hashCode().mod(palettes.size))]
     return Brush.linearGradient(colors)

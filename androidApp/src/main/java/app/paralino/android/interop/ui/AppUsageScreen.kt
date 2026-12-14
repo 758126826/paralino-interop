@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -80,6 +81,9 @@ fun AppUsageScreen(
     expiresText: String? = null,
     onBack: (() -> Unit)? = null,
     onRequestPermission: (() -> Unit)? = null,
+    /** 加载失败文案，非空时展示错误横幅（与空状态 / 无权限区分）；可空。 */
+    errorText: String? = null,
+    onRetry: (() -> Unit)? = null,
 ) {
     Column(
         modifier = modifier
@@ -94,7 +98,7 @@ fun AppUsageScreen(
             if (onBack != null) {
                 Box(
                     modifier = Modifier
-                        .size(40.dp)
+                        .size(48.dp)
                         .clip(CircleShape)
                         .background(MaterialTheme.colors.surface)
                         .clickable(onClick = onBack),
@@ -126,6 +130,10 @@ fun AppUsageScreen(
         }
         Spacer(Modifier.height(16.dp))
 
+        if (errorText != null) {
+            InteropErrorBanner(text = errorText, onRetry = onRetry)
+            Spacer(Modifier.height(14.dp))
+        }
         if (!hasUsagePermission) {
             UsagePermissionGuideCard(
                 memberName = memberName,
@@ -170,7 +178,7 @@ fun AppUsageScreen(
             }
             Box(
                 modifier = Modifier
-                    .height(36.dp)
+                    .heightIn(min = 48.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(AppColors.redMain)
                     .clickable(onClick = onStopViewing)
@@ -254,7 +262,7 @@ fun AppUsageScreen(
         Text(
             text = "应用情况只包含应用名与使用时长，不包含聊天内容等应用内数据",
             style = MaterialTheme.typography.caption.copy(
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             ),
         )
     }
@@ -429,7 +437,7 @@ private fun UsagePermissionGuideCard(
                 painter = CoreAppIcons.Warning.asPainterResource(),
                 contentDescription = null,
                 modifier = Modifier.size(36.dp),
-                tint = if (MaterialTheme.colors.isLight) Color(0xFF8D6E00) else AppColors.highlightGold,
+                tint = interopGoldContent(),
             )
         }
         Spacer(Modifier.height(18.dp))

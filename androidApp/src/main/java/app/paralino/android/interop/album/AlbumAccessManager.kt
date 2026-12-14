@@ -13,6 +13,9 @@ import android.util.Size
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.masking.MaskSource
+import app.paralino.android.interop.masking.MaskingGate
+import app.paralino.android.interop.masking.MaskingSettings
 import kotlinx.serialization.Serializable
 
 /**
@@ -171,4 +174,75 @@ class AlbumAccessManager(private val context: Context) {
         runCatching {
             context.contentResolver.loadThumbnail(uri, Size(width, height), CancellationSignal())
         }.getOrNull()
+}
+
+/**
+ * 相册图片保存打码（第五阶段，[MaskSource.ALBUM_SAVE]）：
+ * 相册图保存进保存库（vault）前先打码，只存打码版。
+ *
+ * 开关语义（[MaskingSettings]）：
+ * - enabled=false（主人关闭屏蔽）或 maskAlbumOnSave=false（主人单独关闭
+ *   相册保存打码）：原样返回，不打码——这是主人的明确设置，不是降级放行。
+ * - 两者都开（默认）：必须经 MaskingGate 打码；gate 未注入、解码失败、
+ *   打码抛异常一律抛错拒绝保存（fail-closed），绝不把原文存进保存库。
+ *
+ * 说明：
+ * - 本类只管「保存」路径。相册索引/缩略图/原图传输是主人授权范围内的
+ *   实时查看，不在此打码；保存是落盘留存，风险更高，故单独开关默认开。
+ * - 保存方手机上前台包名无意义（前台是本应用），传 null 走纯 OCR。
+ * - 字节版打码后重新编码为 JPEG：顺带剥离 EXIF（位置等元数据不进保存库）；
+ *   格式变化（PNG→JPEG、动图丢帧）须在保存 UI 明示，见 INTEGRATION.md。
+ * - 原文 Bitmap/字节不落盘、不进日志；异常信息不含图片内容。
+ */
+class AlbumSaveMasker(
+    private val maskingGate: MaskingGate?,
+    private val maskingSettingsProvider: (() -> MaskingSettings)? = null,
+) {
+    private fun settings(): MaskingSettings =
+        maskingSettingsProvider?.invoke() ?: MaskingSettings()
+
+    private fun maskingRequired(): Boolean {
+        val settings = settings()
+        return settings.enabled && settings.maskAlbumOnSave
+    }
+
+    /**
+     * 打码后返回可保存的 Bitmap。返回图可能与 [bitmap] 相同
+     * （未启用打码或 Pass）或为新图；调用方编码后回收返回图，
+     * 且返回图 !== [bitmap] 时回收原文图。
+     * @throws IllegalStateException 屏蔽启用但 gate 未注入或打码失败（不保存原文）。
+     */
+    suspend fun maskForSave(bitmap: Bitmap): Bitmap {
+        if (!maskingRequired()) return bitmap
+        val gate = maskingGate ?: throw IllegalStateException(
+            "屏蔽不可用（MaskingGate 未注入），已取消保存，未存入未打码图片",
+        )
+        return gate.process(bitmap, MaskSource.ALBUM_SAVE, foregroundPackage = null).bitmap
+    }
+
+    /**
+     * 字节版：解码 → 打码 → JPEG 编码，返回可存入保存库的字节。
+     * 未启用打码时原样返回 [bytes]（不重新编码、不改格式）。
+     * @throws IllegalStateException 解码失败或打码不可用/失败（不保存原文）。
+     */
+    suspend fun maskBytesForSave(bytes: ByteArray, jpegQuality: Int = 90): ByteArray {
+        if (!maskingRequired()) return bytes
+        val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+            ?: throw IllegalStateException("图片解码失败，已取消保存，未存入未打码图片")
+        val masked = try {
+            maskForSave(bitmap)
+        } catch (e: Throwable) {
+            if (!bitmap.isRecycled) bitmap.recycle()
+            throw e
+        }
+        try {
+            return java.io.ByteArrayOutputStream().use { out ->
+                masked.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+                out.toByteArray()
+            }
+        } finally {
+            if (masked !== bitmap && !bitmap.isRecycled) bitmap.recycle()
+            if (!masked.isRecycled) masked.recycle()
+        }
+    }
 }

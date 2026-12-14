@@ -38,6 +38,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ui.formatInteropDuration
 import app.paralino.android.interop.ui.interopAccentContent
+import app.paralino.android.interop.ui.interopGoldContent
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -75,7 +76,7 @@ fun RecordingToggle(
     darkOverlay: Boolean = false,
 ) {
     val containerColor = when {
-        darkOverlay -> Color(0xB30A1512) // 同 ViewerScreen 控制栏半透明深绿黑
+        darkOverlay -> AppColors.darkSurface.copy(alpha = 0.70f) // 同 ViewerScreen 控制栏
         isRecording -> AppColors.redMain.copy(alpha = if (MaterialTheme.colors.isLight) 0.07f else 0.14f)
         else -> MaterialTheme.colors.surface
     }
@@ -168,7 +169,7 @@ fun RecordingToggle(
                             if (darkOverlay) {
                                 AppColors.highlightGold.copy(alpha = 0.95f)
                             } else {
-                                Color(0xFF8D6E00)
+                                interopGoldContent()
                             }
                         } else {
                             subtitleColor

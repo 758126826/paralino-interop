@@ -39,6 +39,7 @@ import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
 import app.paralino.android.interop.ui.interopAccentContent
+import app.paralino.android.interop.ui.interopGoldContent
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -281,7 +282,7 @@ private fun BatteryStatusCard(state: BatteryGuideUiState) {
         BatteryWhitelistStatus.NOT_GRANTED -> BatteryStatusStyle(
             bg = AppColors.highlightGold.copy(alpha = 0.18f),
             fg = if (MaterialTheme.colors.isLight) {
-                Color(0xFF8D6E00)
+                interopGoldContent()
             } else {
                 AppColors.highlightGold
             },

@@ -2,7 +2,6 @@ package app.paralino.android.interop.audio
 
 import android.Manifest
 import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
@@ -12,8 +11,8 @@ import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.notification.CompactShareNotification
 
 /**
  * 纯麦克风实时共享的前台服务（与摄像头同会话时改走 CameraShareService，
@@ -90,7 +89,13 @@ class MicShareService : Service() {
             return
         }
 
-        createNotificationChannel()
+        CompactShareNotification.ensureChannel(
+            context = this,
+            channelId = CHANNEL_ID,
+            channelName = "麦克风共享",
+            description = "互通麦克风共享进行中时显示，可随时停止",
+            legacyChannelId = LEGACY_CHANNEL_ID,
+        )
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
@@ -174,38 +179,22 @@ class MicShareService : Service() {
             muteIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val peerText = peerDeviceId?.let { "正在与 $it 共享麦克风" } ?: "正在共享麦克风"
-        val muteText = if (muted) "（已静音）" else ""
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_btn_speak_now)
-            .setContentTitle("正在共享麦克风$muteText")
-            .setContentText("$peerText，点「停止」可随时结束")
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(
-                android.R.drawable.ic_lock_silent_mode,
-                if (muted) "取消静音" else "静音",
-                mutePendingIntent,
-            )
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopPendingIntent)
-            .build()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "麦克风共享",
-            // 常驻提示必须可见，不使用低重要性把提示压下去。
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "互通麦克风共享进行中时显示，可随时停止"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
+        // 紧凑小字：一行标题 + subText 状态（静音时显示）；不写对方标识。
+        return CompactShareNotification.build(
+            context = this,
+            channelId = CHANNEL_ID,
+            smallIconRes = android.R.drawable.ic_btn_speak_now,
+            title = "麦克风共享中 · 点击停止",
+            subText = if (muted) "已静音" else null,
+            stopPendingIntent = stopPendingIntent,
+            extraActions = listOf(
+                CompactShareNotification.Action(
+                    iconRes = android.R.drawable.ic_lock_silent_mode,
+                    title = if (muted) "取消静音" else "静音",
+                    pendingIntent = mutePendingIntent,
+                ),
+            ),
+        )
     }
 
     companion object {
@@ -216,7 +205,8 @@ class MicShareService : Service() {
 
         private const val EXTRA_PEER_DEVICE_ID = "extra_peer_device_id"
         private const val EXTRA_MUTED = "extra_muted"
-        private const val CHANNEL_ID = "interop_mic_share"
+        private const val CHANNEL_ID = "interop_mic_share_v2"
+        private const val LEGACY_CHANNEL_ID = "interop_mic_share"
         private const val NOTIFICATION_ID = 0x1A80
         private const val REQUEST_STOP = 1
         private const val REQUEST_TOGGLE_MUTE = 2

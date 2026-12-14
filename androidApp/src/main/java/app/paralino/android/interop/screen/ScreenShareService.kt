@@ -1,8 +1,6 @@
 package app.paralino.android.interop.screen
 
 import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -22,9 +20,16 @@ import android.os.HandlerThread
 import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
-import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.notification.CompactShareNotification
 import java.io.ByteArrayOutputStream
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeout
 
 /**
  * 实时屏幕共享 / 单帧截屏的前台服务。
@@ -37,6 +42,10 @@ import java.io.ByteArrayOutputStream
  *   且必须先启动 mediaProjection 类型前台服务、再调用 getMediaProjection()，
  *   并在 createVirtualDisplay() 前注册 MediaProjection.Callback。本类按此顺序实现。
  * - 不使用无障碍服务截屏，不缓存授权结果跨会话复用。
+ * - 屏蔽在源头（第五阶段）：截屏帧先停 projection，再经 MaskingGate 打码后
+ *   才编码回传；原文不传输、不保存、不进日志。屏蔽启用而 MaskingGate 未注入/
+ *   打码失败/超时 → 截屏失败报错，绝不发送原文（fail-closed）。
+ *   实时帧同理：屏蔽启用而帧接收端未接入打码时直接丢帧。
  * - 停止/销毁时释放 VirtualDisplay、ImageReader、MediaProjection，并回调审计。
  *
  * Manifest 声明见 INTEGRATION.md（本任务不改现有 Manifest）。
@@ -52,6 +61,24 @@ class ScreenShareService : Service() {
 
     @Volatile
     private var stopping = false
+
+    /** 单帧已取走待打码，防止打码期间后续帧重复触发。 */
+    @Volatile
+    private var singleShotHandled = false
+
+    /** 屏蔽不可用已通知过（每会话至多回调一次，避免逐帧刷屏）。 */
+    @Volatile
+    private var maskingUnavailableNotified = false
+
+    /** 屏蔽设置缓存：实时帧路径至多每 ScreenMaskingPolicy.OCR_INTERVAL_MS 刷新一次。 */
+    @Volatile
+    private var cachedMaskingEnabled: Boolean = true
+
+    @Volatile
+    private var maskingSettingsCheckedAtMs: Long = 0L
+
+    /** 截屏打码协程域；onDestroy 时取消（服务被杀则截屏按失败处理，不发送原文）。 */
+    private val maskingScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -82,7 +109,16 @@ class ScreenShareService : Service() {
 
     private fun startSharing(resultCode: Int, data: Intent) {
         stopping = false
-        createNotificationChannel()
+        singleShotHandled = false
+        maskingUnavailableNotified = false
+        maskingSettingsCheckedAtMs = 0L
+        CompactShareNotification.ensureChannel(
+            context = this,
+            channelId = CHANNEL_ID,
+            channelName = "屏幕共享",
+            description = "互通屏幕共享进行中时显示，可随时停止",
+            legacyChannelId = LEGACY_CHANNEL_ID,
+        )
         // 1) 先进入前台（Android 14+ 顺序要求），通知常驻且带停止 Action。
         val notification = buildNotification()
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -109,7 +145,7 @@ class ScreenShareService : Service() {
             object : MediaProjection.Callback() {
                 override fun onStop() {
                     // 用户在系统界面停止共享、或授权被收回时走到这里。
-                    stopSharing("系统停止了屏幕共享授权")
+                    stopSharing("系统停止了屏幕共享授权", fromProjectionCallback = true)
                 }
             },
             null,
@@ -154,15 +190,94 @@ class ScreenShareService : Service() {
     private fun onCapturedFrame(image: Image) {
         if (stopping) return
         if (singleShot) {
-            // 单帧模式：转 JPEG 后立即停止 projection，不持续采集。
-            val result = runCatching { imageToJpeg(image) }
-            val callback = ScreenShareRuntime.singleShotCallback
-            ScreenShareRuntime.singleShotCallback = null
-            stopSharing("单帧截屏完成")
-            callback?.invoke(result)
+            if (singleShotHandled) return
+            singleShotHandled = true
+            // 单帧模式：先把帧转 Bitmap 并立即停止 projection（不持续采集），
+            // 再异步打码；打码完成前服务保持前台通知，原文只在内存中短暂存在，
+            // 不传输、不保存、不进日志。打码失败/超时/屏蔽未注入一律报错不发送。
+            val bitmap = runCatching { imageToBitmap(image) }
+            releaseCapture()
+            maskingScope.launch {
+                val result = try {
+                    Result.success(maskAndEncodeScreenshot(bitmap.getOrThrow()))
+                } catch (e: CancellationException) {
+                    // 服务被停/销毁：不回调成功、不发送，取消正常向上传播。
+                    throw e
+                } catch (e: Throwable) {
+                    Result.failure(e)
+                }
+                finishSingleShot(result)
+            }
         } else {
-            ScreenShareRuntime.frameSink?.onFrame(image, image.timestamp)
+            val sink = ScreenShareRuntime.frameSink ?: return
+            if (maskingEnabled() &&
+                (ScreenShareRuntime.maskingGate == null || !sink.supportsMasking)
+            ) {
+                // fail-closed：屏蔽启用但打码链路未接通，丢帧，原文不进视频轨。
+                notifyMaskingUnavailableOnce(
+                    "屏蔽不可用，实时画面已暂停（未发送未打码画面）",
+                )
+                return
+            }
+            sink.onFrame(image, image.timestamp)
         }
+    }
+
+    /**
+     * 截屏打码 + 编码（后台线程）。顺序不可换：先打码，后编码发送；
+     * 原文 Bitmap 编码前不产生任何字节流。异常向上抛，由调用方转失败结果。
+     */
+    private suspend fun maskAndEncodeScreenshot(raw: Bitmap): ByteArray {
+        val settings = ScreenShareRuntime.maskingSettings()
+        val foregroundPackage = runCatching {
+            (ScreenShareRuntime.foregroundPackageProvider
+                ?: UsageStatsForegroundPackageProvider(this))
+                .currentForegroundPackage()
+        }.getOrNull()
+        var masked: Bitmap? = null
+        try {
+            val maskedBitmap = withTimeout(ScreenMaskingPolicy.SCREENSHOT_TIMEOUT_MS) {
+                maskScreenshotBitmap(
+                    bitmap = raw,
+                    gate = ScreenShareRuntime.maskingGate,
+                    settings = settings,
+                    foregroundPackage = foregroundPackage,
+                )
+            }
+            masked = maskedBitmap
+            return bitmapToJpeg(maskedBitmap)
+        } finally {
+            // 原文与打码图用完即回收，不留内存副本。
+            if (masked !== raw && !raw.isRecycled) raw.recycle()
+            masked?.takeIf { !it.isRecycled }?.recycle()
+        }
+    }
+
+    /** 单帧收尾：回调结果（打码后 JPEG 或失败）并停服务；只执行一次。 */
+    private fun finishSingleShot(result: Result<ByteArray>) {
+        val callback = ScreenShareRuntime.singleShotCallback
+        ScreenShareRuntime.singleShotCallback = null
+        stopping = true
+        @Suppress("DEPRECATION")
+        stopForeground(true)
+        stopSelf()
+        callback?.invoke(result)
+    }
+
+    /** 屏蔽是否启用（带节流缓存，避免逐帧读设置存储）。 */
+    private fun maskingEnabled(): Boolean {
+        val now = System.currentTimeMillis()
+        if (now - maskingSettingsCheckedAtMs >= ScreenMaskingPolicy.OCR_INTERVAL_MS) {
+            maskingSettingsCheckedAtMs = now
+            cachedMaskingEnabled = ScreenShareRuntime.maskingSettings().enabled
+        }
+        return cachedMaskingEnabled
+    }
+
+    private fun notifyMaskingUnavailableOnce(reason: String) {
+        if (maskingUnavailableNotified) return
+        maskingUnavailableNotified = true
+        ScreenShareRuntime.onMaskingUnavailable?.invoke(reason)
     }
 
     private fun failSingleShot(error: Throwable) {
@@ -172,12 +287,21 @@ class ScreenShareService : Service() {
         callback?.invoke(Result.failure(error))
     }
 
-    private fun stopSharing(reason: String) {
+    private fun stopSharing(reason: String, fromProjectionCallback: Boolean = false) {
+        if (singleShot && singleShotHandled && fromProjectionCallback) {
+            // 单帧已取走、我们主动 releaseCapture 触发的 onStop：
+            // 打码仍在进行，不要停服务/取消打码，等 finishSingleShot 收尾。
+            return
+        }
         if (stopping) {
             stopSelf()
             return
         }
         stopping = true
+        if (singleShot) {
+            // 用户点停止/系统收回：截屏按失败回调，绝不发送未打码画面。
+            failSingleShot(IllegalStateException(reason))
+        }
         val wasSharing = mediaProjection != null && !singleShot
         releaseCapture()
         if (wasSharing) {
@@ -202,6 +326,7 @@ class ScreenShareService : Service() {
     }
 
     override fun onDestroy() {
+        maskingScope.cancel()
         releaseCapture()
         super.onDestroy()
     }
@@ -236,32 +361,15 @@ class ScreenShareService : Service() {
             stopIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
-        val peerText = peerDeviceId?.let { "正在与 $it 共享屏幕" } ?: "正在共享屏幕"
-        return NotificationCompat.Builder(this, CHANNEL_ID)
-            .setSmallIcon(android.R.drawable.ic_menu_share)
-            .setContentTitle(if (singleShot) "正在截取一帧屏幕" else "正在共享屏幕")
-            .setContentText("$peerText，点「停止」可随时结束")
-            .setOngoing(true)
-            .setCategory(NotificationCompat.CATEGORY_SERVICE)
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
-            .addAction(android.R.drawable.ic_menu_close_clear_cancel, "停止", stopPendingIntent)
-            .build()
-    }
-
-    private fun createNotificationChannel() {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        if (manager.getNotificationChannel(CHANNEL_ID) != null) return
-        val channel = NotificationChannel(
-            CHANNEL_ID,
-            "屏幕共享",
-            // 常驻提示必须可见，不使用 IMPORTANCE_MIN/LOW 把提示藏起来。
-            NotificationManager.IMPORTANCE_HIGH,
-        ).apply {
-            description = "互通屏幕共享进行中时显示，可随时停止"
-            setShowBadge(false)
-        }
-        manager.createNotificationChannel(channel)
+        // 紧凑小字：一行标题 + subText 状态；不写对方标识，停止 action 保留。
+        return CompactShareNotification.build(
+            context = this,
+            channelId = CHANNEL_ID,
+            smallIconRes = android.R.drawable.ic_menu_share,
+            title = if (singleShot) "屏幕截取中 · 点击停止" else "屏幕共享中 · 点击停止",
+            subText = if (singleShot) "截取一帧" else null,
+            stopPendingIntent = stopPendingIntent,
+        )
     }
 
     companion object {
@@ -272,7 +380,8 @@ class ScreenShareService : Service() {
         private const val EXTRA_RESULT_CODE = "extra_result_code"
         private const val EXTRA_RESULT_DATA = "extra_result_data"
         private const val EXTRA_PEER_DEVICE_ID = "extra_peer_device_id"
-        private const val CHANNEL_ID = "interop_screen_share"
+        private const val CHANNEL_ID = "interop_screen_share_v2"
+        private const val LEGACY_CHANNEL_ID = "interop_screen_share"
         private const val NOTIFICATION_ID = 0x1A7E
         private const val REQUEST_STOP = 1
         private const val MAX_IMAGES = 2
@@ -307,8 +416,12 @@ class ScreenShareService : Service() {
     }
 }
 
-/** Image（RGBA_8888）转 JPEG 字节，处理 rowStride 填充。 */
-internal fun imageToJpeg(image: Image, quality: Int = 80): ByteArray {
+/**
+ * Image（RGBA_8888）转 Bitmap，处理 rowStride 填充。
+ * 返回的原文 Bitmap 只许在本机内存中交给 MaskingGate 打码，
+ * 不得直接编码发送/保存（见 ScreenShareService.maskAndEncodeScreenshot）。
+ */
+internal fun imageToBitmap(image: Image): Bitmap {
     val plane = image.planes.first()
     val buffer = plane.buffer
     val pixelStride = plane.pixelStride
@@ -317,18 +430,20 @@ internal fun imageToJpeg(image: Image, quality: Int = 80): ByteArray {
     val paddedWidth = image.width + rowPadding / pixelStride
     val paddedBitmap = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
     paddedBitmap.copyPixelsFromBuffer(buffer)
-    val bitmap = if (paddedWidth == image.width) {
+    return if (paddedWidth == image.width) {
         paddedBitmap
     } else {
         Bitmap.createBitmap(paddedBitmap, 0, 0, image.width, image.height)
             .also { paddedBitmap.recycle() }
     }
-    return ByteArrayOutputStream().use { out ->
+}
+
+/** 打码后 Bitmap 编码为 JPEG 字节。调用方负责回收 Bitmap。 */
+internal fun bitmapToJpeg(bitmap: Bitmap, quality: Int = 80): ByteArray =
+    ByteArrayOutputStream().use { out ->
         bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        bitmap.recycle()
         out.toByteArray()
     }
-}
 
 private inline fun <reified T : android.os.Parcelable> Intent.parcelableExtraCompat(
     name: String,
