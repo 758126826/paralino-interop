@@ -31,7 +31,7 @@ import kotlinx.coroutines.launch
 /**
  * 自有账号页宿主（第十六阶段 A 组）：首屏默认路由落点。
  *
- * 默认手机号页签（[AccountAuthUiState] 默认值），邮箱次之；
+ * 默认邮箱页签（[AccountAuthUiState] 默认值，邮箱优先），手机号次之；
  * 注册/登录只走自有 ECS relay（[ServerConfig] 单点取址），
  * 不引用上游 Appwrite 登录/注册/邮箱验证任何界面与接口。
  *
@@ -41,13 +41,10 @@ import kotlinx.coroutines.launch
  * 经 [onAuthSuccess] 通知导航层；bind-device 登记本机待设备
  * 标识来源接线后补（见 account/ACCOUNT.md 第 4 节），失败不回滚登录。
  *
- * 邮箱验证码（第十九阶段，第二十阶段改可选）：邮箱注册验证码
- * 可选，留空可直接提交（邮箱暂未验证，配置后补验），填了带
- * emailCode 提交；获取验证码 60 秒倒计时 LaunchedEffect/delay
+ * 邮箱验证码（服务器已配置发信）：邮箱注册必须填写验证码，
+ * 带 emailCode 提交；获取验证码 60 秒倒计时 LaunchedEffect/delay
  * 递减；邮箱改动清旧验证码输入与提示防串号（倒计时保留，
- * 防换邮箱绕过重发间隔）；服务器回未配置时发送按钮禁用
- * （暂未开通）并明示可先注册补验，绝不挡提交。
- * 验证码不落盘、不记日志。
+ * 防换邮箱绕过重发间隔）。验证码不落盘、不记日志。
  *
  * 会话保存（第二十阶段）：saveWithResult 降级保存成功即登录成功，
  * 成功文案明示备用方式与诊断码；两种方式都失败才报失败并带
@@ -73,12 +70,6 @@ fun AccountAuthHostScreen(
         val existing = sessionStore.load()
         mutableStateOf(
             AccountAuthUiState(
-                emailCodeNotConfigured = !serverConfigured,
-                emailCodeNotice = if (!serverConfigured) {
-                    "服务器地址还没配置好，暂时不能获取验证码。"
-                } else {
-                    null
-                },
                 submitState = when {
                     !serverConfigured -> AccountSubmitUiState.Failed(
                         "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
@@ -123,18 +114,12 @@ fun AccountAuthHostScreen(
 
             override fun onEmailInputChange(raw: String) {
                 // 邮箱改动清旧验证码输入与提示，防把 A 邮箱的码填到 B 邮箱；
-                // 倒计时与未配置标记保留（防换邮箱绕过重发间隔）。
+                // 倒计时保留（防换邮箱绕过重发间隔）。
                 state = if (raw != state.emailInput) {
                     state.copy(
                         emailInput = raw,
                         emailCodeInput = "",
-                        emailCodeNotice = if (state.emailCodeNotConfigured &&
-                            !serverConfigured
-                        ) {
-                            state.emailCodeNotice
-                        } else {
-                            null
-                        },
+                        emailCodeNotice = null,
                     )
                 } else {
                     state.copy(emailInput = raw)
@@ -156,7 +141,6 @@ fun AccountAuthHostScreen(
             override fun onSendEmailCode() {
                 if (!serverConfigured) {
                     state = state.copy(
-                        emailCodeNotConfigured = true,
                         emailCodeNotice =
                             "服务器地址还没配置好，暂时不能获取验证码。",
                     )
@@ -192,7 +176,6 @@ fun AccountAuthHostScreen(
                             emailCodeCountdownSeconds =
                                 result.retryAfterSeconds ?: 0,
                             emailCodeNotice = result.message,
-                            emailCodeNotConfigured = result.notConfigured,
                         )
                     }
                 }
@@ -220,7 +203,7 @@ fun AccountAuthHostScreen(
                             password = submitting.passwordInput,
                             inviteCode = submitting.inviteCodeInput
                                 .takeIf { it.isNotBlank() },
-                            // 验证码可选：留空不发送字段，先注册后补验。
+                            // 邮箱注册必填验证码，随注册提交。
                             emailCode = submitting.emailCodeInput
                                 .takeIf {
                                     submitting.needsEmailCode && it.isNotBlank()
@@ -249,7 +232,7 @@ fun AccountAuthHostScreen(
                                 val emailNotice = if (submitting.isRegister &&
                                     result.session.emailVerified == false
                                 ) {
-                                    "。邮箱暂未验证，配置后补验"
+                                    "。邮箱尚未验证"
                                 } else {
                                     ""
                                 }

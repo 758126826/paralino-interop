@@ -10,7 +10,7 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
 /**
  * 自有账号登录注册 UI 状态（第十五阶段 B 组）。
  *
- * 默认手机号页签（手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；
+ * 默认邮箱页签（邮箱 + 验证码 + 密码），可切换手机号页签；
  * 登录 / 注册切换，注册可选填邀请码（ML 开头，只用于付费减免，
  * 与设备绑定无关——绑定对方设备走手机号查找 + 对方确认）。
  *
@@ -20,9 +20,8 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
  * 提交后上层应清空 [AccountAuthUiState.passwordInput] 与
  * [AccountAuthUiState.emailCodeInput]，不落盘、不写日志。
  *
- * 邮箱验证码（第十九阶段，第二十阶段改可选）：邮箱注册验证码
- * 可选——留空可直接提交（邮箱暂未验证，配置后补验），填了须
- * 6 位完整（10 分钟有效、60 秒后可重发）；手机号注册不需要
+ * 邮箱验证码（服务器已配置发信）：邮箱注册必须填写
+ * 6 位验证码（10 分钟有效、60 秒后可重发）；手机号注册不需要
  * 验证码；邮箱登录不显示验证码。邮箱改动时上层须清旧验证码
  * 与提示防串号。
  */
@@ -43,8 +42,8 @@ sealed interface AccountSubmitUiState {
 
 data class AccountAuthUiState(
     val mode: AccountAuthMode = AccountAuthMode.LOGIN,
-    /** 默认手机号页签。 */
-    val identifierType: AccountIdentifierType = AccountIdentifierType.PHONE,
+    /** 默认邮箱页签（邮箱优先）。 */
+    val identifierType: AccountIdentifierType = AccountIdentifierType.EMAIL,
     val phoneInput: String = "",
     val emailInput: String = "",
     val passwordInput: String = "",
@@ -56,14 +55,8 @@ data class AccountAuthUiState(
     val emailCodeCountdownSeconds: Int = 0,
     /** 正在发送验证码（按钮禁用防重复点）。 */
     val emailCodeSending: Boolean = false,
-    /**
-     * 验证码提示文案（已发送 / 未配置 / 发送太频繁等中文提示）；
-     * null 不展示。服务器未配置时上层置未配置文案且按钮禁用
-     * （[emailCodeNotConfigured]）。
-     */
+    /** 验证码提示文案（已发送 / 发送太频繁等中文提示）；null 不展示。 */
     val emailCodeNotice: String? = null,
-    /** 服务器邮箱验证码未配置：发送按钮禁用（暂未开通）并明示可先注册补验，不挡提交。 */
-    val emailCodeNotConfigured: Boolean = false,
     val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
 ) {
     val isRegister: Boolean get() = mode == AccountAuthMode.REGISTER
@@ -97,24 +90,20 @@ data class AccountAuthUiState(
 
     /**
      * 是否展示邮箱验证码行：仅邮箱注册。只控制验证码行显示，
-     * 不代表必填（第二十阶段验证码可选）；手机号注册 / 邮箱
+     * 邮箱注册必填；手机号注册 / 邮箱
      * 登录不显示。
      */
     val needsEmailCode: Boolean
         get() = isRegister && identifierType == AccountIdentifierType.EMAIL
 
-    /**
-     * 验证码是否可提交：不需要时恒 true；邮箱注册留空合法
-     * （先注册、邮箱暂未验证配置后补验），填了残缺码仍拦截。
-     */
+    /** 验证码是否可提交：不需要时恒 true；邮箱注册必须填满 6 位。 */
     val emailCodeValid: Boolean
-        get() = !needsEmailCode || emailCodeInput.isBlank() ||
-            AccountClient.isValidEmailCode(emailCodeInput)
+        get() = !needsEmailCode || AccountClient.isValidEmailCode(emailCodeInput)
 
-    /** 「获取验证码」是否可点：邮箱格式对、未在发送、倒计时结束、服务器已配置。 */
+    /** 「获取验证码」是否可点：邮箱格式对、未在发送、倒计时结束。 */
     val canSendEmailCode: Boolean
         get() = needsEmailCode && identifierValid && !emailCodeSending &&
-            emailCodeCountdownSeconds <= 0 && !emailCodeNotConfigured &&
+            emailCodeCountdownSeconds <= 0 &&
             !isSubmitting
 
     val canSubmit: Boolean
@@ -149,8 +138,8 @@ interface AccountAuthActions {
 
     /**
      * 获取邮箱验证码：上层调 AccountClient.sendEmailCode(email, REGISTER)，
-     * 成功提示已发送并启动 60 秒倒计时；未配置 / 太频繁把中文文案
-     * 填回 emailCodeNotice（未配置同时置 emailCodeNotConfigured）。
+     * 成功提示已发送并启动 60 秒倒计时；发送失败 / 太频繁把中文
+     * 文案填回 emailCodeNotice。
      */
     fun onSendEmailCode()
 

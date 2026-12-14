@@ -44,10 +44,9 @@ import okhttp3.OkHttpClient
  *   未配置 503 email_code_not_configured；重发太快 / 限速 429
  *   email_code_resend_too_soon / rate_limited（带 retryAfterSeconds）；
  *   发送失败 502 email_send_failed
- * - 邮箱注册 POST /account/register 的 emailCode 可选（第二十阶段）：
- *   填了须 6 位数字，错 / 过期 400 invalid_email_code；留空不发送该
- *   字段，服务器建号并回 emailVerified=false（邮箱暂未验证，配置后
- *   补验）；手机号注册不要求、不发送。响应 emailVerified（Boolean，
+ * - 邮箱注册 POST /account/register 的 emailCode 必填（服务器已
+ *   配置发信）：须 6 位数字，错 / 过期 400 invalid_email_code；
+ *   手机号注册不要求、不发送。响应 emailVerified（Boolean，
  *   可缺失）解析进 [AccountSession.emailVerified] 并加密落盘
  * - POST /account/reset-password-by-email-code {email, emailCode, newPassword}
  *   邮箱账号自助重置；手机号账号仍联系作者处理
@@ -104,7 +103,7 @@ data class AccountSession(
     val expiresAtMs: Long?,
     /**
      * 邮箱是否已验证：true = 已验证，false = 邮箱注册未带验证码
-     * 建号、暂未验证（配置后补验），null = 服务器未给 / 手机号账号。
+     * 建号、尚未验证，null = 服务器未给 / 手机号账号。
      */
     val emailVerified: Boolean? = null,
     val savedAtMs: Long,
@@ -145,9 +144,7 @@ enum class EmailCodePurpose(val wireValue: String) {
 
 /**
  * 发送邮箱验证码结果。验证码本身服务器不回传、客户端不落盘不记日志；
- * [Failed.retryAfterSeconds] 供 UI 倒计时，[Failed.notConfigured] 供 UI
- * 禁用发送按钮并明示「邮箱暂未验证，可先注册，配置后补验」
- * （不得挡邮箱注册提交）。
+ * [Failed.retryAfterSeconds] 供 UI 倒计时。
  */
 sealed interface EmailCodeSendResult {
     data class Sent(
@@ -197,10 +194,9 @@ class AccountClient(
     private val okHttpClientRef = okHttpClient
 
     /**
-     * 注册。[identifier] 按 [type] 解释；邮箱注册 [emailCode] 可选：
-     * 留空不发送 emailCode 字段（服务器建号回 emailVerified=false，
-     * 邮箱暂未验证、配置后补验），填了须 6 位数字（本地先验，
-     * 错 / 过期服务器回 invalid_email_code）；手机号注册忽略
+     * 注册。[identifier] 按 [type] 解释；邮箱注册 [emailCode] 必填：
+     * 须 6 位数字（本地先验，错 / 过期服务器回 invalid_email_code）；
+     * 手机号注册忽略
      * [emailCode] 且不发送该字段。[inviteCode] 可选填（ML 开头，
      * 只用于付费减免，与设备绑定无关），填了则本地先验格式，
      * 格式不对直接拦截不发请求（防把整段文字当码提交）。
@@ -218,11 +214,8 @@ class AccountClient(
         val normalizedEmailCode = if (type == AccountIdentifierType.EMAIL) {
             val code = emailCode?.trim().orEmpty()
             when {
-                // 验证码可选：留空不发送字段，先注册、邮箱后补验。
-                code.isEmpty() -> null
                 !isValidEmailCode(code) -> return AccountAuthResult.Failed(
-                    "验证码填了就须是邮箱收到的 6 位数字；" +
-                        "也可以清空验证码先注册，邮箱暂未验证，配置后补验",
+                    "请填写邮箱收到的 6 位验证码，没有就点获取验证码",
                 )
                 else -> code
             }
@@ -457,7 +450,7 @@ class AccountClient(
         error.serverCode == "invalid_email_code" ->
             "验证码不对或已过期，请重新获取"
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
-            "邮箱验证码还没配置好，可清空验证码先注册，邮箱暂未验证，配置后补验"
+            "验证码邮件暂时发不出去，请稍后再试，或改用手机号注册"
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
             "尝试太多次，账号已暂时锁定，请稍后再试"
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
@@ -491,9 +484,9 @@ class AccountClient(
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
             EmailCodeError(
                 message = if (purpose == EmailCodePurpose.REGISTER) {
-                    "邮箱暂未验证，可先注册，配置后补验"
+                    "验证码邮件暂时发不出去，请稍后再试，或改用手机号注册"
                 } else {
-                    "邮箱验证码还没配置好，暂时不能自助重置密码，请联系作者"
+                    "验证码邮件暂时发不出去，请稍后再试，或联系作者 JL39023"
                 },
                 notConfigured = true,
             )
@@ -520,7 +513,7 @@ class AccountClient(
         }
         error.serverCode == "email_send_failed" || error.httpCode == 502 ->
             EmailCodeError(
-                "验证码邮件发送失败，请稍后重试；也可以先注册，邮箱暂未验证，配置后补验",
+                "验证码邮件发送失败，请稍后重试，或改用手机号注册",
             )
         error.httpCode == 400 ->
             EmailCodeError("填写内容格式不对，请检查邮箱后重试")

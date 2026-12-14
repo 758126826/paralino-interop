@@ -66,9 +66,8 @@ import app.paralino.core.ui.theme.AppTheme
 /**
  * 自有账号登录注册页（第十五阶段 B 组）。
  *
- * 默认手机号页签（手机号 + 密码），可切换邮箱页签（邮箱 + 密码）；
- * 邮箱注册在邮箱框下加可选 6 位验证码行（获取验证码 + 60 秒倒计时，
- * 留空可先注册、邮箱暂未验证配置后补验，暂未开通不挡提交），
+ * 默认邮箱页签（邮箱优先），可切换手机号页签；
+ * 邮箱注册在邮箱框下加必填 6 位验证码行（获取验证码 + 60 秒倒计时），
  * 手机号注册明示不需要验证码，邮箱登录不显示验证码；
  * 登录 / 注册切换，注册可选填邀请码（ML 开头，页面明示只用于
  * 付费减免、与设备绑定无关）。中文界面，沿用互通模块主题与组件
@@ -124,7 +123,7 @@ fun AccountAuthScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "手机号或邮箱 + 密码 · 登录后绑定与邀请自动关联",
+                    text = "邮箱或手机号 + 密码 · 登录后绑定与邀请自动关联",
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -151,13 +150,28 @@ fun AccountAuthScreen(
                 .background(MaterialTheme.colors.surface)
                 .padding(20.dp),
         ) {
-            // 手机号 / 邮箱页签（默认手机号）
+            // 邮箱 / 手机号页签（邮箱优先，默认选中邮箱）
             AccountSegmentedControl(
-                options = AccountIdentifierType.entries.map { it.label },
-                selectedIndex = state.identifierType.ordinal,
+                options = listOf(
+                    AccountIdentifierType.EMAIL.label,
+                    AccountIdentifierType.PHONE.label,
+                ),
+                selectedIndex = if (
+                    state.identifierType == AccountIdentifierType.EMAIL
+                ) {
+                    0
+                } else {
+                    1
+                },
                 enabled = !state.isSubmitting,
                 onSelect = {
-                    actions.onIdentifierTypeChange(AccountIdentifierType.entries[it])
+                    actions.onIdentifierTypeChange(
+                        if (it == 0) {
+                            AccountIdentifierType.EMAIL
+                        } else {
+                            AccountIdentifierType.PHONE
+                        },
+                    )
                 },
             )
 
@@ -475,10 +489,9 @@ private fun AccountTextField(
 }
 
 /**
- * 邮箱验证码行（仅邮箱注册，可选填）：6 位数字输入框 +「获取验证码」
- * 按钮。留空可直接注册（邮箱暂未验证，配置后补验）；倒计时中禁用
- * 显示「xx秒后重发」，发送中禁用，服务器未配置禁用显示「暂未开通」
- * 但不挡提交（提示文案由上层经 emailCodeNotice 明示）。触控 ≥48dp，
+ * 邮箱验证码行（仅邮箱注册，必填）：6 位数字输入框 +「获取验证码」
+ * 按钮。倒计时中禁用显示「xx秒后重发」，发送中禁用
+ * （提示文案由上层经 emailCodeNotice 明示）。触控 ≥48dp，
  * 嫩粉白玉主题色沿用 interopAccentContent / AppColors.accent。
  */
 @Composable
@@ -500,8 +513,8 @@ private fun AccountEmailCodeRow(
                 .heightIn(min = 56.dp),
             enabled = !state.isSubmitting,
             singleLine = true,
-            label = { Text("邮箱验证码（可选）") },
-            placeholder = { Text("6 位数字，可留空") },
+            label = { Text("邮箱验证码") },
+            placeholder = { Text("邮箱收到的 6 位数字") },
             leadingIcon = {
                 Icon(
                     painter = CoreAppIcons.Email.asPainterResource(),
@@ -570,7 +583,6 @@ private fun AccountEmailCodeRow(
             } else {
                 Text(
                     text = when {
-                        state.emailCodeNotConfigured -> "暂未开通"
                         state.emailCodeCountdownSeconds > 0 ->
                             "${state.emailCodeCountdownSeconds}秒后重发"
                         else -> "获取验证码"
@@ -591,7 +603,7 @@ private fun AccountEmailCodeRow(
     }
     if (state.emailCodeInput.isNotEmpty() && !state.emailCodeValid) {
         Spacer(Modifier.height(8.dp))
-        AccountFieldHint("验证码填了就须是邮箱收到的 6 位数字，请填完整；也可以清空先注册。")
+        AccountFieldHint("请填写邮箱收到的 6 位验证码；没收到看垃圾邮件箱，或等倒计时结束重发。")
     }
 }
 
