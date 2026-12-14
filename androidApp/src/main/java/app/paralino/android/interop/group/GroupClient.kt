@@ -61,7 +61,7 @@ sealed interface GroupResult<out T> {
  * - POST /group/leave {groupId} → {left, dissolved, ...}；
  *   群主退出自动转让，最后一人退出解散群组。
  *
- * 鉴权：/group/* 只认设备令牌（Bearer），账号令牌会被拒。
+ * 鉴权：/group/ 只认设备令牌（Bearer），账号令牌会被拒。
  * 无令牌/过期/401 时先走 /device/register 取得（身份见
  * [DeviceIdentityStore]）；已登录且会话带 accountId 时注册
  * 顺带把设备绑到账号（accountId + accountToken，relay 校验

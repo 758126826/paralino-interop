@@ -10,7 +10,7 @@ import java.security.spec.ECGenParameterSpec
 import java.util.UUID
 
 /**
- * 本机设备身份（第二十四阶段）：relay /group/* 只认设备令牌
+ * 本机设备身份（第二十四阶段）：relay /group/ 只认设备令牌
  * （/device/register 签发），不认账号令牌。此前客户端没有现成的
  * 设备注册/令牌注入（ScreenshotKeyClient 注释亦注明待接线），
  * 这里补最小实现：

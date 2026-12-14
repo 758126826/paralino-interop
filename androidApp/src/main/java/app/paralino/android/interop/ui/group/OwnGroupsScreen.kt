@@ -57,7 +57,7 @@ import kotlinx.coroutines.launch
 
 /**
  * 自有群组页（第二十四阶段）：创建群组、邀请码加入、我的群组、
- * 成员列表、退出群组，全部走 relay /group/*（[ServerConfig.groupClient]，
+ * 成员列表、退出群组，全部走 relay /group/（[ServerConfig.groupClient]，
  * 设备令牌由客户端经 /device/register 取得）。
  *
  * 中文 UI、白玉嫩粉（AppColors）。每个按钮都有反馈：忙碌转圈、
