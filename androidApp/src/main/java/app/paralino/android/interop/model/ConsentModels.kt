@@ -9,6 +9,11 @@ import kotlinx.serialization.Serializable
  * - 全部为「互通确认模式」：任何查看/共享都必须先有对方明确授权（ConsentGrant），
  *   共享期间常驻提示，双方都可随时停止，双方各存一份审计记录。
  * - 禁止静默/隐藏查看、禁止无障碍静默截屏、禁止绕过系统 MediaProjection 弹窗。
+ * - 保存铁律：查看内容（定位/相册/屏幕/录像/录音）保存到请求方手机（保存库 vault）
+ *   必须事先在对方确认弹窗明示「对方可将本次内容保存到其手机中随时查看」，
+ *   对方单独同意保存（[ConsentGrant.saveAllowed] = true）才可保存；对方可拒绝保存
+ *   但同意查看，未同意保存只看不存。禁止静默录制/保存；保存/查看保存库/删除/导出
+ *   都写审计（[AuditAction.VAULT_SAVED] 等），双方审计可见。
  * - 本文件不依赖任何现有 Paralino 类，避免耦合；接入时由上层把成员/设备 ID 映射进来。
  * - 时间统一用 epoch 毫秒（Long），避免引入日期时间库依赖。
  * - kotlinx.serialization 已在 androidApp 依赖中（见 INTEGRATION.md），故可直接用 @Serializable。
@@ -19,7 +24,7 @@ import kotlinx.serialization.Serializable
  *
  * [wireName] 是与中继服务器 /grant/verify 及票据签名 canonical JSON 一致的线缆名
  * （album.read / screen.live / screen.capture / location.share /
- * camera.front / camera.back / mic.live / apps.usage）。
+ * camera.front / camera.back / mic.live / apps.usage / vault.save）。
  * 签名与发给服务器时必须用 wireName，不能用枚举名 ALBUM_READ 等。
  */
 @Serializable
@@ -59,7 +64,17 @@ enum class ConsentScope(val wireName: String) {
      * 系统「使用情况访问」特殊权限（PACKAGE_USAGE_STATS，需用户在系统设置中手动开启），
      * 常驻提示、可随时停止；票据/白名单不能替代系统授权。
      */
-    APPS_USAGE("apps.usage");
+    APPS_USAGE("apps.usage"),
+
+    /**
+     * 保存到请求方手机保存库（vault）。这是「保存」这一动作的独立范围，
+     * 不可由任何查看范围推导：有相册/屏幕/摄像头/麦克风/定位查看授权，
+     * 不等于可以保存。实际保存还必须同时满足票据
+     * [ConsentGrant.saveAllowed] = true（对方在确认弹窗单独同意保存）；
+     * saveAllowed = false 的会话，任何保存入口（录制、截帧存库、相册存库、
+     * 定位轨迹存库等）都必须拒绝，只能查看。禁止静默录制/保存。
+     */
+    VAULT_SAVE("vault.save");
 
     companion object {
         fun fromWireName(wireName: String): ConsentScope? =
@@ -82,6 +97,14 @@ data class ConsentRequest(
     val requestedAt: Long,
     /** 请求过期时间；过期后对方不应再处理，请求方需重新发起。 */
     val expiresAt: Long,
+    /**
+     * 请求方是否申请把本次查看内容保存到自己手机保存库（默认 false，不申请）。
+     * 为 true 时，对方确认弹窗必须明示「对方可将本次内容保存到其手机中随时查看」
+     * 并给出与「同意查看」分开的保存开关（默认关）；对方可只同意查看、拒绝保存。
+     * 为 false 时不得保存，也不得在会话中途悄悄开启保存——要保存须重新发起请求。
+     * 带默认值：旧版本请求 JSON 无此字段时按 false 解析（只看不存），向后兼容。
+     */
+    val saveRequested: Boolean = false,
 ) {
     fun isExpiredAt(now: Long): Boolean = now >= expiresAt
 }
@@ -95,6 +118,10 @@ data class ConsentRequest(
  *   且 [nonce] 唯一，服务端/接收端应记录已用 nonce 防重放。
  * - 即使票据有效，真正开始共享屏幕时仍必须走系统 MediaProjection 弹窗，
  *   票据不能替代系统授权。
+ * - [saveAllowed] 必须纳入签名 canonical 字段（见该字段注释的兼容约定），
+ *   防止请求方把「只看不存」票据篡改成「可保存」。票据校验时
+ *   saveAllowed = false 的会话，任何保存入口都必须拒绝（只看不存）；
+ *   保存动作本身另记审计 [AuditAction.VAULT_SAVED]，双方可见。
  */
 @Serializable
 data class ConsentGrant(
@@ -107,10 +134,31 @@ data class ConsentGrant(
     val expiresAt: Long,
     val nonce: String,
     val signatureBase64: String,
+    /**
+     * 被查看方（issuer）是否同意请求方把本次内容保存到其手机保存库。
+     * 默认 false（拒绝保存）：只有对方在确认弹窗单独打开保存开关才为 true；
+     * 同意查看不等于同意保存。只有请求 [ConsentRequest.saveRequested] = true
+     * 时才允许签发 true，未申请保存不得签发可保存票据。
+     *
+     * 签名约定（与中继 server.js canonicalTicket 一致）：saveAllowed 必须纳入
+     * 签名 canonical JSON，固定键序为
+     * `{"issuer":...,"subject":...,"scope":...,"notBefore":...,"expiresAt":...,"nonce":...,"saveAllowed":true|false}`
+     * （布尔字面量，无引号）。兼容旧票据：旧票据签名时 canonical 无此字段，
+     * 故验签端仅当票据显式带 saveAllowed 字段时才把它纳入 canonical，
+     * 缺省按 false 处理（只看不存）且不改变旧 canonical 字节，旧签名仍可验；
+     * 新签发一律显式带 saveAllowed（true 或 false 都带），这样事后增删/篡改
+     * 该字段都会使 canonical 变化、验签失败。安卓侧序列化发往中继/对方时
+     * 必须显式输出 saveAllowed，不能依赖「默认值省略」。
+     *
+     * 带默认值：旧票据 JSON 无此字段时按 false 解析，向后兼容且默认拒绝保存。
+     */
+    val saveAllowed: Boolean = false,
 ) {
     /**
      * 仅做时间窗与范围/主体匹配检查；签名校验必须另行调用 [GrantVerifier]，
      * 两者都通过才可视为有效。不要只凭本函数放行。
+     * 本函数不判断保存权限：保存入口必须另行要求 [saveAllowed] = true
+     * （且 scope 校验通过），saveAllowed = false 时一律拒绝保存、只看不存。
      */
     fun isValidAt(
         now: Long,
@@ -166,11 +214,26 @@ enum class AuditAction {
     STOPPED,
     VIEWED,
     CAPTURED,
+
+    /** 内容已保存进请求方手机保存库（仅 saveAllowed = true 时才可能发生）。 */
+    VAULT_SAVED,
+
+    /** 打开/查看了保存库中的条目。 */
+    VAULT_VIEWED,
+
+    /** 删除了保存库条目（含按人清空、过期清理，detail 注明原因）。 */
+    VAULT_DELETED,
+
+    /** 把保存库条目导出到应用外（系统分享），导出前须二次确认。 */
+    VAULT_EXPORTED,
 }
 
 /**
  * 审计记录。双方设备各存一份（append-only），任何一方都不能悄悄删改对方那份。
  * [detail] 只写人可读的简要说明，不要写入照片内容、屏幕内容或密钥。
+ * 保存库动作（VAULT_SAVED/VAULT_VIEWED/VAULT_DELETED/VAULT_EXPORTED）同样双方可见：
+ * 保存方本地记一份，并经信令把事件同步给被查看方记入其审计；[scope] 记内容来源
+ * 范围（如相册内容记 ALBUM_READ）或 VAULT_SAVE，detail 注明条目类型，口径在接入层统一。
  */
 @Serializable
 data class AuditEntry(

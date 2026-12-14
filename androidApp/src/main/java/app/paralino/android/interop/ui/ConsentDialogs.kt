@@ -23,6 +23,8 @@ import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Surface
+import androidx.compose.material.Switch
+import androidx.compose.material.SwitchDefaults
 import androidx.compose.material.Text
 import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
@@ -49,8 +51,13 @@ import app.paralino.core.ui.theme.AppTheme
  * - 发起方必须写明理由，理由原样展示给对方；发送前明确说明「对方同意后才开始」；
  * - 接收方弹窗写清谁请求什么、理由、有效期选择，同意/拒绝同等醒目，拒绝不藏；
  * - 拒绝 / 过期用独立结果弹窗明确告知，不静默消失。
+ * - 保存铁律：保存到请求方手机保存库必须事先申请、对方单独同意。发起弹窗有
+ *   「申请保存到我的手机」开关（默认关）；收到弹窗明示「对方可将本次内容保存到
+ *   其手机中随时查看」，同意查看与同意保存是两个独立决定，保存开关默认关，
+ *   对方可以只同意查看、拒绝保存（只看不存）；结果弹窗明示保存是否获准。
+ *   禁止静默录制/保存，任何开关都不得预置为开。
  *
- * 全部无状态：理由文本、有效期选择由调用方持有并传入。
+ * 全部无状态：理由文本、有效期选择、保存开关状态由调用方持有并传入。
  */
 
 /** 授权有效期选项（接收方在同意前选择）。[durationMillis] 供上层生成 ConsentGrant.expiresAt。 */
@@ -107,6 +114,55 @@ private fun ConsentBullet(text: String) {
 }
 
 /**
+ * 保存开关行：标题 + 明示说明 + 开关。发起侧（申请保存）与接收侧（同意保存）
+ * 共用，保证两边文案口径一致。开关状态由调用方持有，默认必须为关。
+ */
+@Composable
+private fun SaveConsentRow(
+    title: String,
+    description: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+    enabled: Boolean = true,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = description,
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
+                    lineHeight = 20.sp,
+                ),
+            )
+        }
+        Spacer(Modifier.width(12.dp))
+        Switch(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = SwitchDefaults.colors(
+                checkedThumbColor = Color.White,
+                checkedTrackColor = AppColors.accentDark,
+                uncheckedThumbColor = MaterialTheme.colors.surface,
+                uncheckedTrackColor = MaterialTheme.colors.onSurface.copy(alpha = 0.32f),
+            ),
+        )
+    }
+}
+
+/**
  * 发起请求底部弹窗内容。调用方把它放进 Dialog / ModalBottomSheet 均可；
  * 需要现成底部弹窗时用 [RequestConsentBottomSheet]。
  *
@@ -122,6 +178,12 @@ fun RequestConsentSheetContent(
     onCancel: () -> Unit,
     modifier: Modifier = Modifier,
     isSending: Boolean = false,
+    /**
+     * 是否申请把本次内容保存到我的手机保存库（对应 ConsentRequest.saveRequested）。
+     * 默认关；打开后对方弹窗会明示保存并单独决定是否同意保存。
+     */
+    saveRequested: Boolean = false,
+    onSaveRequestedChange: (Boolean) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -172,6 +234,20 @@ fun RequestConsentSheetContent(
             ConsentBullet("共享期间双方都有常驻提示，任何一方都能一键停止")
             ConsentBullet("这次请求、同意或拒绝，都会留下记录")
         }
+        Spacer(Modifier.height(14.dp))
+
+        SaveConsentRow(
+            title = "申请保存到我的手机",
+            description = if (saveRequested) {
+                "已申请：${memberName}的确认弹窗会明示「对方可将本次内容保存到其手机中随时查看」，" +
+                    "对方单独同意保存后你才能保存；对方也可以只同意查看、拒绝保存"
+            } else {
+                "默认不保存，只能查看。打开后会向${memberName}申请保存，对方单独同意后才能保存到你的手机随时查看"
+            },
+            checked = saveRequested,
+            onCheckedChange = onSaveRequestedChange,
+            enabled = !isSending,
+        )
         Spacer(Modifier.height(18.dp))
 
         OutlinedTextField(
@@ -267,6 +343,9 @@ fun RequestConsentBottomSheet(
     onSend: () -> Unit,
     onCancel: () -> Unit,
     isSending: Boolean = false,
+    /** 是否申请保存到我的手机（默认关），见 [RequestConsentSheetContent]。 */
+    saveRequested: Boolean = false,
+    onSaveRequestedChange: (Boolean) -> Unit = {},
 ) {
     Dialog(
         onDismissRequest = onCancel,
@@ -281,6 +360,8 @@ fun RequestConsentBottomSheet(
                 onSend = onSend,
                 onCancel = onCancel,
                 isSending = isSending,
+                saveRequested = saveRequested,
+                onSaveRequestedChange = onSaveRequestedChange,
             )
         }
     }
@@ -306,6 +387,19 @@ fun IncomingConsentDialogContent(
     /** 请求剩余有效时间文案，如「请求将在 4 分 32 秒后过期」，可空。 */
     requestExpiresText: String? = null,
     durationOptions: List<ConsentDurationOption> = ConsentDurationOption.entries,
+    /**
+     * 对方是否申请保存（ConsentRequest.saveRequested）。为 true 时弹窗明示保存
+     * 文案并显示独立保存开关；为 false 时明示本次只看不存、不显示开关，
+     * 也绝不能签发可保存票据。
+     */
+    saveRequestedByRequester: Boolean = false,
+    /**
+     * 是否同意对方保存（将写入 ConsentGrant.saveAllowed）。与「同意查看」是
+     * 两个独立决定，默认关：点「同意」只代表同意查看，保存开关不开就是
+     * 只看不存。调用方持有状态，且不得预置为开。
+     */
+    saveAllowed: Boolean = false,
+    onSaveAllowedChange: (Boolean) -> Unit = {},
 ) {
     Column(
         modifier = modifier
@@ -354,6 +448,40 @@ fun IncomingConsentDialogContent(
                 text = reason.ifBlank { "（对方没有填写理由）" },
                 style = MaterialTheme.typography.body1.copy(lineHeight = 22.sp),
             )
+        }
+        Spacer(Modifier.height(14.dp))
+
+        // 保存单独决定：同意查看 ≠ 同意保存。保存开关默认关，只同意查看完全可以。
+        if (saveRequestedByRequester) {
+            SaveConsentRow(
+                title = "同意对方保存到其手机",
+                description = "对方申请保存：同意后，对方可将本次内容保存到其手机中随时查看。" +
+                    "这个开关默认关——你可以只同意查看、拒绝保存，那样对方只能看、不能保存。" +
+                    "保存、查看保存内容、删除、导出都会留下双方可见的记录",
+                checked = saveAllowed,
+                onCheckedChange = onSaveAllowedChange,
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colors.surface)
+                    .padding(16.dp),
+            ) {
+                Text(
+                    text = "本次只看不存",
+                    style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "对方没有申请保存。即使你同意查看，对方也不能把本次内容保存到其手机中随时查看",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
+                        lineHeight = 20.sp,
+                    ),
+                )
+            }
         }
         Spacer(Modifier.height(18.dp))
 
@@ -436,7 +564,8 @@ fun IncomingConsentDialogContent(
             )
             Spacer(Modifier.width(12.dp))
             InteropPrimaryButton(
-                text = "同意",
+                // 按钮文案与保存开关状态一致，避免误以为点同意就连保存一起同意。
+                text = if (saveRequestedByRequester && saveAllowed) "同意查看并保存" else "同意查看",
                 onClick = onApprove,
                 icon = CoreAppIcons.Check.asPainterResource(),
                 modifier = Modifier.weight(1.4f),
@@ -444,7 +573,11 @@ fun IncomingConsentDialogContent(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "拒绝不会影响你们的其他共享，对方会收到明确的拒绝通知",
+            text = if (saveRequestedByRequester && !saveAllowed) {
+                "保存开关没开：点「同意查看」只是同意查看，对方不能保存。拒绝不会影响你们的其他共享"
+            } else {
+                "拒绝不会影响你们的其他共享，对方会收到明确的拒绝通知"
+            },
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
             ),
@@ -464,6 +597,11 @@ fun IncomingConsentDialog(
     onApprove: () -> Unit,
     onReject: () -> Unit,
     requestExpiresText: String? = null,
+    /** 对方是否申请保存；true 才显示独立保存开关，见 [IncomingConsentDialogContent]。 */
+    saveRequestedByRequester: Boolean = false,
+    /** 是否同意保存（默认关，与同意查看分开），见 [IncomingConsentDialogContent]。 */
+    saveAllowed: Boolean = false,
+    onSaveAllowedChange: (Boolean) -> Unit = {},
 ) {
     Dialog(onDismissRequest = onReject) {
         IncomingConsentDialogContent(
@@ -475,6 +613,9 @@ fun IncomingConsentDialog(
             onApprove = onApprove,
             onReject = onReject,
             requestExpiresText = requestExpiresText,
+            saveRequestedByRequester = saveRequestedByRequester,
+            saveAllowed = saveAllowed,
+            onSaveAllowedChange = onSaveAllowedChange,
         )
     }
 }
@@ -491,6 +632,12 @@ fun ConsentOutcomeDialog(
     onDismiss: () -> Unit,
     onRetry: (() -> Unit)? = null,
     detailText: String? = null,
+    /**
+     * 本次保存是否获准（ConsentGrant.saveAllowed），可空：传非空时在结果里
+     * 明示。过期场景应传入（说明过期前保存是否获准、过期后不能再保存）；
+     * 拒绝场景保存无从谈起，传 null 不展示。
+     */
+    saveAllowed: Boolean? = null,
 ) {
     if (state != InteropConsentState.REJECTED && state != InteropConsentState.EXPIRED) return
     val isRejected = state == InteropConsentState.REJECTED
@@ -544,6 +691,26 @@ fun ConsentOutcomeDialog(
                 ),
                 textAlign = TextAlign.Center,
             )
+            if (saveAllowed != null) {
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = if (saveAllowed) {
+                        "保存已获准：本次内容可保存到你的手机中随时查看（授权过期后不能再保存新内容）"
+                    } else {
+                        "保存未获准：对方只同意查看，本次只能看、不能保存到你的手机"
+                    },
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (saveAllowed) {
+                            interopAccentContent()
+                        } else {
+                            MaterialTheme.colors.onSurface.copy(alpha = 0.78f)
+                        },
+                        lineHeight = 20.sp,
+                    ),
+                    textAlign = TextAlign.Center,
+                )
+            }
             Spacer(Modifier.height(22.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 InteropSecondaryButton(
@@ -564,6 +731,81 @@ fun ConsentOutcomeDialog(
     }
 }
 
+/**
+ * 同意结果弹窗（请求方一侧）：对方同意查看后明示保存是否获准，
+ * 避免请求方误以为同意查看就等于可以保存。saveAllowed 来自已验签的
+ * ConsentGrant；为 false 时保存入口必须保持禁用（只看不存）。
+ */
+@Composable
+fun ConsentGrantedDialog(
+    feature: InteropFeature,
+    memberName: String,
+    saveAllowed: Boolean,
+    onDismiss: () -> Unit,
+    onStartViewing: (() -> Unit)? = null,
+) {
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(28.dp))
+                .background(MaterialTheme.colors.background)
+                .padding(horizontal = 24.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(64.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.accentDark.copy(alpha = 0.12f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = CoreAppIcons.Check.asPainterResource(),
+                    contentDescription = null,
+                    modifier = Modifier.size(32.dp),
+                    tint = interopAccentContent(),
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            Text(
+                text = "${memberName}已同意查看${feature.title}",
+                style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (saveAllowed) {
+                    "对方也同意保存：本次内容可保存到你的手机中随时查看，保存会留下双方可见的记录"
+                } else {
+                    "对方只同意查看、没有同意保存：本次只能看，不能保存到你的手机"
+                },
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
+                    lineHeight = 20.sp,
+                ),
+                textAlign = TextAlign.Center,
+            )
+            Spacer(Modifier.height(22.dp))
+            Row(modifier = Modifier.fillMaxWidth()) {
+                InteropSecondaryButton(
+                    text = "知道了",
+                    onClick = onDismiss,
+                    modifier = Modifier.weight(1f),
+                )
+                if (onStartViewing != null) {
+                    Spacer(Modifier.width(12.dp))
+                    InteropPrimaryButton(
+                        text = "开始查看",
+                        onClick = onStartViewing,
+                        modifier = Modifier.weight(1.2f),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Preview(name = "发起请求 · 浅色", showBackground = true)
 @Composable
 private fun RequestConsentPreviewLight() {
@@ -576,6 +818,7 @@ private fun RequestConsentPreviewLight() {
                 onReasonChange = {},
                 onSend = {},
                 onCancel = {},
+                saveRequested = true,
             )
         }
     }
@@ -600,6 +843,8 @@ private fun IncomingConsentPreviewDark() {
                     onApprove = {},
                     onReject = {},
                     requestExpiresText = "请求将在 4 分 32 秒后过期",
+                    saveRequestedByRequester = true,
+                    // saveAllowed 默认关：预览展示「只同意查看、拒绝保存」态
                 )
             }
         }

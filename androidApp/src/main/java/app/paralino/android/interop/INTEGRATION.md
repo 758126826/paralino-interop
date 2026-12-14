@@ -3,12 +3,16 @@
 > 状态：骨架代码，未编译、未真机验证（工具链未装）。本目录只新增文件，未改动任何现有文件。
 > 全部功能为「互通确认模式」：对方授权、共享时常驻提示、随时停止、双方审计。
 > 禁止静默/隐藏查看、禁止无障碍静默截屏、禁止绕过系统 MediaProjection 弹窗。
+> 保存铁律（第三阶段）：查看内容（定位/相册/屏幕/录像/录音）保存到请求方手机
+> 保存库（vault）必须事先申请、对方在确认弹窗看到明示文案「对方可将本次内容
+> 保存到其手机中随时查看」并单独同意保存才可保存；可拒绝保存但同意查看，
+> 未同意保存只看不存；禁止静默录制/保存；保存记录双方审计可见。
 
 ## 1. 文件清单
 
 | 路径（相对 `interop/`） | 内容 |
 |---|---|
-| `model/ConsentModels.kt` | ConsentScope / ConsentRequest / ConsentGrant（isValidAt）/ InteropSession / AuditEntry / GrantVerifier |
+| `model/ConsentModels.kt` | ConsentScope（含 VAULT_SAVE）/ ConsentRequest（saveRequested）/ ConsentGrant（saveAllowed，isValidAt）/ InteropSession / AuditEntry（VAULT_SAVED/VIEWED/DELETED/EXPORTED）/ GrantVerifier |
 | `signaling/InteropSignalingClient.kt` | 信令接口（回调式）、消息类型常量、SignalingEnvelope |
 | `signaling/RelaySignalingClient.kt` | OkHttp WebSocket 实现骨架（/ws 房间） |
 | `screen/ScreenShareService.kt` | mediaProjection 前台服务、常驻通知+停止、VirtualDisplay/ImageReader、单帧模式 |
@@ -22,7 +26,9 @@
 | `camera/` | 前置/后置摄像头：CameraShareController/Service、VideoSource 接口（第二阶段） |
 | `audio/` | 麦克风：MicShareController/Service、AudioSource 接口、静音/回声消除/降噪开关（第二阶段） |
 | `apps/` | 应用使用情况：UsageStatsManager 查询、权限引导（第二阶段） |
-| `ui/` | Compose 界面：互通面板/确认弹窗/状态条/观看页/相册网格/应用情况页，见 ui/UI_INTEGRATION.md（第二阶段） |
+| `ui/` | Compose 界面：互通面板/确认弹窗（含申请保存/同意保存独立开关、保存结果明示）/状态条/观看页/相册网格/应用情况页，见 ui/UI_INTEGRATION.md（第二阶段） |
+| `vault/` | 保存库：VaultModels（VaultItem/RetentionPolicy）/ VaultRepository + FileVaultRepository（加密落盘、保留清理、审计）/ VaultCrypto（KeystoreVaultCrypto）/ VaultAppLock（应用锁）/ VaultRecorder（SessionRecorder）/ VaultExporter（导出）（第三阶段） |
+| `ui/vault/` | 保存库界面：VaultHomeScreen / VaultUiCommon（第三阶段） |
 
 ## 2. 现有依赖核查（2026-12-14 只读核查）
 
@@ -110,6 +116,10 @@
 - Google Play 上架时 mediaProjection FGS 需在 Play Console 申报用途并提供演示视频；
   READ_MEDIA_IMAGES 需通过照片/视频权限政策审核（Photo Picker 优先可降低审核风险）。
 - 不要声明无障碍服务、不要申请 `SYSTEM_ALERT_WINDOW` 等与静默查看相关的权限。
+- 保存库（vault）无新增敏感权限：内容只存应用私有目录（加密，见第 6 节），
+  不写公共相册/下载目录，不申请 `WRITE_EXTERNAL_STORAGE`/`MANAGE_EXTERNAL_STORAGE`；
+  导出走系统分享（`ACTION_SEND` + FileProvider 临时 URI 授权），不需要存储权限。
+  应用锁若用生物识别，`USE_BIOMETRIC` 为普通权限（normal），仍须在 Manifest 声明并说明用途。
 
 ## 4. UI 入口与时序
 
@@ -132,6 +142,38 @@
   │  session.stop（任一方，随时）              │ 立即停止采集/传输
   │ ◀───────────────────────────────────────▶ │ 双方各记审计 STOPPED
 ```
+
+保存同意时序（第三阶段，在通用时序上叠加，不替代任何一步）：
+
+```
+请求方                                    被请求方（资源所有者）
+  │  发起弹窗「申请保存到我的手机」开关        │
+  │  （默认关；开才置 saveRequested=true）     │
+  │  consent.request(saveRequested)           │
+  │ ────────────────────────────────────────▶ │ 弹窗明示「对方可将本次内容保存到
+  │                                           │ 其手机中随时查看」+ 独立保存开关
+  │                                           │ （默认关，可只同意查看）
+  │  consent.grant(saveAllowed) / reject      │ 同意查看才签票据；saveAllowed
+  │ ◀──────────────────────────────────────── │ 只在保存开关打开时为 true
+  │  验签（含 saveAllowed canonical）          │
+  │  结果弹窗明示保存是否获准                  │
+  │  会话中保存入口仅 saveAllowed=true 时可用   │ 保存事件经信令同步，双方记
+  │  保存 → vault 加密入库存                   │ 审计 VAULT_SAVED
+```
+
+铁律细则：
+
+- `saveRequested=false` 不得签发 `saveAllowed=true` 票据；会话中途想保存
+  必须停止并重新发起带申请的请求，不得悄悄开启录制/保存。
+- `saveAllowed=false`（含旧票据缺省）的会话，任何保存入口（录制开关、
+  截帧存库、相册原图存库、定位轨迹存库、录音存库）必须禁用或拒绝，
+  并在 UI 明示「对方未同意保存，只看不存」；录制类入口在启动录制前和
+  入库存时各复核一次票据（防会话中途票据过期/被收回后仍落盘）。
+- 同意查看与同意保存是两个独立决定：保存开关默认关，同意按钮文案随开关
+  显示「同意查看」/「同意查看并保存」；点弹窗外/返回键绝不等于同意任一项。
+- 保存、查看保存库、删除、导出分别记审计 `VAULT_SAVED` / `VAULT_VIEWED` /
+  `VAULT_DELETED` / `VAULT_EXPORTED`，保存方本地一份并同步被查看方一份，
+  双方可见；审计 detail 只写条目类型/来源，不写内容本身。
 
 各 scope 启动方式：
 
@@ -168,13 +210,55 @@ DI 接入：把 `ScreenShareRuntime` 静态注入换成 Koin module
 发送 `{"type":...,"to":<deviceId|null>,"payload":<加密后JSON字符串>,"timestamp":...}`，
 服务器盖章 `from`/`room` 后转发；`to` 缺省/null/`"*"` 为房间广播，定向必须带 `to`。
 服务器系统消息 `welcome/join/leave/error` 由客户端内部消化。
-票据 scope 线缆名用 `ConsentScope.wireName`（album.read/screen.live/screen.capture/location.share/camera.front/camera.back/mic.live/apps.usage），
+票据 scope 线缆名用 `ConsentScope.wireName`（album.read/screen.live/screen.capture/location.share/camera.front/camera.back/mic.live/apps.usage/vault.save），
 签名 canonical JSON 为固定键序 `{"issuer":...,"subject":...,"scope":...,"notBefore":...,"expiresAt":...,"nonce":...}`。
+第三阶段起 `saveAllowed`（布尔）纳入签名 canonical，键序在 `nonce` 之后：
+`{...,"nonce":...,"saveAllowed":true|false}`。兼容旧票据的约定（安卓与中继
+server.js `canonicalTicket` 必须一致）：仅当票据显式带 `saveAllowed` 字段时
+才把它纳入 canonical；缺省按 `false`（只看不存）且 canonical 字节与旧版
+完全相同，旧签名仍可验。新签发一律显式带 `saveAllowed`（true/false 都带），
+序列化发往中继/对方时不得省略默认值——这样事后增删/篡改该字段都会验签失败，
+「只看不存」票据无法被升级成可保存。`saveAllowed` 非布尔（如字符串 `"true"`）
+中继直接判无效。安卓本地执行端验签同样执行此约定，不能只靠中继 `/grant/verify`。
 
 信令消息类型见 `InteropMessageType`：consent.request/grant/reject、session.start/stop、
 webrtc.offer/answer/ice、album.index/request/chunk、screen.capture.request/result。
 
-## 6. 真机测试清单
+## 6. 保存库（vault）接线
+
+模块：`interop/vault/`（数据层）+ `interop/ui/vault/`（界面），入口建议见
+ui/UI_INTEGRATION.md。接线要点：
+
+- **保存门禁**：所有保存路径（ViewerScreen 录制开关、截帧、相册存库、
+  定位/录音存库）启动前核对当前会话票据 `saveAllowed=true` 且未过期；
+  `VaultRepository.save()` 入库存时再强制复核条目的 saveAllowed 标记，
+  双重把关。`saveAllowed=false` 时入口禁用并明示只看不存（见第 4 节时序）。
+- **加密落盘**：内容文件经 `VaultCrypto`（`KeystoreVaultCrypto`，Android
+  Keystore 持有密钥）加密后存应用私有目录 `files/vault/files/<id>.bin`，
+  索引 `index.json` 只存元数据（来源成员、类型、时间、保留期限），不存明文内容；
+  缩略图同样加密。密钥不绑用户认证（应用锁是访问门禁、不是加密层，两者不互相替代）。
+  卸载应用即删除保存库；云备份须排除 vault 目录（`dataExtractionRules`/
+  `fullBackupContent`），避免保存内容被系统备份带出设备——接入时确认现有规则。
+- **应用锁**：`VaultAppLock` 控制打开保存库前的验证（PIN/生物识别由接入层实现）；
+  锁定时保存库界面不可见、条目不可打开；切后台/超时自动上锁。应用锁关闭时
+  仍有文件加密兜底，但界面应提示开启。
+- **保留策略**：`RetentionPolicy` 定义保留天数/容量上限，过期条目在打开
+  保存库与写入新条目时清理（记 `VAULT_DELETED`，detail 注明过期清理）；
+  支持单条删除、按人清空、按类型清空，删除须二次确认并同步审计给对方。
+- **导出**：`VaultExporter` 解密后经系统分享（`ACTION_SEND` + FileProvider
+  临时 URI）导出，导出前二次确认弹窗明示「导出后内容离开保存库加密保护」，
+  记 `VAULT_EXPORTED` 并同步审计；临时明文文件分享后立即删除，不落公共目录。
+- **审计同步**：保存/查看/删除/导出事件经信令同步被查看方，双方审计可见；
+  对方离线时本地排队、上线补发，不得因同步失败而跳过本地审计。
+- **权限**：无新增敏感权限（见第 3 节）；录制复用会话已授予的
+  MediaProjection/摄像头/麦克风授权，不因保存另开采集通道——保存的是
+  已获准查看的同一路内容，禁止为保存单独静默采集。
+- **DI**：Koin 注册 `VaultRepository`（FileVaultRepository）、`VaultCrypto`
+  （KeystoreVaultCrypto）、`VaultAppLock`、`VaultExporter`（FileVaultExporter）、
+  各 `SessionRecorder` 实现；占位录制器（Placeholder*Recorder）接入真实
+  MediaRecorder/MediaProjection 录制后替换。
+
+## 7. 真机测试清单
 
 - [ ] Android 10（API 29）、13（33）、14（34）、15/16 各一台：系统弹窗、常驻通知、停止按钮。
 - [ ] Android 14+：每次会话都重新弹窗；复用旧授权 Intent 应失败且不崩溃；
@@ -194,8 +278,22 @@ webrtc.offer/answer/ice、album.index/request/chunk、screen.capture.request/res
 - [ ] 应用情况：未授予使用情况访问时只显示引导；授予后当前前台/最近使用与系统设置一致；
       权限被收回后立即结束会话且不返回缓存；后台列表文案为「最近用过（近似）」。
 - [ ] UI：深浅色、拒绝/过期终态、共享中状态条常驻、停止按钮处处可用。
+- [ ] 保存同意：申请保存且对方打开保存开关同意——可保存、结果弹窗明示已获准、
+      保存库可见条目、双方审计有 VAULT_SAVED。
+- [ ] 拒绝保存只看不存：对方只同意查看（保存开关关）——查看正常、所有保存/
+      录制入口禁用或拒绝并明示、保存库无新条目；未申请保存时同样只看不存。
+- [ ] 保存票据：篡改 saveAllowed、给旧票据注入 saveAllowed=true、过期票据
+      保存、会话中途票据过期后落盘——全部拒绝。
+- [ ] 保存库：单条删除、按人清空、按类型清空（二次确认）、过期清理自动删、
+      删除后文件与缩略图都不可恢复、双方审计有 VAULT_DELETED。
+- [ ] 应用锁：开启后打开保存库须验证、切后台/超时自动上锁、锁定时条目不可见；
+      关闭应用锁有风险提示。Keystore 密钥在锁屏/重启后仍可解密已存条目。
+- [ ] 导出：二次确认明示离开加密保护、走系统分享、取消导出无文件产生、
+      导出后临时明文删除、双方审计有 VAULT_EXPORTED。
+- [ ] 保存内容类型各一：定位、相册、屏幕录像、摄像头录像、录音保存后
+      在保存库可随时查看（VAULT_VIEWED 审计），大文件不卡死、容量上限生效。
 
-## 7. 未验证项与风险
+## 8. 未验证项与风险
 
 - 未编译：工具链未装，以下均为静态自查结论，需首次编译时逐项确认——
   androidx.core/fragment 的传递依赖可见性、`getParcelableExtra(name, clazz)` API 33 签名、
@@ -212,3 +310,8 @@ webrtc.offer/answer/ice、album.index/request/chunk、screen.capture.request/res
   轮转/删除策略需产品确认，避免审计被悄悄清除。
 - Play 政策：mediaProjection FGS 申报、READ_MEDIA_IMAGES 审核、目标 SDK 37 的
   后续行为变更（Android 16/17）需上架前复核。
+- 保存库未验证：vault/ 与 ui/vault/ 为第三阶段并行新增，未编译、未真机；
+  Keystore 加密、应用锁、保留清理、导出分享、录制器真实实现均待联调；
+  审计同步信令消息类型（vault.* 事件）待与信令层对齐后补入 InteropMessageType。
+  中继侧 vault.save 白名单 + saveAllowed canonical 兼容已由 smoke 覆盖
+  （见 paralino-relay README），安卓侧签名/验签实现须按同一约定落地。

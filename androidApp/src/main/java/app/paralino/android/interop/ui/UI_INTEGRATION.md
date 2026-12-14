@@ -4,13 +4,18 @@
 > 全部界面为无状态 Composable + 回调参数，不接真实数据层；中文文案。
 > 铁律：全部互通确认——发起等对方确认、共享中常驻状态条 + 一键停止、
 > 拒绝 / 过期明确展示。禁止静默 / 隐藏式设计，接入时不得弱化。
+> 保存铁律（第三阶段）：保存到自己手机保存库必须事先申请、对方单独同意；
+> 发起弹窗「申请保存到我的手机」开关默认关，收到弹窗明示「对方可将本次内容
+> 保存到其手机中随时查看」+ 独立保存开关默认关（可只同意查看），
+> 结果弹窗明示保存是否获准；未获准时保存/录制入口禁用，只看不存。
 
 ## 1. 文件清单（`androidApp/src/main/java/app/paralino/android/interop/ui/`）
 
 | 文件 | 内容 |
 |---|---|
 | `InteropPanelScreen.kt` | 共用类型（`InteropFeature` 八入口 / `InteropConsentState` / `InteropFeatureStatus`）+ 成员互通面板（两列卡片网格）+ 状态徽章 / 主次按钮等共用组件 |
-| `ConsentDialogs.kt` | 发起请求底部弹窗（理由必填）、收到请求确认弹窗（有效期选择）、拒绝 / 过期结果弹窗 |
+| `ConsentDialogs.kt` | 发起请求底部弹窗（理由必填 + 申请保存开关默认关）、收到请求确认弹窗（有效期选择 + 独立同意保存开关默认关/只看不存明示）、拒绝 / 过期结果弹窗（可明示保存是否获准）、同意结果弹窗 `ConsentGrantedDialog`（明示保存获准/未获准） |
+| `vault/VaultHomeScreen.kt`、`vault/VaultUiCommon.kt` | 保存库主页与共用组件（第三阶段，见第 5 节保存库入口建议） |
 | `SharingStatusBar.kt` | 共享中常驻状态条（单条 + 多条堆叠），红色一键停止 |
 | `ViewerScreen.kt` | 摄像头 / 屏幕 / 麦克风观看页（视频注入点、顶部信息、底部半透明控制栏、终态整屏展示） |
 | `AlbumGridScreen.kt` | 相册网格页（`LazyVerticalGrid`、授权范围提示条、缩略图注入点） |
@@ -61,6 +66,11 @@ ConsentScope 新条目、受合并顺序影响：
 转换：`InteropFeature.fromWireName(scope.wireName)`；
 反向 `ConsentScope.fromWireName(feature.scopeWireName)`。
 
+`ConsentScope.VAULT_SAVE`（`vault.save`）不是面板功能卡片，不新增
+`InteropFeature`：它是保存动作的独立范围，由弹窗开关
+（`ConsentRequest.saveRequested` / `ConsentGrant.saveAllowed`）表达，
+保存库入口是独立页面（见第 4、5 节）。
+
 状态映射建议（ViewModel 层做，UI 不感知会话对象）：
 
 | InteropSessionState / 情况 | InteropConsentState |
@@ -95,6 +105,10 @@ androidApp 侧 `ui/groups/GroupDetailScreen.kt`），导航是 Navigation3
 
    @Serializable
    data class InteropAppUsage(val memberId: String, val deviceId: String) : AppScreen
+
+   // 保存库（第三阶段）：memberId 可空表示看全部成员的保存内容
+   @Serializable
+   data class InteropVault(val memberId: String? = null) : AppScreen
    ```
 
    导航参数只传 ID 与 wireName，成员名 / 状态由 ViewModel 按 ID 查，
@@ -120,6 +134,19 @@ androidApp 侧 `ui/groups/GroupDetailScreen.kt`），导航是 Navigation3
 | `ACTIVE` | 按入口进查看页：摄像头/屏幕/麦克风→`ViewerScreen`，相册→`AlbumGridScreen`，应用情况→`AppUsageScreen`，位置→既有地图，截屏→查看结果图 |
 | 卡片内「停止共享」 | 直接停会话（`onStopFeature`），不进二级确认 |
 
+保存库页面入口建议（第三阶段）：
+
+- **互通面板底部入口行**（首选）：面板卡片网格下方加「我的保存库」整行入口
+  （文案「保存库」+ 副文案「对方同意保存的内容都在这里，随时查看」+ 条目数），
+  点击 push `InteropVault(memberId = 当前成员)`，先过应用锁再进
+  `ui/vault/VaultHomeScreen`。入口不做成第九张功能卡片——保存不是查看功能，
+  避免误以为点开就能保存。
+- **成员页入口**（可选补充）：成员详情「互通」区下加「与 TA 的保存内容」行，
+  同样 push `InteropVault(memberId)`；另在个人/设置页可加全局「保存库」入口
+  push `InteropVault(null)` 看全部成员。两处入口共用同一页面与应用锁门禁。
+- 保存库内删除/按人清空/导出均二次确认；导出走系统分享并明示离开加密保护
+  （接线细节见 ../INTEGRATION.md 第 6 节）。
+
 收到请求一侧：在任意页面收到 `consent.request` 时弹 `IncomingConsentDialog`
 （全局弹窗宿主，与状态条同层）。同意 → 按所选 `ConsentDurationOption.durationMillis`
 生成 `ConsentGrant.expiresAt` 并签发；拒绝 → 回 `consent.reject` 并记审计。
@@ -132,9 +159,19 @@ androidApp 侧 `ui/groups/GroupDetailScreen.kt`），导航是 Navigation3
   放「还剩 X 分钟」「今天 14:32 被拒绝」等。缺失入口自动按 `IDLE` 展示。
 - **发起弹窗** `reason` 由调用方 `remember` 持有；`isSending` 控制发送中态；
   发送成功后关弹窗、卡片转 `WAITING`。理由原样进 `ConsentRequest.reason`。
+  `saveRequested`（申请保存开关，默认关）同样由调用方持有并原样进
+  `ConsentRequest.saveRequested`；每次打开弹窗重置为关，不得记住上次的开。
 - **收到弹窗** `requesterName/reason` 来自 `ConsentRequest`；
   `requestExpiresText` 由 `ConsentRequest.expiresAt` 倒计时生成，过期后自动关弹窗
   并按过期处理（不默认同意、不默认拒绝后继续展示）。
+  `saveRequestedByRequester` 来自 `ConsentRequest.saveRequested`；
+  `saveAllowed`（同意保存开关）由调用方持有、每次弹窗重置为关，点「同意查看」
+  时只把开关当前值写入 `ConsentGrant.saveAllowed` 并签名——开关关就是只看不存。
+  未申请保存时弹窗明示只看不存且无开关，绝不签发可保存票据。
+- **结果弹窗** 对方同意后弹 `ConsentGrantedDialog(saveAllowed = 票据值)` 明示
+  保存获准/未获准；过期弹 `ConsentOutcomeDialog(saveAllowed = 票据值)`；
+  拒绝传 null。保存/录制入口的可用性只认已验签票据的 `saveAllowed`，
+  不认弹窗开关的本地状态。
 - **状态条** `elapsedSeconds` 每秒刷新；`isOutgoing` 区分「我共享给对方 /
   我查看对方」，两端都要显示。
 - **观看页** `videoContent` 注入 WebRTC 渲染 View（`AndroidView` 包
@@ -142,6 +179,12 @@ androidApp 侧 `ui/groups/GroupDetailScreen.kt`），导航是 Navigation3
   `REJECTED/EXPIRED/STOPPED` 整屏展示原因。`onScreenshot` 只截当前帧并记审计
   `CAPTURED`；`onSwitchCamera` 需对方重新确认新摄像头 scope
   （前/后是两个独立 scope，不可静默切换——切换应发起新请求或经对方在弹窗确认）。
+  录制开关（第三阶段，接入时在底部控制栏新增）：仅当当前票据
+  `saveAllowed=true` 时可用，文案「录制并保存到我的手机」；`saveAllowed=false`
+  时显示为禁用并可点开说明「对方未同意保存，只看不存」，不得隐藏成无入口
+  让人误以为能录，也不得可用。录制中控制栏与状态条明示「录制保存中」，
+  停止录制即加密入保存库并记 `VAULT_SAVED`；相册页「保存原图」、定位页
+  「保存轨迹」等保存入口同此门禁。
 - **相册页** `photos` 来自授权范围内索引；`thumbnailContent` 注入真实缩略图
   （本文件不引图片库）；`scopeText/expiresText` 来自授权票据，过期立即离开本页
   并弹结果弹窗。每次点开照片记审计 `VIEWED`。
@@ -179,3 +222,6 @@ androidApp 侧 `ui/groups/GroupDetailScreen.kt`），导航是 Navigation3
   时长刷新、倒计时、状态流转由接入方 ViewModel 实现。
 - 文案为中文硬编码，未进 moko 字符串资源；正式接入时应抽到
   `core-resources-moko` 做多语言（项目现有 20+ 语言）。
+- 第三阶段保存开关/结果明示与 `ui/vault/` 保存库界面未编译、未真机；
+  Material2 `Switch` 颜色 API、保存库入口挂载、ViewerScreen 录制开关
+  （接入时新增）均待首次编译与真机清单（见 ../INTEGRATION.md 第 7 节）确认。
