@@ -193,7 +193,6 @@ fun StandingManageHostScreen(
 
             override fun onBack() = onBack()
         },
-        modifier = modifier,
             showAddDevice = false,
             modifier = Modifier.weight(1f),
         )
