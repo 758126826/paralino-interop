@@ -198,7 +198,7 @@ class BiometricAuth(context: Context) {
                     code = errorCode,
                     message = errorMessage(errorCode, errString),
                     userCancelled = errorCode == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ||
-                        errorCode == BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON ||
+                        errorCode == ERROR_NEGATIVE_BUTTON ||
                         errorCode == BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
                 )
             }
@@ -234,11 +234,13 @@ class BiometricAuth(context: Context) {
         // API 29 运行时不会走到，引用本身安全。
         BiometricManager.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED ->
             BiometricAvailability.SECURITY_UPDATE_REQUIRED
-        BiometricManager.BIOMETRIC_ERROR_UNSUPPORTED -> BiometricAvailability.UNSUPPORTED
         else -> BiometricAvailability.UNKNOWN
     }
 
     companion object {
+        /** 框架 BiometricPrompt 无此常量；负按钮错误码与 AndroidX 一致为 13。 */
+        const val ERROR_NEGATIVE_BUTTON = 13
+
         /**
          * BiometricPrompt.BIOMETRIC_ERROR_* → 中文说明。
          * 系统 errString 可能是英文或厂商文案，仅在未知码时作兜底。
@@ -266,7 +268,7 @@ class BiometricAuth(context: Context) {
                 "尚未录入指纹或人脸，请先在系统设置中录入"
             BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ->
                 "此设备没有生物识别硬件"
-            BiometricPrompt.BIOMETRIC_ERROR_NEGATIVE_BUTTON ->
+            ERROR_NEGATIVE_BUTTON ->
                 "已切换到其他解锁方式"
             BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL ->
                 "设备未设置锁屏密码、PIN 或图案"

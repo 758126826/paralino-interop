@@ -321,6 +321,7 @@ object StandingAudit {
     ): AuditEntry = AuditEntry(
         id = id,
         timestamp = now,
+        peerDeviceId = grant.granteeDeviceId,
         // scope 字段无「多功能」取值：以 VAULT_SAVE 占位会误导，故取 scopes 首项，
         // 完整开关摘要在 detail；接入层加专用审计动作时一并修正口径。
         scope = grant.scopes.minByOrNull { it.ordinal } ?: ConsentScope.VAULT_SAVE,
