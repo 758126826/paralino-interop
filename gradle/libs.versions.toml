@@ -1,7 +1,7 @@
 [versions]
-compileSdk = "36"
+compileSdk = "37"
 minSdk = "29"
-targetSdk = "36"
+targetSdk = "37"
 androidGradlePlugin = "9.5.0"
 kotlin = "2.4.21"
 composeBom = "2026.09.00"
