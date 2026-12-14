@@ -1,12 +1,42 @@
 # 中国地图方案（第十八阶段）
 
+## 图源切换：谷歌卫星混合 + 高德大字体（2026-12-15，Young 指定）
+- 卫星主源：谷歌卫星混合图大字体 512px，国内镜像
+  `http://ggmap01.bosim.top:8880/vt/lyrs=s,h@900000000&hl=zh-CN&gl=CN&src=app&x={x}&y={y}&z={z}&s=Galileo&scale=2`，
+  样式 tileSize=512。用户原模板的 `x={$x/2}&y={$y/2}&z={$z-1}` 正是
+  MapLibre tileSize=512 时请求的坐标级，故模板直写 {x}/{y}/{z} 等价；
+  512px 图覆盖 2x2 个 256 瓦片范围，标注字号约为普通瓦片两倍。
+  影像与中文标注已混合，不叠标注层。https 同端口实测空回复，只能
+  http 明文，靠 `res/xml/network_security_config.xml` 只放行
+  ggmap01.bosim.top 与 wprd01-04.is.autonavi.com，其余仍禁明文。
+- 标准主源（及路况底图）：高德大字体
+  `http://wprd0{1-4}.is.autonavi.com/appmaptile?lang=zh_cn&size=1&style=7&x={x}&y={y}&z={z}&scl=1&ltype=7`，
+  tileSize=256。ltype=7 为大字体渲染（同瓦片 36855 字节，不带 ltype
+  只有 13072 字节）；scl=2 时 ltype 被忽略，故必须 scl=1。https 同
+  模板返回同字节图，按用户模板保留 http。
+- 备用源（探活失败自动互切，MapTileProbe）：卫星切高德 webst 影像
+  style=6 + 标注 style=8 scl=2，标准切 webrd style=7 scale=1；
+  卫星两源都失败落标准图，全部失败中文重试。谷歌镜像单瓦片实测
+  3.3-8.2 秒（本机网络），探活超时对谷歌源放宽到 12 秒防误判；
+  等 Idle 10 秒超时仍会切备用源并中文说明。
+- 2026-12-15 curl 实测：北京、延津 z4/z10/z16 两源全部 200，谷歌
+  512x512 JPEG、高德 256x256 PNG，中文大字标注目视确认；谷歌
+  canonical z2、z19 同样 200；备用高德卫星/标注、路况同日 200。
+- 坐标系：谷歌中国（gl=CN）与高德均为 GCJ-02，同一地标在两源瓦片
+  相对位置对应；显示层 WGS-84 转 GCJ-02（Gcj02）不变，切源不换
+  坐标口径，标记不偏移。
+- 风险：谷歌镜像为第三方转发源，稳定性与授权无保证（可能随时停服
+  或被封），故高德卫星备用与自动切换必须保留；正式商用仍须换官方
+  SDK/Key（见下）。Young 手机国内网络下镜像耗时未验证。
+
 ## 现状（验证期）
 - 瓦片：高德公开栅格瓦片 webrd01-04.is.autonavi.com（路网+中文标注 style=7）、
   webst01-04.is.autonavi.com（卫星 style=6 + 标注 style=8），国内直连不用 VPN。
 - 坐标：存储/传输 WGS-84，上图前转 GCJ-02（Gcj02 自研实现，境外原样），
   点选回传转回 WGS-84。默认视角中国全境 104E/35N zoom 3.8，有定位后定位到本人。
 - 主题：白玉背景 #FAF7F2 + 嫩粉/嫩红标记（本人嫩红、对方嫩粉），标注中文。
-- 禁止境外瓦片域名：openfreemap/maptiler 等已从样式口径清除。
+- 境外瓦片域名 openfreemap/maptiler 等已从样式口径清除；卫星主源
+  改用国内镜像域名（见上节），不直连谷歌境外域名。
 
 ## 高清瓦片与默认图层（2026-12-14 curl 实测修正）
 - 旧说法纠正：`size=1&scale=2` 不是高清。webrd 标准图 style=7 带

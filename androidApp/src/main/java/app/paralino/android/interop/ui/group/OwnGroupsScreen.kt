@@ -69,6 +69,8 @@ import kotlinx.coroutines.launch
 fun OwnGroupsScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    // 点成员（非本人）进其互通面板；null 时成员行不可点。
+    onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) { ServerConfig.groupClient(context.applicationContext) }
@@ -76,6 +78,7 @@ fun OwnGroupsScreen(
 
     var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var messageIsError by remember { mutableStateOf(false) }
@@ -87,6 +90,9 @@ fun OwnGroupsScreen(
         mutableStateOf<Map<String, List<OwnGroupMember>>>(emptyMap())
     }
     var membersLoadingGroupId by remember { mutableStateOf<String?>(null) }
+    var membersErrorByGroup by remember {
+        mutableStateOf<Map<String, String>>(emptyMap())
+    }
     var leaveTarget by remember { mutableStateOf<OwnGroup?>(null) }
     var standingTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
@@ -101,11 +107,20 @@ fun OwnGroupsScreen(
             when (val result = client.listGroups()) {
                 is GroupResult.Success -> {
                     groups = result.data
+                    loadError = null
                     loading = false
                 }
                 is GroupResult.Failed -> {
                     loading = false
-                    showMessage(result.message, isError = true)
+                    // 列表为空时在列表区明示失败可重试，不误报
+                    // 「还没有群组」；已有旧列表则保留并提示条说明。
+                    loadError = result.message
+                    if (groups.isNotEmpty()) {
+                        showMessage(
+                            "刷新失败，显示的是上次的列表：${result.message}",
+                            isError = true,
+                        )
+                    }
                 }
             }
         }
@@ -321,13 +336,13 @@ fun OwnGroupsScreen(
         }
         Spacer(Modifier.height(14.dp))
 
-        // ---- 我的群组 ----
+        // ---- 已加入群组 ----
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "我的群组",
+                text = "已加入群组",
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.SemiBold,
                 ),
@@ -353,9 +368,24 @@ fun OwnGroupsScreen(
                 Spacer(Modifier.width(12.dp))
                 Text("正在加载群组…", style = MaterialTheme.typography.body2)
             }
+            groups.isEmpty() && loadError != null ->
+                SectionCard(title = "已加入群组加载失败") {
+                    Text(
+                        text = loadError ?: "加载失败，请重试。",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedButton(
+                        onClick = { refreshGroups() },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("重新加载") }
+                }
             groups.isEmpty() -> SectionCard(title = "还没有群组") {
                 Text(
-                    text = "在上方创建第一个群组，或输入家人的邀请码加入。",
+                    text = "在上方创建第一个群组，或输入家人的邀请码加入。" +
+                        "加入后群组会显示在这里。",
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -365,6 +395,7 @@ fun OwnGroupsScreen(
                     group = group,
                     expanded = expandedGroupId == group.groupId,
                     members = membersByGroup[group.groupId],
+                    membersError = membersErrorByGroup[group.groupId],
                     membersLoading = membersLoadingGroupId == group.groupId,
                     onToggleMembers = {
                         if (expandedGroupId == group.groupId) {
@@ -374,16 +405,40 @@ fun OwnGroupsScreen(
                             scope.launch {
                                 membersLoadingGroupId = group.groupId
                                 when (val result = client.members(group.groupId)) {
-                                    is GroupResult.Success ->
+                                    is GroupResult.Success -> {
                                         membersByGroup = membersByGroup +
                                             (group.groupId to result.data)
+                                        membersErrorByGroup =
+                                            membersErrorByGroup - group.groupId
+                                    }
                                     is GroupResult.Failed ->
-                                        showMessage(result.message, isError = true)
+                                        membersErrorByGroup =
+                                            membersErrorByGroup +
+                                                (group.groupId to result.message)
                                 }
                                 membersLoadingGroupId = null
                             }
                         }
                     },
+                    onRetryMembers = {
+                        scope.launch {
+                            membersLoadingGroupId = group.groupId
+                            when (val result = client.members(group.groupId)) {
+                                is GroupResult.Success -> {
+                                    membersByGroup = membersByGroup +
+                                        (group.groupId to result.data)
+                                    membersErrorByGroup =
+                                        membersErrorByGroup - group.groupId
+                                }
+                                is GroupResult.Failed ->
+                                    membersErrorByGroup =
+                                        membersErrorByGroup +
+                                            (group.groupId to result.message)
+                            }
+                            membersLoadingGroupId = null
+                        }
+                    },
+                    onMemberClick = onMemberClick,
                     onLeaveClick = { leaveTarget = group },
                     onStandingClick = { member ->
                         standingTarget = member.deviceId to
@@ -475,8 +530,11 @@ private fun GroupCard(
     group: OwnGroup,
     expanded: Boolean,
     members: List<OwnGroupMember>?,
+    membersError: String? = null,
     membersLoading: Boolean,
     onToggleMembers: () -> Unit,
+    onRetryMembers: () -> Unit = {},
+    onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
     onLeaveClick: () -> Unit,
     onStandingClick: (OwnGroupMember) -> Unit = {},
 ) {
@@ -518,8 +576,9 @@ private fun GroupCard(
                         ),
                     )
                     Text(
-                        text = "${if (group.role == "owner") "群主" else "成员"}" +
-                            " · ${group.memberCount} 人 · 点这里看成员",
+                        text = "${group.memberCount} 位成员 · " +
+                            "${if (group.role == "owner") "我是群主" else "成员"}" +
+                            " · 点这里看成员",
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
@@ -545,6 +604,19 @@ private fun GroupCard(
                         Spacer(Modifier.width(10.dp))
                         Text("正在加载成员…", style = MaterialTheme.typography.body2)
                     }
+                    membersError != null && members.isNullOrEmpty() -> Column {
+                        Text(
+                            text = "成员列表加载失败：$membersError",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        OutlinedButton(
+                            onClick = onRetryMembers,
+                            modifier = Modifier.heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                        ) { Text("重新加载成员") }
+                    }
                     members.isNullOrEmpty() -> Text(
                         text = "成员列表暂时为空，点上方「刷新」后重试。",
                         style = MaterialTheme.typography.body2,
@@ -554,7 +626,20 @@ private fun GroupCard(
                         Row(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 6.dp),
+                                .clip(RoundedCornerShape(8.dp))
+                                .then(
+                                    if (!member.isMe && onMemberClick != null) {
+                                        Modifier.clickable {
+                                            onMemberClick(
+                                                member.deviceId,
+                                                member.displayName ?: "未命名设备",
+                                            )
+                                        }
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                .padding(vertical = 6.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
                             Box(
@@ -588,6 +673,15 @@ private fun GroupCard(
                                 )
                             }
                             if (!member.isMe) {
+                                if (onMemberClick != null) {
+                                    Text(
+                                        text = "互通 ›",
+                                        style = MaterialTheme.typography.body2.copy(
+                                            fontWeight = FontWeight.SemiBold,
+                                        ),
+                                        color = AppColors.accentDark,
+                                    )
+                                }
                                 TextButton(
                                     onClick = { onStandingClick(member) },
                                 ) { Text("长期授权") }

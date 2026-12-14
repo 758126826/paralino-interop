@@ -1,0 +1,1102 @@
+package app.paralino.android.interop.ui.borrowed
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import android.location.LocationManager
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.gestures.detectDragGestures
+import androidx.compose.foundation.isSystemInDarkTheme
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.Card
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Slider
+import androidx.compose.material.Switch
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import androidx.core.content.ContextCompat
+import app.paralino.android.interop.borrowed.FenceShape
+import app.paralino.android.interop.borrowed.FenceVertex
+import app.paralino.android.interop.borrowed.GeoTrack
+import app.paralino.android.interop.borrowed.PlaceFence
+import app.paralino.android.ui.map.maplibre.GenericMapLibreMapWrapper
+import app.paralino.android.ui.map.maplibre.MapLayer
+import app.paralino.android.ui.map.maplibre.MapLayerStore
+import app.paralino.android.ui.map.maplibre.MapLibreMapUiControlledData
+import app.paralino.android.ui.map.maplibre.fromMapLatLng
+import app.paralino.android.ui.map.maplibre.rememberMapLibreMapState
+import app.paralino.android.ui.map.maplibre.rememberMapTileFallback
+import app.paralino.android.ui.map.maplibre.toMapLatLng
+import app.paralino.core.models.location.LatLng
+import app.paralino.core.ui.theme.AppColors
+import kotlin.math.PI
+import kotlin.math.asinh
+import kotlin.math.atan
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sinh
+import org.maplibre.compose.camera.CameraPosition
+import org.maplibre.compose.expressions.dsl.const
+import org.maplibre.compose.expressions.value.LineCap
+import org.maplibre.compose.expressions.value.LineJoin
+import org.maplibre.compose.layers.FillLayer
+import org.maplibre.compose.layers.LineLayer
+import org.maplibre.compose.sources.GeoJsonData
+import org.maplibre.compose.sources.rememberGeoJsonSource
+import org.maplibre.spatialk.geojson.LineString
+import org.maplibre.spatialk.geojson.Polygon
+import org.maplibre.spatialk.geojson.Position
+
+/**
+ * 地点围栏地图编辑器（全屏对话框）：直接在高德地图上建/改围栏。
+ *
+ * - 圆形：点地图放标记点，半径滑杆/输入（50–2000 米），地图实时画圆预览；
+ * - 手画：手指在地图上描多边形（描画模式下拖动即描，地图不平移），
+ *   也可逐点点选；≥3 点后「闭合围栏」预览填充，保存。
+ * - 坐标口径：地图点选回来的已是 WGS-84（GenericMapLibreMapWrapper
+ *   内转回），手描的屏幕点先按墨卡托反算出 GCJ-02 展示坐标再转回
+ *   WGS-84；上图预览统一转 GCJ-02。存储永远 WGS-84。
+ * - 保存只回交草稿给调用方（更多功能页），由调用方写 relay parity
+ *   记录 + 本机缓存；本页不直接联网。
+ */
+private enum class EditorInteraction { MOVE, TAP, DRAW }
+
+@Composable
+fun FenceMapEditorDialog(
+    initial: PlaceFence?,
+    hasGroup: Boolean,
+    startWithPolygon: Boolean = false,
+    onDismiss: () -> Unit,
+    onSave: (PlaceFence) -> Unit,
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        FenceMapEditorScreen(
+            initial = initial,
+            hasGroup = hasGroup,
+            startWithPolygon = startWithPolygon,
+            onDismiss = onDismiss,
+            onSave = onSave,
+        )
+    }
+}
+
+@SuppressLint("MissingPermission")
+@Composable
+private fun FenceMapEditorScreen(
+    initial: PlaceFence?,
+    hasGroup: Boolean,
+    startWithPolygon: Boolean,
+    onDismiss: () -> Unit,
+    onSave: (PlaceFence) -> Unit,
+) {
+    val context = LocalContext.current
+    var shape by remember {
+        mutableStateOf(
+            initial?.shape
+                ?: if (startWithPolygon) FenceShape.POLYGON else FenceShape.CIRCLE,
+        )
+    }
+    var interaction by remember {
+        mutableStateOf(
+            if (startWithPolygon && initial == null) {
+                EditorInteraction.DRAW
+            } else {
+                EditorInteraction.TAP
+            },
+        )
+    }
+    var name by remember { mutableStateOf(initial?.name ?: "") }
+    var center by remember {
+        mutableStateOf(
+            initial?.takeIf { it.shape == FenceShape.CIRCLE }
+                ?.let { LatLng(it.lat, it.lng) },
+        )
+    }
+    var radiusMeters by remember {
+        mutableStateOf(
+            (initial?.takeIf { it.shape == FenceShape.CIRCLE }
+                ?.radiusMeters ?: 200).toFloat(),
+        )
+    }
+    var radiusText by remember {
+        mutableStateOf(radiusMeters.toInt().toString())
+    }
+    var vertices by remember {
+        mutableStateOf(initial?.polygon ?: emptyList())
+    }
+    var polygonClosed by remember {
+        mutableStateOf(initial?.isPolygon == true)
+    }
+    var notifyEnter by remember {
+        mutableStateOf(initial?.notifyOnEnter ?: true)
+    }
+    var notifyExit by remember {
+        mutableStateOf(initial?.notifyOnExit ?: true)
+    }
+    var groupScope by remember {
+        mutableStateOf(initial?.scopeType == "group")
+    }
+    var message by remember {
+        mutableStateOf(
+            when {
+                initial != null -> "正在编辑「${initial.name}」：改完点保存。"
+                startWithPolygon -> "手指在地图上描出围栏范围，描完点「闭合围栏」。"
+                else -> "点地图放标记点，再调半径，圆圈就是围栏范围。"
+            },
+        )
+    }
+    var mapLoaded by remember { mutableStateOf(false) }
+    var reloadNonce by remember { mutableIntStateOf(0) }
+    var mapSize by remember { mutableStateOf(IntSize.Zero) }
+    var cameraTarget by remember {
+        mutableStateOf(
+            initial?.let { LatLng(it.lat, it.lng) }
+                ?: lastKnownLatLng(context),
+        )
+    }
+
+    val mapLayerStore = remember(context) { MapLayerStore(context) }
+    var mapLayer by remember { mutableStateOf(mapLayerStore.load()) }
+    var trafficTimestampMs by remember {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    val tileFallback = rememberMapTileFallback(
+        requestedLayer = mapLayer,
+        reloadNonce = reloadNonce,
+        isMapLoaded = { mapLoaded },
+    )
+    val darkTheme = isSystemInDarkTheme()
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        if (grants.values.any { it }) {
+            val mine = lastKnownLatLng(context)
+            if (mine != null) {
+                cameraTarget = mine
+                if (center == null && shape == FenceShape.CIRCLE) {
+                    center = mine
+                }
+                message = "已定位到你的位置，可点地图改标记点。"
+            } else {
+                message = "暂时取不到本机位置，请手动拖动地图点选。"
+            }
+        } else {
+            message = "没有定位权限也可以手动拖动地图点选围栏。"
+        }
+    }
+
+    fun locateMe() {
+        val granted = ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_FINE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED ||
+            ContextCompat.checkSelfPermission(
+                context, Manifest.permission.ACCESS_COARSE_LOCATION,
+            ) == PackageManager.PERMISSION_GRANTED
+        if (!granted) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+            return
+        }
+        val mine = lastKnownLatLng(context)
+        if (mine != null) {
+            cameraTarget = mine
+            if (center == null && shape == FenceShape.CIRCLE) center = mine
+            message = "已定位到你的位置，可点地图改标记点。"
+        } else {
+            message = "暂时取不到本机位置，请手动拖动地图点选。"
+        }
+    }
+
+    fun addVertex(point: LatLng) {
+        if (polygonClosed) {
+            message = "围栏已闭合。想改形状点「重新描画」。"
+            return
+        }
+        val vertex = FenceVertex(point.lat, point.lng)
+        // 点回起点附近自动闭合（≥3 点时）。
+        val first = vertices.firstOrNull()
+        if (first != null && vertices.size >= 3 &&
+            GeoTrack.distanceMeters(first.lat, first.lng, point.lat, point.lng) < 30.0
+        ) {
+            polygonClosed = true
+            message = "围栏已闭合，共 ${vertices.size} 个点，填名称后保存。"
+            return
+        }
+        val next = GeoTrack.simplifyPolygon(vertices + vertex)
+        if (next.size == vertices.size && vertices.isNotEmpty()) return
+        vertices = next
+        message = "已描 ${vertices.size} 个点" +
+            if (vertices.size >= 3) {
+                "，可点「闭合围栏」，或继续描。"
+            } else {
+                "，至少描 3 个点围成范围。"
+            }
+    }
+
+    fun save() {
+        val cleanName = name.trim()
+        if (cleanName.isBlank()) {
+            message = "请先填围栏名称（如：家、公司、学校）。"
+            return
+        }
+        val draft = when (shape) {
+            FenceShape.CIRCLE -> {
+                val c = center
+                if (c == null) {
+                    message = "还没放标记点：先点一下地图选中心位置。"
+                    return
+                }
+                PlaceFence(
+                    recordId = initial?.recordId ?: "",
+                    name = cleanName,
+                    lat = c.lat,
+                    lng = c.lng,
+                    radiusMeters = radiusMeters.toInt().coerceIn(50, 2000),
+                    notifyOnEnter = notifyEnter,
+                    notifyOnExit = notifyExit,
+                    enabled = initial?.enabled ?: true,
+                    shape = FenceShape.CIRCLE,
+                    scopeType = if (groupScope && hasGroup) "group" else "personal",
+                    groupId = if (groupScope && hasGroup) {
+                        initial?.groupId
+                    } else {
+                        null
+                    },
+                )
+            }
+            FenceShape.POLYGON -> {
+                if (vertices.size < 3) {
+                    message = "手画围栏至少要 3 个点，请继续描。"
+                    return
+                }
+                if (!polygonClosed) {
+                    message = "请先点「闭合围栏」确认范围，再保存。"
+                    return
+                }
+                PlaceFence.polygonFence(
+                    recordId = initial?.recordId ?: "",
+                    name = cleanName,
+                    vertices = vertices,
+                    notifyOnEnter = notifyEnter,
+                    notifyOnExit = notifyExit,
+                    enabled = initial?.enabled ?: true,
+                    scopeType = if (groupScope && hasGroup) "group" else "personal",
+                    groupId = if (groupScope && hasGroup) {
+                        initial?.groupId
+                    } else {
+                        null
+                    },
+                )
+            }
+        }
+        if (!draft.isValid()) {
+            message = "围栏数据不完整，请检查名称和范围后再保存。"
+            return
+        }
+        onSave(draft)
+    }
+
+    // 草稿预览图层数据（WGS-84 → GCJ-02 上图）。
+    val draftCenter = center
+    val draftRadius = radiusMeters
+    val draftVertices = vertices
+    val draftShape = shape
+    val draftClosed = polygonClosed
+    val mapState = key(reloadNonce) {
+        rememberMapLibreMapState(
+            mapsSDKProvider = null,
+            isSatelliteMode = tileFallback.effectiveLayer == MapLayer.SATELLITE,
+            isSystemInDarkTheme = darkTheme,
+            mapLayer = tileFallback.effectiveLayer,
+            trafficTimestampMs = trafficTimestampMs,
+            tileSource = tileFallback.source,
+            content = {
+                if (draftShape == FenceShape.CIRCLE && draftCenter != null) {
+                    FenceDraftCircle(
+                        center = draftCenter,
+                        radiusMeters = draftRadius.toDouble(),
+                    )
+                }
+                if (draftShape == FenceShape.POLYGON &&
+                    draftVertices.isNotEmpty()
+                ) {
+                    FenceDraftPolygon(
+                        vertices = draftVertices,
+                        closed = draftClosed,
+                    )
+                }
+            },
+        )
+    }
+
+    LaunchedEffect(cameraTarget, mapLoaded) {
+        val target = cameraTarget ?: return@LaunchedEffect
+        if (!mapLoaded) return@LaunchedEffect
+        val display = target.toMapLatLng()
+        runCatching {
+            mapState.setCameraPosition(
+                CameraPosition(
+                    center = Position(
+                        latitude = display.lat,
+                        longitude = display.lng,
+                    ),
+                    zoom = 15.0,
+                    bearing = 0.0,
+                    pitch = 0.0,
+                ),
+            )
+        }
+        cameraTarget = null
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background),
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .onSizeChanged { mapSize = it },
+        ) {
+            GenericMapLibreMapWrapper(
+                modifier = Modifier.fillMaxSize(),
+                mapData = MapLibreMapUiControlledData(
+                    mapState = mapState,
+                    contentPadding = PaddingValues(
+                        top = 150.dp,
+                        bottom = 320.dp,
+                        start = 16.dp,
+                        end = 16.dp,
+                    ),
+                    isCompactAttribution = true,
+                ),
+                onMapClick = { tapped ->
+                    // tapped 已是 WGS-84（地图层转回）。
+                    when {
+                        interaction == EditorInteraction.MOVE -> Unit
+                        shape == FenceShape.CIRCLE -> {
+                            center = tapped
+                            message = "标记点已放好，拖动滑杆调半径" +
+                                "（当前 ${radiusMeters.toInt()} 米）。"
+                        }
+                        interaction == EditorInteraction.TAP ->
+                            addVertex(tapped)
+                        else -> Unit
+                    }
+                },
+                onMapLongClick = { tapped ->
+                    if (shape == FenceShape.CIRCLE) {
+                        center = tapped
+                        message = "标记点已放到长按位置。"
+                    }
+                },
+                onMapLoaded = {
+                    mapLoaded = true
+                    tileFallback.clearTransientStatus()
+                },
+                onMapAttributionExpanded = {},
+                onMapLoadTimeout = { tileFallback.onLoadTimeout(mapLoaded) },
+            )
+
+            // 手指描画层：描画模式下盖住地图接管拖动，屏幕点反算经纬度。
+            if (shape == FenceShape.POLYGON &&
+                interaction == EditorInteraction.DRAW &&
+                !polygonClosed
+            ) {
+                var lastScreenPoint by remember { mutableStateOf<Offset?>(null) }
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(mapState, mapSize) {
+                            detectDragGestures(
+                                onDragStart = { offset ->
+                                    lastScreenPoint = offset
+                                    screenOffsetToWgs84(
+                                        offset = offset,
+                                        mapSize = mapSize,
+                                        camera = mapState.cameraPosition,
+                                    )?.let { addVertex(it) }
+                                },
+                                onDrag = { change, _ ->
+                                    val last = lastScreenPoint
+                                    if (last == null ||
+                                        (change.position - last).getDistance() >= 28f
+                                    ) {
+                                        lastScreenPoint = change.position
+                                        screenOffsetToWgs84(
+                                            offset = change.position,
+                                            mapSize = mapSize,
+                                            camera = mapState.cameraPosition,
+                                        )?.let { addVertex(it) }
+                                    }
+                                    change.consume()
+                                },
+                                onDragEnd = { lastScreenPoint = null },
+                                onDragCancel = { lastScreenPoint = null },
+                            )
+                        },
+                )
+            }
+        }
+
+        // 顶部：标题 + 图层切换
+        Card(
+            modifier = Modifier
+                .align(Alignment.TopCenter)
+                .fillMaxWidth()
+                .statusBarsPadding()
+                .padding(horizontal = 16.dp, vertical = 12.dp),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 3.dp,
+        ) {
+            Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = onDismiss) {
+                        Text("← 返回", fontSize = 15.sp)
+                    }
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (initial == null) {
+                                "在地图上建围栏"
+                            } else {
+                                "编辑围栏"
+                            },
+                            style = MaterialTheme.typography.subtitle1
+                                .copy(fontWeight = FontWeight.Bold),
+                        )
+                        Text(
+                            text = "高德地图 · ${mapLayer.label}图",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.65f),
+                        )
+                    }
+                    TextButton(onClick = { locateMe() }) {
+                        Text("定位到我", fontSize = 15.sp)
+                    }
+                }
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    MapLayer.entries.forEach { layer ->
+                        val selected = layer == mapLayer
+                        Button(
+                            onClick = {
+                                mapLayer = layer
+                                mapLayerStore.save(layer)
+                                if (layer == MapLayer.TRAFFIC) {
+                                    trafficTimestampMs =
+                                        System.currentTimeMillis()
+                                }
+                            },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 40.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            elevation = ButtonDefaults.elevation(
+                                defaultElevation = 0.dp,
+                                pressedElevation = 0.dp,
+                            ),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = if (selected) {
+                                    AppColors.accentDark
+                                } else {
+                                    MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.07f)
+                                },
+                                contentColor = if (selected) {
+                                    Color.White
+                                } else {
+                                    MaterialTheme.colors.onSurface
+                                },
+                            ),
+                        ) {
+                            Text(
+                                text = layer.label,
+                                fontSize = 15.sp,
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                            )
+                        }
+                    }
+                }
+                tileFallback.statusText?.let { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
+                        modifier = Modifier.padding(
+                            horizontal = 8.dp,
+                            vertical = 4.dp,
+                        ),
+                    )
+                }
+            }
+        }
+
+        if (tileFallback.failed) {
+            Card(
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .padding(horizontal = 32.dp),
+                shape = RoundedCornerShape(16.dp),
+                elevation = 4.dp,
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    Text(
+                        text = "地图还没加载出来",
+                        style = MaterialTheme.typography.subtitle1
+                            .copy(fontWeight = FontWeight.Bold),
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "可能是网络慢，或高德瓦片暂时连不上。" +
+                            "检查网络后点重试。",
+                        style = MaterialTheme.typography.body2,
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Button(
+                        onClick = {
+                            mapLoaded = false
+                            tileFallback.prepareRetry()
+                            reloadNonce += 1
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = AppColors.accentDark,
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("重试加载地图") }
+                }
+            }
+        }
+
+        // 底部控制面板
+        Card(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 16.dp),
+            shape = RoundedCornerShape(16.dp),
+            elevation = 3.dp,
+        ) {
+            Column(
+                modifier = Modifier
+                    .heightIn(max = 430.dp)
+                    .verticalScroll(rememberScrollState())
+                    .padding(14.dp),
+            ) {
+                Text(
+                    text = message,
+                    style = MaterialTheme.typography.body2,
+                    color = AppColors.accentDark,
+                )
+                Spacer(Modifier.height(10.dp))
+
+                // 形状二选一
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceButton(
+                        label = "圆形围栏",
+                        selected = shape == FenceShape.CIRCLE,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        shape = FenceShape.CIRCLE
+                        if (interaction == EditorInteraction.DRAW) {
+                            interaction = EditorInteraction.TAP
+                        }
+                        message = "点地图放标记点，再调半径。"
+                    }
+                    ChoiceButton(
+                        label = "手画围栏",
+                        selected = shape == FenceShape.POLYGON,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        shape = FenceShape.POLYGON
+                        interaction = EditorInteraction.DRAW
+                        message = "手指在地图上描出范围，描完点「闭合围栏」。"
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+
+                // 交互方式
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceButton(
+                        label = "移动地图",
+                        selected = interaction == EditorInteraction.MOVE,
+                        modifier = Modifier.weight(1f),
+                    ) { interaction = EditorInteraction.MOVE }
+                    ChoiceButton(
+                        label = if (shape == FenceShape.CIRCLE) {
+                            "点选标记"
+                        } else {
+                            "逐点点选"
+                        },
+                        selected = interaction == EditorInteraction.TAP,
+                        modifier = Modifier.weight(1f),
+                    ) { interaction = EditorInteraction.TAP }
+                    if (shape == FenceShape.POLYGON) {
+                        ChoiceButton(
+                            label = "手指描画",
+                            selected = interaction == EditorInteraction.DRAW,
+                            modifier = Modifier.weight(1f),
+                        ) { interaction = EditorInteraction.DRAW }
+                    }
+                }
+                if (interaction == EditorInteraction.DRAW) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "描画中地图不会平移；想挪地图先点「移动地图」。",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.65f),
+                    )
+                }
+
+                if (shape == FenceShape.CIRCLE) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = if (center == null) {
+                            "还没放标记点"
+                        } else {
+                            "标记点已放好 · 半径 ${radiusMeters.toInt()} 米"
+                        },
+                        style = MaterialTheme.typography.body2,
+                    )
+                    Slider(
+                        value = radiusMeters,
+                        onValueChange = {
+                            radiusMeters = it
+                            radiusText = it.toInt().toString()
+                        },
+                        valueRange = 50f..2000f,
+                        steps = 38,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = radiusText,
+                            onValueChange = { text ->
+                                radiusText = text.filter { it.isDigit() }
+                                    .take(4)
+                                radiusText.toFloatOrNull()?.let { value ->
+                                    radiusMeters = value.coerceIn(50f, 2000f)
+                                }
+                            },
+                            label = { Text("半径（米，50–2000）") },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.padding(horizontal = 4.dp))
+                        Text(
+                            "周围 ${radiusMeters.toInt()} 米内算到达",
+                            style = MaterialTheme.typography.body2,
+                        )
+                    }
+                } else {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        text = when {
+                            vertices.isEmpty() -> "还没描点"
+                            polygonClosed ->
+                                "已闭合 · ${vertices.size} 个点 · " +
+                                    "约 ${GeoTrack.humanDistance(
+                                        GeoTrack.polygonEquivalentRadiusMeters(
+                                            vertices,
+                                        ) * 2,
+                                    )} 宽"
+                            else -> "已描 ${vertices.size} 个点" +
+                                if (vertices.size < 3) {
+                                    "（至少 3 个）"
+                                } else {
+                                    "，可闭合"
+                                }
+                        },
+                        style = MaterialTheme.typography.body2,
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                if (vertices.isNotEmpty()) {
+                                    vertices = vertices.dropLast(1)
+                                    polygonClosed = false
+                                    message = "已撤销一点，还剩 " +
+                                        "${vertices.size} 个点。"
+                                }
+                            },
+                            enabled = vertices.isNotEmpty(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("撤销一点") }
+                        OutlinedButton(
+                            onClick = {
+                                vertices = emptyList()
+                                polygonClosed = false
+                                message = "已清空，重新描画。"
+                            },
+                            enabled = vertices.isNotEmpty(),
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("重新描画") }
+                        Button(
+                            onClick = {
+                                if (vertices.size >= 3) {
+                                    polygonClosed = true
+                                    message = "围栏已闭合，填名称后保存。"
+                                } else {
+                                    message = "至少描 3 个点才能闭合。"
+                                }
+                            },
+                            enabled = vertices.size >= 3 && !polygonClosed,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = AppColors.accentDark,
+                                contentColor = Color.White,
+                            ),
+                        ) { Text("闭合围栏") }
+                    }
+                }
+
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = name,
+                    onValueChange = { name = it.take(64) },
+                    label = { Text("围栏名称（如：家、公司、学校）") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                SwitchRowEditor("到达时提醒", notifyEnter) { notifyEnter = it }
+                SwitchRowEditor("离开时提醒", notifyExit) { notifyExit = it }
+                if (hasGroup) {
+                    SwitchRowEditor(
+                        "群组围栏（成员都能看到）",
+                        groupScope,
+                    ) { groupScope = it }
+                }
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = { save() },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 52.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = AppColors.accentDark,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text(
+                        if (initial == null) "保存围栏" else "保存修改",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun ChoiceButton(
+    label: String,
+    selected: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
+    Button(
+        onClick = onClick,
+        modifier = modifier.heightIn(min = 44.dp),
+        shape = RoundedCornerShape(10.dp),
+        elevation = ButtonDefaults.elevation(
+            defaultElevation = 0.dp,
+            pressedElevation = 0.dp,
+        ),
+        colors = ButtonDefaults.buttonColors(
+            backgroundColor = if (selected) {
+                AppColors.accentDark
+            } else {
+                MaterialTheme.colors.onSurface.copy(alpha = 0.07f)
+            },
+            contentColor = if (selected) {
+                Color.White
+            } else {
+                MaterialTheme.colors.onSurface
+            },
+        ),
+    ) {
+        Text(
+            text = label,
+            fontSize = 14.sp,
+            fontWeight = if (selected) FontWeight.Bold else FontWeight.Normal,
+        )
+    }
+}
+
+@Composable
+private fun SwitchRowEditor(
+    label: String,
+    checked: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.body2,
+            modifier = Modifier.weight(1f),
+        )
+        Switch(checked = checked, onCheckedChange = onCheckedChange)
+    }
+}
+
+// ------------------------------------------------------------ 草稿图层
+
+/** 圆形预览：嫩粉填充 + 深玫红描边 + 中心点。坐标转 GCJ-02 上图。 */
+@Composable
+private fun FenceDraftCircle(center: LatLng, radiusMeters: Double) {
+    val polygon = remember(center, radiusMeters) {
+        fenceCirclePolygon(center.toMapLatLng(), radiusMeters)
+    }
+    val source = rememberGeoJsonSource(
+        data = remember(polygon) { GeoJsonData.Features(polygon) },
+    )
+    FillLayer(
+        id = "fence-editor-circle-fill",
+        source = source,
+        color = const(AppColors.rose.copy(alpha = 0.20f)),
+        outlineColor = const(Color.Transparent),
+        sortKey = const(12f),
+    )
+    LineLayer(
+        id = "fence-editor-circle-stroke",
+        source = source,
+        color = const(AppColors.roseStrong),
+        width = const(3.dp),
+        cap = const(LineCap.Round),
+        join = const(LineJoin.Round),
+        sortKey = const(13f),
+    )
+    val centerDot = remember(center) {
+        fenceCirclePolygon(center.toMapLatLng(), 12.0)
+    }
+    val centerSource = rememberGeoJsonSource(
+        data = remember(centerDot) { GeoJsonData.Features(centerDot) },
+    )
+    FillLayer(
+        id = "fence-editor-center-dot",
+        source = centerSource,
+        color = const(AppColors.accentDark),
+        outlineColor = const(Color.White),
+        sortKey = const(14f),
+    )
+}
+
+/** 多边形预览：描画中画折线+顶点，闭合后加填充。坐标转 GCJ-02 上图。 */
+@Composable
+private fun FenceDraftPolygon(vertices: List<FenceVertex>, closed: Boolean) {
+    val displayPoints = remember(vertices) {
+        vertices.map {
+            val display = LatLng(it.lat, it.lng).toMapLatLng()
+            Position(longitude = display.lng, latitude = display.lat)
+        }
+    }
+    if (closed && displayPoints.size >= 3) {
+        val polygon = remember(displayPoints) {
+            Polygon(coordinates = listOf(displayPoints + displayPoints.first()))
+        }
+        val fillSource = rememberGeoJsonSource(
+            data = remember(polygon) { GeoJsonData.Features(polygon) },
+        )
+        FillLayer(
+            id = "fence-editor-polygon-fill",
+            source = fillSource,
+            color = const(AppColors.rose.copy(alpha = 0.20f)),
+            outlineColor = const(Color.Transparent),
+            sortKey = const(12f),
+        )
+    }
+    if (displayPoints.size >= 2) {
+        val linePoints = if (closed) {
+            displayPoints + displayPoints.first()
+        } else {
+            displayPoints
+        }
+        val line = remember(linePoints) {
+            LineString(coordinates = linePoints)
+        }
+        val lineSource = rememberGeoJsonSource(
+            data = remember(line) { GeoJsonData.Features(line) },
+        )
+        LineLayer(
+            id = "fence-editor-polygon-line",
+            source = lineSource,
+            color = const(AppColors.roseStrong),
+            width = const(3.dp),
+            cap = const(LineCap.Round),
+            join = const(LineJoin.Round),
+            sortKey = const(13f),
+        )
+    }
+    vertices.forEachIndexed { index, vertex ->
+        val dot = remember(vertex) {
+            fenceCirclePolygon(
+                LatLng(vertex.lat, vertex.lng).toMapLatLng(),
+                if (index == 0) 16.0 else 10.0,
+            )
+        }
+        val dotSource = rememberGeoJsonSource(
+            data = remember(dot) { GeoJsonData.Features(dot) },
+        )
+        FillLayer(
+            id = "fence-editor-vertex-$index",
+            source = dotSource,
+            color = const(
+                if (index == 0) AppColors.accentDark else AppColors.roseStrong,
+            ),
+            outlineColor = const(Color.White),
+            sortKey = const(14f),
+        )
+    }
+}
+
+/** 以展示坐标为圆心生成圆多边形（64 边形近似）。 */
+internal fun fenceCirclePolygon(centerDisplay: LatLng, radiusMeters: Double): Polygon {
+    val ring = mutableListOf<Position>()
+    val latRad = Math.toRadians(centerDisplay.lat)
+    repeat(64) { index ->
+        val heading = Math.toRadians(index * 360.0 / 64)
+        val dLat = radiusMeters * cos(heading) / 111_320.0
+        val dLng = radiusMeters * sin(heading) /
+            (111_320.0 * cos(latRad).coerceAtLeast(0.01))
+        ring += Position(
+            longitude = centerDisplay.lng + dLng,
+            latitude = centerDisplay.lat + dLat,
+        )
+    }
+    ring += ring.first()
+    return Polygon(coordinates = listOf(ring))
+}
+
+/**
+ * 手描屏幕点 → WGS-84：按 Web 墨卡托以相机中心/缩放反算出
+ * GCJ-02 展示坐标，再转回 WGS-84。编辑器不旋转地图（bearing=0），
+ * 瓦片 512px 口径与 MapLibre 一致。
+ */
+private fun screenOffsetToWgs84(
+    offset: Offset,
+    mapSize: IntSize,
+    camera: CameraPosition,
+): LatLng? {
+    if (mapSize.width <= 0 || mapSize.height <= 0) return null
+    val centerLat = camera.center.latitude
+    val centerLng = camera.center.longitude
+    val worldSizePx = 512.0 * 2.0.pow(camera.zoom)
+    val dx = offset.x - mapSize.width / 2.0
+    val dy = offset.y - mapSize.height / 2.0
+    val lng = centerLng + dx / worldSizePx * 360.0
+    val centerMercatorY = asinh(
+        kotlin.math.tan(Math.toRadians(centerLat)),
+    ) / (2 * PI)
+    // 屏幕 y 向下为正、墨卡托 y 向北为正，故相减。
+    val mercatorY = centerMercatorY - dy / worldSizePx
+    val lat = Math.toDegrees(atan(sinh(2 * PI * mercatorY)))
+    if (lat !in -85.0..85.0 || lng !in -180.0..180.0) return null
+    return LatLng(lat = lat, lng = lng).fromMapLatLng()
+}
+
+@SuppressLint("MissingPermission")
+private fun lastKnownLatLng(context: Context): LatLng? {
+    val granted = ContextCompat.checkSelfPermission(
+        context, Manifest.permission.ACCESS_FINE_LOCATION,
+    ) == PackageManager.PERMISSION_GRANTED ||
+        ContextCompat.checkSelfPermission(
+            context, Manifest.permission.ACCESS_COARSE_LOCATION,
+        ) == PackageManager.PERMISSION_GRANTED
+    if (!granted) return null
+    val manager = context.getSystemService(Context.LOCATION_SERVICE)
+        as? LocationManager ?: return null
+    val location = listOf(
+        LocationManager.GPS_PROVIDER,
+        LocationManager.NETWORK_PROVIDER,
+        LocationManager.PASSIVE_PROVIDER,
+    ).mapNotNull { provider ->
+        runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
+    }.maxByOrNull { it.time } ?: return null
+    return LatLng(location.latitude, location.longitude)
+}

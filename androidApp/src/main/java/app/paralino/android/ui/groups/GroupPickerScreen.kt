@@ -23,6 +23,7 @@ import androidx.compose.foundation.lazy.LazyListScope
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.ContentAlpha
 import androidx.compose.material.Icon
 import androidx.compose.material.LocalContentAlpha
@@ -32,6 +33,7 @@ import androidx.compose.material.ModalBottomSheetState
 import androidx.compose.material.ModalBottomSheetValue
 import androidx.compose.material.ProvideTextStyle
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.material.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -54,6 +56,9 @@ import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnGroupMember
+import app.paralino.android.interop.ui.InteropFeature
+import app.paralino.android.ui.map.HomeFeatureGrid
 import app.paralino.core.resources.moko.*
 import app.paralino.core.presentation.common.GroupItemState
 import app.paralino.core.provider.localizedString
@@ -75,6 +80,7 @@ fun GroupBottomSheetPicker(
     modifier: Modifier = Modifier,
     state: GroupBottomSheetPickerState,
     isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
     onClick: (GroupPickerAction) -> Unit
 ) {
     ModalBottomSheetLayout(
@@ -88,6 +94,7 @@ fun GroupBottomSheetPicker(
             GroupPickerScreen(
                 state = state.state,
                 isGuest = isGuest,
+                onGuestRegisterLogin = onGuestRegisterLogin,
                 onClick = onClick
             )
         },
@@ -131,22 +138,59 @@ fun rememberGroupBottomSheetPickerState(
 private fun GroupPickerScreen(
     state: BottomSheetPickerType.GroupPickerBottomSheet?,
     isGuest: Boolean = false,
+    onGuestRegisterLogin: () -> Unit = {},
     onClick: (GroupPickerAction) -> Unit
 ) {
-    // 自有群组数据层（第二十七阶段 E 最小通路）：原 UI 群组
-    // 选择器喂自有 ECS relay 的群组列表（GroupClient /group/list），
-    // 不再只显示原作者服务器的本地群组。游客不发请求、不注册
-    // 设备，明示登录后查看；加载失败明示原因，不崩溃、不假装有群。
+    // 群组页（地图入口打开，onlyShowGroups=false）：已加入群组
+    // 列表只读自有 ECS relay（GroupClient /group/list），不再
+    // 显示上游服务器的群组/个人空间；「创建新群组」入口下方放
+    // 功能宫格。邀请/共享内部选群（onlyShowGroups=true）保持
+    // 原上游列表，不混入自有群组与宫格。游客不发请求、不注册
+    // 设备，宫格与群组都明示登录后使用；失败明示原因可重试，
+    // 不崩溃、不假装有群。
     val context = LocalContext.current
+    val client = remember(context) { GroupClient(context.applicationContext) }
+    val isGroupPage = state?.onlyShowGroups == false
     var ownGroups by remember { mutableStateOf<List<OwnGroup>?>(null) }
     var ownGroupsError by remember { mutableStateOf<String?>(null) }
-    LaunchedEffect(isGuest, state) {
-        if (isGuest || state == null) return@LaunchedEffect
-        ownGroupsError = null
-        when (val result = GroupClient(context.applicationContext).listGroups()) {
-            is GroupResult.Success -> ownGroups = result.data
+    var ownGroupsLoading by remember { mutableStateOf(false) }
+    var reloadKey by remember { mutableStateOf(0) }
+    var expandedGroupId by remember { mutableStateOf<String?>(null) }
+    var membersByGroup by remember {
+        mutableStateOf<Map<String, List<OwnGroupMember>>>(emptyMap())
+    }
+    var membersErrorByGroup by remember {
+        mutableStateOf<Map<String, String>>(emptyMap())
+    }
+    var membersLoadingGroupId by remember { mutableStateOf<String?>(null) }
+    var membersReloadKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(isGuest, state, reloadKey) {
+        if (isGuest || !isGroupPage) return@LaunchedEffect
+        ownGroupsLoading = true
+        when (val result = client.listGroups()) {
+            is GroupResult.Success -> {
+                ownGroups = result.data
+                ownGroupsError = null
+            }
+            // 刷新失败保留旧列表，只在列表上方明示原因可重试。
             is GroupResult.Failed -> ownGroupsError = result.message
         }
+        ownGroupsLoading = false
+    }
+
+    LaunchedEffect(expandedGroupId, membersReloadKey) {
+        val groupId = expandedGroupId ?: return@LaunchedEffect
+        membersLoadingGroupId = groupId
+        when (val result = client.members(groupId)) {
+            is GroupResult.Success -> {
+                membersByGroup = membersByGroup + (groupId to result.data)
+                membersErrorByGroup = membersErrorByGroup - groupId
+            }
+            is GroupResult.Failed ->
+                membersErrorByGroup = membersErrorByGroup + (groupId to result.message)
+        }
+        if (membersLoadingGroupId == groupId) membersLoadingGroupId = null
     }
 
     LazyColumn(
@@ -159,12 +203,21 @@ private fun GroupPickerScreen(
                     .padding(bottom = 0.dp, top = 10.dp)
                     .padding(horizontal = 10.dp),
                 elevation = 0.dp,
-                titleComposable = if (state?.personalSpace == null || !state.showPersonalSpace) {
-                    {
-                        GroupTitle(state = state)
-                    }
-                } else {
+                titleComposable = if (state?.onlyShowGroups == true &&
+                    state.personalSpace != null && state.showPersonalSpace
+                ) {
                     null
+                } else {
+                    {
+                        GroupTitle(
+                            state = state,
+                            ownGroupsCount = if (isGroupPage) {
+                                ownGroups?.size
+                            } else {
+                                null
+                            },
+                        )
+                    }
                 },
                 navigationIcon = { ToolbarButtons.Close(onClick = { onClick(GroupPickerAction.Close) }) },
                 actions = {}
@@ -172,80 +225,112 @@ private fun GroupPickerScreen(
         }
 
         if (state != null) {
+            if (state.onlyShowGroups) {
+                // 邀请/共享内部选群：原上游列表原样保留。
+                if (state.personalSpace != null && state.showPersonalSpace) {
+                    item(key = "personal_space") {
+                        GroupListItem(
+                            modifier = Modifier
+                                .padding(horizontal = 20.dp, vertical = 4.dp)
+                                .clickable { onClick(GroupPickerAction.GroupPicked(state.personalSpace!!)) },
+                            data = state.personalSpace!!,
+                            onEdit = { onClick(GroupPickerAction.GroupEditPicked(state.personalSpace!!)) }
+                        )
+                    }
 
-            if (state.personalSpace != null && state.showPersonalSpace) {
-                item(key = "personal_space") {
-                    GroupListItem(
-                        modifier = Modifier
-                            .padding(horizontal = 20.dp, vertical = 4.dp)
-                            .clickable { onClick(GroupPickerAction.GroupPicked(state.personalSpace!!)) },
-                        data = state.personalSpace!!,
-                        onEdit = { onClick(GroupPickerAction.GroupEditPicked(state.personalSpace!!)) }
-                    )
-                }
-
-                stickyHeader(key = "groups_title") {
-                    CompositionLocalProvider(
-                        LocalContentAlpha provides ContentAlpha.high,
-                        content = {
-                            ProvideTextStyle(
-                                value = MaterialTheme.typography.h6.copy(
-                                    fontWeight = FontWeight.Bold
-                                )
-                            ) {
-                                Box(
-                                    modifier = Modifier.fillMaxWidth()
-                                        .padding(horizontal = 20.dp, vertical = 4.dp)
-                                        .padding(top = 20.dp, bottom = 8.dp),
-                                    contentAlignment = Alignment.CenterStart
+                    stickyHeader(key = "groups_title") {
+                        CompositionLocalProvider(
+                            LocalContentAlpha provides ContentAlpha.high,
+                            content = {
+                                ProvideTextStyle(
+                                    value = MaterialTheme.typography.h6.copy(
+                                        fontWeight = FontWeight.Bold
+                                    )
                                 ) {
-                                    GroupTitle(state = state)
+                                    Box(
+                                        modifier = Modifier.fillMaxWidth()
+                                            .padding(horizontal = 20.dp, vertical = 4.dp)
+                                            .padding(top = 20.dp, bottom = 8.dp),
+                                        contentAlignment = Alignment.CenterStart
+                                    ) {
+                                        GroupTitle(state = state)
+                                    }
                                 }
                             }
-                        }
-                    )
+                        )
+                    }
                 }
-            }
 
-            ownGroupsSection(
-                isGuest = isGuest,
-                groups = ownGroups,
-                error = ownGroupsError,
-                onClick = onClick,
-            )
+                groupSection(
+                    id = "created_groups_section",
+                    title = MR.strings.dashboard_groups_title_created.localizedString(),
+                    groupsLimit = state.groupsLimit,
+                    onlyShowList = false,
+                    groups = state.createdGroups,
+                    onClick = onClick
+                )
 
-            groupSection(
-                id = "created_groups_section",
-                title = MR.strings.dashboard_groups_title_created.localizedString(),
-                groupsLimit = state.groupsLimit,
-                onlyShowList = !state.onlyShowGroups,
-                groups = state.createdGroups,
-                onClick = onClick
-            )
-
-            if (state.createdGroups.isNotEmpty() && state.onlyShowGroups) {
-                item {
-                    Spacer(Modifier.size(20.dp))
+                if (state.createdGroups.isNotEmpty()) {
+                    item {
+                        Spacer(Modifier.size(20.dp))
+                    }
                 }
-            }
 
-            groupSection(
-                id = "joined_groups_section",
-                title = MR.strings.dashboard_groups_title_joined.localizedString(),
-                groupsLimit = null,
-                onlyShowList = !state.onlyShowGroups,
-                groups = state.joinedGroups,
-                onClick = onClick
-            )
+                groupSection(
+                    id = "joined_groups_section",
+                    title = MR.strings.dashboard_groups_title_joined.localizedString(),
+                    groupsLimit = null,
+                    onlyShowList = false,
+                    groups = state.joinedGroups,
+                    onClick = onClick
+                )
+            } else {
+                // 群组页：已加入群组（relay）→ 创建/加入入口 →
+                // 功能宫格（创建新群组入口下方，地图上方已移除）。
+                ownGroupsSection(
+                    isGuest = isGuest,
+                    groups = ownGroups,
+                    error = ownGroupsError,
+                    loading = ownGroupsLoading,
+                    expandedGroupId = expandedGroupId,
+                    membersByGroup = membersByGroup,
+                    membersErrorByGroup = membersErrorByGroup,
+                    membersLoadingGroupId = membersLoadingGroupId,
+                    onRefresh = { reloadKey += 1 },
+                    onToggleGroup = { group ->
+                        expandedGroupId =
+                            if (expandedGroupId == group.groupId) {
+                                null
+                            } else {
+                                group.groupId
+                            }
+                    },
+                    onRetryMembers = { membersReloadKey += 1 },
+                    onClick = onClick,
+                )
 
-            if (!state.onlyShowGroups) {
                 groupCreateSection(
                     id = "group_create",
-                    canCreateGroup = state.canCreateGroup,
-                    groupsCount = state.createdGroups.size,
+                    // 自有 relay 建群上限由服务端判定并中文报错，
+                    // 不再用上游套餐额度把入口标红/拦住。
+                    canCreateGroup = true,
+                    groupsCount = ownGroups?.size ?: 0,
                     groupsLimit = state.groupsLimit,
                     onClick = onClick
                 )
+
+                item(key = "feature_grid") {
+                    HomeFeatureGrid(
+                        isGuest = isGuest,
+                        onFeatureClick = { feature ->
+                            onClick(GroupPickerAction.FeaturePicked(feature))
+                        },
+                        onMoreClick = {
+                            onClick(GroupPickerAction.MoreFeatures)
+                        },
+                        onGuestRegisterLogin = onGuestRegisterLogin,
+                    )
+                }
             }
         }
     }
@@ -255,6 +340,7 @@ private fun GroupPickerScreen(
 private fun GroupTitle(
     modifier: Modifier = Modifier,
     state: BottomSheetPickerType.GroupPickerBottomSheet?,
+    ownGroupsCount: Int? = null,
 ) {
     Row(
         modifier = Modifier.padding(start = 12.dp),
@@ -268,7 +354,8 @@ private fun GroupTitle(
         Spacer(modifier = Modifier.size(8.dp))
         if (state != null) {
             PlanLimitCount(
-                count = state.createdGroups.size + state.joinedGroups.size,
+                count = ownGroupsCount
+                    ?: (state.createdGroups.size + state.joinedGroups.size),
                 limit = null
             )
         }
@@ -421,76 +508,321 @@ sealed interface GroupPickerAction {
     object JoinGroup : GroupPickerAction
     object Close : GroupPickerAction
     object OpenSubscriptions : GroupPickerAction
-    /** 点了自有 relay 群组行：进自有群组页管理成员 / 邀请码。 */
+    /** 已加入群组展开区「管理群组」：进自有群组页管邀请码 / 退出。 */
     data class OwnGroupPicked(val groupId: String) : GroupPickerAction
+    /** 已加入群组列表点成员：直达该成员互通面板。 */
+    data class OwnMemberPicked(
+        val deviceId: String,
+        val memberName: String,
+    ) : GroupPickerAction
+    /** 群组页功能宫格点功能：先选成员，选完直接发起请求。 */
+    data class FeaturePicked(val feature: InteropFeature) : GroupPickerAction
+    /** 群组页功能宫格「更多功能」。 */
+    object MoreFeatures : GroupPickerAction
     data class GroupPicked(val group: GroupItemState) : GroupPickerAction
     data class GroupEditPicked(val group: GroupItemState) : GroupPickerAction
 }
 /**
- * 自有群组分区（relay 数据喂原 UI 选择器）：群名 + 成员数，
- * 点行进自有群组页。空 / 失败 / 游客都明示，不显示假数据。
+ * 已加入群组列表（relay /group/list 喂原 UI 群组页）：名称、
+ * 成员数、群主标记；点群组展开成员列表（/group/members），
+ * 点成员（非本人）进其互通面板。刷新、空状态、失败重试、
+ * 游客提示齐全，不显示假数据。
  */
 private fun LazyListScope.ownGroupsSection(
     isGuest: Boolean,
     groups: List<OwnGroup>?,
     error: String?,
+    loading: Boolean,
+    expandedGroupId: String?,
+    membersByGroup: Map<String, List<OwnGroupMember>>,
+    membersErrorByGroup: Map<String, String>,
+    membersLoadingGroupId: String?,
+    onRefresh: () -> Unit,
+    onToggleGroup: (OwnGroup) -> Unit,
+    onRetryMembers: () -> Unit,
     onClick: (GroupPickerAction) -> Unit,
 ) {
     item(key = "own_groups_title") {
-        Box(
+        Row(
             modifier = Modifier.fillMaxWidth()
                 .padding(horizontal = 20.dp, vertical = 4.dp)
                 .padding(top = 16.dp, bottom = 8.dp),
-            contentAlignment = Alignment.CenterStart,
+            verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "我的群组",
+                text = "已加入群组",
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                modifier = Modifier.weight(1f),
             )
+            if (!isGuest) {
+                TextButton(
+                    onClick = onRefresh,
+                    enabled = !loading,
+                ) { Text(if (loading) "刷新中…" else "刷新") }
+            }
         }
     }
     when {
         isGuest -> item(key = "own_groups_guest") {
-            OwnGroupsHint("登录后可以创建和加入群组")
+            OwnGroupsHint("登录后可以创建和加入群组，已加入的群组会显示在这里")
         }
-        error != null -> item(key = "own_groups_error") {
-            OwnGroupsHint(error)
-        }
-        groups == null -> item(key = "own_groups_loading") {
-            OwnGroupsHint("正在加载群组…")
-        }
-        groups.isEmpty() -> item(key = "own_groups_empty") {
-            OwnGroupsHint("暂无群组，点下方新建或用邀请码加入")
-        }
-        else -> items(groups, key = { "own_" + it.groupId }) { group ->
+        groups == null && error == null -> item(key = "own_groups_loading") {
             Row(
-                modifier = Modifier
-                    .padding(horizontal = 20.dp, vertical = 4.dp)
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(12.dp))
-                    .background(MaterialTheme.colors.surface)
-                    .clickable { onClick(GroupPickerAction.OwnGroupPicked(group.groupId)) }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                modifier = Modifier.fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Column(modifier = Modifier.weight(1f)) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = AppColors.accentDark,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.size(10.dp))
+                Text(
+                    text = "正在加载已加入群组…",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                )
+            }
+        }
+        groups.isNullOrEmpty() && error != null -> item(key = "own_groups_error") {
+            Column(modifier = Modifier.fillMaxWidth()) {
+                OwnGroupsHint("已加入群组加载失败：$error")
+                TextButton(
+                    onClick = onRefresh,
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                ) { Text("重新加载") }
+            }
+        }
+        groups.isNullOrEmpty() -> item(key = "own_groups_empty") {
+            OwnGroupsHint("还没有加入群组，点下方「创建新群组」，或用邀请码加入")
+        }
+        else -> {
+            if (error != null) {
+                item(key = "own_groups_refresh_error") {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 20.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "刷新失败，显示的是上次的列表：$error",
+                            fontSize = 13.sp,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = onRefresh) { Text("重试") }
+                    }
+                }
+            }
+            items(groups, key = { "own_" + it.groupId }) { group ->
+                OwnGroupCard(
+                    group = group,
+                    expanded = expandedGroupId == group.groupId,
+                    members = membersByGroup[group.groupId],
+                    membersError = membersErrorByGroup[group.groupId],
+                    membersLoading = membersLoadingGroupId == group.groupId,
+                    onToggle = { onToggleGroup(group) },
+                    onRetryMembers = onRetryMembers,
+                    onClick = onClick,
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun OwnGroupCard(
+    group: OwnGroup,
+    expanded: Boolean,
+    members: List<OwnGroupMember>?,
+    membersError: String?,
+    membersLoading: Boolean,
+    onToggle: () -> Unit,
+    onRetryMembers: () -> Unit,
+    onClick: (GroupPickerAction) -> Unit,
+) {
+    val isOwner = group.role == "owner"
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 20.dp, vertical = 4.dp)
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(horizontal = 16.dp, vertical = 12.dp),
+    ) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(8.dp))
+                .clickable(onClick = onToggle)
+                .padding(vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(AppColors.accent.copy(alpha = 0.22f)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = group.name.trim().take(1).ifEmpty { "群" },
+                    fontWeight = FontWeight.Bold,
+                    color = AppColors.accentDark,
+                )
+            }
+            Spacer(Modifier.size(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
                         text = group.name,
                         fontWeight = FontWeight.SemiBold,
                     )
-                    Text(
-                        text = "${group.memberCount} 位成员",
-                        fontSize = 12.sp,
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
-                    )
+                    if (isOwner) {
+                        Spacer(Modifier.size(6.dp))
+                        Text(
+                            text = "群主",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.accentDark,
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(6.dp))
+                                .background(AppColors.accent.copy(alpha = 0.20f))
+                                .padding(horizontal = 6.dp, vertical = 2.dp),
+                        )
+                    }
                 }
-                Icon(
-                    painter = CoreAppIcons.ChevronRight.asPainterResource(),
-                    modifier = Modifier.size(24.dp),
-                    contentDescription = null,
-                    tint = MaterialTheme.colors.primary,
+                Text(
+                    text = "${group.memberCount} 位成员 · " +
+                        "${if (isOwner) "我是群主" else "成员"} · 点看成员",
+                    fontSize = 12.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
             }
+            Text(
+                text = if (expanded) "收起" else "成员",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.accentDark,
+            )
+        }
+
+        if (expanded) {
+            Spacer(Modifier.height(10.dp))
+            when {
+                membersLoading && members == null -> Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(18.dp),
+                        color = AppColors.accentDark,
+                        strokeWidth = 2.dp,
+                    )
+                    Spacer(Modifier.size(10.dp))
+                    Text("正在加载成员…", fontSize = 13.sp)
+                }
+                membersError != null && members.isNullOrEmpty() -> Column {
+                    Text(
+                        text = "成员列表加载失败：$membersError",
+                        fontSize = 13.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                    )
+                    TextButton(onClick = onRetryMembers) { Text("重新加载成员") }
+                }
+                members.isNullOrEmpty() -> Text(
+                    text = "成员列表暂时为空，点上方「刷新」后重试。",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                )
+                else -> {
+                    if (membersError != null) {
+                        Text(
+                            text = "成员刷新失败，显示的是上次的列表：$membersError",
+                            fontSize = 12.sp,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                    }
+                    members.forEach { member ->
+                        OwnMemberRow(
+                            member = member,
+                            onClick = {
+                                onClick(
+                                    GroupPickerAction.OwnMemberPicked(
+                                        deviceId = member.deviceId,
+                                        memberName = member.displayName
+                                            ?: "未命名设备",
+                                    )
+                                )
+                            },
+                        )
+                    }
+                    Text(
+                        text = "点一位成员进互通面板，每项都要对方同意后才开始。",
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+                        modifier = Modifier.padding(top = 6.dp),
+                    )
+                }
+            }
+            TextButton(
+                onClick = {
+                    onClick(GroupPickerAction.OwnGroupPicked(group.groupId))
+                },
+            ) { Text("管理群组（邀请码 / 退出）") }
+        }
+    }
+}
+
+@Composable
+private fun OwnMemberRow(
+    member: OwnGroupMember,
+    onClick: () -> Unit,
+) {
+    val name = member.displayName ?: "未命名设备"
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .then(
+                if (member.isMe) Modifier else Modifier.clickable(onClick = onClick)
+            )
+            .padding(vertical = 6.dp, horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(34.dp)
+                .clip(CircleShape)
+                .background(AppColors.accent.copy(alpha = 0.18f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = name.trim().take(1).ifEmpty { "家" },
+                fontWeight = FontWeight.Bold,
+                color = AppColors.accentDark,
+            )
+        }
+        Spacer(Modifier.size(10.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = name + if (member.isMe) "（我）" else "",
+                fontSize = 14.sp,
+            )
+            Text(
+                text = if (member.role == "owner") "群主" else "成员",
+                fontSize = 12.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+            )
+        }
+        if (!member.isMe) {
+            Text(
+                text = "互通 ›",
+                fontSize = 13.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = AppColors.accentDark,
+            )
         }
     }
 }

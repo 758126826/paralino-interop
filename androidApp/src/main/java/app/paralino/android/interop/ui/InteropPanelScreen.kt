@@ -191,6 +191,11 @@ data class InteropFeatureStatus(
     val state: InteropConsentState = InteropConsentState.IDLE,
     val detailText: String? = null,
     val elapsedSeconds: Long? = null,
+    /**
+     * 对方已常设授权本项（图标粉红「已授权」）。仅显示口径，
+     * 免弹与否由对方手机判定；查看中（ACTIVE）图标更亮+呼吸+角标。
+     */
+    val authorized: Boolean = false,
 )
 
 /** accent 在当前主题下的可读版本：浅色用 accentDark，深色用 accentLight（仿原作者卡片配色）。 */
@@ -469,7 +474,17 @@ fun InteropPanelScreen(
 ) {
     val byFeature = statuses.associateBy { it.feature }
     val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
-    val activeCount = ordered.count { it.state == InteropConsentState.ACTIVE }
+    // 八项常设功能都已授权：不再显示说明大段文字，图标明亮状态即权限状态。
+    val standingFeatures = listOf(
+        InteropFeature.LOCATION, InteropFeature.ALBUM,
+        InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE,
+        InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK,
+        InteropFeature.MIC, InteropFeature.APPS_USAGE,
+    )
+    val allAuthorized = standingFeatures.all { feature ->
+        byFeature[feature]?.authorized == true ||
+            byFeature[feature]?.state == InteropConsentState.ACTIVE
+    }
 
     Column(
         modifier = modifier
@@ -527,7 +542,11 @@ fun InteropPanelScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = memberSubtitle ?: "互通确认 · 对方同意后才能查看",
+                    text = if (allAuthorized) {
+                        "已互通授权 · 点图标查看"
+                    } else {
+                        memberSubtitle ?: "对方同意一次，全部功能开通"
+                    },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -539,51 +558,20 @@ fun InteropPanelScreen(
 
         Spacer(Modifier.height(18.dp))
 
-        // 共享中常驻提示（面板内版本；全局常驻条用 SharingStatusBar 挂在页面顶部）
-        if (activeCount > 0) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(AppColors.accentDark.copy(alpha = if (MaterialTheme.colors.isLight) 0.12f else 0.28f))
-                    .border(
-                        width = 1.dp,
-                        color = AppColors.accent.copy(alpha = 0.45f),
-                        shape = RoundedCornerShape(16.dp),
-                    )
-                    .padding(horizontal = 16.dp, vertical = 12.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(9.dp)
-                        .clip(CircleShape)
-                        .background(AppColors.accent),
-                )
-                Spacer(Modifier.width(10.dp))
-                Text(
-                    text = "正在共享 $activeCount 项 · 对方手机上同步显示，可随时停止",
-                    style = MaterialTheme.typography.body2.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        color = interopAccentContent(),
-                    ),
-                )
-            }
+        if (!allAuthorized) {
+            Text(
+                text = "选择要查看的内容",
+                style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = "对方点一次「同意」即开通全部功能并允许保存，之后不再逐项弹窗；粉红图标 = 已授权。",
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+            )
             Spacer(Modifier.height(16.dp))
         }
-
-        Text(
-            text = "选择要查看的内容",
-            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
-        )
-        Spacer(Modifier.height(4.dp))
-        Text(
-            text = "每一项都要单独请求，对方点「同意」或长期授权命中后才会开始；拒绝或过期会明确告诉你。",
-            style = MaterialTheme.typography.body2.copy(
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
-            ),
-        )
-        Spacer(Modifier.height(16.dp))
 
         // 八入口两列网格（用行排布而非 Lazy 网格，方便整页滚动 / 嵌入成员详情页）
         ordered.chunked(2).forEach { rowItems ->
@@ -629,9 +617,8 @@ fun InteropPanelScreen(
         if (onStandingClick != null) {
             InteropEntryActionCard(
                 icon = CoreAppIcons.ShieldLock.asPainterResource(),
-                title = "长期授权（免频繁点确定）",
-                subtitle = standingText
-                    ?: "一次授权、长期有效、随时可撤销 · 命中后不再弹同意窗",
+                title = "授权设置（逐项开关）",
+                subtitle = standingText ?: "逐项关闭或撤销授权",
                 onClick = onStandingClick,
             )
             Spacer(Modifier.height(12.dp))
@@ -660,32 +647,30 @@ fun InteropPanelScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        Spacer(Modifier.height(8.dp))
-
-        // 底部隐私说明
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .clip(RoundedCornerShape(16.dp))
-                .background(MaterialTheme.colors.surface)
-                .padding(16.dp),
-        ) {
-            Icon(
-                painter = CoreAppIcons.ShieldLock.asPainterResource(),
-                contentDescription = null,
-                modifier = Modifier.size(22.dp),
-                tint = interopAccentContent(),
-            )
-            Spacer(Modifier.width(12.dp))
-            Text(
-                text = "没有静默查看：未设置长期授权时每次请求对方都会收到弹窗；" +
-                    "设置了长期授权的项目会按授权自动开始并常驻提示，可随时停止或撤销。" +
-                    "每次开始、停止、拒绝都会留下记录。",
-                style = MaterialTheme.typography.body2.copy(
-                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
-                    lineHeight = 20.sp,
-                ),
-            )
+        if (!allAuthorized) {
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colors.surface)
+                    .padding(16.dp),
+            ) {
+                Icon(
+                    painter = CoreAppIcons.ShieldLock.asPainterResource(),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = interopAccentContent(),
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(
+                    text = "没有静默查看：共享中常驻提示，可随时停止或撤销，每次都有记录。",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                        lineHeight = 20.sp,
+                    ),
+                )
+            }
         }
 
         // 付费入口低调放页面最底部小字卡，不占顶部；点付费功能
@@ -782,15 +767,11 @@ private fun InteropFeatureCard(
         isProblem -> AppColors.redMain.copy(alpha = 0.06f)
         else -> MaterialTheme.colors.surface
     }
-    val iconBg = when {
-        isActive -> AppColors.accent.copy(alpha = 0.22f)
-        isProblem -> AppColors.redMain.copy(alpha = 0.12f)
-        else -> MaterialTheme.colors.background
-    }
-    val iconTint = when {
-        isActive -> interopAccentContent()
-        isProblem -> AppColors.redMain
-        else -> MaterialTheme.colors.onSurface.copy(alpha = 0.72f)
+    // 图标明亮状态即权限状态：正常色=未授权，粉红=已授权，查看中更亮+呼吸+角标。
+    val iconState = when {
+        isActive -> FeatureIconState.ACTIVE
+        status.authorized -> FeatureIconState.AUTHORIZED
+        else -> FeatureIconState.NORMAL
     }
 
     Column(
@@ -818,20 +799,13 @@ private fun InteropFeatureCard(
             horizontalArrangement = Arrangement.SpaceBetween,
             verticalAlignment = Alignment.Top,
         ) {
-            Box(
-                modifier = Modifier
-                    .size(46.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(iconBg),
-                contentAlignment = Alignment.Center,
-            ) {
-                Icon(
-                    painter = status.feature.iconPainter(),
-                    contentDescription = null,
-                    modifier = Modifier.size(25.dp),
-                    tint = iconTint,
-                )
-            }
+            FeatureStateIcon(
+                painter = status.feature.iconPainter(),
+                state = iconState,
+                size = 46.dp,
+                iconSize = 25.dp,
+                featureTitle = status.feature.title,
+            )
             if (locked) {
                 PaidLockBadge()
             } else if (freeHalfCapture) {
@@ -852,30 +826,30 @@ private fun InteropFeatureCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        Spacer(Modifier.height(2.dp))
-        Text(
-            text = status.detailText ?: status.feature.description,
-            style = MaterialTheme.typography.body2.copy(
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
-            ),
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis,
-            modifier = Modifier.heightIn(min = 34.dp),
-        )
-        Spacer(Modifier.height(10.dp))
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        if (state == InteropConsentState.WAITING || isProblem) {
+            Spacer(Modifier.height(8.dp))
             InteropStatusPill(state = state)
-            if (isActive && status.elapsedSeconds != null) {
-                Spacer(Modifier.width(8.dp))
+            if (!status.detailText.isNullOrBlank()) {
+                Spacer(Modifier.height(6.dp))
                 Text(
-                    text = formatInteropDuration(status.elapsedSeconds),
-                    style = MaterialTheme.typography.caption.copy(
-                        fontWeight = FontWeight.SemiBold,
-                        color = interopAccentContent(),
+                    text = status.detailText,
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis,
                 )
             }
+        } else if (isActive && status.elapsedSeconds != null) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = formatInteropDuration(status.elapsedSeconds),
+                style = MaterialTheme.typography.caption.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    color = interopAccentContent(),
+                ),
+            )
         }
         if (isActive) {
             Spacer(Modifier.height(12.dp))
@@ -912,8 +886,8 @@ private fun InteropFeatureCard(
 }
 
 private fun previewStatuses(): List<InteropFeatureStatus> = listOf(
-    InteropFeatureStatus(InteropFeature.LOCATION, InteropConsentState.ACTIVE, elapsedSeconds = 754),
-    InteropFeatureStatus(InteropFeature.ALBUM, InteropConsentState.IDLE),
+    InteropFeatureStatus(InteropFeature.LOCATION, InteropConsentState.ACTIVE, elapsedSeconds = 754, authorized = true),
+    InteropFeatureStatus(InteropFeature.ALBUM, InteropConsentState.IDLE, authorized = true),
     InteropFeatureStatus(InteropFeature.SCREEN_LIVE, InteropConsentState.WAITING),
     InteropFeatureStatus(InteropFeature.SCREEN_CAPTURE, InteropConsentState.REJECTED, detailText = "今天 14:32 对方拒绝"),
     InteropFeatureStatus(InteropFeature.CAMERA_FRONT, InteropConsentState.IDLE),

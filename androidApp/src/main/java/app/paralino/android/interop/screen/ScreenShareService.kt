@@ -90,6 +90,29 @@ class ScreenShareService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 主线程入口全兜底：startForeground/getMediaProjection/
+        // createVirtualDisplay 在授权失效、后台限制下都抛异常，
+        // 未捕获直接闪退被看方；失败转明示+停服务。
+        try {
+            return handleStartCommand(intent)
+        } catch (error: Throwable) {
+            val reason = "屏幕共享启动失败：${error.message ?: "系统拒绝启动"}" +
+                "（请保持应用在前台，重新请求并在系统弹窗点「立即开始」）"
+            runCatching { failSingleShot(IllegalStateException(reason)) }
+            runCatching {
+                ScreenShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    reason,
+                )
+            }
+            runCatching { releaseCapture() }
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
+        }
+    }
+
+    private fun handleStartCommand(intent: Intent?): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSharing("用户点击通知停止")
@@ -119,44 +142,82 @@ class ScreenShareService : Service() {
         singleShotHandled = false
         maskingUnavailableNotified = false
         maskingSettingsCheckedAtMs = 0L
-        CompactShareNotification.ensureChannel(
-            context = this,
-            channelId = CHANNEL_ID,
-            channelName = "屏幕共享",
-            description = "互通屏幕共享进行中时显示，可随时停止",
-            legacyChannelId = LEGACY_CHANNEL_ID,
-        )
+        runCatching {
+            CompactShareNotification.ensureChannel(
+                context = this,
+                channelId = CHANNEL_ID,
+                channelName = "屏幕共享",
+                description = "互通屏幕共享进行中时显示，可随时停止",
+                legacyChannelId = LEGACY_CHANNEL_ID,
+            )
+        }
         // 1) 先进入前台（Android 14+ 顺序要求），通知常驻且带停止 Action。
         val notification = buildNotification()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            startForeground(
-                NOTIFICATION_ID,
-                notification,
-                ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
-            )
+        val foregroundOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            runCatching {
+                startForeground(
+                    NOTIFICATION_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
+                )
+            }.isSuccess || runCatching {
+                @Suppress("DEPRECATION")
+                startForeground(NOTIFICATION_ID, notification)
+            }.isSuccess
         } else {
-            @Suppress("DEPRECATION")
-            startForeground(NOTIFICATION_ID, notification)
+            runCatching {
+                @Suppress("DEPRECATION")
+                startForeground(NOTIFICATION_ID, notification)
+            }.isSuccess
+        }
+        if (!foregroundOk) {
+            val reason = "屏幕共享启动被系统拒绝（请保持应用在前台后重新请求）"
+            failSingleShot(IllegalStateException(reason))
+            runCatching {
+                ScreenShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    reason,
+                )
+            }
+            stopSelf()
+            return
         }
 
         // 2) 再取 MediaProjection 并注册回调（系统收回授权时 onStop 会触发）。
         val manager = getSystemService(MediaProjectionManager::class.java)
-        val projection = manager?.getMediaProjection(resultCode, data)
+        // 授权结果被复用/过期时 getMediaProjection 抛 SecurityException。
+        val projection = runCatching {
+            manager?.getMediaProjection(resultCode, data)
+        }.getOrNull()
         if (projection == null) {
             failSingleShot(IllegalStateException("getMediaProjection 返回 null"))
             stopSharing("无法创建 MediaProjection")
             return
         }
         mediaProjection = projection
-        projection.registerCallback(
-            object : MediaProjection.Callback() {
-                override fun onStop() {
-                    // 用户在系统界面停止共享、或授权被收回时走到这里。
-                    stopSharing("系统停止了屏幕共享授权", fromProjectionCallback = true)
-                }
-            },
-            null,
-        )
+        runCatching {
+            projection.registerCallback(
+                object : MediaProjection.Callback() {
+                    override fun onStop() {
+                        // 用户在系统界面停止共享、或授权被收回时走到这里。
+                        runCatching {
+                            stopSharing(
+                                "系统停止了屏幕共享授权",
+                                fromProjectionCallback = true,
+                            )
+                        }
+                    }
+                },
+                null,
+            )
+        }.onFailure { error ->
+            failSingleShot(
+                IllegalStateException("屏幕共享授权注册失败：${error.message}"),
+            )
+            stopSharing("屏幕共享授权注册失败")
+            return
+        }
 
         // 3) 最后创建 VirtualDisplay + ImageReader 采集帧。
         val metrics = screenMetrics()
@@ -164,33 +225,56 @@ class ScreenShareService : Service() {
         val height = metrics.second
         val densityDpi = metrics.third
 
-        captureThread = HandlerThread("interop-screen-capture").apply { start() }
-        val handler = Handler(captureThread!!.looper)
+        val thread = HandlerThread("interop-screen-capture").apply { start() }
+        captureThread = thread
+        val handler = Handler(thread.looper)
 
-        val reader = ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
+        val reader = runCatching {
+            ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, MAX_IMAGES)
+        }.getOrNull()
+        if (reader == null) {
+            failSingleShot(IllegalStateException("屏幕采集通道创建失败"))
+            stopSharing("屏幕采集通道创建失败")
+            return
+        }
         imageReader = reader
         reader.setOnImageAvailableListener({ r ->
-            val image = r.acquireLatestImage() ?: return@setOnImageAvailableListener
+            // 采集线程全兜底：acquire/处理/close 任一抛错都不能崩进程。
+            val image = runCatching { r.acquireLatestImage() }.getOrNull()
+                ?: return@setOnImageAvailableListener
             try {
-                onCapturedFrame(image)
+                runCatching { onCapturedFrame(image) }
             } finally {
-                image.close()
+                runCatching { image.close() }
             }
         }, handler)
 
-        virtualDisplay = projection.createVirtualDisplay(
-            "interop-screen-share",
-            width,
-            height,
-            densityDpi,
-            DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
-            reader.surface,
-            null,
-            handler,
-        )
+        virtualDisplay = runCatching {
+            projection.createVirtualDisplay(
+                "interop-screen-share",
+                width,
+                height,
+                densityDpi,
+                DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR,
+                reader.surface,
+                null,
+                handler,
+            )
+        }.getOrNull()
+        if (virtualDisplay == null) {
+            failSingleShot(
+                IllegalStateException(
+                    "屏幕共享画面创建失败（系统授权可能已失效，请重新请求）",
+                ),
+            )
+            stopSharing("屏幕共享画面创建失败")
+            return
+        }
 
         if (!singleShot) {
-            ScreenShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)
+            runCatching {
+                ScreenShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)
+            }
         }
     }
 
@@ -226,7 +310,12 @@ class ScreenShareService : Service() {
                 )
                 return
             }
-            sink.onFrame(image, image.timestamp)
+            runCatching { sink.onFrame(image, image.timestamp) }
+                .onFailure { error ->
+                    notifyMaskingUnavailableOnce(
+                        "屏幕画面发送失败：${error.message ?: "连接出错"}",
+                    )
+                }
         }
     }
 
@@ -341,10 +430,12 @@ class ScreenShareService : Service() {
         val callback = ScreenShareRuntime.singleShotCallback
         ScreenShareRuntime.singleShotCallback = null
         stopping = true
-        @Suppress("DEPRECATION")
-        stopForeground(true)
-        stopSelf()
-        callback?.invoke(result)
+        runCatching {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        runCatching { stopSelf() }
+        runCatching { callback?.invoke(result) }
     }
 
     /** 屏蔽是否启用（带节流缓存，避免逐帧读设置存储）。 */
@@ -352,7 +443,9 @@ class ScreenShareService : Service() {
         val now = System.currentTimeMillis()
         if (now - maskingSettingsCheckedAtMs >= ScreenMaskingPolicy.OCR_INTERVAL_MS) {
             maskingSettingsCheckedAtMs = now
-            cachedMaskingEnabled = ScreenShareRuntime.maskingSettings().enabled
+            cachedMaskingEnabled = runCatching {
+                ScreenShareRuntime.maskingSettings().enabled
+            }.getOrDefault(true)
         }
         return cachedMaskingEnabled
     }
@@ -360,14 +453,14 @@ class ScreenShareService : Service() {
     private fun notifyMaskingUnavailableOnce(reason: String) {
         if (maskingUnavailableNotified) return
         maskingUnavailableNotified = true
-        ScreenShareRuntime.onMaskingUnavailable?.invoke(reason)
+        runCatching { ScreenShareRuntime.onMaskingUnavailable?.invoke(reason) }
     }
 
     private fun failSingleShot(error: Throwable) {
         if (!singleShot) return
         val callback = ScreenShareRuntime.singleShotCallback
         ScreenShareRuntime.singleShotCallback = null
-        callback?.invoke(Result.failure(error))
+        runCatching { callback?.invoke(Result.failure(error)) }
     }
 
     private fun stopSharing(reason: String, fromProjectionCallback: Boolean = false) {
@@ -386,31 +479,58 @@ class ScreenShareService : Service() {
             failSingleShot(IllegalStateException(reason))
         }
         val wasSharing = mediaProjection != null && !singleShot
-        releaseCapture()
+        runCatching { releaseCapture() }
         if (wasSharing) {
-            ScreenShareRuntime.frameSink?.onStopped(reason)
-            ScreenShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, reason)
+            runCatching { ScreenShareRuntime.frameSink?.onStopped(reason) }
+            runCatching {
+                ScreenShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    reason,
+                )
+            }
         }
-        @Suppress("DEPRECATION")
-        stopForeground(true)
-        stopSelf()
+        runCatching {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        runCatching { stopSelf() }
     }
 
     private fun releaseCapture() {
-        virtualDisplay?.release()
+        runCatching { virtualDisplay?.release() }
         virtualDisplay = null
-        imageReader?.close()
+        runCatching { imageReader?.close() }
         imageReader = null
         // stop() 会触发 Callback.onStop；stopping 标记保证不递归。
-        mediaProjection?.stop()
+        runCatching { mediaProjection?.stop() }
         mediaProjection = null
-        captureThread?.quitSafely()
+        runCatching { captureThread?.quitSafely() }
         captureThread = null
     }
 
     override fun onDestroy() {
-        maskingScope.cancel()
-        releaseCapture()
+        runCatching { maskingScope.cancel() }
+        // 经 stopService 直接销毁时也要给截屏一个失败结果、给上层停状态，
+        // 不能让对方一直等、界面一直挂着共享中。
+        if (singleShot && !singleShotHandled) {
+            runCatching {
+                failSingleShot(IllegalStateException("屏幕截取已停止，未发送任何画面"))
+            }
+        }
+        val wasSharing = mediaProjection != null && !singleShot
+        runCatching { releaseCapture() }
+        if (wasSharing && !stopping) {
+            stopping = true
+            runCatching { ScreenShareRuntime.frameSink?.onStopped("屏幕共享已停止") }
+            runCatching {
+                ScreenShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "屏幕共享已停止",
+                )
+            }
+        }
         super.onDestroy()
     }
 
@@ -476,28 +596,44 @@ class ScreenShareService : Service() {
          * 启动实时共享。[resultCode]/[data] 必须来自本次
          * createScreenCaptureIntent() 的 ActivityResult，不得复用旧授权。
          */
-        fun start(context: Context, resultCode: Int, data: Intent, peerDeviceId: String) {
+        /** 后台启动被系统拒绝时返回 false，绝不抛回系统授权回调闪退。 */
+        fun start(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            peerDeviceId: String,
+        ): Boolean {
             val intent = Intent(context, ScreenShareService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
-            ContextCompat.startForegroundService(context, intent)
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.isSuccess
         }
 
         /** 启动单帧截屏（同样需要本次系统授权结果）。 */
-        fun captureOnce(context: Context, resultCode: Int, data: Intent, peerDeviceId: String) {
+        fun captureOnce(
+            context: Context,
+            resultCode: Int,
+            data: Intent,
+            peerDeviceId: String,
+        ): Boolean {
             val intent = Intent(context, ScreenShareService::class.java)
                 .setAction(ACTION_CAPTURE_ONCE)
                 .putExtra(EXTRA_RESULT_CODE, resultCode)
                 .putExtra(EXTRA_RESULT_DATA, data)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
-            ContextCompat.startForegroundService(context, intent)
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.isSuccess
         }
 
-        fun stop(context: Context) {
-            val intent = Intent(context, ScreenShareService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+        fun stop(context: Context): Boolean {
+            // stopService 后台也可调用；startService(ACTION_STOP) 后台必崩。
+            val intent = Intent(context, ScreenShareService::class.java)
+            return runCatching { context.stopService(intent) }.getOrDefault(false)
         }
     }
 }
@@ -508,7 +644,11 @@ class ScreenShareService : Service() {
  * 不得直接编码发送/保存（见 ScreenShareService.maskAndEncodeScreenshot）。
  */
 internal fun imageToBitmap(image: Image): Bitmap {
-    val plane = image.planes.first()
+    val plane = image.planes.firstOrNull()
+        ?: throw IllegalStateException("屏幕帧格式不支持（无图像平面）")
+    require(image.width > 0 && image.height > 0 && plane.pixelStride > 0) {
+        "屏幕帧尺寸无效"
+    }
     val buffer = plane.buffer
     val pixelStride = plane.pixelStride
     val rowStride = plane.rowStride

@@ -5,10 +5,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
 import android.location.Location
-import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
-import android.os.Bundle
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -27,17 +25,16 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
-import androidx.compose.material.Slider
+import androidx.compose.material.Switch
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,10 +48,13 @@ import app.paralino.android.interop.borrowed.BorrowedEvent
 import app.paralino.android.interop.borrowed.BorrowedEventKind
 import app.paralino.android.interop.borrowed.BorrowedNotifier
 import app.paralino.android.interop.borrowed.BorrowedStore
+import app.paralino.android.interop.borrowed.FencePayload
 import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.GeofenceEngine
 import app.paralino.android.interop.borrowed.GroupEventReceiver
 import app.paralino.android.interop.borrowed.PlaceFence
+import app.paralino.android.interop.borrowed.TrackRecorder
+import app.paralino.android.interop.borrowed.TrackSession
 import app.paralino.android.interop.borrowed.TrackPoint
 import app.paralino.android.interop.extras.DeviceStatusProvider
 import app.paralino.android.interop.extras.DeviceStatusSnapshot
@@ -62,15 +62,10 @@ import app.paralino.android.interop.parity.ParityClient
 import app.paralino.android.interop.parity.ParityDeviceStatus
 import app.paralino.android.interop.parity.ParityKind
 import app.paralino.android.interop.parity.ParityResult
-import app.paralino.android.interop.parity.parityBoolean
-import app.paralino.android.interop.parity.parityDouble
-import app.paralino.android.interop.parity.parityInt
-import app.paralino.android.interop.parity.parityString
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -78,8 +73,9 @@ import kotlinx.coroutines.launch
  * 到达提醒。嵌在原「更多功能」页（FeatureParityScreen），白玉嫩粉样式
  * 与原页一致。来源与许可见 BORROWED_IDEAS.md，均为概念借鉴后自研。
  *
- * 同意门禁：只用本机自己的位置；记录与检测都要本机用户点开，
- * 离开页面即停监听；SOS 要二次确认。事件先落本机发件箱，再经
+ * 同意门禁：只用本机自己的位置；位置共享开启时自动记录轨迹
+ * （默认开、本卡可关，常驻通知+本卡状态明示，共享没开不记），
+ * 手动记录由本机用户点开；SOS 要二次确认。事件先落本机发件箱，再经
  * relay 群事件信箱投递给群组成员（GroupEventReceiver 轮询加
  * WebSocket 双通道收取）；服务器确认前文案如实写「待投递」。
  */
@@ -98,12 +94,19 @@ fun BorrowedSafetyCard(
     var presence by remember {
         mutableStateOf<Map<String, GeofenceEngine.Presence>>(emptyMap())
     }
-    var track by remember { mutableStateOf<List<TrackPoint>>(emptyList()) }
+    var sessions by remember { mutableStateOf<List<TrackSession>>(emptyList()) }
+    var autoTrack by remember { mutableStateOf(store.autoTrackEnabled()) }
+    var sampleIntervalSec by remember {
+        mutableStateOf(store.trackSampleIntervalSec())
+    }
+    var viewingSession by remember { mutableStateOf<TrackSession?>(null) }
+    var deletingSession by remember { mutableStateOf<TrackSession?>(null) }
+    var confirmClearAllTracks by remember { mutableStateOf(false) }
+    val recorderState by TrackRecorder.state.collectAsState()
     var events by remember { mutableStateOf<List<BorrowedEvent>>(emptyList()) }
     var receivedEvents by remember {
         mutableStateOf<List<BorrowedEvent>>(emptyList())
     }
-    var recording by remember { mutableStateOf(false) }
     var message by remember { mutableStateOf<String?>(null) }
     var showSosConfirm by remember { mutableStateOf(false) }
     var deviceStatus by remember {
@@ -112,12 +115,10 @@ fun BorrowedSafetyCard(
     var groupStatuses by remember {
         mutableStateOf<List<ParityDeviceStatus>>(emptyList())
     }
-    var replayFraction by remember { mutableStateOf(0f) }
-    var replayPlaying by remember { mutableStateOf(false) }
     var pendingAction by remember { mutableStateOf<String?>(null) }
 
     fun refreshLocal() {
-        track = store.loadTrack()
+        sessions = store.loadTrackSessions()
         events = store.loadEvents()
         receivedEvents = store.loadReceived()
         presence = store.loadFencePresence()
@@ -206,13 +207,13 @@ fun BorrowedSafetyCard(
             pendingAction = "record"
             return
         }
-        recording = true
-        message = "正在记录我的轨迹（只存本机），点「停止记录」或离开本页即停。"
-        lastKnownPoint()?.let { point ->
-            store.appendTrackPoint(point)
-            evaluateFences(point)
-            refreshLocal()
+        if (TrackRecorder.startManual(context.applicationContext)) {
+            message = "正在手动记录我的轨迹（只存本机），" +
+                "通知栏会常驻显示；点「停止手动记录」即停。"
+        } else {
+            message = "轨迹没有开始记录：请确认定位权限与定位开关。"
         }
+        refreshLocal()
     }
 
     fun checkNow() {
@@ -300,63 +301,13 @@ fun BorrowedSafetyCard(
         permissionLauncher.launch(permissions.toTypedArray())
     }
 
-    // 记录期间的位置监听：离开页面或停止记录即移除，不后台常驻。
-    val fencesState = rememberUpdatedState(fences)
-    val evaluateState = rememberUpdatedState<(TrackPoint) -> Unit> { point ->
-        evaluateFences(point)
-    }
-    DisposableEffect(recording) {
-        if (!recording) {
-            onDispose { }
-        } else {
-            val manager = context.getSystemService(Context.LOCATION_SERVICE)
-                as? LocationManager
-            val listener = object : LocationListener {
-                override fun onLocationChanged(location: Location) {
-                    val point = location.toTrackPoint()
-                    if (store.appendTrackPoint(point)) {
-                        track = store.loadTrack()
-                    }
-                    if (fencesState.value.isNotEmpty()) {
-                        evaluateState.value(point)
-                    }
-                }
-
-                @Deprecated("旧系统回调，保留空实现兼容")
-                override fun onStatusChanged(
-                    provider: String?,
-                    status: Int,
-                    extras: Bundle?,
-                ) {
-                }
-
-                override fun onProviderEnabled(provider: String) {}
-                override fun onProviderDisabled(provider: String) {}
-            }
-            if (manager != null && hasLocationPermission()) {
-                listOf(
-                    LocationManager.GPS_PROVIDER,
-                    LocationManager.NETWORK_PROVIDER,
-                ).forEach { provider ->
-                    runCatching {
-                        if (manager.isProviderEnabled(provider)) {
-                            manager.requestLocationUpdates(
-                                provider, 10_000L, 10f, listener,
-                            )
-                        }
-                    }
-                }
-            }
-            onDispose {
-                runCatching { manager?.removeUpdates(listener) }
-            }
-        }
-    }
-
     LaunchedEffect(groupId) {
         // 启动信箱接收器（轮询加 WebSocket，进程内一份）并立即
         // 同步一轮：投递发件箱、补收离线期间的家人事件。
         GroupEventReceiver.start(context.applicationContext)
+        TrackRecorder.start(context.applicationContext)
+        autoTrack = store.autoTrackEnabled()
+        sampleIntervalSec = store.trackSampleIntervalSec()
         refreshLocal()
         syncMailbox()
         deviceStatus = runCatching {
@@ -365,32 +316,29 @@ fun BorrowedSafetyCard(
         val loaded = mutableListOf<PlaceFence>()
         val personal = parityClient.listRecords(ParityKind.PLACE, "personal")
         if (personal is ParityResult.Success) {
-            loaded += personal.data.mapNotNull { it.toPlaceFence() }
+            loaded += personal.data.mapNotNull { FencePayload.fromRecord(it) }
         }
         if (groupId != null) {
             val group = parityClient.listRecords(
                 ParityKind.PLACE, "group", groupId,
             )
             if (group is ParityResult.Success) {
-                loaded += group.data.mapNotNull { it.toPlaceFence() }
+                loaded += group.data.mapNotNull { FencePayload.fromRecord(it) }
             }
             val statuses = parityClient.deviceStatuses(groupId)
             if (statuses is ParityResult.Success) {
                 groupStatuses = statuses.data
             }
         }
-        fences = loaded.distinctBy { it.recordId }
-    }
-
-    LaunchedEffect(replayPlaying) {
-        while (replayPlaying) {
-            delay(120L)
-            replayFraction += 0.01f
-            if (replayFraction >= 1f) {
-                replayFraction = 1f
-                replayPlaying = false
-            }
+        val serverFences = loaded.distinctBy { it.recordId }
+        // 本机缓存里断网建/改、还没同步到 relay 的围栏保留展示并参与判定；
+        // 服务器已有的以服务器为准，随后回写本机缓存供共享期间判定。
+        val pendingLocal = store.loadLocalFences().filter { local ->
+            local.pendingSync &&
+                serverFences.none { it.recordId == local.recordId }
         }
+        fences = serverFences + pendingLocal
+        store.saveLocalFences(fences)
     }
 
     if (showSosConfirm) {
@@ -417,6 +365,78 @@ fun BorrowedSafetyCard(
         )
     }
 
+    viewingSession?.let { session ->
+        TrackMapDialog(
+            session = session,
+            onDismiss = { viewingSession = null },
+            onDeleteRequest = {
+                viewingSession = null
+                deletingSession = session
+            },
+        )
+    }
+    deletingSession?.let { session ->
+        AlertDialog(
+            onDismissRequest = { deletingSession = null },
+            title = { Text("删除这段轨迹？") },
+            text = {
+                Text(
+                    "将删除 ${formatTime(session.startedAtMs)} 的一段轨迹" +
+                        "（${session.points.size} 个点），删后不能恢复。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    store.deleteTrackSession(session.id)
+                    TrackRecorder.onTracksChangedExternally(
+                        context.applicationContext,
+                    )
+                    deletingSession = null
+                    refreshLocal()
+                    message = "这段轨迹已删除。"
+                }) {
+                    Text("确定删除", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingSession = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+    if (confirmClearAllTracks) {
+        AlertDialog(
+            onDismissRequest = { confirmClearAllTracks = false },
+            title = { Text("删除全部轨迹？") },
+            text = {
+                Text(
+                    "将删除本机全部 ${sessions.size} 段轨迹，删后不能恢复。" +
+                        "正在记录的段也会一并清除。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    TrackRecorder.stopManual()
+                    store.clearTrack()
+                    TrackRecorder.onTracksChangedExternally(
+                        context.applicationContext,
+                    )
+                    confirmClearAllTracks = false
+                    refreshLocal()
+                    message = "本机全部轨迹已删除。"
+                }) {
+                    Text("确定全部删除", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmClearAllTracks = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -435,8 +455,9 @@ fun BorrowedSafetyCard(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "轨迹回放、到达/离开提醒、设备状态和 SOS。" +
-                    "只用你自己的位置：记录和检测都要你点开，可随时停止；" +
+                "轨迹记录与回放、到达/离开提醒、设备状态和 SOS。" +
+                    "只用你自己的位置：位置共享开启时自动记录轨迹" +
+                    "（默认开，下面可关；记录时通知栏常驻明示），" +
                     "轨迹只存本机。到达/SOS 事件经群组信箱通知成员，" +
                     "还没投递成功的会如实显示「待投递」。",
                 style = MaterialTheme.typography.body2,
@@ -511,70 +532,147 @@ fun BorrowedSafetyCard(
                 ) { Text("上报到群组") }
             }
 
-            // ---------------- 轨迹回放 ----------------
+            // ---------------- 轨迹记录 ----------------
             Spacer(Modifier.height(12.dp))
-            SectionTitle("我的轨迹回放")
+            SectionTitle("我的轨迹记录")
+            // 正在记录必须明示：状态行 + 常驻通知，绝不静默。
             Text(
-                if (track.isEmpty()) {
-                    "还没有轨迹。点「开始记录」后走动一段，" +
-                        "回来就能拖动回放；轨迹只存本机。"
+                recorderState.statusText(),
+                style = MaterialTheme.typography.body2,
+                color = if (recorderState.recording) {
+                    AppColors.accentDark
                 } else {
-                    "共 ${track.size} 个点 · 总长 " +
-                        GeoTrack.humanDistance(
-                            GeoTrack.totalDistanceMeters(track),
-                        ) +
-                        " · 时长 " +
-                        GeoTrack.humanDuration(GeoTrack.durationMs(track))
+                    MaterialTheme.colors.onSurface.copy(alpha = 0.72f)
                 },
+                fontWeight = if (recorderState.recording) {
+                    FontWeight.Bold
+                } else {
+                    FontWeight.Normal
+                },
+            )
+            Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
+                Text(
+                    "位置共享时自动记录轨迹（默认开）",
+                    style = MaterialTheme.typography.body2,
+                    modifier = Modifier.weight(1f),
+                )
+                Switch(
+                    checked = autoTrack,
+                    onCheckedChange = { enabled ->
+                        autoTrack = enabled
+                        store.setAutoTrackEnabled(enabled)
+                        TrackRecorder.onAutoTrackSettingChanged(
+                            context.applicationContext,
+                        )
+                        message = if (enabled) {
+                            "已开启：位置共享开启时自动记录轨迹，" +
+                                "记录时通知栏常驻明示，只存本机。"
+                        } else {
+                            "已关闭自动记录：位置共享时也不再记录轨迹；" +
+                                "手动记录仍可点开。"
+                        }
+                        refreshLocal()
+                    },
+                )
+            }
+            Text(
+                "采样间隔（越短越细、越耗电）",
                 style = MaterialTheme.typography.body2,
             )
-            if (track.size >= 2) {
-                val replayPoint = GeoTrack.pointAtFraction(track, replayFraction)
-                Slider(
-                    value = replayFraction,
-                    onValueChange = {
-                        replayFraction = it
-                        replayPlaying = false
-                    },
-                    valueRange = 0f..1f,
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                if (replayPoint != null) {
-                    Text(
-                        "回放位置：${formatTime(replayPoint.capturedAtMs)} · " +
-                            "%.6f, %.6f".format(replayPoint.lat, replayPoint.lng),
-                        style = MaterialTheme.typography.body2,
-                    )
-                }
-                Row {
+            Row {
+                listOf(5, 10, 30, 60).forEach { seconds ->
+                    val selected = sampleIntervalSec == seconds
                     OutlinedButton(
                         onClick = {
-                            if (replayFraction >= 1f) replayFraction = 0f
-                            replayPlaying = !replayPlaying
+                            sampleIntervalSec = seconds
+                            store.setTrackSampleIntervalSec(seconds)
+                            message = "采样间隔已改为 $seconds 秒" +
+                                "（下次开始记录时生效）。"
                         },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text(if (replayPlaying) "暂停回放" else "播放回放") }
-                    Spacer(Modifier.padding(horizontal = 4.dp))
-                    OutlinedButton(
-                        onClick = {
-                            store.clearTrack()
-                            track = emptyList()
-                            replayFraction = 0f
-                            replayPlaying = false
-                            message = "本机轨迹已清除。"
-                        },
-                        modifier = Modifier.heightIn(min = 48.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    ) { Text("清除轨迹") }
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 44.dp)
+                            .padding(horizontal = 2.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        colors = androidx.compose.material.ButtonDefaults
+                            .outlinedButtonColors(
+                                backgroundColor = if (selected) {
+                                    AppColors.accent.copy(alpha = 0.25f)
+                                } else {
+                                    Color.Transparent
+                                },
+                            ),
+                    ) { Text("$seconds 秒") }
                 }
             }
             Spacer(Modifier.height(8.dp))
+            if (sessions.isEmpty()) {
+                Text(
+                    "还没有轨迹。开启位置共享后会自动记录；" +
+                        "也可以点下面「开始手动记录」走一段。轨迹只存本机。",
+                    style = MaterialTheme.typography.body2,
+                )
+            } else {
+                sessions.sortedByDescending { it.startedAtMs }
+                    .take(20)
+                    .forEach { session ->
+                        Row(
+                            verticalAlignment =
+                                androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    "${formatTime(session.startedAtMs)} · " +
+                                        session.sourceText() +
+                                        if (session.isOpen) " · 正在记录" else "",
+                                    style = MaterialTheme.typography.body2
+                                        .copy(fontWeight = FontWeight.Bold),
+                                )
+                                Text(
+                                    "里程 " + GeoTrack.humanDistance(
+                                        session.distanceMeters,
+                                    ) + " · 时长 " + GeoTrack.humanDuration(
+                                        session.durationMs,
+                                    ) + " · ${session.points.size} 个点",
+                                    style = MaterialTheme.typography.body2,
+                                )
+                            }
+                            TextButton(
+                                onClick = { viewingSession = session },
+                            ) { Text("看地图") }
+                            TextButton(
+                                onClick = { deletingSession = session },
+                            ) {
+                                Text(
+                                    "删除",
+                                    color = MaterialTheme.colors.error,
+                                )
+                            }
+                        }
+                    }
+                if (sessions.size > 20) {
+                    Text(
+                        "只显示最近 20 段，共 ${sessions.size} 段" +
+                            "（最多保留 60 段，超限自动删最旧）。",
+                        style = MaterialTheme.typography.body2,
+                    )
+                }
+                TextButton(onClick = { confirmClearAllTracks = true }) {
+                    Text(
+                        "删除全部轨迹",
+                        color = MaterialTheme.colors.error,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            val manualRecording = recorderState.recording &&
+                recorderState.source ==
+                app.paralino.android.interop.borrowed.TrackSource.MANUAL
             Button(
                 onClick = {
-                    if (recording) {
-                        recording = false
-                        message = "已停止记录轨迹。"
+                    if (manualRecording) {
+                        TrackRecorder.stopManual()
+                        message = "已停止手动记录轨迹。"
                         refreshLocal()
                     } else if (hasLocationPermission()) {
                         startRecording()
@@ -588,15 +686,24 @@ fun BorrowedSafetyCard(
                     backgroundColor = AppColors.accentDark,
                     contentColor = Color.White,
                 ),
-            ) { Text(if (recording) "停止记录" else "开始记录我的轨迹") }
+            ) {
+                Text(
+                    if (manualRecording) {
+                        "停止手动记录"
+                    } else {
+                        "开始手动记录我的轨迹"
+                    },
+                )
+            }
 
             // ---------------- 围栏 / 到达提醒 ----------------
             Spacer(Modifier.height(12.dp))
             SectionTitle("到达 / 离开提醒")
             if (fences.isEmpty()) {
                 Text(
-                    "还没有可检测的地点。先在上面「地点围栏」添加家、公司等地点，" +
-                        "再回来点「立即检测」；记录轨迹期间会自动检测进出。",
+                    "还没有可检测的地点。先在上面「地点围栏」在地图上" +
+                        "标记或手画家、公司等地点，再回来点「立即检测」；" +
+                        "位置共享/记录轨迹期间会自动检测进出。",
                     style = MaterialTheme.typography.body2,
                 )
             } else {
@@ -607,8 +714,14 @@ fun BorrowedSafetyCard(
                         else -> "还没检测"
                     }
                     Text(
-                        "· ${fence.name}（半径 ${fence.radiusMeters} 米）$stateText" +
-                            (if (fence.isArrivalPlace) " · 到达提醒地点" else ""),
+                        "· ${fence.name}（${fence.shapeText()}）$stateText" +
+                            (if (fence.isArrivalPlace) " · 到达提醒地点" else "") +
+                            (if (!fence.enabled) " · 已关闭" else "") +
+                            (if (fence.pendingSync) {
+                                " · 待同步到服务器"
+                            } else {
+                                ""
+                            }),
                         style = MaterialTheme.typography.body2,
                     )
                 }
@@ -732,30 +845,6 @@ private fun Location.toTrackPoint(): TrackPoint = TrackPoint(
     accuracyMeters = if (hasAccuracy()) accuracy else 0f,
     speedMps = if (hasSpeed()) speed else null,
 )
-
-/** 把既有地点记录（本机能解开的）转成围栏；解不开的家人地点跳过不猜。 */
-private fun app.paralino.android.interop.parity.ParityRecord.toPlaceFence():
-    PlaceFence? {
-    val payload = payload ?: return null
-    val name = payload.parityString("name")?.takeIf { it.isNotBlank() }
-        ?: return null
-    val lat = payload.parityDouble("lat") ?: return null
-    val lng = payload.parityDouble("lng") ?: return null
-    val radius = payload.parityInt("radiusMeters") ?: return null
-    if (lat !in -90.0..90.0 || lng !in -180.0..180.0 || radius !in 10..100_000) {
-        return null
-    }
-    return PlaceFence(
-        recordId = recordId,
-        name = name,
-        lat = lat,
-        lng = lng,
-        radiusMeters = radius,
-        notifyOnEnter = payload.parityBoolean("notifyOnEnter", true),
-        notifyOnExit = payload.parityBoolean("notifyOnExit", true),
-        enabled = payload.parityBoolean("enabled", true),
-    )
-}
 
 private fun formatTime(ms: Long): String =
     SimpleDateFormat("MM-dd HH:mm", Locale.getDefault()).format(Date(ms))

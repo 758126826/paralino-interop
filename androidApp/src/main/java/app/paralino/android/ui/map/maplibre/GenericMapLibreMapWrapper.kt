@@ -89,7 +89,8 @@ fun rememberMapLibreMapState(
             ?: MapsSDKProvider.MAPLIBRE.MAPLIBRE_FREE()
     }
 
-    // 国内直连：高德瓦片（中文标注、GCJ-02），不再依赖境外样式/瓦片域名。
+    // 国内直连：谷歌卫星混合镜像与高德大字体标准图（中文标注、GCJ-02），
+    // 不直连境外样式/瓦片域名，图源与备用切换见 AmapMapStyle/MapTileProbe。
     // mapProvider 仅保留设置兼容，样式统一走 AmapMapStyle。
     // 样式对象必须 remember：每次重组新建 BaseStyle 可能被当成换样式，
     // 反复重载底图、瓦片永远加载不完、Idle 不触发（真机空白主因之一）。

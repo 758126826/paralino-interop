@@ -103,14 +103,22 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data object OwnInterop : AppScreen
 
-        // 主界面宫格直达：带功能参数进互通面板宿主，先选成员，
+        // 群组页功能宫格直达：带功能参数进互通面板宿主，先选成员，
         // 选完直接发起该功能请求（featureWireName 为功能线名）。
         @Serializable
         data class OwnInteropFeature(val featureWireName: String) : AppScreen
 
-        // 主界面宫格「更多功能」：功能对照补齐页。
+        // 群组页功能宫格「更多功能」：功能对照补齐页。
         @Serializable
         data object OwnMoreFeatures : AppScreen
+
+        // 已加入群组列表点成员：直达该成员互通面板（自有模式，
+        // 成员须仍在自有群组里，宿主加载后校验再打开）。
+        @Serializable
+        data class OwnInteropMember(
+            val deviceId: String,
+            val memberName: String,
+        ) : AppScreen
 
         /** My Love 功能说明重看（主壳「功能说明」，游客/登录都可进）。 */
         @Serializable

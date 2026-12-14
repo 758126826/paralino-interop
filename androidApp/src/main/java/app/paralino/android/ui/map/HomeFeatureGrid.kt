@@ -4,7 +4,6 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -12,15 +11,13 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
-import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -35,14 +32,19 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.session.OutgoingPhase
+import app.paralino.android.interop.ui.FeatureIconState
+import app.paralino.android.interop.ui.FeatureStateIcon
 import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.iconPainter
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 
-// 主界面功能宫格（第二十八阶段问题 3）：登录后落点原地图主页
-// 顶部直接放八项入口，不用再层层点进群组或设置找互通。
+// 功能宫格（4×2 八项）：按用户要求放在群组页「创建新群组」
+// 入口下方（原 UI 群组选择器底部），地图主页上方不再重复放。
 // 点功能先选成员（复用互通面板宿主的成员选择），选完直接
 // 发起请求；仍须对方同意，没有静默查看。游客点任一项先弹
 // 注册或登录提示，不进路由、不创建账号、不上传信息。
@@ -79,9 +81,8 @@ fun HomeFeatureGrid(
     Column(
         modifier = modifier
             .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 12.dp)
-            .padding(top = 8.dp, bottom = 4.dp)
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp, bottom = 4.dp)
             .clip(RoundedCornerShape(20.dp))
             .background(MaterialTheme.colors.surface)
             .border(
@@ -144,7 +145,7 @@ fun HomeFeatureGrid(
                 Text(
                     "游客模式不能使用「$label」。注册或登录后，点功能选一位" +
                         "群组成员就能发起请求，对方同意后才会开始；" +
-                        "地图可以继续浏览，游客浏览不会创建账号，" +
+                        "群组页可以继续浏览，游客浏览不会创建账号，" +
                         "也不会上传任何信息。",
                 )
             },
@@ -158,7 +159,7 @@ fun HomeFeatureGrid(
             },
             dismissButton = {
                 TextButton(onClick = { guestBlockedLabel = null }) {
-                    Text("先看看地图")
+                    Text("先看看群组")
                 }
             },
         )
@@ -179,29 +180,37 @@ private fun HomeGridCell(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Box(
-            modifier = Modifier
-                .size(38.dp)
-                .clip(CircleShape)
-                .background(AppColors.accent.copy(alpha = 0.16f))
-                .border(
-                    width = 1.dp,
-                    color = AppColors.accent.copy(alpha = 0.40f),
-                    shape = CircleShape,
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Icon(
-                painter = homeGridIconPainter(item),
-                contentDescription = null,
-                tint = if (MaterialTheme.colors.isLight) {
-                    AppColors.accentDark
-                } else {
-                    AppColors.accentLight
-                },
-                modifier = Modifier.size(21.dp),
+        // 图标明亮状态与互通面板统一：正常色=未授权，粉红=已授权，
+        // 查看中更亮+呼吸+角标。宫格未选成员，按任一对方的授权/会话显示；
+        // 点图标仍先选成员发起/进入查看。只改图标组件，不动宫格布局。
+        val sessionState by InteropSessionManager.state.collectAsState()
+        val scopes = when (item.feature) {
+            InteropFeature.CAMERA_FRONT -> setOf(
+                ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,
+            )
+            null -> emptySet()
+            else -> setOfNotNull(
+                ConsentScope.fromWireName(item.feature.scopeWireName),
             )
         }
+        val iconState = when {
+            scopes.any { scope ->
+                sessionState.outgoing.values.any {
+                    it.scope == scope && it.phase == OutgoingPhase.ACTIVE
+                } || sessionState.sharing.any { it.scope == scope }
+            } -> FeatureIconState.ACTIVE
+            scopes.any { scope ->
+                sessionState.peerStanding.values.any { scope in it }
+            } -> FeatureIconState.AUTHORIZED
+            else -> FeatureIconState.NORMAL
+        }
+        FeatureStateIcon(
+            painter = homeGridIconPainter(item),
+            state = iconState,
+            size = 38.dp,
+            iconSize = 21.dp,
+            featureTitle = item.label,
+        )
         Spacer(Modifier.height(4.dp))
         Text(
             text = item.label,

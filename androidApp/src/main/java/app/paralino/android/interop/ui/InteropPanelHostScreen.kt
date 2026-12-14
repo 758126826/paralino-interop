@@ -117,9 +117,14 @@ fun InteropPanelHostScreen(
     accountEntryState: AccountEntryUiState = AccountEntryUiState.LoggedOut,
     onAccountClick: (() -> Unit)? = null,
     onAccountLogoutClick: (() -> Unit)? = null,
-    // 主界面宫格直达（第二十八阶段问题 3）：非空时先选成员，
+    // 群组页功能宫格直达：非空时先选成员，
     // 选完直接发起该功能请求，不再在面板里二次点功能。
     initialFeature: InteropFeature? = null,
+    // 已加入群组列表点成员直达：自有模式加载成员后校验该
+    // 设备仍在自有群组里，再自动打开其互通面板；不在群组
+    // 里则停在选成员页明示，不打开假面板。
+    initialMemberDeviceId: String? = null,
+    initialMemberName: String? = null,
 ) {
     if (groupId.isNullOrBlank()) {
         OwnInteropPanelHostContent(
@@ -128,6 +133,8 @@ fun InteropPanelHostScreen(
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
             initialFeature = initialFeature,
+            initialMemberDeviceId = initialMemberDeviceId,
+            initialMemberName = initialMemberName,
         )
     } else if (vm != null) {
         UpstreamInteropPanelHostContent(
@@ -349,6 +356,8 @@ private fun OwnInteropPanelHostContent(
     onAccountClick: (() -> Unit)?,
     onAccountLogoutClick: (() -> Unit)?,
     initialFeature: InteropFeature? = null,
+    initialMemberDeviceId: String? = null,
+    initialMemberName: String? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) {
@@ -398,6 +407,22 @@ private fun OwnInteropPanelHostContent(
                     loadError = firstError
                 }
             }
+        }
+    }
+
+    // 群组列表点成员直达：成员加载完且该设备仍在自有群组里
+    // 才自动打开面板（带回公钥）；已退出群组则明示停在选人页。
+    // 只在 members 变化时判定，从面板返回选人页不会被再次拉回。
+    LaunchedEffect(members, loading) {
+        val targetId = initialMemberDeviceId ?: return@LaunchedEffect
+        if (loading || selectedMember != null) return@LaunchedEffect
+        val match = members.firstOrNull { it.first == targetId }
+        if (match != null) {
+            selectedMember = match
+            InteropSessionManager.prewarm(match.first)
+        } else if (loadError == null) {
+            notice = "「${initialMemberName ?: "该成员"}」已不在你的群组里，" +
+                "请从下方成员列表重新选择。"
         }
     }
 
@@ -670,7 +695,7 @@ private fun InteropPanelWithNotices(
         return sessionState.outgoing["$deviceId|${scope.wireName}"]
     }
 
-    // 主界面宫格直达：选完成员直接发起请求（默认理由「查看一下」，
+    // 群组页功能宫格直达：选完成员直接发起请求（默认理由「查看一下」，
     // 不申请保存；仍须对方同意或长期授权命中）。已在共享中直接进
     // 查看，已在等待不重复发，截屏已有结果图直接看图。游客与
     // 上游群组模式只提示，不发假请求。
@@ -683,7 +708,7 @@ private fun InteropPanelWithNotices(
         val deviceId = memberDeviceId
         if (deviceId == null) {
             notice = "当前是上游群组模式，成员不是自有服务器设备，" +
-                "不能真实互通。请回主界面从功能宫格选自有群组成员。"
+                "不能真实互通。请回群组页从功能宫格选自有群组成员。"
             return@LaunchedEffect
         }
         val ui = outgoing(feature)
@@ -731,6 +756,11 @@ private fun InteropPanelWithNotices(
             elapsedSeconds = ui?.startedAtMs?.takeIf { it > 0 }?.let {
                 ((System.currentTimeMillis() - it) / 1000).coerceAtLeast(0)
             },
+            // 对方已授权本项：图标粉红（镜像仅显示，免弹由对方手机判定）。
+            authorized = memberDeviceId?.let { deviceId ->
+                ConsentScope.fromWireName(feature.scopeWireName)
+                    ?.let { it in sessionState.peerStanding[deviceId].orEmpty() }
+            } ?: false,
         )
     }
 
@@ -750,7 +780,7 @@ private fun InteropPanelWithNotices(
                         (if (grant.saveAllowed) " · 允许保存" else " · 不允许保存") +
                         " · 点这里修改或撤销"
                 }
-            } ?: "还没设置 · 一次授权后命中免弹，随时可撤销"
+            } ?: "对方同意一次即全开 · 这里可逐项关"
         }
     }
 
@@ -1253,38 +1283,68 @@ private fun InteropViewerContent(
     }
 }
 
-/** WebRTC 远端画面渲染：SurfaceViewRenderer 注入管理器的远端轨。 */
+/**
+ * WebRTC 远端画面渲染：SurfaceViewRenderer 注入管理器的远端轨。
+ *
+ * 闪退防护（观看端）：
+ * - EGL 上下文必须与解码器工厂共用（InteropSessionManager.
+ *   remoteVideoEglContext），旧实现单独 EglBase.create()，
+ *   解码纹理在渲染上下文无效，轻则黑屏重则 native 崩溃；
+ * - 渲染器创建/init 全兜底，失败界面中文明示，不在组合期抛错闪退；
+ * - 退出时先解绑 sink（removeSink）再 release，旧实现只 attach null
+ *   不解绑，远端轨继续把帧喂给已 release 的渲染器直接崩；
+ * - Peer 还没建时 sink 由管理器暂存，建好自动接上（不再黑屏）。
+ */
 @Composable
 private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
     if (scope == null) return
-    val eglBase = remember { org.webrtc.EglBase.create() }
-    var renderer by remember {
-        mutableStateOf<org.webrtc.SurfaceViewRenderer?>(null)
+    val context = LocalContext.current
+    val renderer = remember(memberDeviceId, scope) {
+        runCatching {
+            org.webrtc.SurfaceViewRenderer(context).also { view ->
+                view.init(
+                    InteropSessionManager.remoteVideoEglContext(),
+                    null,
+                )
+                view.setEnableHardwareScaler(true)
+                if (scope == ConsentScope.CAMERA_FRONT) {
+                    view.setMirror(true)
+                }
+            }
+        }.getOrNull()
     }
-    DisposableEffect(memberDeviceId, scope) {
+    if (renderer == null) {
+        Box(
+            modifier = Modifier.fillMaxSize(),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(
+                text = "画面显示初始化失败（设备可能不支持），" +
+                    "请停止后重新请求或重启应用",
+                style = MaterialTheme.typography.body2,
+                color = Color.White,
+                modifier = Modifier.padding(horizontal = 24.dp),
+            )
+        }
+        return
+    }
+    DisposableEffect(memberDeviceId, scope, renderer) {
+        InteropSessionManager.attachRemoteVideoSink(
+            memberDeviceId,
+            scope,
+            renderer,
+        )
         onDispose {
             InteropSessionManager.attachRemoteVideoSink(
                 memberDeviceId,
                 scope,
                 null,
             )
-            renderer?.release()
-            eglBase.release()
+            runCatching { renderer.release() }
         }
     }
     AndroidView(
-        factory = { ctx ->
-            org.webrtc.SurfaceViewRenderer(ctx).also { view ->
-                view.init(eglBase.eglBaseContext, null)
-                view.setEnableHardwareScaler(true)
-                renderer = view
-                InteropSessionManager.attachRemoteVideoSink(
-                    memberDeviceId,
-                    scope,
-                    view,
-                )
-            }
-        },
+        factory = { renderer },
         modifier = Modifier.fillMaxSize(),
     )
 }

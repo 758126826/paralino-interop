@@ -1,9 +1,6 @@
 package app.paralino.android.ui.map
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
-import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -20,7 +17,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
-import androidx.compose.material.MaterialTheme
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalLayoutDirection
@@ -160,31 +156,9 @@ private fun MapHomeContent(
         }
     }
 
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .background(MaterialTheme.colors.background),
-    ) {
-        // 主界面功能宫格（第二十八阶段问题 3）：地图上方直接放
-        // 八项入口。点功能进带功能参数的互通路由先选成员，
-        // 选完直接发起请求；更多功能进功能对照补齐页；
-        // 游客在宫格内先弹注册或登录提示。地图、群组选择器、
-        // 设置与底部抽屉原入口全部保留，只占地图上方一截。
-        HomeFeatureGrid(
-            isGuest = isGuest,
-            onFeatureClick = { feature ->
-                appState.navController.navigate(
-                    AppScreen.MainHome.OwnInteropFeature(feature.scopeWireName)
-                )
-            },
-            onMoreClick = {
-                appState.navController.navigate(
-                    AppScreen.MainHome.OwnMoreFeatures
-                )
-            },
-            onGuestRegisterLogin = onGuestRegisterLogin,
-        )
-        Box(modifier = Modifier.weight(1f)) {
+    // 功能宫格已按用户要求移到群组页「创建新群组」入口下方
+    // （原 UI 群组选择器底部），地图主页上方不再重复放，
+    // 地图恢复整屏；点群组入口打开选择器即可用宫格。
     MainMapSheet(
         appState = appState,
         swipeableState = sheetState,
@@ -204,12 +178,11 @@ private fun MapHomeContent(
             )
         }
     )
-        }
-    }
 
     GroupBottomSheetPicker(
         state = pickerState,
         isGuest = isGuest,
+        onGuestRegisterLogin = onGuestRegisterLogin,
         onClick = {
             appState.uiScope.launch {
                 pickerState.hide()
@@ -233,6 +206,33 @@ private fun MapHomeContent(
                     GroupPickerAction.JoinGroup,
                     is GroupPickerAction.OwnGroupPicked -> {
                         appState.navController.navigate(AppScreen.MainHome.OwnGroups)
+                    }
+
+                    // 群组页功能宫格：点功能进带功能参数的互通路由
+                    // 先选成员，选完直接发起请求（游客已在宫格内
+                    // 拦截注册，不会走到这里）。
+                    is GroupPickerAction.FeaturePicked -> {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnInteropFeature(
+                                it.feature.scopeWireName
+                            )
+                        )
+                    }
+
+                    GroupPickerAction.MoreFeatures -> {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnMoreFeatures
+                        )
+                    }
+
+                    // 已加入群组列表点成员：直达该成员互通面板。
+                    is GroupPickerAction.OwnMemberPicked -> {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnInteropMember(
+                                deviceId = it.deviceId,
+                                memberName = it.memberName,
+                            )
+                        )
                     }
 
                     // 定版全免费：订阅入口不打开任何页面。

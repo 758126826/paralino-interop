@@ -19,6 +19,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -50,7 +51,9 @@ import org.webrtc.VideoFrame
 import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
+import org.webrtc.RtpSender
 import org.webrtc.audio.JavaAudioDeviceModule
+import org.webrtc.audio.WebRtcAudioEffects
 
 /**
  * WebRTC 真实实现骨架（第八阶段 C 组，未编译、未真机验证）。
@@ -80,27 +83,55 @@ class WebRtcPeerConnectionFactory(
 ) : InteropPeerConnectionFactory {
 
     private val appContext: Context = context.applicationContext
-    private val eglBase: EglBase = EglBase.create()
-    private val audioDeviceModule: JavaAudioDeviceModule =
-        JavaAudioDeviceModule.builder(appContext)
-            .setUseHardwareAcousticEchoCanceler(true)
-            .setUseHardwareNoiseSuppressor(true)
-            .createAudioDeviceModule()
+    private val disposed = AtomicBoolean(false)
 
+    /**
+     * EGL 上下文：解码器工厂、摄像头 SurfaceTextureHelper、观看端
+     * SurfaceViewRenderer 必须共用同一个（见 [eglBaseContext]），
+     * 各自 EglBase.create() 时解码纹理在渲染上下文里无效，
+     * 轻则黑屏、重则 native 崩溃。创建失败时降级为 null（软件编解码），
+     * 不让麦克风等纯音频会话跟着一起死。
+     */
+    private val eglBase: EglBase?
+
+    /** 观看端渲染器 init 必须传这个上下文，不要再单独 EglBase.create()。 */
+    val eglBaseContext: EglBase.Context?
+        get() = eglBase?.eglBaseContext
+
+    private val audioDeviceModule: JavaAudioDeviceModule?
     private val factory: PeerConnectionFactory
 
     init {
-        PeerConnectionFactory.initialize(
-            PeerConnectionFactory.InitializationOptions.builder(appContext)
-                .createInitializationOptions(),
-        )
-        factory = PeerConnectionFactory.builder()
-            .setVideoEncoderFactory(
-                DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true),
+        // 顺序铁律：先 initialize() 加载 native 库，再建 ADM/Egl/Factory。
+        // 旧实现把 ADM 放在属性初始化里、initialize() 在 init 块，
+        // ADM 的 native 构造跑在库加载之前，是双端同意瞬间闪退的首要嫌疑。
+        ensureInitialized(appContext)
+        eglBase = runCatching { EglBase.create() }.getOrNull()
+        audioDeviceModule = createAudioDeviceModule(appContext)
+        factory = try {
+            PeerConnectionFactory.builder()
+                .setVideoEncoderFactory(
+                    DefaultVideoEncoderFactory(eglBase?.eglBaseContext, true, true),
+                )
+                .setVideoDecoderFactory(
+                    DefaultVideoDecoderFactory(eglBase?.eglBaseContext),
+                )
+                .apply {
+                    audioDeviceModule?.let { setAudioDeviceModule(it) }
+                }
+                .createPeerConnectionFactory()
+                ?: throw IllegalStateException("PeerConnectionFactory 创建返回空")
+        } catch (error: Throwable) {
+            // 工厂建不出来就把已建资源释放干净，异常带中文原因抛给上层明示，
+            // 不留半初始化对象被后续会话复用。
+            runCatching { audioDeviceModule?.release() }
+            runCatching { eglBase?.release() }
+            throw IllegalStateException(
+                "视频连接组件初始化失败：${error.message ?: error.javaClass.simpleName}" +
+                    "（请重启应用后重试）",
+                error,
             )
-            .setVideoDecoderFactory(DefaultVideoDecoderFactory(eglBase.eglBaseContext))
-            .setAudioDeviceModule(audioDeviceModule)
-            .createPeerConnectionFactory()
+        }
     }
 
     override fun createScreenPeer(
@@ -115,24 +146,88 @@ class WebRtcPeerConnectionFactory(
         maskingHook: LiveFrameMaskingHook? = null,
         foregroundPackageProvider: (() -> String?)? = null,
         relayOnly: Boolean = false,
-    ): WebRtcScreenPeer = WebRtcScreenPeer(
-        context = appContext,
-        factory = factory,
-        eglBase = eglBase,
-        iceServers = iceServers,
-        listener = listener,
-        maskingHook = maskingHook,
-        foregroundPackageProvider = foregroundPackageProvider,
-        relayOnly = relayOnly,
-    )
+    ): WebRtcScreenPeer {
+        check(!disposed.get()) { "视频连接组件已释放，请重新进入后再试" }
+        return try {
+            WebRtcScreenPeer(
+                context = appContext,
+                factory = factory,
+                eglBase = eglBase,
+                iceServers = iceServers,
+                listener = listener,
+                maskingHook = maskingHook,
+                foregroundPackageProvider = foregroundPackageProvider,
+                relayOnly = relayOnly,
+            )
+        } catch (error: Throwable) {
+            throw IllegalStateException(
+                "建立视频连接失败：${error.message ?: error.javaClass.simpleName}",
+                error,
+            )
+        }
+    }
 
     override fun dispose() {
-        factory.dispose()
-        audioDeviceModule.release()
-        eglBase.release()
+        if (!disposed.compareAndSet(false, true)) return
+        runCatching { factory.dispose() }
+        runCatching { audioDeviceModule?.release() }
+        runCatching { eglBase?.release() }
     }
 
     companion object {
+        @Volatile
+        private var initialized = false
+
+        /**
+         * PeerConnectionFactory.initialize 全进程只跑一次且串行化：
+         * 两条会话并发建工厂时重复 initialize / 并发加载 native 库
+         * 都可能直接崩进程。失败不置位，允许下次重试并把原因抛给上层。
+         */
+        fun ensureInitialized(context: Context) {
+            if (initialized) return
+            synchronized(WebRtcPeerConnectionFactory::class.java) {
+                if (initialized) return
+                try {
+                    PeerConnectionFactory.initialize(
+                        PeerConnectionFactory.InitializationOptions
+                            .builder(context.applicationContext)
+                            .createInitializationOptions(),
+                    )
+                } catch (error: Throwable) {
+                    throw IllegalStateException(
+                        "视频组件加载失败：${error.message ?: error.javaClass.simpleName}" +
+                            "（设备可能不支持，请重启应用后重试）",
+                        error,
+                    )
+                }
+                initialized = true
+            }
+        }
+
+        /**
+         * ADM 创建兜底：硬件回声消除/降噪只在设备支持时开启
+         * （不支持还强开，部分机型 native 直接抛错）；整模块建不出来
+         * 时返回 null，Factory 用默认音频模块降级，不拖垮视频会话。
+         */
+        private fun createAudioDeviceModule(
+            context: Context,
+        ): JavaAudioDeviceModule? = runCatching {
+            JavaAudioDeviceModule.builder(context)
+                .setUseHardwareAcousticEchoCanceler(
+                    runCatching {
+                        WebRtcAudioEffects.isAcousticEchoCancelerSupported()
+                    }.getOrDefault(false),
+                )
+                .setUseHardwareNoiseSuppressor(
+                    runCatching {
+                        WebRtcAudioEffects.isNoiseSuppressorSupported()
+                    }.getOrDefault(false),
+                )
+                .createAudioDeviceModule()
+        }.getOrNull() ?: runCatching {
+            JavaAudioDeviceModule.builder(context).createAudioDeviceModule()
+        }.getOrNull()
+
         /**
          * 从 ScreenShareRuntime 现有注入点组装打码 hook：
          * 主人关闭屏蔽 → 原样放行（其明确决定）；屏蔽启用而 gate 未注入 →
@@ -160,7 +255,7 @@ class WebRtcPeerConnectionFactory(
 class WebRtcScreenPeer internal constructor(
     private val context: Context,
     private val factory: PeerConnectionFactory,
-    private val eglBase: EglBase,
+    private val eglBase: EglBase?,
     iceServers: List<IceServerConfig>,
     private val listener: ScreenPeer.Listener,
     private val maskingHook: LiveFrameMaskingHook?,
@@ -170,92 +265,170 @@ class WebRtcScreenPeer internal constructor(
 
     override val supportsMasking: Boolean get() = maskingHook != null
 
-    /** 观看端渲染注入点（ViewerScreen 的 SurfaceViewRenderer）。 */
-    @Volatile
-    var remoteVideoSink: VideoSink? = null
-        set(value) {
-            field = value
-            remoteVideoTrack?.let { track ->
-                value?.let { track.addSink(it) }
-            }
-        }
-
+    /** 轨道/渲染/信令状态串行锁：回调来自 native 线程、采集线程、UI 线程。 */
+    private val lock = Any()
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val frameBusy = AtomicBoolean(false)
     private val closed = AtomicBoolean(false)
 
     private var videoSource: VideoSource? = null
     private var videoTrack: VideoTrack? = null
+    private var videoSender: RtpSender? = null
     private var audioSource: AudioSource? = null
     private var audioTrack: AudioTrack? = null
+    private var audioSender: RtpSender? = null
     private var cameraCapturer: CameraVideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var remoteVideoTrack: VideoTrack? = null
     private var dataChannel: DataChannel? = null
 
-    private val dataChannelObserver: DataChannel.Observer by lazy { object : DataChannel.Observer {
-        override fun onBufferedAmountChange(previousAmount: Long) = Unit
-        override fun onStateChange() = Unit
-        override fun onMessage(buffer: DataChannel.Buffer) {
-            val bytes = ByteArray(buffer.data.remaining())
-            buffer.data.get(bytes)
-            listener.onDataChannelMessage(bytes)
-        }
-    } }
+    /** 本地轨是否已添加（上层据此决定 offer 是否可立即处理）。 */
+    @Volatile
+    var hasLocalTrack: Boolean = false
+        private set
 
-    private val observer: PeerConnection.Observer by lazy { object : PeerConnection.Observer {
-        override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+    @Volatile
+    private var remoteDescriptionSet = false
+    @Volatile
+    private var offerCreated = false
+    private val pendingIceCandidates = mutableListOf<IceCandidateData>()
 
-        override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
-            listener.onConnectionStateChanged("ice:${state.name.lowercase()}")
-        }
-
-        override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
-        override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
-
-        override fun onIceCandidate(candidate: IceCandidate) {
-            listener.onIceCandidate(
-                IceCandidateData(candidate.sdpMid, candidate.sdpMLineIndex, candidate.sdp),
-            )
-        }
-
-        override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
-        override fun onAddStream(stream: MediaStream) = Unit
-        override fun onRemoveStream(stream: MediaStream) = Unit
-
-        override fun onDataChannel(channel: DataChannel) {
-            // 对方创建的通道（本端已自建时通常不会触发）：接管为收发通道。
-            dataChannel = channel
-            channel.registerObserver(dataChannelObserver)
-        }
-
-        override fun onRenegotiationNeeded() = Unit
-
-        override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
-            val track = receiver.track()
-            if (track is VideoTrack) {
-                remoteVideoTrack = track
-                remoteVideoSink?.let { track.addSink(it) }
+    /**
+     * 观看端渲染注入点（ViewerScreen 的 SurfaceViewRenderer）。
+     * 换绑/解绑必须 removeSink 旧渲染器：旧实现只 addSink 不解绑，
+     * 页面退出后远端轨仍把帧喂给已 release 的渲染器，直接崩观看端。
+     * addSink/removeSink 本身也兜底（轨已释放时 native 抛错）。
+     */
+    @Volatile
+    var remoteVideoSink: VideoSink? = null
+        set(value) {
+            synchronized(lock) {
+                val old = field
+                if (old === value) return
+                field = value
+                val track = remoteVideoTrack
+                if (track != null && !closed.get()) {
+                    if (old != null) {
+                        runCatching { track.removeSink(old) }
+                    }
+                    if (value != null) {
+                        runCatching { track.addSink(value) }
+                            .onFailure { error ->
+                                reportError("画面显示初始化失败：${error.message ?: "渲染器不可用"}")
+                            }
+                    }
+                }
             }
-            track?.setEnabled(true)
         }
 
-        override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
-            listener.onConnectionStateChanged(state.name.lowercase())
+    private fun reportError(message: String) {
+        runCatching { listener.onError(IllegalStateException(message)) }
+    }
+
+    private val dataChannelObserver: DataChannel.Observer by lazy {
+        object : DataChannel.Observer {
+            override fun onBufferedAmountChange(previousAmount: Long) = Unit
+            override fun onStateChange() = Unit
+            override fun onMessage(buffer: DataChannel.Buffer) {
+                runCatching {
+                    val bytes = ByteArray(buffer.data.remaining())
+                    buffer.data.get(bytes)
+                    listener.onDataChannelMessage(bytes)
+                }
+            }
         }
-    } }
+    }
+
+    private val observer: PeerConnection.Observer by lazy {
+        object : PeerConnection.Observer {
+            override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
+
+            override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
+                runCatching {
+                    listener.onConnectionStateChanged("ice:${state.name.lowercase()}")
+                }
+            }
+
+            override fun onIceConnectionReceivingChange(receiving: Boolean) = Unit
+            override fun onIceGatheringChange(state: PeerConnection.IceGatheringState) = Unit
+
+            override fun onIceCandidate(candidate: IceCandidate) {
+                runCatching {
+                    listener.onIceCandidate(
+                        IceCandidateData(
+                            candidate.sdpMid,
+                            candidate.sdpMLineIndex,
+                            candidate.sdp,
+                        ),
+                    )
+                }
+            }
+
+            override fun onIceCandidatesRemoved(candidates: Array<IceCandidate>) = Unit
+            override fun onAddStream(stream: MediaStream) = Unit
+            override fun onRemoveStream(stream: MediaStream) = Unit
+
+            override fun onDataChannel(channel: DataChannel) {
+                runCatching {
+                    // 对方创建的通道（本端已自建时通常不会触发）：接管为收发通道。
+                    synchronized(lock) { dataChannel = channel }
+                    channel.registerObserver(dataChannelObserver)
+                }
+            }
+
+            override fun onRenegotiationNeeded() = Unit
+
+            override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
+                runCatching {
+                    val track = receiver.track()
+                    if (track is VideoTrack) {
+                        synchronized(lock) {
+                            val old = remoteVideoTrack
+                            if (old != null && old !== track) {
+                                remoteVideoSink?.let { sink ->
+                                    runCatching { old.removeSink(sink) }
+                                }
+                            }
+                            remoteVideoTrack = track
+                            if (!closed.get()) {
+                                remoteVideoSink?.let { sink ->
+                                    runCatching { track.addSink(sink) }
+                                        .onFailure { error ->
+                                            reportError(
+                                                "画面显示初始化失败：" +
+                                                    (error.message ?: "渲染器不可用"),
+                                            )
+                                        }
+                                }
+                            }
+                        }
+                    }
+                    runCatching { track?.setEnabled(true) }
+                }
+            }
+
+            override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
+                runCatching {
+                    listener.onConnectionStateChanged(state.name.lowercase())
+                }
+            }
+        }
+    }
 
     private val peerConnection: PeerConnection
 
     init {
         val rtcConfig = PeerConnection.RTCConfiguration(
-            iceServers.map { config ->
-                PeerConnection.IceServer.builder(config.urls)
-                    .apply {
-                        config.username?.let { setUsername(it) }
-                        config.credential?.let { setPassword(it) }
-                    }
-                    .createIceServer()
+            iceServers.mapNotNull { config ->
+                // 脏 ICE 配置（空 urls 等）逐条跳过，不让一条坏配置崩整个会话。
+                runCatching {
+                    PeerConnection.IceServer.builder(config.urls)
+                        .apply {
+                            config.username?.let { setUsername(it) }
+                            config.credential?.let { setPassword(it) }
+                        }
+                        .createIceServer()
+                }.getOrNull()
             },
         ).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
@@ -270,85 +443,205 @@ class WebRtcScreenPeer internal constructor(
             }
             // 不设置任何关闭 DTLS-SRTP 的选项：媒体加密为 WebRTC 默认行为。
         }
-        peerConnection = factory.createPeerConnection(rtcConfig, observer)
-            ?: error("PeerConnection 创建失败")
-        // 文件分片 DataChannel：可靠有序；分片本身已由 AlbumTransfer 层加密。
-        dataChannel = peerConnection.createDataChannel(
-            "interop",
-            DataChannel.Init().apply { ordered = true },
-        )?.also { it.registerObserver(dataChannelObserver) }
+        peerConnection = runCatching {
+            factory.createPeerConnection(rtcConfig, observer)
+        }.getOrNull() ?: throw IllegalStateException("PeerConnection 创建失败（设备可能不支持）")
+        // 文件分片 DataChannel：可靠有序；建不出来只降级文件通道，
+        // 不拖垮摄像头/屏幕/麦克风媒体会话。
+        dataChannel = runCatching {
+            peerConnection.createDataChannel(
+                "interop",
+                DataChannel.Init().apply { ordered = true },
+            )?.also { it.registerObserver(dataChannelObserver) }
+        }.getOrNull()
     }
 
     // ---- 轨道 ------------------------------------------------------------
+    // 三类本地轨同规矩：重复添加直接返回（不抛 check 崩会话）；
+    // 任一步失败把已建的 capturer/helper/source/track/sender 全部
+    // 清理干净再抛中文原因给上层回传对方+界面明示，绝不留半成品
+    // （半成品重试时 check 抛错、摄像头被占着不放，都是闪退/卡死源）。
 
     override fun addScreenVideoTrack(width: Int, height: Int, fps: Int) {
-        check(videoTrack == null) { "视频轨已添加" }
-        // isScreencast=true：编码器按屏幕内容优化（保文字清晰优先于帧率）。
-        val source = factory.createVideoSource(true)
-        videoSource = source
-        val track = factory.createVideoTrack(VIDEO_TRACK_ID, source)
-        videoTrack = track
-        peerConnection.addTrack(track, listOf(STREAM_ID))
+        synchronized(lock) {
+            if (closed.get()) throw IllegalStateException("会话已结束，无法添加屏幕画面")
+            if (videoTrack != null) return
+            try {
+                // isScreencast=true：编码器按屏幕内容优化（保文字清晰优先于帧率）。
+                val source = factory.createVideoSource(true)
+                    ?: throw IllegalStateException("屏幕视频源创建失败")
+                videoSource = source
+                val track = factory.createVideoTrack(VIDEO_TRACK_ID, source)
+                    ?: throw IllegalStateException("屏幕视频轨创建失败")
+                videoTrack = track
+                videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
+                    ?: throw IllegalStateException("屏幕视频轨加入会话失败")
+                hasLocalTrack = true
+            } catch (error: Throwable) {
+                cleanupVideoTrackLocked()
+                throw IllegalStateException(
+                    "屏幕画面启动失败：${error.message ?: error.javaClass.simpleName}",
+                    error,
+                )
+            }
+        }
     }
 
     /**
      * 摄像头轨：Camera2Capturer 直连 VideoSource，不经字节拷贝。
      * 调用前上层必须已完成付费/同意（或常设授权）/CAMERA 权限/前台服务；
      * 切换朝向须先校验目标朝向票据（CameraShareController），再调 [switchCamera]。
+     * 朝向摄像头不存在时明确失败，绝不偷偷改开另一朝向（授权范围不同）。
      */
     fun addCameraVideoTrack(facing: CameraFacing, width: Int, height: Int, fps: Int) {
-        check(videoTrack == null) { "视频轨已添加" }
-        val enumerator = Camera2Enumerator(context)
-        val deviceName = enumerator.deviceNames.firstOrNull { name ->
-            if (facing == CameraFacing.FRONT) {
-                enumerator.isFrontFacing(name)
-            } else {
-                enumerator.isBackFacing(name)
+        synchronized(lock) {
+            if (closed.get()) throw IllegalStateException("会话已结束，无法打开摄像头")
+            if (videoTrack != null) return
+            try {
+                val deviceName = findCameraDeviceName(facing)
+                    ?: throw IllegalStateException(
+                        "这台手机没有可用的${facing.displayName}（或被其他应用占用）",
+                    )
+                val source = factory.createVideoSource(false)
+                    ?: throw IllegalStateException("摄像头视频源创建失败")
+                videoSource = source
+                val helper = SurfaceTextureHelper.create(
+                    "interop-camera",
+                    eglBase?.eglBaseContext,
+                ) ?: throw IllegalStateException("摄像头画面通道创建失败")
+                surfaceTextureHelper = helper
+                val capturer = Camera2Capturer(context, deviceName, cameraEventsHandler)
+                cameraCapturer = capturer
+                val track = factory.createVideoTrack(VIDEO_TRACK_ID, source)
+                    ?: throw IllegalStateException("摄像头视频轨创建失败")
+                videoTrack = track
+                videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
+                    ?: throw IllegalStateException("摄像头视频轨加入会话失败")
+                // 先加轨再开采集：开采集失败时上面清理路径能把轨一并撤掉。
+                capturer.initialize(helper, context, source.capturerObserver)
+                capturer.startCapture(
+                    width.coerceIn(160, 1920),
+                    height.coerceIn(160, 1920),
+                    fps.coerceIn(1, 30),
+                )
+                hasLocalTrack = true
+            } catch (error: Throwable) {
+                cleanupVideoTrackLocked()
+                throw IllegalStateException(
+                    "摄像头打开失败：${error.message ?: error.javaClass.simpleName}" +
+                        "（请确认摄像头权限已允许、没被其他应用占用）",
+                    error,
+                )
             }
-        } ?: error("设备无${facing.displayName}")
-        val source = factory.createVideoSource(false)
-        videoSource = source
-        val helper = SurfaceTextureHelper.create("interop-camera", eglBase.eglBaseContext)
-        surfaceTextureHelper = helper
-        val capturer = Camera2Capturer(context, deviceName, cameraEventsHandler)
-        cameraCapturer = capturer
-        capturer.initialize(helper, context, source.capturerObserver)
-        capturer.startCapture(width, height, fps)
-        val track = factory.createVideoTrack(VIDEO_TRACK_ID, source)
-        videoTrack = track
-        peerConnection.addTrack(track, listOf(STREAM_ID))
+        }
+    }
+
+    /** Camera2 枚举兜底：枚举/查朝向在部分机型会抛错，逐个设备容错。 */
+    private fun findCameraDeviceName(facing: CameraFacing): String? {
+        val enumerator = runCatching { Camera2Enumerator(context) }.getOrNull()
+            ?: return null
+        val names = runCatching { enumerator.deviceNames?.toList() }.getOrNull()
+            .orEmpty()
+        return names.firstOrNull { name ->
+            runCatching {
+                if (facing == CameraFacing.FRONT) {
+                    enumerator.isFrontFacing(name)
+                } else {
+                    enumerator.isBackFacing(name)
+                }
+            }.getOrDefault(false)
+        }
     }
 
     fun switchCamera(onError: (String) -> Unit) {
-        val capturer = cameraCapturer ?: run {
-            onError("摄像头未启动")
+        val capturer = synchronized(lock) { cameraCapturer }
+        if (capturer == null || closed.get()) {
+            runCatching { onError("摄像头未启动，无法切换朝向") }
             return
         }
-        capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
-            override fun onCameraSwitchDone(isFrontCamera: Boolean) = Unit
-            override fun onCameraSwitchError(errorDescription: String) =
-                onError(errorDescription)
-        })
+        runCatching {
+            capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
+                override fun onCameraSwitchDone(isFrontCamera: Boolean) = Unit
+                override fun onCameraSwitchError(errorDescription: String) {
+                    runCatching { onError("切换摄像头失败：$errorDescription") }
+                }
+            })
+        }.onFailure { error ->
+            runCatching {
+                onError("切换摄像头失败：${error.message ?: "设备不支持切换"}")
+            }
+        }
     }
 
     /** 麦克风轨：JavaAudioDeviceModule 采集 + WebRTC 内置回声消除/降噪。 */
     fun addMicrophoneTrack() {
-        check(audioTrack == null) { "音频轨已添加" }
-        val constraints = MediaConstraints().apply {
-            mandatory.add(MediaConstraints.KeyValuePair("googEchoCancellation", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("googNoiseSuppression", "true"))
-            mandatory.add(MediaConstraints.KeyValuePair("googAutoGainControl", "true"))
+        synchronized(lock) {
+            if (closed.get()) throw IllegalStateException("会话已结束，无法打开麦克风")
+            if (audioTrack != null) return
+            try {
+                val constraints = MediaConstraints().apply {
+                    mandatory.add(
+                        MediaConstraints.KeyValuePair("googEchoCancellation", "true"),
+                    )
+                    mandatory.add(
+                        MediaConstraints.KeyValuePair("googNoiseSuppression", "true"),
+                    )
+                    mandatory.add(
+                        MediaConstraints.KeyValuePair("googAutoGainControl", "true"),
+                    )
+                }
+                val source = factory.createAudioSource(constraints)
+                    ?: throw IllegalStateException("麦克风音频源创建失败")
+                audioSource = source
+                val track = factory.createAudioTrack(AUDIO_TRACK_ID, source)
+                    ?: throw IllegalStateException("麦克风音频轨创建失败")
+                audioTrack = track
+                audioSender = peerConnection.addTrack(track, listOf(STREAM_ID))
+                    ?: throw IllegalStateException("麦克风音频轨加入会话失败")
+                hasLocalTrack = true
+            } catch (error: Throwable) {
+                cleanupAudioTrackLocked()
+                throw IllegalStateException(
+                    "麦克风打开失败：${error.message ?: error.javaClass.simpleName}" +
+                        "（请确认麦克风权限已允许）",
+                    error,
+                )
+            }
         }
-        val source = factory.createAudioSource(constraints)
-        audioSource = source
-        val track = factory.createAudioTrack(AUDIO_TRACK_ID, source)
-        audioTrack = track
-        peerConnection.addTrack(track, listOf(STREAM_ID))
     }
 
     /** 静音：关轨不关会话；静音状态须经信令同步给对方 UI（上层负责）。 */
     fun setMicrophoneMuted(muted: Boolean) {
-        audioTrack?.setEnabled(!muted)
+        runCatching { audioTrack?.setEnabled(!muted) }
+    }
+
+    private fun cleanupVideoTrackLocked() {
+        runCatching { cameraCapturer?.stopCapture() }
+        runCatching { cameraCapturer?.dispose() }
+        cameraCapturer = null
+        runCatching { surfaceTextureHelper?.dispose() }
+        surfaceTextureHelper = null
+        videoSender?.let { sender ->
+            runCatching { peerConnection.removeTrack(sender) }
+        }
+        videoSender = null
+        runCatching { videoTrack?.dispose() }
+        videoTrack = null
+        runCatching { videoSource?.dispose() }
+        videoSource = null
+        if (audioTrack == null) hasLocalTrack = false
+    }
+
+    private fun cleanupAudioTrackLocked() {
+        audioSender?.let { sender ->
+            runCatching { peerConnection.removeTrack(sender) }
+        }
+        audioSender = null
+        runCatching { audioTrack?.dispose() }
+        audioTrack = null
+        runCatching { audioSource?.dispose() }
+        audioSource = null
+        if (videoTrack == null) hasLocalTrack = false
     }
 
     // ---- 屏幕帧（打码在编码前） -------------------------------------------
@@ -363,12 +656,17 @@ class WebRtcScreenPeer internal constructor(
         if (!frameBusy.compareAndSet(false, true)) return // 处理不过来丢帧，不阻塞采集
         val bitmap = try {
             imageToBitmap(image)
-        } catch (e: Exception) {
+        } catch (error: Throwable) {
             frameBusy.set(false)
-            listener.onError(e)
+            if (!closed.get()) {
+                reportError("屏幕帧处理失败：${error.message ?: "画面解码失败"}")
+            }
             return
         }
-        val foregroundPackage = foregroundPackageProvider?.invoke()
+        // 前台包名查询在部分机型/权限下会抛错，旧实现在 try 外直接崩采集线程。
+        val foregroundPackage = runCatching {
+            foregroundPackageProvider?.invoke()
+        }.getOrNull()
         scope.launch {
             try {
                 val masked = hook.maskFrame(bitmap, foregroundPackage)
@@ -376,11 +674,15 @@ class WebRtcScreenPeer internal constructor(
                     pushBitmap(source, masked, timestampNs)
                 }
                 if (masked != null && masked !== bitmap) masked.recycle()
-            } catch (e: Exception) {
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
                 // 打码失败丢帧，绝不回退发原文。
-                if (!closed.get()) listener.onError(e)
+                if (!closed.get()) {
+                    reportError("屏幕画面处理失败：${error.message ?: "打码失败"}")
+                }
             } finally {
-                bitmap.recycle()
+                runCatching { bitmap.recycle() }
                 frameBusy.set(false)
             }
         }
@@ -396,46 +698,117 @@ class WebRtcScreenPeer internal constructor(
         val height = bitmap.height - (bitmap.height % 2)
         if (width <= 0 || height <= 0) return
         val buffer = JavaI420Buffer.allocate(width, height)
+        var frame: VideoFrame? = null
         try {
             bitmapToI420(bitmap, buffer)
-            val frame = VideoFrame(buffer, 0, timestampNs)
-            try {
-                source.capturerObserver.onFrameCaptured(frame)
-            } finally {
-                frame.release()
-            }
-        } catch (e: Exception) {
-            buffer.release()
-            throw e
+            frame = VideoFrame(buffer, 0, timestampNs)
+            source.capturerObserver.onFrameCaptured(frame)
+        } catch (error: Throwable) {
+            // frame 已建时由 frame.release() 释放 buffer；未建时才直接释放。
+            // 旧实现两边都 release，重复释放 native buffer 可直接崩进程。
+            if (frame == null) runCatching { buffer.release() }
+            throw error
+        } finally {
+            runCatching { frame?.release() }
         }
     }
 
     // ---- SDP / ICE --------------------------------------------------------
+    // 全部入口兜底：信令来自网络（可能重复/乱序/损坏），
+    // 任一异常只经 onError 明示，绝不抛回 native 回调线程或信令线程崩进程。
 
     override fun createOffer() {
-        peerConnection.createOffer(sdpObserver(isLocal = true), offerConstraints())
+        if (closed.get() || offerCreated) return
+        offerCreated = true
+        runCatching {
+            peerConnection.createOffer(sdpObserver(isLocal = true), offerConstraints())
+        }.onFailure { error ->
+            offerCreated = false
+            reportError("建立连接失败：${error.message ?: "创建连接请求失败"}")
+        }
     }
 
     override fun handleOffer(offer: SdpDescription) {
-        peerConnection.setRemoteDescription(
-            sdpObserver(isLocal = false, afterSet = {
-                peerConnection.createAnswer(sdpObserver(isLocal = true), offerConstraints())
-            }),
-            SessionDescription(SessionDescription.Type.OFFER, offer.sdp),
-        )
+        if (closed.get()) return
+        if (offer.sdp.isBlank()) {
+            reportError("对方连接请求损坏（内容为空），请让对方重新请求")
+            return
+        }
+        runCatching {
+            peerConnection.setRemoteDescription(
+                sdpObserver(isLocal = false, afterSet = {
+                    onRemoteDescriptionSet()
+                    runCatching {
+                        peerConnection.createAnswer(
+                            sdpObserver(isLocal = true),
+                            offerConstraints(),
+                        )
+                    }.onFailure { error ->
+                        reportError(
+                            "回应连接失败：${error.message ?: "创建回应失败"}",
+                        )
+                    }
+                }),
+                SessionDescription(SessionDescription.Type.OFFER, offer.sdp),
+            )
+        }.onFailure { error ->
+            reportError("处理对方连接请求失败：${error.message ?: "内容损坏"}")
+        }
     }
 
     override fun handleAnswer(answer: SdpDescription) {
-        peerConnection.setRemoteDescription(
-            sdpObserver(isLocal = false),
-            SessionDescription(SessionDescription.Type.ANSWER, answer.sdp),
-        )
+        if (closed.get()) return
+        if (answer.sdp.isBlank()) {
+            reportError("对方连接回应损坏（内容为空），请停止后重新请求")
+            return
+        }
+        if (remoteDescriptionSet) return // 重复 answer 忽略，不重复 set 报错
+        runCatching {
+            peerConnection.setRemoteDescription(
+                sdpObserver(isLocal = false, afterSet = { onRemoteDescriptionSet() }),
+                SessionDescription(SessionDescription.Type.ANSWER, answer.sdp),
+            )
+        }.onFailure { error ->
+            reportError("处理对方连接回应失败：${error.message ?: "内容损坏"}")
+        }
     }
 
     override fun addIceCandidate(candidate: IceCandidateData) {
-        peerConnection.addIceCandidate(
-            IceCandidate(candidate.sdpMid, candidate.sdpMLineIndex, candidate.candidate),
-        )
+        if (closed.get() || candidate.candidate.isBlank()) return
+        synchronized(lock) {
+            if (!remoteDescriptionSet) {
+                // 远端描述还没设时先排队：直接 addIceCandidate 在部分
+                // native 版本会失败丢候选，连接就永远建不起来。
+                if (pendingIceCandidates.size < MAX_PENDING_ICE) {
+                    pendingIceCandidates.add(candidate)
+                }
+                return
+            }
+        }
+        applyIceCandidate(candidate)
+    }
+
+    private fun onRemoteDescriptionSet() {
+        val queued: List<IceCandidateData>
+        synchronized(lock) {
+            remoteDescriptionSet = true
+            queued = pendingIceCandidates.toList()
+            pendingIceCandidates.clear()
+        }
+        queued.forEach { applyIceCandidate(it) }
+    }
+
+    private fun applyIceCandidate(candidate: IceCandidateData) {
+        runCatching {
+            peerConnection.addIceCandidate(
+                IceCandidate(
+                    candidate.sdpMid,
+                    candidate.sdpMLineIndex,
+                    candidate.candidate,
+                ),
+            )
+        }
+        // 单个候选失败不报错刷屏：其余候选仍可建连，全失败会走 ICE failed 状态。
     }
 
     private fun offerConstraints(): MediaConstraints = MediaConstraints().apply {
@@ -448,48 +821,76 @@ class WebRtcScreenPeer internal constructor(
         afterSet: (() -> Unit)? = null,
     ): SdpObserver = object : SdpObserver {
         override fun onCreateSuccess(description: SessionDescription) {
-            peerConnection.setLocalDescription(
-                sdpObserver(isLocal = true, afterSet = {
-                    listener.onLocalDescription(
-                        SdpDescription(description.type.canonicalForm(), description.description),
-                    )
-                }),
-                description,
-            )
+            if (closed.get()) return
+            runCatching {
+                peerConnection.setLocalDescription(
+                    sdpObserver(isLocal = true, afterSet = {
+                        runCatching {
+                            listener.onLocalDescription(
+                                SdpDescription(
+                                    description.type.canonicalForm(),
+                                    description.description,
+                                ),
+                            )
+                        }
+                    }),
+                    description,
+                )
+            }.onFailure { error ->
+                reportError("建立连接失败：${error.message ?: "设置本地连接信息失败"}")
+            }
         }
 
         override fun onSetSuccess() {
-            afterSet?.invoke()
+            runCatching { afterSet?.invoke() }
+                .onFailure { error ->
+                    reportError("建立连接失败：${error.message ?: "连接信息处理失败"}")
+                }
         }
 
         override fun onCreateFailure(error: String) {
-            listener.onError(IllegalStateException("SDP 创建失败: $error"))
+            if (!closed.get()) reportError("建立连接失败（SDP 创建失败）：$error")
         }
 
         override fun onSetFailure(error: String) {
-            listener.onError(IllegalStateException("SDP 设置失败(isLocal=$isLocal): $error"))
+            if (!closed.get()) {
+                reportError(
+                    if (isLocal) {
+                        "建立连接失败（本地连接信息被拒）：$error"
+                    } else {
+                        "建立连接失败（对方连接信息被拒，请两台手机更新到同一版本后重试）：$error"
+                    },
+                )
+            }
         }
     }
 
     // ---- DataChannel -------------------------------------------------------
 
-    override fun sendDataChannelMessage(data: ByteArray): Boolean {
+    override fun sendDataChannelMessage(data: ByteArray): Boolean = runCatching {
         val channel = dataChannel ?: return false
-        if (channel.state() != DataChannel.State.OPEN) return false
-        return channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), false))
-    }
-
+        if (closed.get() || channel.state() != DataChannel.State.OPEN) return false
+        channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), false))
+    }.getOrDefault(false)
 
     // ---- Observer / 生命周期 ------------------------------------------------
 
     private val cameraEventsHandler = object : CameraVideoCapturer.CameraEventsHandler {
         override fun onCameraError(errorDescription: String) {
-            listener.onError(IllegalStateException("摄像头错误: $errorDescription"))
+            if (!closed.get()) {
+                reportError(
+                    "摄像头出错：$errorDescription" +
+                        "（可能被其他应用占用或权限被收回）",
+                )
+            }
         }
 
-        override fun onCameraDisconnected() = Unit
+        override fun onCameraDisconnected() {
+            if (!closed.get()) reportError("摄像头已断开，请停止后重新请求")
+        }
+
         override fun onCameraFreezed(errorDescription: String) {
-            listener.onError(IllegalStateException("摄像头冻结: $errorDescription"))
+            if (!closed.get()) reportError("摄像头画面冻结：$errorDescription")
         }
 
         override fun onCameraOpening(cameraName: String) = Unit
@@ -497,31 +898,50 @@ class WebRtcScreenPeer internal constructor(
         override fun onCameraClosed() = Unit
     }
 
-
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
-        scope.cancel()
-        try {
-            cameraCapturer?.stopCapture()
-        } catch (_: Exception) {
-            // 停止路径必须走完，采集器异常不阻断释放。
+        runCatching { scope.cancel() }
+        synchronized(lock) {
+            // 先解绑渲染器再释放轨，避免释放途中帧喂给已销毁页面。
+            val sink = remoteVideoSink
+            val remoteTrack = remoteVideoTrack
+            if (sink != null && remoteTrack != null) {
+                runCatching { remoteTrack.removeSink(sink) }
+            }
+            remoteVideoSink = null
+            remoteVideoTrack = null
+            pendingIceCandidates.clear()
+            // 每一步单独兜底：任一 native dispose 抛错都不能阻断其余释放，
+            // 更不能抛回停止按钮/信令线程把进程带崩。
+            runCatching { cameraCapturer?.stopCapture() }
+            runCatching { cameraCapturer?.dispose() }
+            cameraCapturer = null
+            runCatching { surfaceTextureHelper?.dispose() }
+            surfaceTextureHelper = null
+            runCatching { dataChannel?.close() }
+            runCatching { dataChannel?.dispose() }
+            dataChannel = null
+            runCatching { videoTrack?.dispose() }
+            videoTrack = null
+            videoSender = null
+            runCatching { audioTrack?.dispose() }
+            audioTrack = null
+            audioSender = null
+            runCatching { videoSource?.dispose() }
+            videoSource = null
+            runCatching { audioSource?.dispose() }
+            audioSource = null
+            hasLocalTrack = false
         }
-        cameraCapturer?.dispose()
-        surfaceTextureHelper?.dispose()
-        dataChannel?.close()
-        dataChannel?.dispose()
-        videoTrack?.dispose()
-        audioTrack?.dispose()
-        videoSource?.dispose()
-        audioSource?.dispose()
-        peerConnection.close()
-        peerConnection.dispose()
+        runCatching { peerConnection.close() }
+        runCatching { peerConnection.dispose() }
     }
 
     private companion object {
         const val STREAM_ID = "interop-stream"
         const val VIDEO_TRACK_ID = "interop-video"
         const val AUDIO_TRACK_ID = "interop-audio"
+        const val MAX_PENDING_ICE = 128
     }
 }
 
@@ -540,8 +960,12 @@ object WebRtcSignalingBridge {
             .toString()
 
     fun decodeDescription(payloadJson: String): SdpDescription {
-        val json = JSONObject(payloadJson)
-        return SdpDescription(json.getString("type"), json.getString("sdp"))
+        val json = runCatching { JSONObject(payloadJson) }.getOrNull()
+            ?: throw IllegalArgumentException("连接信息损坏（不是有效数据）")
+        val type = json.optString("type")
+        val sdp = json.optString("sdp")
+        require(type.isNotBlank() && sdp.isNotBlank()) { "连接信息不完整" }
+        return SdpDescription(type, sdp)
     }
 
     fun encodeIce(candidate: IceCandidateData): String =
@@ -552,11 +976,18 @@ object WebRtcSignalingBridge {
             .toString()
 
     fun decodeIce(payloadJson: String): IceCandidateData {
-        val json = JSONObject(payloadJson)
+        val json = runCatching { JSONObject(payloadJson) }.getOrNull()
+            ?: throw IllegalArgumentException("连接候选信息损坏")
+        val candidate = json.optString("candidate")
+        require(candidate.isNotBlank()) { "连接候选信息不完整" }
         return IceCandidateData(
-            sdpMid = if (json.isNull("sdpMid")) null else json.getString("sdpMid"),
-            sdpMLineIndex = json.getInt("sdpMLineIndex"),
-            candidate = json.getString("candidate"),
+            sdpMid = if (json.isNull("sdpMid")) {
+                null
+            } else {
+                json.optString("sdpMid").ifBlank { null }
+            },
+            sdpMLineIndex = json.optInt("sdpMLineIndex", 0),
+            candidate = candidate,
         )
     }
 
@@ -570,25 +1001,41 @@ object WebRtcSignalingBridge {
         onError: (Throwable) -> Unit = {},
     ): ScreenPeer.Listener = object : ScreenPeer.Listener {
         override fun onLocalDescription(description: SdpDescription) {
-            val type = if (description.type == "offer") {
-                InteropMessageType.WEBRTC_OFFER
-            } else {
-                InteropMessageType.WEBRTC_ANSWER
-            }
-            signaling.send(toDeviceId, type, encryptPayload(encodeDescription(description)))
+            runCatching {
+                val type = if (description.type == "offer") {
+                    InteropMessageType.WEBRTC_OFFER
+                } else {
+                    InteropMessageType.WEBRTC_ANSWER
+                }
+                signaling.send(
+                    toDeviceId,
+                    type,
+                    encryptPayload(encodeDescription(description)),
+                )
+            }.onFailure { onError(it) }
         }
 
         override fun onIceCandidate(candidate: IceCandidateData) {
-            signaling.send(
-                toDeviceId,
-                InteropMessageType.WEBRTC_ICE,
-                encryptPayload(encodeIce(candidate)),
-            )
+            runCatching {
+                signaling.send(
+                    toDeviceId,
+                    InteropMessageType.WEBRTC_ICE,
+                    encryptPayload(encodeIce(candidate)),
+                )
+            }
         }
 
-        override fun onConnectionStateChanged(state: String) = onState(state)
-        override fun onDataChannelMessage(data: ByteArray) = onData(data)
-        override fun onError(error: Throwable) = onError(error)
+        override fun onConnectionStateChanged(state: String) {
+            runCatching { onState(state) }
+        }
+
+        override fun onDataChannelMessage(data: ByteArray) {
+            runCatching { onData(data) }
+        }
+
+        override fun onError(error: Throwable) {
+            runCatching { onError(error) }
+        }
     }
 }
 
@@ -624,9 +1071,10 @@ object TurnConfigClient {
         val servers = json.optJSONArray("iceServers") ?: JSONArray()
         val configs = buildList {
             for (i in 0 until servers.length()) {
-                val server = servers.getJSONObject(i)
+                val server = servers.optJSONObject(i) ?: continue
                 val urls = when (val raw = server.opt("urls")) {
-                    is JSONArray -> List(raw.length()) { raw.getString(it) }
+                    is JSONArray -> List(raw.length()) { raw.optString(it) }
+                        .filter { it.isNotBlank() }
                     is String -> listOf(raw)
                     else -> emptyList()
                 }
@@ -668,6 +1116,8 @@ private fun imageToNv21(image: Image): ByteArray {
     val ySize = width * height
     val nv21 = ByteArray(ySize + ySize / 2)
     val planes = image.planes
+    require(planes.size >= 3) { "屏幕帧格式不支持（平面数不足）" }
+    require(width > 0 && height > 0) { "屏幕帧尺寸无效" }
     // Y 平面
     copyPlane(planes[0], width, height, nv21, 0, 1)
     // VU 交错（NV21 顺序 V,U）

@@ -55,6 +55,25 @@ class CameraShareService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 主线程入口全兜底：startForeground 在 Android 14+ 权限/后台
+        // 条件不满足时抛 SecurityException，旧实现未捕获直接闪退被看方。
+        try {
+            return handleStartCommand(intent)
+        } catch (error: Throwable) {
+            runCatching {
+                CameraShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "摄像头共享启动失败：${error.message ?: "系统拒绝启动"}" +
+                        "（请保持应用在前台、确认摄像头权限已允许后重试）",
+                )
+            }
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
+        }
+    }
+
+    private fun handleStartCommand(intent: Intent?): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSharing("用户点击通知停止")
@@ -65,7 +84,17 @@ class CameraShareService : Service() {
                 if (target != null && target != facing) {
                     facing = target
                     // 朝向授权已由 Controller 校验；这里只执行切换并刷新常驻通知文案。
-                    CameraShareRuntime.videoSource?.switchFacing(target)
+                    runCatching {
+                        CameraShareRuntime.videoSource?.switchFacing(target)
+                    }.onFailure { error ->
+                        runCatching {
+                            CameraShareRuntime.onSharingStateChanged?.invoke(
+                                false,
+                                peerDeviceId,
+                                "切换摄像头失败：${error.message ?: "设备不支持"}",
+                            )
+                        }
+                    }
                     refreshNotification()
                 }
             }
@@ -73,7 +102,9 @@ class CameraShareService : Service() {
                 // 通知切换按钮：只转交上层做目标朝向票据校验，不直接切换。
                 val target = CameraFacing.fromNameOrNull(intent.getStringExtra(EXTRA_FACING))
                 if (target != null) {
-                    CameraShareRuntime.onSwitchFacingRequested?.invoke(target)
+                    runCatching {
+                        CameraShareRuntime.onSwitchFacingRequested?.invoke(target)
+                    }
                 }
             }
             ACTION_START -> {
@@ -95,34 +126,43 @@ class CameraShareService : Service() {
         if (!hasPermission(Manifest.permission.CAMERA) ||
             (includeMicrophone && !hasPermission(Manifest.permission.RECORD_AUDIO))
         ) {
-            CameraShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, "缺少摄像头/麦克风系统权限")
+            runCatching {
+                CameraShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "缺少摄像头/麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）",
+                )
+            }
             stopSelf()
             return
         }
 
-        CompactShareNotification.ensureChannel(
-            context = this,
-            channelId = CHANNEL_ID,
-            channelName = "摄像头共享",
-            description = "互通摄像头/麦克风共享进行中时显示，可随时停止",
-            legacyChannelId = LEGACY_CHANNEL_ID,
-        )
+        runCatching {
+            CompactShareNotification.ensureChannel(
+                context = this,
+                channelId = CHANNEL_ID,
+                channelName = "摄像头共享",
+                description = "互通摄像头/麦克风共享进行中时显示，可随时停止",
+                legacyChannelId = LEGACY_CHANNEL_ID,
+            )
+        }
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_CAMERA / FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-                // API 34+：类型权限与运行时权限都必须已授予，否则 startForeground 抛 SecurityException。
-                startForeground(NOTIFICATION_ID, notification, foregroundServiceTypeMask())
+        if (!enterForeground(notification)) {
+            // 降级提示而不是闪退：多为应用在后台被系统限制 camera 类型
+            // 前台服务、或权限刚被收回。回传上层明示并停服务，
+            // 上层据此通知发起方并结束会话。
+            runCatching {
+                CameraShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "摄像头共享启动被系统拒绝（请保持应用在前台、" +
+                        "确认摄像头权限已允许后重新请求）",
+                )
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                // API 30~33：FOREGROUND_SERVICE_TYPE_CAMERA/MICROPHONE 常量自 API 30 起可用。
-                startForeground(NOTIFICATION_ID, notification, foregroundServiceTypeMask())
-            }
-            else -> {
-                @Suppress("DEPRECATION")
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            stopSelf()
+            return
         }
 
         // 再启动采集。VideoSource 未注入（骨架阶段）时只保持常驻通知与停止路径，
@@ -133,12 +173,45 @@ class CameraShareService : Service() {
             runCatching {
                 source.start(facing, CameraShareRuntime.captureConfig, sink)
             }.onFailure { error ->
-                sink.onError(error)
-                stopSharing("摄像头采集启动失败：${error.message}")
+                runCatching { sink.onError(error) }
+                stopSharing("摄像头采集启动失败：${error.message ?: "摄像头不可用"}")
                 return
             }
         }
-        CameraShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)
+        runCatching {
+            CameraShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)
+        }
+    }
+
+    /**
+     * 进入前台三级降级：完整类型 → 仅 camera → 无类型参数。
+     * API 34+ 类型权限与运行时权限都必须已授予，否则抛
+     * SecurityException；带麦克风时麦克风权限缺失先降为纯摄像头，
+     * 绝不让异常冒泡到主线程闪退。全部失败返回 false 由上层明示。
+     */
+    private fun enterForeground(notification: Notification): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
+            return runCatching {
+                @Suppress("DEPRECATION")
+                startForeground(NOTIFICATION_ID, notification)
+            }.isSuccess
+        }
+        val masks = listOf(
+            foregroundServiceTypeMask(),
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA,
+        ).distinct()
+        for (mask in masks) {
+            if (runCatching {
+                    startForeground(NOTIFICATION_ID, notification, mask)
+                }.isSuccess
+            ) {
+                return true
+            }
+        }
+        return runCatching {
+            @Suppress("DEPRECATION")
+            startForeground(NOTIFICATION_ID, notification)
+        }.isSuccess
     }
 
     private fun foregroundServiceTypeMask(): Int {
@@ -155,17 +228,32 @@ class CameraShareService : Service() {
             return
         }
         stopping = true
-        CameraShareRuntime.videoSource?.stop()
-        CameraShareRuntime.frameSink?.onStopped(reason)
-        CameraShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, reason)
-        @Suppress("DEPRECATION")
-        stopForeground(true)
-        stopSelf()
+        runCatching { CameraShareRuntime.videoSource?.stop() }
+        runCatching { CameraShareRuntime.frameSink?.onStopped(reason) }
+        runCatching {
+            CameraShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, reason)
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        runCatching { stopSelf() }
     }
 
     override fun onDestroy() {
         // 兜底释放：无论经哪条路径销毁，都不能让摄像头继续被占用。
-        CameraShareRuntime.videoSource?.stop()
+        runCatching { CameraShareRuntime.videoSource?.stop() }
+        if (!stopping) {
+            stopping = true
+            runCatching { CameraShareRuntime.frameSink?.onStopped("摄像头共享已停止") }
+            runCatching {
+                CameraShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "摄像头共享已停止",
+                )
+            }
+        }
         super.onDestroy()
     }
 
@@ -173,8 +261,10 @@ class CameraShareService : Service() {
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun refreshNotification() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(NOTIFICATION_ID, buildNotification())
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            manager.notify(NOTIFICATION_ID, buildNotification())
+        }
     }
 
     private fun buildNotification(): Notification {
@@ -239,31 +329,41 @@ class CameraShareService : Service() {
          * 启动共享。调用前必须已完成对方确认（票据校验）与系统权限授予，
          * 正常路径经 CameraShareController.start() 调用，不要绕过 Controller 直调。
          */
+        /**
+         * 返回是否成功发出启动请求。Android 12+ 应用在后台时
+         * startForegroundService 抛 ForegroundServiceStartNotAllowedException，
+         * 必须在这里兜住转成失败结果，绝不抛回同意/权限回调闪退。
+         */
         fun start(
             context: Context,
             peerDeviceId: String,
             facing: CameraFacing,
             includeMicrophone: Boolean,
-        ) {
+        ): Boolean {
             val intent = Intent(context, CameraShareService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
                 .putExtra(EXTRA_FACING, facing.name)
                 .putExtra(EXTRA_INCLUDE_MICROPHONE, includeMicrophone)
-            ContextCompat.startForegroundService(context, intent)
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.isSuccess
         }
 
         /** 执行已通过授权校验的朝向切换（见通知切换按钮的说明）。 */
-        fun switchFacing(context: Context, facing: CameraFacing) {
+        fun switchFacing(context: Context, facing: CameraFacing): Boolean {
             val intent = Intent(context, CameraShareService::class.java)
                 .setAction(ACTION_SWITCH_FACING)
                 .putExtra(EXTRA_FACING, facing.name)
-            context.startService(intent)
+            // 后台 startService 抛 IllegalStateException，兜住转失败结果。
+            return runCatching { context.startService(intent) }.isSuccess
         }
 
-        fun stop(context: Context) {
-            val intent = Intent(context, CameraShareService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+        fun stop(context: Context): Boolean {
+            // stopService 后台也可调用；旧实现 startService(ACTION_STOP)
+            // 在应用切后台后停止必抛 IllegalStateException 闪退。
+            val intent = Intent(context, CameraShareService::class.java)
+            return runCatching { context.stopService(intent) }.getOrDefault(false)
         }
     }
 }

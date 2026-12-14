@@ -13,8 +13,9 @@ import kotlin.math.sqrt
  * 来源与许可见项目根目录 BORROWED_IDEAS.md；本文件不含任何上游代码。
  *
  * 同意口径（与既有互通一致）：
- * - 只处理本机自己的位置；记录轨迹、围栏检测都必须由本机用户显式开启，
- *   可随时停止；绝不静默记录、绝不后台偷偷上报。
+ * - 只处理本机自己的位置；围栏检测由本机用户建围栏即开启、可逐个关；
+ *   轨迹在位置共享开启时自动记录（默认开、设置可关），但绝不静默：
+ *   共享没开不记，记录期间常驻通知 + 界面状态明示正在记录。
  * - SOS / 到达提醒是本机用户主动发出的一次性事件；事件先落本机发件箱，
  *   再经自有 relay 群事件信箱投递给群组成员（见 GroupEventClient 与
  *   GroupEventReceiver）；服务器确认收下前不假装已送达对方。
@@ -34,7 +35,23 @@ data class TrackPoint(
         lat in -90.0..90.0 && lng in -180.0..180.0 && capturedAtMs > 0
 }
 
-/** 一个圆形地点围栏（由既有 ParityKind.PLACE 记录在本机解出）。 */
+/** 围栏形状：圆形（点+半径）或手画多边形（顶点按描画顺序，首尾自动闭合）。 */
+@Serializable
+enum class FenceShape { CIRCLE, POLYGON }
+
+/** 多边形围栏的一个顶点（WGS-84 存储口径，地图展示时才转 GCJ-02）。 */
+@Serializable
+data class FenceVertex(val lat: Double, val lng: Double) {
+    fun isValid(): Boolean = lat in -90.0..90.0 && lng in -180.0..180.0
+}
+
+/**
+ * 一个地点围栏（由既有 ParityKind.PLACE 记录在本机解出，或本机缓存）。
+ * 圆形：[lat]/[lng] 为圆心、[radiusMeters] 为半径。
+ * 多边形：[polygon] 为顶点（≥3），[lat]/[lng] 存质心、[radiusMeters]
+ * 存等效半径（sqrt(面积/π)，仅作精度门/列表展示，判定走 point-in-polygon）。
+ */
+@Serializable
 data class PlaceFence(
     val recordId: String,
     val name: String,
@@ -44,15 +61,98 @@ data class PlaceFence(
     val notifyOnEnter: Boolean = true,
     val notifyOnExit: Boolean = true,
     val enabled: Boolean = true,
+    val shape: FenceShape = FenceShape.CIRCLE,
+    val polygon: List<FenceVertex> = emptyList(),
+    /** 来源范围：personal / group（本机缓存与编辑回写用；旧记录默认 personal）。 */
+    val scopeType: String = "personal",
+    val groupId: String? = null,
+    /** true = 已存本机、还没同步到 relay（断网时建/改的），列表明示可重试。 */
+    val pendingSync: Boolean = false,
 ) {
     /** 到达提醒的常用地点（家/公司/学校等）：进入时文案用「已到X」。 */
     val isArrivalPlace: Boolean
         get() = ARRIVAL_NAME_HINTS.any { name.contains(it) }
 
+    val isPolygon: Boolean
+        get() = shape == FenceShape.POLYGON && polygon.count { it.isValid() } >= 3
+
+    /** 列表展示用的一句形状说明。 */
+    fun shapeText(): String = if (isPolygon) {
+        "手画围栏 · ${polygon.size} 个点"
+    } else {
+        "半径 $radiusMeters 米"
+    }
+
+    fun isValid(): Boolean =
+        name.isNotBlank() && lat in -90.0..90.0 && lng in -180.0..180.0 &&
+            radiusMeters in 10..100_000 &&
+            (shape == FenceShape.CIRCLE || isPolygon)
+
     companion object {
         private val ARRIVAL_NAME_HINTS = listOf(
             "家", "公司", "学校", "单位", "宿舍", "办公室", "home", "work", "school",
         )
+
+        /** 手画多边形建围栏：质心与等效半径由顶点算出，调用方只给顶点。 */
+        fun polygonFence(
+            recordId: String,
+            name: String,
+            vertices: List<FenceVertex>,
+            notifyOnEnter: Boolean = true,
+            notifyOnExit: Boolean = true,
+            enabled: Boolean = true,
+            scopeType: String = "personal",
+            groupId: String? = null,
+        ): PlaceFence {
+            val clean = GeoTrack.simplifyPolygon(vertices)
+            val centroid = GeoTrack.polygonCentroid(clean)
+            return PlaceFence(
+                recordId = recordId,
+                name = name,
+                lat = centroid.lat,
+                lng = centroid.lng,
+                radiusMeters = GeoTrack.polygonEquivalentRadiusMeters(clean)
+                    .toInt().coerceIn(10, 100_000),
+                notifyOnEnter = notifyOnEnter,
+                notifyOnExit = notifyOnExit,
+                enabled = enabled,
+                shape = FenceShape.POLYGON,
+                polygon = clean,
+                scopeType = scopeType,
+                groupId = groupId,
+            )
+        }
+    }
+}
+
+/** 轨迹来源：位置共享期间自动记录 / 本机手动记录。 */
+@Serializable
+enum class TrackSource { AUTO_SHARING, MANUAL }
+
+/**
+ * 一次轨迹记录（一个会话）：共享开启自动开一段、共享结束封段；
+ * 手动记录同理。只存本机（加密落盘，见 BorrowedStore），不上送。
+ */
+@Serializable
+data class TrackSession(
+    val id: String,
+    val startedAtMs: Long,
+    val endedAtMs: Long? = null,
+    val source: TrackSource = TrackSource.MANUAL,
+    val points: List<TrackPoint> = emptyList(),
+) {
+    val isOpen: Boolean get() = endedAtMs == null
+    val distanceMeters: Double get() = GeoTrack.totalDistanceMeters(points)
+    val durationMs: Long
+        get() = when {
+            points.size >= 2 -> GeoTrack.durationMs(points)
+            endedAtMs != null -> (endedAtMs - startedAtMs).coerceAtLeast(0L)
+            else -> 0L
+        }
+
+    fun sourceText(): String = when (source) {
+        TrackSource.AUTO_SHARING -> "位置共享时自动记录"
+        TrackSource.MANUAL -> "手动记录"
     }
 }
 
@@ -178,6 +278,142 @@ object GeoTrack {
             speedMps = next.speedMps,
         )
     }
+
+    // ------------------------------------------------------------ 多边形围栏
+
+    /**
+     * 清理手画顶点：滤无效点、去掉与上一点重合/过近（<3 米）的点、
+     * 去掉与首点重合的闭合点；上限 [MAX_POLYGON_VERTICES] 个防载荷膨胀。
+     */
+    fun simplifyPolygon(vertices: List<FenceVertex>): List<FenceVertex> {
+        val out = mutableListOf<FenceVertex>()
+        for (v in vertices) {
+            if (!v.isValid()) continue
+            val last = out.lastOrNull()
+            if (last != null &&
+                distanceMeters(last.lat, last.lng, v.lat, v.lng) < 3.0
+            ) {
+                continue
+            }
+            out += v
+            if (out.size >= MAX_POLYGON_VERTICES) break
+        }
+        while (out.size > 3) {
+            val first = out.first()
+            val last = out.last()
+            if (distanceMeters(first.lat, first.lng, last.lat, last.lng) < 3.0) {
+                out.removeAt(out.lastIndex)
+            } else {
+                break
+            }
+        }
+        return out
+    }
+
+    /** 多边形质心（顶点平均，围栏尺度下足够；空列表回 0,0 由调用方校验）。 */
+    fun polygonCentroid(vertices: List<FenceVertex>): FenceVertex {
+        if (vertices.isEmpty()) return FenceVertex(0.0, 0.0)
+        return FenceVertex(
+            lat = vertices.sumOf { it.lat } / vertices.size,
+            lng = vertices.sumOf { it.lng } / vertices.size,
+        )
+    }
+
+    /** 等效半径：把多边形面积折成同面积圆半径，供精度门与展示。 */
+    fun polygonEquivalentRadiusMeters(vertices: List<FenceVertex>): Double {
+        val area = polygonAreaSquareMeters(vertices)
+        if (area <= 0.0) return 50.0
+        return sqrt(area / Math.PI).coerceIn(10.0, 100_000.0)
+    }
+
+    /** 鞋带公式面积：先投影到质心附近的米制平面（围栏尺度误差可忽略）。 */
+    fun polygonAreaSquareMeters(vertices: List<FenceVertex>): Double {
+        if (vertices.size < 3) return 0.0
+        val c = polygonCentroid(vertices)
+        val pts = vertices.map { toLocalMeters(c, it.lat, it.lng) }
+        var sum = 0.0
+        for (i in pts.indices) {
+            val a = pts[i]
+            val b = pts[(i + 1) % pts.size]
+            sum += a.first * b.second - b.first * a.second
+        }
+        return kotlin.math.abs(sum) / 2.0
+    }
+
+    /**
+     * point-in-polygon（射线法，lng 为 x、lat 为 y）。
+     * 点在边上（距边 <1 米）算在内，避免站在边界上反复横跳。
+     */
+    fun pointInPolygon(lat: Double, lng: Double, vertices: List<FenceVertex>): Boolean {
+        if (vertices.size < 3) return false
+        if (distanceToPolygonEdgeMeters(lat, lng, vertices) < 1.0) return true
+        var inside = false
+        var j = vertices.lastIndex
+        for (i in vertices.indices) {
+            val xi = vertices[i].lng
+            val yi = vertices[i].lat
+            val xj = vertices[j].lng
+            val yj = vertices[j].lat
+            if ((yi > lat) != (yj > lat)) {
+                val xCross = xi + (lat - yi) / (yj - yi) * (xj - xi)
+                if (lng < xCross) inside = !inside
+            }
+            j = i
+        }
+        return inside
+    }
+
+    /** 点到多边形最近一条边的距离（米），迟滞判定用。 */
+    fun distanceToPolygonEdgeMeters(
+        lat: Double,
+        lng: Double,
+        vertices: List<FenceVertex>,
+    ): Double {
+        if (vertices.isEmpty()) return Double.MAX_VALUE
+        val origin = FenceVertex(lat, lng)
+        val pts = vertices.map { toLocalMeters(origin, it.lat, it.lng) }
+        var best = Double.MAX_VALUE
+        for (i in pts.indices) {
+            val a = pts[i]
+            val b = pts[(i + 1) % pts.size]
+            best = minOf(best, pointToSegmentMeters(0.0, 0.0, a, b))
+        }
+        return best
+    }
+
+    /** 经纬度 → 以 [origin] 为原点的本地米制坐标 (东, 北)。 */
+    private fun toLocalMeters(
+        origin: FenceVertex,
+        lat: Double,
+        lng: Double,
+    ): Pair<Double, Double> {
+        val east = Math.toRadians(lng - origin.lng) * EARTH_RADIUS_METERS *
+            cos(Math.toRadians(origin.lat))
+        val north = Math.toRadians(lat - origin.lat) * EARTH_RADIUS_METERS
+        return east to north
+    }
+
+    private fun pointToSegmentMeters(
+        px: Double,
+        py: Double,
+        a: Pair<Double, Double>,
+        b: Pair<Double, Double>,
+    ): Double {
+        val dx = b.first - a.first
+        val dy = b.second - a.second
+        val lenSq = dx * dx + dy * dy
+        val t = if (lenSq <= 0.0) {
+            0.0
+        } else {
+            (((px - a.first) * dx + (py - a.second) * dy) / lenSq)
+                .coerceIn(0.0, 1.0)
+        }
+        val cx = a.first + t * dx
+        val cy = a.second + t * dy
+        return sqrt((px - cx) * (px - cx) + (py - cy) * (py - cy))
+    }
+
+    const val MAX_POLYGON_VERTICES = 200
 
     fun humanDistance(meters: Double): String = when {
         meters < 1000 -> "${meters.toInt()} 米"

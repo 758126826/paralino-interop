@@ -52,6 +52,25 @@ class MicShareService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        // 主线程入口全兜底：startForeground 权限/后台条件不满足时
+        // 抛 SecurityException，未捕获直接闪退。
+        try {
+            return handleStartCommand(intent)
+        } catch (error: Throwable) {
+            runCatching {
+                MicShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "麦克风共享启动失败：${error.message ?: "系统拒绝启动"}" +
+                        "（请保持应用在前台、确认麦克风权限已允许后重试）",
+                )
+            }
+            runCatching { stopSelf() }
+            return START_NOT_STICKY
+        }
+    }
+
+    private fun handleStartCommand(intent: Intent?): Int {
         when (intent?.action) {
             ACTION_STOP -> {
                 stopSharing("用户点击通知停止")
@@ -59,13 +78,13 @@ class MicShareService : Service() {
             }
             ACTION_SET_MUTED -> {
                 muted = intent.getBooleanExtra(EXTRA_MUTED, false)
-                MicShareRuntime.audioSource?.setMuted(muted)
+                runCatching { MicShareRuntime.audioSource?.setMuted(muted) }
                 refreshNotification()
             }
             ACTION_REQUEST_TOGGLE_MUTE -> {
                 // 通知静音按钮：转交上层经 Controller 切换（同步信令+写审计），
                 // 上层再调 setMuted() 回到本服务刷新通知，避免绕过审计直接改状态。
-                MicShareRuntime.onToggleMuteRequested?.invoke()
+                runCatching { MicShareRuntime.onToggleMuteRequested?.invoke() }
             }
             ACTION_START -> {
                 peerDeviceId = intent.getStringExtra(EXTRA_PEER_DEVICE_ID)
@@ -84,42 +103,40 @@ class MicShareService : Service() {
         if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO) !=
             PackageManager.PERMISSION_GRANTED
         ) {
-            MicShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, "缺少 RECORD_AUDIO 系统权限")
+            runCatching {
+                MicShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "缺少麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）",
+                )
+            }
             stopSelf()
             return
         }
 
-        CompactShareNotification.ensureChannel(
-            context = this,
-            channelId = CHANNEL_ID,
-            channelName = "麦克风共享",
-            description = "互通麦克风共享进行中时显示，可随时停止",
-            legacyChannelId = LEGACY_CHANNEL_ID,
-        )
+        runCatching {
+            CompactShareNotification.ensureChannel(
+                context = this,
+                channelId = CHANNEL_ID,
+                channelName = "麦克风共享",
+                description = "互通麦克风共享进行中时显示，可随时停止",
+                legacyChannelId = LEGACY_CHANNEL_ID,
+            )
+        }
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
-        when {
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE -> {
-                // API 34+：类型权限与运行时权限都必须已授予，否则 startForeground 抛 SecurityException。
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+        if (!enterForeground(notification)) {
+            runCatching {
+                MicShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "麦克风共享启动被系统拒绝（请保持应用在前台、" +
+                        "确认麦克风权限已允许后重新请求）",
                 )
             }
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.R -> {
-                // API 30~33：FOREGROUND_SERVICE_TYPE_MICROPHONE 常量自 API 30 起可用。
-                startForeground(
-                    NOTIFICATION_ID,
-                    notification,
-                    ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
-                )
-            }
-            else -> {
-                @Suppress("DEPRECATION")
-                startForeground(NOTIFICATION_ID, notification)
-            }
+            stopSelf()
+            return
         }
 
         // 再启动采集。AudioSource 未注入（骨架阶段）时只保持常驻通知与停止路径，
@@ -130,12 +147,34 @@ class MicShareService : Service() {
             runCatching {
                 source.start(MicShareRuntime.captureConfig, sink)
             }.onFailure { error ->
-                sink.onError(error)
-                stopSharing("麦克风采集启动失败：${error.message}")
+                runCatching { sink.onError(error) }
+                stopSharing("麦克风采集启动失败：${error.message ?: "麦克风不可用"}")
                 return
             }
         }
-        MicShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)
+        runCatching {
+            MicShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)
+        }
+    }
+
+    /** 进入前台降级：microphone 类型 → 无类型参数，绝不抛回主线程。 */
+    private fun enterForeground(notification: Notification): Boolean {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            if (runCatching {
+                    startForeground(
+                        NOTIFICATION_ID,
+                        notification,
+                        ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE,
+                    )
+                }.isSuccess
+            ) {
+                return true
+            }
+        }
+        return runCatching {
+            @Suppress("DEPRECATION")
+            startForeground(NOTIFICATION_ID, notification)
+        }.isSuccess
     }
 
     private fun stopSharing(reason: String) {
@@ -144,23 +183,40 @@ class MicShareService : Service() {
             return
         }
         stopping = true
-        MicShareRuntime.audioSource?.stop()
-        MicShareRuntime.frameSink?.onStopped(reason)
-        MicShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, reason)
-        @Suppress("DEPRECATION")
-        stopForeground(true)
-        stopSelf()
+        runCatching { MicShareRuntime.audioSource?.stop() }
+        runCatching { MicShareRuntime.frameSink?.onStopped(reason) }
+        runCatching {
+            MicShareRuntime.onSharingStateChanged?.invoke(false, peerDeviceId, reason)
+        }
+        runCatching {
+            @Suppress("DEPRECATION")
+            stopForeground(true)
+        }
+        runCatching { stopSelf() }
     }
 
     override fun onDestroy() {
         // 兜底释放：无论经哪条路径销毁，都不能让麦克风继续被占用。
-        MicShareRuntime.audioSource?.stop()
+        runCatching { MicShareRuntime.audioSource?.stop() }
+        if (!stopping) {
+            stopping = true
+            runCatching { MicShareRuntime.frameSink?.onStopped("麦克风共享已停止") }
+            runCatching {
+                MicShareRuntime.onSharingStateChanged?.invoke(
+                    false,
+                    peerDeviceId,
+                    "麦克风共享已停止",
+                )
+            }
+        }
         super.onDestroy()
     }
 
     private fun refreshNotification() {
-        val manager = getSystemService(NotificationManager::class.java) ?: return
-        manager.notify(NOTIFICATION_ID, buildNotification())
+        runCatching {
+            val manager = getSystemService(NotificationManager::class.java) ?: return
+            manager.notify(NOTIFICATION_ID, buildNotification())
+        }
     }
 
     private fun buildNotification(): Notification {
@@ -215,24 +271,28 @@ class MicShareService : Service() {
          * 启动纯麦克风共享。调用前必须已完成对方确认（票据校验）与系统权限授予，
          * 正常路径经 MicShareController.start() 调用，不要绕过 Controller 直调。
          */
-        fun start(context: Context, peerDeviceId: String) {
+        /** 后台启动被系统拒绝时返回 false，绝不抛回同意/权限回调闪退。 */
+        fun start(context: Context, peerDeviceId: String): Boolean {
             val intent = Intent(context, MicShareService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
-            ContextCompat.startForegroundService(context, intent)
+            return runCatching {
+                ContextCompat.startForegroundService(context, intent)
+            }.isSuccess
         }
 
         /** 同步静音状态到常驻通知（已通过 Controller 审计后调用）。 */
-        fun setMuted(context: Context, muted: Boolean) {
+        fun setMuted(context: Context, muted: Boolean): Boolean {
             val intent = Intent(context, MicShareService::class.java)
                 .setAction(ACTION_SET_MUTED)
                 .putExtra(EXTRA_MUTED, muted)
-            context.startService(intent)
+            return runCatching { context.startService(intent) }.isSuccess
         }
 
-        fun stop(context: Context) {
-            val intent = Intent(context, MicShareService::class.java).setAction(ACTION_STOP)
-            context.startService(intent)
+        fun stop(context: Context): Boolean {
+            // stopService 后台也可调用；startService(ACTION_STOP) 后台必崩。
+            val intent = Intent(context, MicShareService::class.java)
+            return runCatching { context.stopService(intent) }.getOrDefault(false)
         }
     }
 }

@@ -60,11 +60,20 @@ class ScreenShareController(
             pendingPeerDeviceId = null
             val data = result.data
             if (result.resultCode == Activity.RESULT_OK && data != null && peerDeviceId != null) {
-                ScreenShareService.start(appContext, result.resultCode, data, peerDeviceId)
-                onSharingStarted(peerDeviceId)
+                val started = ScreenShareService.start(
+                    appContext,
+                    result.resultCode,
+                    data,
+                    peerDeviceId,
+                )
+                if (started) {
+                    runCatching { onSharingStarted(peerDeviceId) }
+                } else {
+                    runCatching { onConsentDenied() }
+                }
             } else {
                 // 用户在系统弹窗拒绝：不启动任何采集，通知上层记审计并回对方。
-                onConsentDenied()
+                runCatching { onConsentDenied() }
             }
         }
 
@@ -79,7 +88,12 @@ class ScreenShareController(
             ScreenShareRuntime.foregroundPackageProvider = foregroundPackageProvider
         }
         pendingPeerDeviceId = peerDeviceId
-        launcher.launch(createScreenCaptureIntent(appContext))
+        runCatching {
+            launcher.launch(createScreenCaptureIntent(appContext))
+        }.onFailure {
+            pendingPeerDeviceId = null
+            runCatching { onConsentDenied() }
+        }
     }
 
     fun stopSharing() {
@@ -96,7 +110,7 @@ class ScreenShareController(
         fun createScreenCaptureIntent(context: Context): Intent {
             val manager =
                 context.getSystemService(MediaProjectionManager::class.java)
-                    ?: error("MediaProjectionManager 不可用")
+                    ?: throw IllegalStateException("屏幕共享服务不可用（系统未提供）")
             return manager.createScreenCaptureIntent()
         }
     }

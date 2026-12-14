@@ -1,14 +1,20 @@
 package app.paralino.android.interop.borrowed
 
 import android.content.Context
+import app.paralino.android.interop.parity.ParityPayloadCodec
 import java.util.UUID
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 
 /**
- * 本机存储：轨迹点、围栏状态、事件发件箱。
+ * 本机存储：轨迹会话、围栏本机缓存、围栏状态、事件发件箱、轨迹设置。
  * 全部在应用私有 SharedPreferences，不上送、不进公共目录；
- * 用户在卡片上点「清除」即删。容量封顶防无限增长。
+ * 轨迹与围栏缓存再经本机 Keystore AES-GCM 加密落盘
+ * （[ParityPayloadCodec]，与 parity 载荷同一把本机密钥），
+ * 旧版明文轨迹首次读取时自动迁移成一段手动记录会话。
+ * 用户在卡片上点「删除/清除」即删。容量封顶防无限增长。
  */
 class BorrowedStore(context: Context) {
 
@@ -16,37 +22,254 @@ class BorrowedStore(context: Context) {
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
     private val json = Json { ignoreUnknownKeys = true }
 
-    // ------------------------------------------------------------ 轨迹
+    // ------------------------------------------------------------ 加密落盘
 
-    fun loadTrack(): List<TrackPoint> {
-        val raw = prefs.getString(KEY_TRACK, null) ?: return emptyList()
-        val points = runCatching {
-            json.decodeFromString<List<TrackPoint>>(raw)
+    /** JSON 文本加密后存；Keystore 异常时退回私有目录明文（旧行为），不丢数据。 */
+    private fun putEncrypted(key: String, rawJson: String) {
+        val stored = runCatching {
+            ENCRYPTED_PREFIX + ParityPayloadCodec.encode(
+                buildJsonObject { put("raw", rawJson) },
+            )
+        }.getOrDefault(rawJson)
+        prefs.edit().putString(key, stored).apply()
+    }
+
+    private fun getDecrypted(key: String): String? {
+        val stored = prefs.getString(key, null) ?: return null
+        if (!stored.startsWith(ENCRYPTED_PREFIX)) return stored
+        val payload = ParityPayloadCodec.decode(
+            stored.removePrefix(ENCRYPTED_PREFIX),
+        ) ?: return null
+        return (payload["raw"] as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content
+    }
+
+    // ------------------------------------------------------------ 轨迹会话
+
+    /** 全部轨迹会话（旧→新）。旧版单列表轨迹在此迁移为一段已结束的手动记录。 */
+    @Synchronized
+    fun loadTrackSessions(): List<TrackSession> {
+        val raw = getDecrypted(KEY_TRACK_SESSIONS)
+        if (raw != null) {
+            return runCatching {
+                json.decodeFromString<List<TrackSession>>(raw)
+            }.getOrDefault(emptyList())
+                .map { it.copy(points = GeoTrack.normalize(it.points)) }
+                .sortedBy { it.startedAtMs }
+        }
+        val legacyRaw = prefs.getString(KEY_TRACK, null) ?: return emptyList()
+        val legacyPoints = runCatching {
+            json.decodeFromString<List<TrackPoint>>(legacyRaw)
         }.getOrDefault(emptyList())
-        return GeoTrack.normalize(points)
+        val normalized = GeoTrack.normalize(legacyPoints)
+        if (normalized.isEmpty()) return emptyList()
+        val migrated = listOf(
+            TrackSession(
+                id = "track-legacy",
+                startedAtMs = normalized.first().capturedAtMs,
+                endedAtMs = normalized.last().capturedAtMs,
+                source = TrackSource.MANUAL,
+                points = normalized,
+            ),
+        )
+        saveTrackSessions(migrated)
+        prefs.edit().remove(KEY_TRACK).apply()
+        return migrated
+    }
+
+    /** 保存会话并限容：最多 [MAX_TRACK_SESSIONS] 段、总点数 [MAX_TRACK_POINTS]，超限丢最旧。 */
+    @Synchronized
+    fun saveTrackSessions(sessions: List<TrackSession>) {
+        var trimmed = sessions
+            .sortedBy { it.startedAtMs }
+            .map { it.copy(points = GeoTrack.normalize(it.points).takeLast(MAX_POINTS_PER_SESSION)) }
+            .takeLast(MAX_TRACK_SESSIONS)
+        while (trimmed.sumOf { it.points.size } > MAX_TRACK_POINTS &&
+            trimmed.size > 1
+        ) {
+            trimmed = trimmed.drop(1)
+        }
+        if (trimmed.size == 1 &&
+            trimmed.first().points.size > MAX_TRACK_POINTS
+        ) {
+            trimmed = listOf(
+                trimmed.first().copy(
+                    points = trimmed.first().points.takeLast(MAX_TRACK_POINTS),
+                ),
+            )
+        }
+        putEncrypted(KEY_TRACK_SESSIONS, json.encodeToString(trimmed))
+    }
+
+    /** 开一段新轨迹（先封掉未结束的旧段，避免两段同时打开）。 */
+    @Synchronized
+    fun startTrackSession(source: TrackSource, nowMs: Long): TrackSession {
+        val sessions = loadTrackSessions().map {
+            if (it.isOpen) it.copy(endedAtMs = nowMs) else it
+        }
+        val session = TrackSession(
+            id = "track-" + UUID.randomUUID().toString().replace("-", ""),
+            startedAtMs = nowMs,
+            source = source,
+        )
+        saveTrackSessions(sessions + session)
+        return session
+    }
+
+    @Synchronized
+    fun closeTrackSession(sessionId: String, nowMs: Long) {
+        val sessions = loadTrackSessions()
+        if (sessions.none { it.id == sessionId && it.isOpen }) return
+        saveTrackSessions(
+            sessions.map {
+                if (it.id == sessionId && it.isOpen) {
+                    it.copy(endedAtMs = maxOf(nowMs, it.startedAtMs))
+                } else {
+                    it
+                }
+            },
+        )
+    }
+
+    /** 进程被杀后遗留的未结束段：下次启动封段（结束时间取最后一点）。 */
+    @Synchronized
+    fun closeStaleOpenSessions() {
+        val sessions = loadTrackSessions()
+        if (sessions.none { it.isOpen }) return
+        saveTrackSessions(
+            sessions.map {
+                if (it.isOpen) {
+                    it.copy(
+                        endedAtMs = it.points.lastOrNull()?.capturedAtMs
+                            ?: it.startedAtMs,
+                    )
+                } else {
+                    it
+                }
+            },
+        )
     }
 
     /**
-     * 追加一个轨迹点。距上一点太近（<5 米）且间隔太短（<10 秒）时跳过，
-     * 避免静止时刷出几千个同点。返回是否真的存了。
+     * 往一段轨迹追加点，采样去重：
+     * - 精度差于 200 米的点不存（漂移点会把里程算假）；
+     * - 距上一点 <10 米且间隔 <采样间隔不存；
+     * - 静止（<5 米）时 30 秒才存一个心跳点。
+     * 返回是否真的存了。
      */
-    fun appendTrackPoint(point: TrackPoint): Boolean {
+    @Synchronized
+    fun appendTrackPointToSession(sessionId: String, point: TrackPoint): Boolean {
         if (!point.isValid()) return false
-        val current = loadTrack()
-        val last = current.lastOrNull()
+        if (point.accuracyMeters > 200f) return false
+        val sessions = loadTrackSessions()
+        val session = sessions.firstOrNull { it.id == sessionId } ?: return false
+        val last = session.points.lastOrNull()
         if (last != null) {
             val moved = GeoTrack.distanceMeters(last, point)
             val elapsed = point.capturedAtMs - last.capturedAtMs
-            if (moved < 5.0 && elapsed < 10_000L) return false
             if (elapsed < 0L) return false
+            if (moved < 5.0 && elapsed < 30_000L) return false
+            if (moved < 10.0 &&
+                elapsed < trackSampleIntervalSec() * 1000L
+            ) {
+                return false
+            }
         }
-        val next = (current + point).takeLast(MAX_TRACK_POINTS)
-        prefs.edit().putString(KEY_TRACK, json.encodeToString(next)).apply()
+        saveTrackSessions(
+            sessions.map {
+                if (it.id == sessionId) {
+                    it.copy(points = it.points + point)
+                } else {
+                    it
+                }
+            },
+        )
         return true
     }
 
+    @Synchronized
+    fun deleteTrackSession(sessionId: String) {
+        saveTrackSessions(loadTrackSessions().filter { it.id != sessionId })
+    }
+
+    /** 清除全部轨迹（含旧版单列表）。 */
+    @Synchronized
     fun clearTrack() {
-        prefs.edit().remove(KEY_TRACK).apply()
+        prefs.edit().remove(KEY_TRACK).remove(KEY_TRACK_SESSIONS).apply()
+    }
+
+    // ------------------------------------------------------------ 轨迹兼容口径
+
+    /** 全部轨迹点（旧调用方口径）；新界面请用 [loadTrackSessions]。 */
+    fun loadTrack(): List<TrackPoint> =
+        GeoTrack.normalize(loadTrackSessions().flatMap { it.points })
+
+    /** 追加到当前打开的段；没有打开的段则开一段手动记录。 */
+    @Synchronized
+    fun appendTrackPoint(point: TrackPoint): Boolean {
+        val open = loadTrackSessions().lastOrNull { it.isOpen }
+            ?: startTrackSession(TrackSource.MANUAL, point.capturedAtMs)
+        return appendTrackPointToSession(open.id, point)
+    }
+
+    // ------------------------------------------------------------ 轨迹设置
+
+    /** 位置共享时自动记录轨迹：默认开，设置里可关（关后共享也不记）。 */
+    fun autoTrackEnabled(): Boolean =
+        prefs.getBoolean(KEY_AUTO_TRACK, true)
+
+    fun setAutoTrackEnabled(enabled: Boolean) {
+        prefs.edit().putBoolean(KEY_AUTO_TRACK, enabled).apply()
+    }
+
+    /** 采样间隔（秒）：5 / 10 / 30 / 60，默认 10。 */
+    fun trackSampleIntervalSec(): Int =
+        prefs.getInt(KEY_SAMPLE_INTERVAL_SEC, 10)
+            .takeIf { it in SAMPLE_INTERVAL_CHOICES } ?: 10
+
+    fun setTrackSampleIntervalSec(seconds: Int) {
+        if (seconds in SAMPLE_INTERVAL_CHOICES) {
+            prefs.edit().putInt(KEY_SAMPLE_INTERVAL_SEC, seconds).apply()
+        }
+    }
+
+    // ------------------------------------------------------------ 围栏本机缓存
+
+    /**
+     * 本机围栏缓存：relay parity 记录的本机副本 + 断网时建/改的
+     * 待同步围栏。共享记录期间靠它做进出判定（不依赖每次拉服务器），
+     * 列表页拉到服务器记录后回写刷新。
+     */
+    @Synchronized
+    fun loadLocalFences(): List<PlaceFence> {
+        val raw = getDecrypted(KEY_LOCAL_FENCES) ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<PlaceFence>>(raw)
+        }.getOrDefault(emptyList()).filter { it.isValid() }
+    }
+
+    @Synchronized
+    fun saveLocalFences(fences: List<PlaceFence>) {
+        putEncrypted(
+            KEY_LOCAL_FENCES,
+            json.encodeToString(
+                fences.filter { it.isValid() }
+                    .distinctBy { it.recordId }
+                    .take(MAX_LOCAL_FENCES),
+            ),
+        )
+    }
+
+    @Synchronized
+    fun upsertLocalFence(fence: PlaceFence) {
+        saveLocalFences(
+            loadLocalFences().filter { it.recordId != fence.recordId } + fence,
+        )
+    }
+
+    @Synchronized
+    fun removeLocalFence(recordId: String) {
+        saveLocalFences(loadLocalFences().filter { it.recordId != recordId })
     }
 
     // ------------------------------------------------------------ 围栏状态
@@ -162,14 +385,23 @@ class BorrowedStore(context: Context) {
     private companion object {
         const val PREFS_NAME = "interop_borrowed_safety"
         const val KEY_TRACK = "track_points_v1"
+        const val KEY_TRACK_SESSIONS = "track_sessions_v1"
+        const val KEY_LOCAL_FENCES = "local_fences_v1"
+        const val KEY_AUTO_TRACK = "auto_track_enabled_v1"
+        const val KEY_SAMPLE_INTERVAL_SEC = "track_sample_interval_sec_v1"
+        const val ENCRYPTED_PREFIX = "enc1:"
         const val KEY_FENCE_STATE = "fence_presence_v1"
         const val KEY_EVENTS = "events_v1"
         const val KEY_RECEIVED = "received_events_v1"
         const val KEY_CURSOR_PREFIX = "group_event_cursor_"
         const val KEY_SEEN = "group_event_seen_v1"
 
-        /** 约 10 秒一个点时可存两天多；超限丢最旧。 */
+        /** 约 10 秒一个点时可存两天多；超限丢最旧段。 */
         const val MAX_TRACK_POINTS = 20_000
+        const val MAX_POINTS_PER_SESSION = 5_000
+        const val MAX_TRACK_SESSIONS = 60
+        const val MAX_LOCAL_FENCES = 100
+        val SAMPLE_INTERVAL_CHOICES = listOf(5, 10, 30, 60)
         const val MAX_EVENTS = 200
         const val MAX_SEEN = 1000
     }

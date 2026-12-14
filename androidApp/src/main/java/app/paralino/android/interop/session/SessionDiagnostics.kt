@@ -73,6 +73,15 @@ object DiagCode {
 
     /** 对方回传了错误消息。 */
     const val PEER_ERROR = "PEER_ERROR"
+
+    /** WebRTC 初始化/轨道/SDP 出错（摄像头/屏幕/麦克风连接面）。 */
+    const val WEBRTC_FAILED = "WEBRTC_FAILED"
+
+    /** 前台服务启动被系统拒绝（后台限制/权限）。 */
+    const val SERVICE_START_FAILED = "SERVICE_START_FAILED"
+
+    /** 观看端渲染器初始化失败。 */
+    const val RENDER_FAILED = "RENDER_FAILED"
 }
 
 data class SessionDiagnostics(

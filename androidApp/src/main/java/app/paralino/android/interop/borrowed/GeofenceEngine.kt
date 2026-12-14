@@ -27,6 +27,10 @@ object GeofenceEngine {
     fun exitRadiusMeters(fence: PlaceFence): Double =
         fence.radiusMeters + maxOf(20.0, fence.radiusMeters * 0.15)
 
+    /** 多边形出界迟滞带宽：已在内时越界不超过此距离仍算在内，防边界抖动。 */
+    fun polygonExitBufferMeters(fence: PlaceFence): Double =
+        maxOf(20.0, fence.radiusMeters * 0.15)
+
     /**
      * 对一个围栏判定当前位置。
      * @param previous 上次持久化的状态；null = 从未判定过。
@@ -51,19 +55,36 @@ object GeofenceEngine {
                 fence, previous ?: Presence.UNKNOWN, distance, changed = false,
             )
         }
-        val presence = when (previous) {
-            Presence.INSIDE ->
-                if (distance > exitRadiusMeters(fence)) {
-                    Presence.OUTSIDE
-                } else {
-                    Presence.INSIDE
-                }
-            else ->
-                if (distance <= fence.radiusMeters) {
-                    Presence.INSIDE
-                } else {
-                    Presence.OUTSIDE
-                }
+        val presence = if (fence.isPolygon) {
+            // 手画多边形：point-in-polygon 判定；已在内时出界在迟滞带内
+            // 仍算在内（与圆形 exitRadius 同口径）。distance 仍报到质心
+            // 距离供展示，不参与判定。
+            val insideNow = GeoTrack.pointInPolygon(
+                point.lat, point.lng, fence.polygon,
+            )
+            when {
+                insideNow -> Presence.INSIDE
+                previous == Presence.INSIDE &&
+                    GeoTrack.distanceToPolygonEdgeMeters(
+                        point.lat, point.lng, fence.polygon,
+                    ) <= polygonExitBufferMeters(fence) -> Presence.INSIDE
+                else -> Presence.OUTSIDE
+            }
+        } else {
+            when (previous) {
+                Presence.INSIDE ->
+                    if (distance > exitRadiusMeters(fence)) {
+                        Presence.OUTSIDE
+                    } else {
+                        Presence.INSIDE
+                    }
+                else ->
+                    if (distance <= fence.radiusMeters) {
+                        Presence.INSIDE
+                    } else {
+                        Presence.OUTSIDE
+                    }
+            }
         }
         val changed = when {
             previous == null || previous == Presence.UNKNOWN -> emitInitial

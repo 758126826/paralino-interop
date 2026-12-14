@@ -20,10 +20,11 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 地图瓦片探活与自动切备用源状态。
  *
  * 页面把 [effectiveLayer] 与 [source] 传给 rememberMapLibreMapState；
- * 探活失败先换域名族（主源与备用源互换），卫星仍失败再自动落到
- * 标准图兜底（不改用户持久化的图层选择），全部失败才置 [failed]
- * 让页面显示中文重试。地图已经加载出来（Idle 到达）后探活结果
- * 不再切源，避免把好地图重载掉。
+ * 探活失败先换源（卫星：谷歌镜像与高德卫星互切；标准与路况底图：
+ * 高德 wprd 大字体与 webrd 互切），卫星两源仍失败再自动落到标准图
+ * 兜底（不改用户持久化的图层选择），全部失败才置 [failed] 让页面
+ * 显示中文重试。地图已经加载出来（Idle 到达）后探活结果不再切源，
+ * 避免把好地图重载掉。
  */
 class MapTileFallbackState internal constructor() {
     var source by mutableStateOf(TileSource.PRIMARY)
@@ -49,7 +50,11 @@ class MapTileFallbackState internal constructor() {
         when {
             source == TileSource.PRIMARY -> {
                 source = TileSource.BACKUP
-                statusText = "地图加载较慢，已自动切换备用地图源…"
+                statusText = if (effectiveLayer == MapLayer.SATELLITE) {
+                    "谷歌卫星图加载较慢，已自动切换高德卫星图…"
+                } else {
+                    "地图加载较慢，已自动切换备用地图源…"
+                }
             }
             effectiveLayer == MapLayer.SATELLITE -> {
                 effectiveLayer = MapLayer.STANDARD
@@ -58,7 +63,7 @@ class MapTileFallbackState internal constructor() {
             }
             else -> {
                 failed = true
-                statusText = "地图还没加载出来，可能是网络慢或高德瓦片暂时连不上。"
+                statusText = "地图还没加载出来，可能是网络慢或地图瓦片暂时连不上。"
             }
         }
     }
@@ -113,10 +118,13 @@ fun rememberMapTileFallback(
         fun stale(): Boolean =
             generation != state.generation || currentIsMapLoaded()
 
-        // 先探当前源，不通再探另一域名族；切图层时沿用已验证能通的源，
+        // 先探当前源，不通再探另一源；切图层时沿用已验证能通的源，
         // 避免主源已死时每次切图层都先空白几秒。
         val firstSource = state.source
-        if (probeAny(AmapMapStyle.probeTileUrls(requestedLayer, firstSource))) {
+        if (probeAny(
+                AmapMapStyle.probeTileUrls(requestedLayer, firstSource),
+                AmapMapStyle.probeTimeoutMs(requestedLayer, firstSource),
+            )) {
             if (stale()) return@LaunchedEffect
             state.source = firstSource
             state.statusText = trafficStatusOrNull(requestedLayer, ::stale)
@@ -125,10 +133,19 @@ fun rememberMapTileFallback(
         if (stale()) return@LaunchedEffect
 
         val secondSource = firstSource.other()
-        if (probeAny(AmapMapStyle.probeTileUrls(requestedLayer, secondSource))) {
+        if (probeAny(
+                AmapMapStyle.probeTileUrls(requestedLayer, secondSource),
+                AmapMapStyle.probeTimeoutMs(requestedLayer, secondSource),
+            )) {
             if (stale()) return@LaunchedEffect
             state.source = secondSource
-            state.statusText = "主地图源连接失败，已自动切换备用地图源。"
+            state.statusText = if (requestedLayer == MapLayer.SATELLITE &&
+                secondSource == TileSource.BACKUP
+            ) {
+                "谷歌卫星图连接失败，已自动切换高德卫星图。"
+            } else {
+                "主地图源连接失败，已自动切换备用地图源。"
+            }
             return@LaunchedEffect
         }
         if (stale()) return@LaunchedEffect
@@ -136,7 +153,10 @@ fun rememberMapTileFallback(
         // 卫星两个源都不通：落标准图兜底（标准图走另一组域名，可能通）。
         if (requestedLayer == MapLayer.SATELLITE) {
             for (candidate in listOf(TileSource.PRIMARY, TileSource.BACKUP)) {
-                if (probeAny(AmapMapStyle.probeTileUrls(MapLayer.STANDARD, candidate))) {
+                if (probeAny(
+                        AmapMapStyle.probeTileUrls(MapLayer.STANDARD, candidate),
+                        AmapMapStyle.probeTimeoutMs(MapLayer.STANDARD, candidate),
+                    )) {
                     if (stale()) return@LaunchedEffect
                     state.effectiveLayer = MapLayer.STANDARD
                     state.source = candidate
@@ -148,7 +168,7 @@ fun rememberMapTileFallback(
         }
 
         state.failed = true
-        state.statusText = "地图还没加载出来，可能是网络慢或高德瓦片暂时连不上。"
+        state.statusText = "地图还没加载出来，可能是网络慢或地图瓦片暂时连不上。"
     }
 
     return state
@@ -166,31 +186,34 @@ private suspend fun trafficStatusOrNull(
     return if (reachable) null else "路况层暂时连不上，已先显示标准底图。"
 }
 
-// 两个子域并行探，任一返回 2xx 即通；单请求 5 秒超时。
+// 并行探（高德两个子域、谷歌单主机一张），任一返回 2xx 即通。
+// 总超时由 AmapMapStyle.probeTimeoutMs 给：谷歌镜像实测单瓦片可达
+// 8 秒，放宽到 12 秒防误判；高德 6 秒。
 // 探活是阻塞 IO，协程取消打不断连接，故用独立作用域加结果信号：
 // 任一通立即返回，慢的那个在后台自己超时，不拖住切源。
-private suspend fun probeAny(urls: List<String>): Boolean {
+private suspend fun probeAny(urls: List<String>, timeoutMs: Long = 6_000L): Boolean {
     val result = CompletableDeferred<Boolean>()
     val scope = CoroutineScope(Dispatchers.IO)
     val jobs = urls.map { url ->
         scope.launch {
-            if (probeTile(url)) result.complete(true)
+            if (probeTile(url, timeoutMs)) result.complete(true)
         }
     }
     scope.launch {
         jobs.joinAll()
         result.complete(false)
     }
-    val reachable = withTimeoutOrNull(6_000) { result.await() } ?: false
+    val reachable = withTimeoutOrNull(timeoutMs) { result.await() } ?: false
     jobs.forEach { it.cancel() }
     return reachable
 }
 
-private fun probeTile(url: String): Boolean = runCatching {
+private fun probeTile(url: String, timeoutMs: Long): Boolean = runCatching {
     val connection = URL(url).openConnection() as HttpURLConnection
     try {
         connection.connectTimeout = 5_000
-        connection.readTimeout = 5_000
+        // 读超时跟总超时走：谷歌镜像首字节可等数秒，5 秒会误判失败。
+        connection.readTimeout = timeoutMs.toInt()
         connection.setRequestProperty("User-Agent", "MyLove Android")
         if (connection.responseCode in 200..299) {
             connection.inputStream.use { it.read(ByteArray(64)) }

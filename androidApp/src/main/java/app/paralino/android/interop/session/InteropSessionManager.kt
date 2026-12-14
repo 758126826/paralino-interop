@@ -63,7 +63,10 @@ import app.paralino.android.interop.signaling.SignalingEnvelope
 import app.paralino.android.interop.standing.FileStandingGrantStore
 import app.paralino.android.interop.standing.StandingAuthorizer
 import app.paralino.android.interop.standing.StandingCanonical
+import app.paralino.android.interop.standing.StandingGrant
+import app.paralino.android.interop.standing.StandingGrantRepository
 import app.paralino.android.interop.standing.StandingIdentityStore
+import app.paralino.android.interop.standing.StandingValidity
 import app.paralino.android.interop.webrtc.IceCandidateData
 import app.paralino.android.interop.webrtc.SdpDescription
 import app.paralino.android.interop.webrtc.TurnConfigClient
@@ -81,6 +84,7 @@ import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.spec.SecretKeySpec
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -174,6 +178,14 @@ data class IncomingRequestUi(
     val reason: String,
     val saveRequested: Boolean,
     val expiresAtMs: Long,
+    /**
+     * 本次点「同意」是否同时开通全功能常设授权（八项全开 + 保存开）：
+     * 本机对该对方还没有生效中的常设授权（无记录/已撤销/已过期）时为 true，
+     * 弹窗明示「一次同意全部功能+保存，设置可关」；已有生效授权但本项被
+     * 主人在设置里关掉时为 false，本次只同意这一回，已关的项保持关闭，
+     * 不借一次同意把设置里的关闭悄悄打开。
+     */
+    val grantsAllStanding: Boolean = true,
 )
 
 data class SharingUi(
@@ -196,6 +208,14 @@ data class InteropUiState(
     val notice: String? = null,
     /** 阶段 F：收到的剪贴板/文件/语音（最新在前）。 */
     val extrasInbox: List<ExtrasInboxItem> = emptyList(),
+    /**
+     * 对方授权镜像（对方 deviceId → 对方已常设授权给我的功能集合），
+     * 只用于功能图标明亮状态显示（粉红=已授权），绝不作为放行依据：
+     * 是否免弹永远由对方手机上的常设授权判定，本机镜像过期/被对方
+     * 撤销后最多图标还亮着，点下去对方该弹窗还是弹窗。
+     * 来源：对方授权回传 [GrantPayload.standingScopes]，落盘 prefs。
+     */
+    val peerStanding: Map<String, Set<ConsentScope>> = emptyMap(),
 )
 
 /** 需要宿主 Activity 承接的系统动作（系统弹窗/权限申请不能绕过）。 */
@@ -226,13 +246,24 @@ internal data class RequestPayload(
         ).toByteArray(Charsets.UTF_8)
 }
 
-/** 授权回传：票据 + 被请求方临时公钥，EC 签名；之后数据走 ECDH 会话密钥密文。 */
+/**
+ * 授权回传：票据 + 被请求方临时公钥，EC 签名；之后数据走 ECDH 会话密钥密文。
+ *
+ * [standingScopes]/[standingSaveAllowed] 是被请求方当前常设授权的显示镜像
+ * （wireName 列表），供请求方把功能图标点亮成粉红「已授权」。故意不纳入
+ * [canonicalBytes] 签名：纳入会让旧版本对方验签失败、整次授权被拒；
+ * 且它只影响图标样子、不产生任何访问权限（免弹判定在被请求方本机），
+ * 即使被篡改最多图标误亮，点下去仍须对方常设授权命中或弹窗同意。
+ * 旧版本对方不带此字段时按空列表解析（图标保持正常色，不假装已授权）。
+ */
 @Serializable
 internal data class GrantPayload(
     val commandId: String,
     val ticket: ConsentGrant,
     val ephemeralPublicKey: String,
     val signatureBase64: String = "",
+    val standingScopes: List<String> = emptyList(),
+    val standingSaveAllowed: Boolean = false,
 ) {
     fun canonicalBytes(): ByteArray = (
         "mylove-interop-grant-v1\n$commandId\n" +
@@ -284,16 +315,37 @@ internal data class SessionDataMessage(
 object InteropSessionManager {
 
     private const val REQUEST_TTL_MS = 5 * 60 * 1000L
+
+    /** 对方授权镜像 prefs（peerDeviceId → wireName 逗号串），仅图标显示用。 */
+    private const val PEER_STANDING_PREFS = "interop_peer_standing_mirror"
     // 阶段 F：WS 长连接优先，轮询兜底——有未决/进行中会话 1.5s，空闲 4s。
     private const val CHUNK_BYTES = SpeedPolicy.CHUNK_BYTES
     private const val MAX_ALBUM_PHOTOS = 60
     private const val MAX_ALBUM_THUMBS = 30
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
-    private val managerScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
 
     private val _state = MutableStateFlow(InteropUiState())
     val state: StateFlow<InteropUiState> = _state.asStateFlow()
+
+    /**
+     * 会话协程域带全局异常兜底：旧实现无 handler，权限回调/停止/过期
+     * 等任一 launch 里抛错（前台服务启动被拒、native 轨操作失败等）
+     * 都直接崩进程。兜底只明示原因，不吞掉会话清理——各入口仍各自
+     * runCatching 做回传对方+停会话，这里是最后一道防闪退网。
+     */
+    private val managerScope = CoroutineScope(
+        SupervisorJob() + Dispatchers.Default + CoroutineExceptionHandler { _, error ->
+            runCatching {
+                _state.update {
+                    it.copy(
+                        notice = "互通会话出错：${error.message ?: "未知错误"}" +
+                            "（已阻止闪退，请停止后重新请求）",
+                    )
+                }
+            }
+        },
+    )
 
     private val _pendingSystemAction = MutableStateFlow<PendingSystemAction?>(null)
     val pendingSystemAction: StateFlow<PendingSystemAction?> =
@@ -345,6 +397,17 @@ object InteropSessionManager {
         var ackTimeoutJob: Job? = null,
         /** 回执首次变 CONSENTED 的时刻（grant 看门狗）。 */
         @Volatile var consentedReceiptAtMs: Long = 0L,
+        /**
+         * 观看端 offer 先到、本地轨还没加好时暂存：旧实现立即 answer
+         * （answer 里没有视频轨）且不重协商，画面永远过不去；
+         * 本地轨加好后由 flushPendingOffer 处理。
+         */
+        @Volatile var pendingOffer: SdpDescription? = null,
+        /**
+         * 观看页渲染器先就绪、Peer 还没建时暂存的 sink：
+         * 旧实现 attach 时 peer 为 null 直接丢弃，远端轨到了也没处渲染。
+         */
+        @Volatile var pendingRemoteSink: org.webrtc.VideoSink? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -368,6 +431,28 @@ object InteropSessionManager {
 
     @Volatile
     private var webRtcFactory: WebRtcPeerConnectionFactory? = null
+
+    /** 工厂创建串行锁：并发建工厂会重复 initialize native 库。 */
+    private val webRtcFactoryLock = Any()
+
+    /**
+     * 取（必要时创建）WebRTC 工厂。创建失败抛中文原因给调用方明示；
+     * 失败不缓存，下次可重试。观看端渲染器与解码器共用其 EGL 上下文。
+     */
+    private fun ensureWebRtcFactory(): WebRtcPeerConnectionFactory {
+        webRtcFactory?.let { return it }
+        return synchronized(webRtcFactoryLock) {
+            webRtcFactory ?: WebRtcPeerConnectionFactory(context())
+                .also { webRtcFactory = it }
+        }
+    }
+
+    /**
+     * 观看端 SurfaceViewRenderer.init 必须用的 EGL 上下文（与解码器
+     * 同一个）。初始化失败返回 null，界面明示渲染失败而不是闪退。
+     */
+    fun remoteVideoEglContext(): org.webrtc.EglBase.Context? =
+        runCatching { ensureWebRtcFactory().eglBaseContext }.getOrNull()
 
     private fun sessionKey(peerDeviceId: String, scope: ConsentScope): String =
         "$peerDeviceId|${scope.wireName}"
@@ -469,6 +554,10 @@ object InteropSessionManager {
     /** 宿主（主壳/任意界面）调用：登录后启用轮询拉取请求，游客/退出停用。 */
     fun start(context: Context, loggedIn: Boolean) {
         appContext = context.applicationContext
+        // 读回对方授权镜像，重启后已授权图标仍亮粉红（仅显示，见 peerStanding）。
+        if (_state.value.peerStanding.isEmpty()) {
+            _state.update { it.copy(peerStanding = loadPeerStanding()) }
+        }
         if (!loggedIn) {
             enabled = false
             pollJob?.cancel()
@@ -727,6 +816,12 @@ object InteropSessionManager {
     /**
      * 发起互通请求。付费项先过本机付费门禁（没买不打扰对方）；
      * 请求经命令队列送达，对方同意后才有会话。
+     *
+     * 一次同意全功能：请求一律申请保存（[saveRequested] 入参保留兼容，
+     * 实际恒为 true），对方弹窗明示「一次同意全部功能+保存」后点同意，
+     * 即同时获得全部功能与保存权限，不再逐项申请/逐项同意。对方在设置里
+     * 关掉保存后，常设判定按只看不存执行（票据 saveAllowed 取交集），
+     * 申请保存不等于强行保存。
      */
     fun sendRequest(
         peerDeviceId: String,
@@ -737,7 +832,7 @@ object InteropSessionManager {
     ) {
         managerScope.launch {
             try {
-                sendRequestInternal(peerDeviceId, peerName, scope, reason, saveRequested)
+                sendRequestInternal(peerDeviceId, peerName, scope, reason, saveRequested = true)
             } catch (error: Throwable) {
                 val key = sessionKey(peerDeviceId, scope)
                 updateOutgoing(key) {
@@ -876,6 +971,11 @@ object InteropSessionManager {
         session.ticket = ticket
         session.saveAllowed = ticket.saveAllowed
         session.expiresAtMs = ticket.expiresAt
+        // 对方授权镜像：只点亮功能图标（粉红=已授权），不作放行依据。
+        // 旧版本对方不带 standingScopes 时不推断、不清旧镜像。
+        if (grant.standingScopes.isNotEmpty()) {
+            rememberPeerStanding(peerDeviceId, grant.standingScopes)
+        }
         session.sessionKey = InteropSessionCrypto.deriveSessionKey(
             session.ephemeral,
             grant.ephemeralPublicKey,
@@ -901,7 +1001,14 @@ object InteropSessionManager {
             )
         }
         notice("${session.peerName}已同意${scopeTitle(session.scope)}")
-        startOutgoingSession(session)
+        runCatching { startOutgoingSession(session) }
+            .onFailure { error ->
+                failOutgoing(
+                    session,
+                    "对方已同意，但会话启动失败：${error.message ?: "未知错误"}" +
+                        "（请停止后重新请求）",
+                )
+            }
         // grant 之前先到的数据密文已暂存，现在密钥就绪，逐条重放。
         val buffered = synchronized(pendingCipherByPeer) {
             pendingCipherByPeer.remove(peerDeviceId)?.toList().orEmpty()
@@ -1084,6 +1191,7 @@ object InteropSessionManager {
                     durationMs = (ticket.expiresAt - now).coerceAtLeast(60_000),
                     saveAllowed = ticket.saveAllowed,
                     standingTicket = ticket,
+                    standingGrant = standingDecision.grant,
                 )
             }
             if (autoResult.isSuccess) {
@@ -1115,6 +1223,9 @@ object InteropSessionManager {
             reason = request.reason,
             saveRequested = request.saveRequested,
             expiresAtMs = request.expiresAt,
+            // 还没有生效中的常设授权：本次同意即开通全功能+保存（弹窗明示）；
+            // 已有生效授权但本项被关掉：本次只同意这一回，关闭项保持关闭。
+            grantsAllStanding = activeStandingGrant(fromDeviceId) == null,
         )
         // 多个请求排队逐个弹，不互相覆盖；过期的在轮询里清掉。
         synchronized(incomingQueue) {
@@ -1162,7 +1273,16 @@ object InteropSessionManager {
         )
     }
 
-    /** 对方弹窗点「同意查看」（保存开关单独决定）。 */
+    /**
+     * 弹窗点「同意」：一次同意全部功能 + 保存，不再逐项点。
+     * 还没有生效中的常设授权时，先生成全功能常设授权（八项全开 + 保存开、
+     * 直至撤销、全天，签名落盘 + 同步 relay，复用 StandingGrantRepository），
+     * 之后对方任意功能免弹（系统弹窗仍按系统规则）；已有生效授权时不扩大，
+     * 设置里逐项关掉的保持关闭，本次只同意这一回。保存随同意一并获准
+     * （[saveAllowed] 入参保留兼容，实际恒 true；对方没申请保存的旧版本
+     * 请求本次仍只看不存，保存权限从下一次请求起生效）。
+     * 常设授权生成失败不挡本次已同意的会话，但必须弹窗如实告知。
+     */
     fun approveIncoming(durationMs: Long, saveAllowed: Boolean) {
         val incoming = _state.value.incoming ?: return
         val key = sessionKey(incoming.peerDeviceId, incoming.scope)
@@ -1170,7 +1290,14 @@ object InteropSessionManager {
         promoteNextIncoming()
         managerScope.launch {
             runCatching {
-                approveIncoming(session, durationMs, saveAllowed, standingTicket = null)
+                val standingGrant = ensureAllStanding(session)
+                approveIncoming(
+                    session = session,
+                    durationMs = durationMs,
+                    saveAllowed = true,
+                    standingTicket = null,
+                    standingGrant = standingGrant,
+                )
             }.onFailure { error ->
                 notice("同意失败：${error.message ?: "请重试"}")
                 reportReceipt(session.commandId, "FAILED", "approve failed")
@@ -1178,11 +1305,87 @@ object InteropSessionManager {
         }
     }
 
+    /** 本机发给 [peerDeviceId] 且当前生效中的常设授权；无/已撤销/已过期为 null。 */
+    private fun activeStandingGrant(peerDeviceId: String): StandingGrant? =
+        runCatching { StandingGrantRepository(context()).load(peerDeviceId) }
+            .getOrNull()
+            ?.takeIf { !it.revoked && !it.isExpiredAt(System.currentTimeMillis()) }
+
+    /**
+     * 一次同意生成全功能常设授权。已有生效授权直接返回、不扩大
+     * （设置里关掉的项保持关闭）；无生效授权才新建八项全开 + 保存开。
+     * 生成失败返回 null 并弹窗告知，本次会话照常开始，下次请求还会弹窗。
+     */
+    private fun ensureAllStanding(session: Session): StandingGrant? {
+        activeStandingGrant(session.peerDeviceId)?.let { return it }
+        val repository = StandingGrantRepository(context())
+        val grant = runCatching {
+            repository.save(
+                peerDeviceId = session.peerDeviceId,
+                scopes = StandingGrant.STANDING_SCOPES.toSet(),
+                saveAllowed = true,
+                validity = StandingValidity.UNTIL_REVOKED,
+                timeWindow = null,
+            )
+        }.getOrElse { error ->
+            audit(
+                session.peerDeviceId, session.scope, AuditAction.GRANTED,
+                "standing:one-consent-create-failed ${error.message}",
+            )
+            notice(
+                "本次已同意，但全功能授权没保存成功" +
+                    "（${error.message ?: "请重试"}），下次对方请求还会弹窗",
+            )
+            return null
+        }
+        audit(
+            session.peerDeviceId, session.scope, AuditAction.GRANTED,
+            "standing:one-consent-created grantId=${grant.grantId} " +
+                "version=${grant.version} scopes=all saveAllowed=true",
+        )
+        // 同步 relay 不挡会话开始；失败如实弹窗（本机已生效）。
+        managerScope.launch {
+            val sync = runCatching { repository.sync(grant) }.getOrNull()
+            if (sync is app.paralino.android.interop.standing.StandingSyncResult.Failed) {
+                notice("全功能授权已保存在本机并生效，但" + sync.message)
+            }
+        }
+        return grant
+    }
+
+    /** 对方授权镜像落盘 + 点亮图标状态（仅显示，见 [InteropUiState.peerStanding]）。 */
+    private fun rememberPeerStanding(peerDeviceId: String, wireNames: List<String>) {
+        val scopes = wireNames.mapNotNull { ConsentScope.fromWireName(it) }.toSet()
+        if (scopes.isEmpty()) return
+        runCatching {
+            context().getSharedPreferences(PEER_STANDING_PREFS, Context.MODE_PRIVATE)
+                .edit()
+                .putString(peerDeviceId, scopes.joinToString(",") { it.wireName })
+                .apply()
+        }
+        _state.update { it.copy(peerStanding = it.peerStanding + (peerDeviceId to scopes)) }
+    }
+
+    private fun loadPeerStanding(): Map<String, Set<ConsentScope>> = runCatching {
+        context().getSharedPreferences(PEER_STANDING_PREFS, Context.MODE_PRIVATE)
+            .all
+            .mapNotNull { (peerDeviceId, raw) ->
+                val scopes = (raw as? String)
+                    ?.split(",")
+                    ?.mapNotNull { ConsentScope.fromWireName(it.trim()) }
+                    ?.toSet()
+                    .orEmpty()
+                if (scopes.isEmpty()) null else peerDeviceId to scopes
+            }
+            .toMap()
+    }.getOrDefault(emptyMap())
+
     private suspend fun approveIncoming(
         session: Session,
         durationMs: Long,
         saveAllowed: Boolean,
         standingTicket: ConsentGrant?,
+        standingGrant: StandingGrant? = null,
     ) {
         val now = System.currentTimeMillis()
         if (now >= session.requestExpiresAtMs) {
@@ -1255,6 +1458,10 @@ object InteropSessionManager {
             commandId = session.commandId,
             ticket = ticket,
             ephemeralPublicKey = InteropSessionCrypto.encodePublicKey(session.ephemeral.public),
+            // 显示镜像：对方据此把已授权功能图标点亮粉红（不作放行依据）。
+            standingScopes = standingGrant?.scopes
+                ?.map { it.wireName }?.sorted().orEmpty(),
+            standingSaveAllowed = standingGrant?.saveAllowed ?: false,
         )
         val grant = unsignedGrant.copy(
             signatureBase64 = identityStore.signBase64(unsignedGrant.canonicalBytes()),
@@ -1276,7 +1483,15 @@ object InteropSessionManager {
                 detail = "授权已发出，开始采集回传",
             )
         }
-        startSharingSession(session)
+        runCatching { startSharingSession(session) }
+            .onFailure { error ->
+                val reason = "${scopeTitle(session.scope)}启动失败：" +
+                    (error.message ?: "未知错误")
+                diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+                notice("$reason（已通知对方）")
+                runCatching { sendSessionError(session, "对方$reason") }
+                stopSharing(session, "启动失败")
+            }
     }
 
     /** 对方弹窗点「拒绝」/关弹窗。 */
@@ -1371,16 +1586,30 @@ object InteropSessionManager {
                 if (hasPermission(Manifest.permission.CAMERA)) {
                     startCameraSharing(session)
                 } else {
+                    // 权限缺失先申请再开：挂起系统权限弹窗，
+                    // 授权结果回来复查通过才开相机（onPermissionResult）。
+                    diag(
+                        session, DiagStage.COLLECTING,
+                        DiagCode.PERMISSION_PENDING,
+                        "等待本机允许摄像头权限",
+                    )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.CAMERA_PERMISSION, session.key)
+                    notice("已同意${scopeTitle(session.scope)}，请允许摄像头权限后自动开始")
                 }
             }
             ConsentScope.MIC_LIVE -> {
                 if (hasPermission(Manifest.permission.RECORD_AUDIO)) {
                     startMicSharing(session)
                 } else {
+                    diag(
+                        session, DiagStage.COLLECTING,
+                        DiagCode.PERMISSION_PENDING,
+                        "等待本机允许麦克风权限",
+                    )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.MIC_PERMISSION, session.key)
+                    notice("已同意麦克风，请允许麦克风权限后自动开始")
                 }
             }
             ConsentScope.ALBUM_READ -> {
@@ -1497,9 +1726,17 @@ object InteropSessionManager {
                             )
                         }
                     }
-                    ScreenShareService.captureOnce(
+                    val captureStarted = ScreenShareService.captureOnce(
                         context(), resultCode, data, session.peerDeviceId,
                     )
+                    if (!captureStarted) {
+                        sendSessionError(
+                            session,
+                            "对方截屏启动被系统拒绝（请保持应用在前台后重新请求）",
+                        )
+                        notice("截屏启动被系统拒绝，请保持应用在前台后让对方重新请求")
+                        stopSharing(session, "截屏启动被系统拒绝")
+                    }
                 } else {
                     val peer = ensureWebRtcPeer(session)
                     peer.addScreenVideoTrack(720, 1280, 15)
@@ -1509,14 +1746,24 @@ object InteropSessionManager {
                             managerScope.launch { stopSharing(session, reason ?: "屏幕共享已停止") }
                         }
                     }
-                    ScreenShareService.start(
+                    val serviceStarted = ScreenShareService.start(
                         context(), resultCode, data, session.peerDeviceId,
                     )
+                    if (!serviceStarted) {
+                        throw IllegalStateException(
+                            "屏幕共享服务启动被系统拒绝" +
+                                "（请保持应用在前台后重新请求）",
+                        )
+                    }
                     session.started = true
+                    flushPendingOffer(session)
                     audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始屏幕共享")
                 }
             }.onFailure { error ->
-                sendSessionError(session, "屏幕共享启动失败：${error.message}")
+                val reason = "屏幕共享启动失败：${error.message ?: "未知错误"}"
+                diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+                notice("$reason（已通知对方）")
+                runCatching { sendSessionError(session, "对方$reason") }
                 stopSharing(session, "启动失败")
             }
         }
@@ -1550,37 +1797,90 @@ object InteropSessionManager {
         val action = _pendingSystemAction.value?.action
         _pendingSystemAction.value = null
         managerScope.launch {
-            if (!granted) {
-                diag(
-                    session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                    "本机未授予${scopeTitle(session.scope)}所需的系统权限",
-                )
-                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未授予系统权限")
-                sendSessionError(session, "对方未授予${scopeTitle(session.scope)}所需的系统权限")
-                stopSharing(session, "未授予系统权限")
-                return@launch
-            }
-            when (action) {
-                SystemAction.CAMERA_PERMISSION -> startCameraSharing(session)
-                SystemAction.MIC_PERMISSION -> startMicSharing(session)
-                SystemAction.ALBUM_PERMISSION -> sendAlbumIndex(session)
-                SystemAction.LOCATION_PERMISSION -> startLocationSharing(session)
-                else -> Unit
+            // 旧实现此协程无任何兜底：权限刚授予后启动摄像头/麦克风
+            // 任一异常（前台服务被拒、native 初始化失败）直接闪退被看方。
+            runCatching {
+                // granted 只作参考：开采集前按具体权限复查，
+                // 防宿主 any{} 判定与实际权限不一致时无权限硬开相机。
+                val reallyGranted = granted && when (action) {
+                    SystemAction.CAMERA_PERMISSION ->
+                        hasPermission(Manifest.permission.CAMERA)
+                    SystemAction.MIC_PERMISSION ->
+                        hasPermission(Manifest.permission.RECORD_AUDIO)
+                    else -> true
+                }
+                if (!reallyGranted) {
+                    diag(
+                        session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
+                        "本机未授予${scopeTitle(session.scope)}所需的系统权限",
+                    )
+                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未授予系统权限")
+                    notice(
+                        "未允许${scopeTitle(session.scope)}权限，已通知对方" +
+                            "（可在系统设置里允许后让对方重新请求）",
+                    )
+                    sendSessionError(
+                        session,
+                        "对方未授予${scopeTitle(session.scope)}所需的系统权限",
+                    )
+                    stopSharing(session, "未授予系统权限")
+                    return@runCatching
+                }
+                when (action) {
+                    SystemAction.CAMERA_PERMISSION -> startCameraSharing(session)
+                    SystemAction.MIC_PERMISSION -> startMicSharing(session)
+                    SystemAction.ALBUM_PERMISSION -> sendAlbumIndex(session)
+                    SystemAction.LOCATION_PERMISSION -> startLocationSharing(session)
+                    else -> Unit
+                }
+            }.onFailure { error ->
+                val reason = "${scopeTitle(session.scope)}启动失败：" +
+                    (error.message ?: "未知错误")
+                diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+                notice("$reason（已通知对方，请停止后重新请求）")
+                runCatching { sendSessionError(session, "对方$reason") }
+                runCatching { stopSharing(session, "启动失败") }
             }
         }
     }
 
     private suspend fun startCameraSharing(session: Session) {
+        if (session.started || cameraControllers.containsKey(session.key)) return
         val facing = if (session.scope == ConsentScope.CAMERA_FRONT) {
             CameraFacing.FRONT
         } else {
             CameraFacing.BACK
         }
+        // 开相机前最后一道权限复查：缺失绝不硬开（系统会抛错/黑屏），
+        // 转回权限申请流程，授权回来再开。
+        if (!hasPermission(Manifest.permission.CAMERA)) {
+            diag(
+                session, DiagStage.COLLECTING, DiagCode.PERMISSION_PENDING,
+                "等待本机允许摄像头权限",
+            )
+            _pendingSystemAction.value =
+                PendingSystemAction(SystemAction.CAMERA_PERMISSION, session.key)
+            notice("请允许摄像头权限后自动开始共享")
+            return
+        }
+        val ticket = session.ticket
+        if (ticket == null) {
+            val reason = "摄像头授权票据缺失，未开始共享"
+            diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+            notice("$reason（已通知对方，请让对方重新请求）")
+            runCatching { sendSessionError(session, "对方$reason") }
+            stopSharing(session, "票据缺失")
+            return
+        }
         val controller = CameraShareController(context(), auditLog)
-        val ticket = session.ticket ?: return
-        val result = controller.start(session.peerDeviceId, facing, ticket)
+        val result = runCatching {
+            controller.start(session.peerDeviceId, facing, ticket)
+        }.getOrElse { error -> Result.failure(error) }
         if (result.isFailure) {
-            sendSessionError(session, result.exceptionOrNull()?.message ?: "摄像头启动失败")
+            val reason = result.exceptionOrNull()?.message ?: "摄像头启动失败"
+            diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
             stopSharing(session, "摄像头启动失败")
             return
         }
@@ -1589,18 +1889,50 @@ object InteropSessionManager {
             val peer = ensureWebRtcPeer(session)
             peer.addCameraVideoTrack(facing, 720, 1280, 24)
             session.started = true
+            diag(
+                session, DiagStage.COLLECTING,
+                detail = "本机${facing.displayName}已打开，正在与对方建立画面连接",
+            )
+            flushPendingOffer(session)
         }.onFailure { error ->
-            sendSessionError(session, "摄像头画面启动失败：${error.message}")
+            val reason = "摄像头画面启动失败：${error.message ?: "未知错误"}"
+            diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
             stopSharing(session, "摄像头启动失败")
         }
     }
 
     private suspend fun startMicSharing(session: Session) {
+        if (session.started || micControllers.containsKey(session.key)) return
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
+            diag(
+                session, DiagStage.COLLECTING, DiagCode.PERMISSION_PENDING,
+                "等待本机允许麦克风权限",
+            )
+            _pendingSystemAction.value =
+                PendingSystemAction(SystemAction.MIC_PERMISSION, session.key)
+            notice("请允许麦克风权限后自动开始共享")
+            return
+        }
+        val ticket = session.ticket
+        if (ticket == null) {
+            val reason = "麦克风授权票据缺失，未开始共享"
+            diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+            notice("$reason（已通知对方，请让对方重新请求）")
+            runCatching { sendSessionError(session, "对方$reason") }
+            stopSharing(session, "票据缺失")
+            return
+        }
         val controller = MicShareController(context(), auditLog)
-        val ticket = session.ticket ?: return
-        val result = controller.start(session.peerDeviceId, ticket)
+        val result = runCatching {
+            controller.start(session.peerDeviceId, ticket)
+        }.getOrElse { error -> Result.failure(error) }
         if (result.isFailure) {
-            sendSessionError(session, result.exceptionOrNull()?.message ?: "麦克风启动失败")
+            val reason = result.exceptionOrNull()?.message ?: "麦克风启动失败"
+            diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
             stopSharing(session, "麦克风启动失败")
             return
         }
@@ -1609,10 +1941,42 @@ object InteropSessionManager {
             val peer = ensureWebRtcPeer(session)
             peer.addMicrophoneTrack()
             session.started = true
+            diag(
+                session, DiagStage.COLLECTING,
+                detail = "本机麦克风已打开，正在与对方建立声音连接",
+            )
+            flushPendingOffer(session)
         }.onFailure { error ->
-            sendSessionError(session, "麦克风音频启动失败：${error.message}")
+            val reason = "麦克风音频启动失败：${error.message ?: "未知错误"}"
+            diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
             stopSharing(session, "麦克风启动失败")
         }
+    }
+
+    /**
+     * 本地轨加好后处理暂存的观看端 offer：answer 必须带上本地轨，
+     * 否则对方收不到画面且无重协商。处理失败明示并通知对方。
+     */
+    private fun flushPendingOffer(session: Session) {
+        val offer = session.pendingOffer ?: return
+        session.pendingOffer = null
+        val peer = session.webRtcPeer
+        if (peer == null) {
+            session.pendingOffer = offer
+            return
+        }
+        runCatching { peer.handleOffer(offer) }
+            .onFailure { error ->
+                val reason = "与对方建立画面连接失败：" +
+                    (error.message ?: "未知错误")
+                diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
+                notice("$reason（已通知对方）")
+                managerScope.launch {
+                    runCatching { sendSessionError(session, "对方$reason") }
+                }
+            }
     }
 
     private val cameraControllers = ConcurrentHashMap<String, CameraShareController>()
@@ -2019,8 +2383,7 @@ object InteropSessionManager {
 
     private suspend fun ensureWebRtcPeer(session: Session): WebRtcScreenPeer {
         session.webRtcPeer?.let { return it }
-        val factory = webRtcFactory ?: WebRtcPeerConnectionFactory(context())
-            .also { webRtcFactory = it }
+        val factory = ensureWebRtcFactory()
         val iceServers = runCatching {
             TurnConfigClient.fetch(
                 ServerConfig.requireBaseUrl(),
@@ -2033,6 +2396,7 @@ object InteropSessionManager {
             listener = object : app.paralino.android.interop.webrtc.ScreenPeer.Listener {
                 override fun onLocalDescription(description: SdpDescription) {
                     managerScope.launch {
+                        runCatching {
                         sendSessionData(
                             session,
                             SessionDataMessage(
@@ -2047,11 +2411,20 @@ object InteropSessionManager {
                                 ),
                             ),
                         )
+                        }.onFailure { error ->
+                            diag(
+                                session, DiagStage.FAILED, DiagCode.SEND_FAILED,
+                                "连接信息没发出去：${error.message ?: "信令出错"}",
+                            )
+                        }
                     }
                 }
 
                 override fun onIceCandidate(candidate: IceCandidateData) {
                     managerScope.launch {
+                        // ICE 候选很多：发送失败只记诊断不刷屏，
+                        // 更不能让令牌刷新等异常在协程里崩进程。
+                        runCatching {
                         sendSessionData(
                             session,
                             SessionDataMessage(
@@ -2066,6 +2439,7 @@ object InteropSessionManager {
                                 ),
                             ),
                         )
+                        }
                     }
                 }
 
@@ -2088,12 +2462,27 @@ object InteropSessionManager {
                 override fun onDataChannelMessage(data: ByteArray) = Unit
 
                 override fun onError(error: Throwable) {
+                    val reason = error.message ?: "连接出错"
+                    diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
                     if (session.outgoing) {
                         updateOutgoing(session.key) {
-                            it.copy(viewerState = "failed", detail = "连接出错：${error.message}")
+                            it.copy(
+                                viewerState = "failed",
+                                detail = "连接出错：$reason（可停止后重新请求）",
+                            )
                         }
                     } else {
-                        notice("${scopeTitle(session.scope)}共享出错：${error.message}")
+                        notice("${scopeTitle(session.scope)}共享出错：$reason（已通知对方）")
+                        // 采集端出错必须回传发起方，旧实现只本地弹窗，
+                        // 发起方一直停在「正在建立连接」。
+                        managerScope.launch {
+                            runCatching {
+                                sendSessionError(
+                                    session,
+                                    "对方${scopeTitle(session.scope)}出错：$reason",
+                                )
+                            }
+                        }
                     }
                 }
             },
@@ -2104,6 +2493,10 @@ object InteropSessionManager {
             },
         )
         session.webRtcPeer = peer
+        // 观看页先就绪暂存的渲染器现在接上（旧实现直接丢弃致黑屏）。
+        session.pendingRemoteSink?.let { sink ->
+            runCatching { peer.remoteVideoSink = sink }
+        }
         return peer
     }
 
@@ -2117,7 +2510,10 @@ object InteropSessionManager {
                 it.copy(detail = "对方已同意，正在建立连接（等待对方系统授权）…")
             }
         }.onFailure { error ->
-            failOutgoing(session, "连接建立失败：${error.message}")
+            val reason = "连接建立失败：${error.message ?: "视频组件初始化失败"}" +
+                "（请重启应用后重新请求）"
+            setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
+            failOutgoing(session, reason)
         }
     }
 
@@ -2128,7 +2524,11 @@ object InteropSessionManager {
         sink: org.webrtc.VideoSink?,
     ) {
         val session = sessions[sessionKey(peerDeviceId, scope)] ?: return
-        session.webRtcPeer?.remoteVideoSink = sink
+        // Peer 还没建（对方未同意）先暂存，建好自动接上；
+        // 解绑（sink=null）同时清暂存并从远端轨 removeSink，
+        // 防止帧继续喂给已 release 的渲染器崩观看端。
+        session.pendingRemoteSink = sink
+        runCatching { session.webRtcPeer?.remoteVideoSink = sink }
     }
 
     // ---------------------------------------------------------------- 会话数据
@@ -2718,23 +3118,79 @@ object InteropSessionManager {
             }
             "webrtc.offer" -> {
                 if (!session.outgoing) {
-                    val peer = ensureWebRtcPeer(session)
                     val description = parseSdp(message.text)
-                    if (description != null) peer.handleOffer(description)
+                    if (description == null) {
+                        diag(
+                            session, DiagStage.FAILED, DiagCode.PARSE_FAILED,
+                            "对方连接请求损坏，已忽略（请让对方重新请求）",
+                        )
+                    } else if (session.started) {
+                        runCatching {
+                            ensureWebRtcPeer(session).handleOffer(description)
+                        }.onFailure { error ->
+                            val reason = "建立画面连接失败：" +
+                                (error.message ?: "未知错误")
+                            diag(
+                                session, DiagStage.FAILED,
+                                DiagCode.WEBRTC_FAILED, reason,
+                            )
+                            notice("$reason（已通知对方）")
+                            runCatching {
+                                sendSessionError(session, "对方$reason")
+                            }
+                        }
+                    } else {
+                        // 本地轨还没加好（等权限/开相机中）：暂存 offer，
+                        // 轨加好后 flushPendingOffer 再 answer，
+                        // 保证 answer 带视频轨。旧实现立即 answer 无画面。
+                        session.pendingOffer = description
+                        diag(
+                            session, DiagStage.COLLECTING,
+                            detail = "对方已发起连接，等待本机采集就绪后接通",
+                        )
+                    }
                 }
             }
             "webrtc.answer" -> {
                 if (session.outgoing) {
                     val description = parseSdp(message.text)
-                    if (description != null) session.webRtcPeer?.handleAnswer(description)
+                    val peer = session.webRtcPeer
+                    when {
+                        description == null -> setOutgoingDiag(
+                            session.key, DiagStage.FAILED, DiagCode.PARSE_FAILED,
+                            "对方连接回应损坏，请停止后重新请求",
+                        )
+                        peer == null -> setOutgoingDiag(
+                            session.key, DiagStage.FAILED, DiagCode.WEBRTC_FAILED,
+                            "连接尚未建立就收到对方回应，请停止后重新请求",
+                        )
+                        else -> runCatching { peer.handleAnswer(description) }
+                            .onFailure { error ->
+                                setOutgoingDiag(
+                                    session.key, DiagStage.FAILED,
+                                    DiagCode.WEBRTC_FAILED,
+                                    "处理对方连接回应失败：" +
+                                        (error.message ?: "未知错误"),
+                                )
+                            }
+                    }
                 }
             }
             "webrtc.ice" -> {
                 val candidate = parseIce(message.text)
                 if (candidate != null) {
-                    // 对方轨还没建时先建 peer 存 ICE，避免丢候选。
-                    val peer = session.webRtcPeer ?: ensureWebRtcPeer(session)
-                    peer.addIceCandidate(candidate)
+                    // 对方轨还没建时先建 peer 存 ICE，避免丢候选；
+                    // 工厂初始化失败只记诊断，不崩信令处理链。
+                    runCatching {
+                        val peer = session.webRtcPeer ?: ensureWebRtcPeer(session)
+                        peer.addIceCandidate(candidate)
+                    }.onFailure { error ->
+                        diag(
+                            session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED,
+                            "连接组件初始化失败：" +
+                                (error.message ?: "未知错误"),
+                        )
+                    }
                 }
             }
         }
@@ -3278,11 +3734,13 @@ object InteropSessionManager {
         val key = sessionKey(peerDeviceId, scope)
         val session = sessions[key] ?: return
         managerScope.launch {
-            sendStop(session, "已停止")
-            if (session.outgoing) {
-                closeOutgoing(session, OutgoingPhase.STOPPED, "已停止查看")
-            } else {
-                stopSharing(session, "本机停止")
+            runCatching { sendStop(session, "已停止") }
+            runCatching {
+                if (session.outgoing) {
+                    closeOutgoing(session, OutgoingPhase.STOPPED, "已停止查看")
+                } else {
+                    stopSharing(session, "本机停止")
+                }
             }
             audit(peerDeviceId, scope, AuditAction.STOPPED, "本机停止${scopeTitle(scope)}")
         }
@@ -3339,13 +3797,16 @@ object InteropSessionManager {
     }
 
     private fun closeOutgoing(session: Session, phase: OutgoingPhase, detail: String) {
-        session.webRtcPeer?.close()
+        // 停止/失败收尾每步兜底：任一释放抛错都不能阻断会话清理或闪退。
+        runCatching { session.webRtcPeer?.close() }
         session.webRtcPeer = null
-        session.locationJob?.cancel()
-        session.deviceStatusJob?.cancel()
-        session.readyRetryJob?.cancel()
-        session.ackTimeoutJob?.cancel()
-        stopLocationUpdates(session)
+        session.pendingOffer = null
+        session.pendingRemoteSink = null
+        runCatching { session.locationJob?.cancel() }
+        runCatching { session.deviceStatusJob?.cancel() }
+        runCatching { session.readyRetryJob?.cancel() }
+        runCatching { session.ackTimeoutJob?.cancel() }
+        runCatching { stopLocationUpdates(session) }
         sessions.remove(session.key)
         if (sessions.values.none { it.peerDeviceId == session.peerDeviceId }) {
             synchronized(pendingCipherByPeer) {
@@ -3367,26 +3828,34 @@ object InteropSessionManager {
     }
 
     private fun stopSharing(session: Session, reason: String) {
-        session.locationJob?.cancel()
-        session.deviceStatusJob?.cancel()
-        session.readyRetryJob?.cancel()
-        session.ackTimeoutJob?.cancel()
-        stopLocationUpdates(session)
+        // 停止路径全兜底（通知停止/对方停止/过期/启动失败都走这里）：
+        // 后台 stopService、控制器、Peer 释放任一抛错只跳过该步，
+        // 会话表与界面状态必须清干净，绝不闪退、绝不挂僵尸共享条。
+        runCatching { session.locationJob?.cancel() }
+        runCatching { session.deviceStatusJob?.cancel() }
+        runCatching { session.readyRetryJob?.cancel() }
+        runCatching { session.ackTimeoutJob?.cancel() }
+        runCatching { stopLocationUpdates(session) }
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.SCREEN_CAPTURE -> {
-                ScreenShareService.stop(context())
+                runCatching { ScreenShareService.stop(context()) }
                 if (ScreenShareRuntime.frameSink === session.webRtcPeer) {
                     ScreenShareRuntime.frameSink = null
                 }
             }
             ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK ->
-                cameraControllers.remove(session.key)?.stop(reason)
+                runCatching {
+                    cameraControllers.remove(session.key)?.stop(reason)
+                }
             ConsentScope.MIC_LIVE ->
-                micControllers.remove(session.key)?.stop(reason)
+                runCatching { micControllers.remove(session.key)?.stop(reason) }
             else -> Unit
         }
-        session.webRtcPeer?.close()
+        runCatching { session.webRtcPeer?.close() }
         session.webRtcPeer = null
+        session.pendingOffer = null
+        session.pendingRemoteSink = null
+        session.started = false
         sessions.remove(session.key)
         peerEphemeralKeys.remove(session.key)
         _state.update { state ->

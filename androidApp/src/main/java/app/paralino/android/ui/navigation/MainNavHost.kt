@@ -194,7 +194,14 @@ fun EntryProviderScope<NavKey>.homeEntries(
                 onBack = { appState.navController.popBackStack() },
             )
         } else {
-            OwnGroupsScreen(onBack = { appState.navController.popBackStack() })
+            OwnGroupsScreen(
+                onBack = { appState.navController.popBackStack() },
+                onMemberClick = { deviceId, memberName ->
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnInteropMember(deviceId, memberName)
+                    )
+                },
+            )
         }
     }
     entry<AppScreen.MainHome.OwnMap> {
@@ -225,7 +232,7 @@ fun EntryProviderScope<NavKey>.homeEntries(
             onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
         )
     }
-    // 主界面宫格直达（第二十八阶段问题 3）：带功能参数进互通
+    // 群组页功能宫格直达：带功能参数进互通
     // 面板宿主先选成员，选完直接发起该功能请求；游客在宫格内
     // 已拦截，这里再兜底拦截注册。功能线名无效时 initialFeature
     // 为空，退回普通选成员面板，不崩溃。
@@ -252,7 +259,7 @@ fun EntryProviderScope<NavKey>.homeEntries(
             initialFeature = InteropFeature.fromWireName(it.featureWireName),
         )
     }
-    // 主界面宫格「更多功能」：功能对照补齐页，游客拦截注册。
+    // 群组页功能宫格「更多功能」：功能对照补齐页，游客拦截注册。
     entry<AppScreen.MainHome.OwnMoreFeatures> {
         if (isGuest) {
             GuestRegisterPromptScreen(
@@ -264,6 +271,31 @@ fun EntryProviderScope<NavKey>.homeEntries(
                 onBack = { appState.navController.popBackStack() },
             )
         }
+    }
+    // 已加入群组列表点成员：直达该成员互通面板，游客拦截注册。
+    entry<AppScreen.MainHome.OwnInteropMember> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+            return@entry
+        }
+        val context = LocalContext.current
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
+        InteropPanelHostScreen(
+            groupId = null,
+            onBack = { appState.navController.popBackStack() },
+            accountEntryState = AccountEntryUiState.fromSession(sessionStore.load()),
+            onAccountClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+            },
+            onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
+            initialMemberDeviceId = it.deviceId,
+            initialMemberName = it.memberName,
+        )
     }
     entry<AppScreen.MainHome.GroupSettings> {
         GroupSettingsScreen(appState = appState, groupId = it.groupId)
@@ -711,7 +743,43 @@ fun OwnShellNavHost(
                 )
             }
             entry<AppScreen.MainHome.OwnGroups> {
-                OwnGroupsScreen(onBack = { appState.navController.popBackStack() })
+                OwnGroupsScreen(
+                    onBack = { appState.navController.popBackStack() },
+                    onMemberClick = { deviceId, memberName ->
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnInteropMember(deviceId, memberName)
+                        )
+                    },
+                )
+            }
+            entry<AppScreen.MainHome.OwnInteropMember> {
+                if (isGuest) {
+                    GuestRegisterPromptScreen(
+                        onRegisterLogin = onRegisterLoginClick,
+                        onBack = { appState.navController.popBackStack() },
+                    )
+                    return@entry
+                }
+                val context = LocalContext.current
+                val sessionStore = remember(context) {
+                    AccountSessionStore(context.applicationContext)
+                }
+                InteropPanelHostScreen(
+                    groupId = null,
+                    onBack = { appState.navController.popBackStack() },
+                    accountEntryState = AccountEntryUiState.fromSession(
+                        sessionStore.load(),
+                    ),
+                    onAccountClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+                    },
+                    onAccountLogoutClick = {
+                        sessionStore.clear()
+                        onOwnAccountLogout()
+                    },
+                    initialMemberDeviceId = it.deviceId,
+                    initialMemberName = it.memberName,
+                )
             }
             entry<AppScreen.MainHome.OwnMap> {
                 OwnMapScreen(

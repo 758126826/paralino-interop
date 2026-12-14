@@ -58,7 +58,11 @@ import app.paralino.android.interop.parity.parityBoolean
 import app.paralino.android.interop.parity.parityDouble
 import app.paralino.android.interop.parity.parityInt
 import app.paralino.android.interop.parity.parityString
+import app.paralino.android.interop.borrowed.BorrowedStore
+import app.paralino.android.interop.borrowed.FencePayload
+import app.paralino.android.interop.borrowed.PlaceFence
 import app.paralino.android.interop.ui.borrowed.BorrowedSafetyCard
+import app.paralino.android.interop.ui.borrowed.FenceMapEditorDialog
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -97,6 +101,12 @@ fun FeatureParityScreen(
     var messageIsError by remember { mutableStateOf(false) }
 
     var places by remember { mutableStateOf<List<ParityRecord>>(emptyList()) }
+    val borrowedStore = remember(context) {
+        BorrowedStore(context.applicationContext)
+    }
+    var localFences by remember {
+        mutableStateOf(borrowedStore.loadLocalFences())
+    }
     var zones by remember { mutableStateOf<List<ParityRecord>>(emptyList()) }
     var falseLocations by remember { mutableStateOf<List<ParityRecord>>(emptyList()) }
     var history by remember { mutableStateOf<List<ParityHistoryRecord>>(emptyList()) }
@@ -159,6 +169,7 @@ fun FeatureParityScreen(
             blocklist = it.firstOrNull()
         }
         unwrap(client.personalSpaceSummary()) { summary = it }
+        localFences = borrowedStore.loadLocalFences()
         loading = false
     }
 
@@ -295,34 +306,101 @@ fun FeatureParityScreen(
         Spacer(Modifier.height(12.dp))
         PlaceSection(
             places = places,
+            pendingFences = localFences.filter { local ->
+                local.pendingSync &&
+                    places.none { it.recordId == local.recordId }
+            },
             hasGroup = gid != null,
             busy = busy,
-            onCreate = { name, lat, lng, radius, groupScope, notifyEnter, notifyExit ->
+            myDeviceId = client.myDeviceId(),
+            onSaveFence = { draft ->
                 runBusy {
-                    val payload = buildJsonObject {
-                        put("name", name); put("lat", lat); put("lng", lng)
-                        put("radiusMeters", radius)
-                        put("notifyOnEnter", notifyEnter); put("notifyOnExit", notifyExit)
-                        put("enabled", true)
-                    }
-                    unwrap(
-                        client.upsertRecord(
+                    // 编辑已有群组围栏时沿用它原来的群组，不因页面当前
+                    // 选中的群不同而把围栏挪到别的群。
+                    val fenceGroupId = draft.groupId ?: gid
+                    val scopeType =
+                        if (draft.scopeType == "group" &&
+                            fenceGroupId != null
+                        ) {
+                            "group"
+                        } else {
+                            "personal"
+                        }
+                    val existingId = draft.recordId
+                        .takeIf { it.isNotBlank() && !it.startsWith("local-") }
+                    when (
+                        val result = client.upsertRecord(
                             ParityKind.PLACE,
-                            if (groupScope && gid != null) "group" else "personal",
-                            if (groupScope) gid else null,
-                            payload,
-                        ),
-                    ) { show("地点「$name」已保存到自己的服务器") }
+                            scopeType,
+                            if (scopeType == "group") fenceGroupId else null,
+                            FencePayload.toPayload(draft),
+                            recordId = existingId,
+                        )
+                    ) {
+                        is ParityResult.Success -> {
+                            // 服务器 + 本机缓存双存；旧的待同步临时条目清掉。
+                            if (draft.recordId.isNotBlank() &&
+                                draft.recordId != result.data.recordId
+                            ) {
+                                borrowedStore.removeLocalFence(draft.recordId)
+                            }
+                            borrowedStore.upsertLocalFence(
+                                draft.copy(
+                                    recordId = result.data.recordId,
+                                    scopeType = scopeType,
+                                    groupId = if (scopeType == "group") {
+                                        fenceGroupId
+                                    } else {
+                                        null
+                                    },
+                                    pendingSync = false,
+                                ),
+                            )
+                            show("围栏「${draft.name}」已保存到自己的服务器和本机")
+                        }
+                        is ParityResult.Failed -> {
+                            // 断网不丢：先存本机并标待同步，列表可重试。
+                            val localId = draft.recordId.ifBlank {
+                                "local-" + java.util.UUID.randomUUID()
+                                    .toString().replace("-", "")
+                            }
+                            borrowedStore.upsertLocalFence(
+                                draft.copy(
+                                    recordId = localId,
+                                    scopeType = scopeType,
+                                    groupId = if (scopeType == "group") {
+                                        fenceGroupId
+                                    } else {
+                                        null
+                                    },
+                                    pendingSync = true,
+                                ),
+                            )
+                            show(
+                                "围栏「${draft.name}」已先存本机，" +
+                                    "同步服务器失败（${result.message}），" +
+                                    "联网后在列表点「重试同步」。",
+                                isError = true,
+                            )
+                        }
+                    }
                     refreshAll()
                 }
             },
             onDelete = { record ->
                 runBusy {
-                    unwrap(client.deleteRecord(record.recordId)) { show("地点已删除") }
+                    unwrap(client.deleteRecord(record.recordId)) {
+                        borrowedStore.removeLocalFence(record.recordId)
+                        show("围栏已删除")
+                    }
                     refreshAll()
                 }
             },
-            myDeviceId = client.myDeviceId(),
+            onDeletePending = { fence ->
+                borrowedStore.removeLocalFence(fence.recordId)
+                localFences = borrowedStore.loadLocalFences()
+                show("待同步围栏「${fence.name}」已从本机删除")
+            },
         )
 
         // ---------------- 安全与轨迹（阶段 G 借鉴开源） ----------------
@@ -691,85 +769,396 @@ fun FeatureParityScreen(
 @Composable
 private fun PlaceSection(
     places: List<ParityRecord>,
+    pendingFences: List<PlaceFence>,
     hasGroup: Boolean,
     busy: Boolean,
     myDeviceId: String,
-    onCreate: (String, Double, Double, Int, Boolean, Boolean, Boolean) -> Unit,
+    onSaveFence: (PlaceFence) -> Unit,
     onDelete: (ParityRecord) -> Unit,
+    onDeletePending: (PlaceFence) -> Unit,
 ) {
+    var editorInitial by remember { mutableStateOf<PlaceFence?>(null) }
+    var editorOpen by remember { mutableStateOf(false) }
+    var editorStartPolygon by remember { mutableStateOf(false) }
+    var renaming by remember { mutableStateOf<PlaceFence?>(null) }
+    var renameText by remember { mutableStateOf("") }
+    var deletingRecord by remember { mutableStateOf<ParityRecord?>(null) }
+    var deletingPending by remember { mutableStateOf<PlaceFence?>(null) }
+    var showManualForm by remember { mutableStateOf(false) }
+
+    if (editorOpen) {
+        FenceMapEditorDialog(
+            initial = editorInitial,
+            hasGroup = hasGroup,
+            startWithPolygon = editorStartPolygon,
+            onDismiss = { editorOpen = false },
+            onSave = { draft ->
+                editorOpen = false
+                onSaveFence(draft)
+            },
+        )
+    }
+    renaming?.let { fence ->
+        AlertDialog(
+            onDismissRequest = { renaming = null },
+            title = { Text("给围栏改名") },
+            text = {
+                OutlinedTextField(
+                    value = renameText,
+                    onValueChange = { renameText = it.take(64) },
+                    label = { Text("围栏名称") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val newName = renameText.trim()
+                        renaming = null
+                        if (newName.isNotBlank() && newName != fence.name) {
+                            onSaveFence(fence.copy(name = newName))
+                        }
+                    },
+                    enabled = renameText.isNotBlank() && !busy,
+                ) { Text("保存") }
+            },
+            dismissButton = {
+                TextButton(onClick = { renaming = null }) { Text("取消") }
+            },
+        )
+    }
+    deletingRecord?.let { record ->
+        val fenceName = FencePayload.fromRecord(record)?.name ?: "这个围栏"
+        AlertDialog(
+            onDismissRequest = { deletingRecord = null },
+            title = { Text("删除围栏？") },
+            text = {
+                Text(
+                    "将删除「$fenceName」，服务器和本机记录一并清除，" +
+                        "之后到达/离开不再提醒。此操作不能撤销。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingRecord = null
+                    onDelete(record)
+                }) {
+                    Text("确定删除", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingRecord = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+    deletingPending?.let { fence ->
+        AlertDialog(
+            onDismissRequest = { deletingPending = null },
+            title = { Text("删除待同步围栏？") },
+            text = {
+                Text(
+                    "「${fence.name}」还没同步到服务器，" +
+                        "删除后本机记录一并清除。此操作不能撤销。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    deletingPending = null
+                    onDeletePending(fence)
+                }) {
+                    Text("确定删除", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingPending = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
     SectionCard(title = "地点围栏（到达 / 离开提醒）") {
-        if (places.isEmpty()) {
-            Text("还没有地点。填名称和经纬度即可添加（如家、公司、学校）。",
-                style = MaterialTheme.typography.body2)
-        } else {
-            places.forEach { rec ->
-                val name = rec.payload.parityString("name") ?: "未命名地点"
-                val radius = rec.payload.parityInt("radiusMeters")
-                val scope = if (rec.scopeType == "group") "群组地点" else "个人地点"
+        Text(
+            "直接在地图上标记：点地图放标记点、调半径，或手指描出" +
+                "多边形范围。围栏存自己的服务器和本机，位置共享时" +
+                "自动检测进出并提醒家人。",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row {
+            PrimaryButton(
+                text = "在地图上标记",
+                busy = busy,
+                modifier = Modifier.weight(1f),
+            ) {
+                editorInitial = null
+                editorStartPolygon = false
+                editorOpen = true
+            }
+            Spacer(Modifier.padding(horizontal = 4.dp))
+            OutlinedButton(
+                onClick = {
+                    editorInitial = null
+                    editorStartPolygon = true
+                    editorOpen = true
+                },
+                enabled = !busy,
+                modifier = Modifier
+                    .weight(1f)
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("手动画围栏") }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        if (places.isEmpty() && pendingFences.isEmpty()) {
+            Text(
+                "还没有围栏。点上面按钮在地图上给家、公司、学校" +
+                    "画一个范围。",
+                style = MaterialTheme.typography.body2,
+            )
+        }
+        places.forEach { rec ->
+            val fence = FencePayload.fromRecord(rec)
+            val scope = if (rec.scopeType == "group") "群组围栏" else "个人围栏"
+            val mine = rec.ownerDeviceId == myDeviceId
+            if (fence == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "· $name（$scope${radius?.let { "，半径 ${it} 米" } ?: ""}）",
+                        "· 未命名地点（$scope）",
                         style = MaterialTheme.typography.body2,
                         modifier = Modifier.weight(1f),
                     )
-                    if (rec.ownerDeviceId == myDeviceId) {
-                        TextButton(onClick = { onDelete(rec) }, enabled = !busy) {
-                            Text("删除")
+                    if (mine) {
+                        TextButton(
+                            onClick = { deletingRecord = rec },
+                            enabled = !busy,
+                        ) { Text("删除") }
+                    }
+                }
+                Text(
+                    "  这条记录在本机解不开（可能是家人设备创建的），" +
+                        "群密钥接通后才能显示详情。",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                )
+            } else {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            "· ${fence.name}（$scope，${fence.shapeText()}）",
+                            style = MaterialTheme.typography.body2,
+                        )
+                        Text(
+                            "  " + listOfNotNull(
+                                if (fence.notifyOnEnter) "到达提醒" else null,
+                                if (fence.notifyOnExit) "离开提醒" else null,
+                                if (!fence.enabled) "已关闭" else null,
+                            ).joinToString(" · ").ifBlank { "提醒已关" },
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.65f),
+                        )
+                    }
+                    if (mine) {
+                        Switch(
+                            checked = fence.enabled,
+                            onCheckedChange = { enabled ->
+                                onSaveFence(fence.copy(enabled = enabled))
+                            },
+                            enabled = !busy,
+                        )
+                    }
+                }
+                if (mine) {
+                    Row {
+                        TextButton(
+                            onClick = {
+                                renameText = fence.name
+                                renaming = fence
+                            },
+                            enabled = !busy,
+                        ) { Text("改名") }
+                        TextButton(
+                            onClick = {
+                                editorInitial = fence
+                                editorStartPolygon =
+                                    fence.shape ==
+                                    app.paralino.android.interop.borrowed
+                                        .FenceShape.POLYGON
+                                editorOpen = true
+                            },
+                            enabled = !busy,
+                        ) { Text("地图编辑") }
+                        TextButton(
+                            onClick = { deletingRecord = rec },
+                            enabled = !busy,
+                        ) {
+                            Text(
+                                "删除",
+                                color = MaterialTheme.colors.error,
+                            )
                         }
                     }
                 }
-                if (rec.payload == null) {
+            }
+        }
+        pendingFences.forEach { fence ->
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        "  这条记录在本机解不开（可能是家人设备创建的），" +
-                            "群密钥接通后才能显示详情。",
+                        "· ${fence.name}（${fence.shapeText()}）",
                         style = MaterialTheme.typography.body2,
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                     )
+                    Text(
+                        "  已存本机，待同步到服务器",
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
+                    )
+                }
+                Switch(
+                    checked = fence.enabled,
+                    onCheckedChange = { enabled ->
+                        onSaveFence(fence.copy(enabled = enabled))
+                    },
+                    enabled = !busy,
+                )
+            }
+            Row {
+                TextButton(
+                    onClick = { onSaveFence(fence) },
+                    enabled = !busy,
+                ) { Text("重试同步") }
+                TextButton(
+                    onClick = {
+                        renameText = fence.name
+                        renaming = fence
+                    },
+                    enabled = !busy,
+                ) { Text("改名") }
+                TextButton(
+                    onClick = {
+                        editorInitial = fence
+                        editorStartPolygon =
+                            fence.shape ==
+                            app.paralino.android.interop.borrowed
+                                .FenceShape.POLYGON
+                        editorOpen = true
+                    },
+                    enabled = !busy,
+                ) { Text("地图编辑") }
+                TextButton(
+                    onClick = { deletingPending = fence },
+                    enabled = !busy,
+                ) {
+                    Text("删除", color = MaterialTheme.colors.error)
                 }
             }
         }
-        var name by remember { mutableStateOf("") }
-        var lat by remember { mutableStateOf("") }
-        var lng by remember { mutableStateOf("") }
-        var radius by remember { mutableStateOf("200") }
-        var groupScope by remember { mutableStateOf(false) }
-        var notifyEnter by remember { mutableStateOf(true) }
-        var notifyExit by remember { mutableStateOf(true) }
-        var formError by remember { mutableStateOf<String?>(null) }
+
+        // 备用：手动填写经纬度（地图打不开时也能建圆形围栏）
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(name, { name = it.take(64) }, label = { Text("地点名称") },
-            singleLine = true, modifier = Modifier.fillMaxWidth())
-        Row {
-            OutlinedTextField(lat, { lat = it }, label = { Text("纬度") },
-                singleLine = true, modifier = Modifier.weight(1f))
-            Spacer(Modifier.padding(horizontal = 4.dp))
-            OutlinedTextField(lng, { lng = it }, label = { Text("经度") },
-                singleLine = true, modifier = Modifier.weight(1f))
+        TextButton(onClick = { showManualForm = !showManualForm }) {
+            Text(
+                if (showManualForm) {
+                    "收起手动填写"
+                } else {
+                    "手动填写经纬度（备用）"
+                },
+            )
         }
-        OutlinedTextField(radius, { radius = it.filter { c -> c.isDigit() }.take(6) },
-            label = { Text("半径（米）") }, singleLine = true,
-            modifier = Modifier.fillMaxWidth())
-        if (hasGroup) SwitchRow("群组地点（成员都能看到）", groupScope) { groupScope = it }
-        SwitchRow("到达时提醒", notifyEnter) { notifyEnter = it }
-        SwitchRow("离开时提醒", notifyExit) { notifyExit = it }
-        formError?.let {
-            Text(it, color = MaterialTheme.colors.error,
-                style = MaterialTheme.typography.body2)
-        }
-        PrimaryButton("添加地点", busy) {
-            val la = lat.toDoubleOrNull()
-            val ln = lng.toDoubleOrNull()
-            val r = radius.toIntOrNull()
-            formError = when {
-                name.isBlank() -> "请填地点名称"
-                la == null || la !in -90.0..90.0 -> "纬度请填 -90 到 90 之间的数字"
-                ln == null || ln !in -180.0..180.0 -> "经度请填 -180 到 180 之间的数字"
-                r == null || r !in 10..100000 -> "半径请填 10 到 100000 米"
-                else -> null
+        if (showManualForm) {
+            var name by remember { mutableStateOf("") }
+            var lat by remember { mutableStateOf("") }
+            var lng by remember { mutableStateOf("") }
+            var radius by remember { mutableStateOf("200") }
+            var groupScope by remember { mutableStateOf(false) }
+            var notifyEnter by remember { mutableStateOf(true) }
+            var notifyExit by remember { mutableStateOf(true) }
+            var formError by remember { mutableStateOf<String?>(null) }
+            OutlinedTextField(
+                name,
+                { name = it.take(64) },
+                label = { Text("地点名称") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Row {
+                OutlinedTextField(
+                    lat,
+                    { lat = it },
+                    label = { Text("纬度") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
+                Spacer(Modifier.padding(horizontal = 4.dp))
+                OutlinedTextField(
+                    lng,
+                    { lng = it },
+                    label = { Text("经度") },
+                    singleLine = true,
+                    modifier = Modifier.weight(1f),
+                )
             }
-            if (formError == null) {
-                onCreate(name.trim(), la!!, ln!!, r!!, groupScope, notifyEnter, notifyExit)
-                name = ""; lat = ""; lng = ""
+            OutlinedTextField(
+                radius,
+                { radius = it.filter { c -> c.isDigit() }.take(6) },
+                label = { Text("半径（米）") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            if (hasGroup) {
+                SwitchRow("群组围栏（成员都能看到）", groupScope) {
+                    groupScope = it
+                }
+            }
+            SwitchRow("到达时提醒", notifyEnter) { notifyEnter = it }
+            SwitchRow("离开时提醒", notifyExit) { notifyExit = it }
+            formError?.let {
+                Text(
+                    it,
+                    color = MaterialTheme.colors.error,
+                    style = MaterialTheme.typography.body2,
+                )
+            }
+            PrimaryButton("添加地点", busy) {
+                val la = lat.toDoubleOrNull()
+                val ln = lng.toDoubleOrNull()
+                val r = radius.toIntOrNull()
+                formError = when {
+                    name.isBlank() -> "请填地点名称"
+                    la == null || la !in -90.0..90.0 ->
+                        "纬度请填 -90 到 90 之间的数字"
+                    ln == null || ln !in -180.0..180.0 ->
+                        "经度请填 -180 到 180 之间的数字"
+                    r == null || r !in 10..100000 ->
+                        "半径请填 10 到 100000 米"
+                    else -> null
+                }
+                if (formError == null) {
+                    onSaveFence(
+                        PlaceFence(
+                            recordId = "",
+                            name = name.trim(),
+                            lat = la!!,
+                            lng = ln!!,
+                            radiusMeters = r!!,
+                            notifyOnEnter = notifyEnter,
+                            notifyOnExit = notifyExit,
+                            enabled = true,
+                            scopeType = if (groupScope && hasGroup) {
+                                "group"
+                            } else {
+                                "personal"
+                            },
+                        ),
+                    )
+                    name = ""; lat = ""; lng = ""
+                }
             }
         }
     }
@@ -1145,11 +1534,16 @@ private fun SectionCard(title: String, content: @Composable () -> Unit) {
 }
 
 @Composable
-private fun PrimaryButton(text: String, busy: Boolean, onClick: () -> Unit) {
+private fun PrimaryButton(
+    text: String,
+    busy: Boolean,
+    modifier: Modifier = Modifier.fillMaxWidth(),
+    onClick: () -> Unit,
+) {
     Button(
         onClick = onClick,
         enabled = !busy,
-        modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+        modifier = modifier.heightIn(min = 48.dp),
         shape = RoundedCornerShape(12.dp),
         colors = ButtonDefaults.buttonColors(
             backgroundColor = AppColors.accentDark,

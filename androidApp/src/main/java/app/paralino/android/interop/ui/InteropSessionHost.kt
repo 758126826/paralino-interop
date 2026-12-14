@@ -52,6 +52,12 @@ fun InteropSessionHost(loggedIn: Boolean) {
     val context = LocalContext.current
     LaunchedEffect(context, loggedIn) {
         InteropSessionManager.start(context.applicationContext, loggedIn)
+        // 轨迹自动记录接线（子任务E）：只订阅共享状态，位置共享
+        // 开启才记、常驻通知明示；不改同意/会话逻辑。游客不启动。
+        if (loggedIn) {
+            app.paralino.android.interop.borrowed.TrackRecorder
+                .start(context.applicationContext)
+        }
     }
     if (!loggedIn) return
 
@@ -93,6 +99,9 @@ fun InteropSessionHost(loggedIn: Boolean) {
 
     LaunchedEffect(pendingAction) {
         val pending: PendingSystemAction = pendingAction ?: return@LaunchedEffect
+        // 系统弹窗/权限 launcher 拉起失败（Activity 已销毁等）不能闪退：
+        // 按「未授权」回交管理器，由其通知对方并结束会话、界面明示。
+        runCatching {
         when (pending.action) {
             SystemAction.PROJECTION_CAPTURE, SystemAction.PROJECTION_LIVE -> {
                 projectionSessionKey = pending.sessionKey
@@ -126,6 +135,20 @@ fun InteropSessionHost(loggedIn: Boolean) {
                         Manifest.permission.ACCESS_FINE_LOCATION,
                         Manifest.permission.ACCESS_COARSE_LOCATION,
                     ),
+                )
+            }
+        }
+        }.onFailure {
+            when (pending.action) {
+                SystemAction.PROJECTION_CAPTURE, SystemAction.PROJECTION_LIVE ->
+                    InteropSessionManager.onProjectionResult(
+                        sessionKey = pending.sessionKey,
+                        resultCode = Activity.RESULT_CANCELED,
+                        data = null,
+                    )
+                else -> InteropSessionManager.onPermissionResult(
+                    sessionKey = pending.sessionKey,
+                    granted = false,
                 )
             }
         }
@@ -179,12 +202,6 @@ fun InteropSessionHost(loggedIn: Boolean) {
     state.incoming?.let { incoming ->
         val feature = InteropFeature.fromWireName(incoming.scope.wireName)
         if (feature != null) {
-            var duration by remember(incoming.commandId) {
-                mutableStateOf(ConsentDurationOption.THIS_SESSION)
-            }
-            var saveAllowed by remember(incoming.commandId) {
-                mutableStateOf(false)
-            }
             var nowMs by remember(incoming.commandId) {
                 mutableLongStateOf(System.currentTimeMillis())
             }
@@ -196,16 +213,17 @@ fun InteropSessionHost(loggedIn: Boolean) {
             }
             val remainSeconds = ((incoming.expiresAtMs - nowMs) / 1000)
                 .coerceAtLeast(0)
+            // 一次同意全部功能+保存：不再选时长、不再单独开关保存。
             IncomingConsentDialog(
                 feature = feature,
                 requesterName = incoming.peerName,
                 reason = incoming.reason,
-                selectedDuration = duration,
-                onDurationChange = { duration = it },
+                selectedDuration = ConsentDurationOption.THIS_SESSION,
+                onDurationChange = {},
                 onApprove = {
                     InteropSessionManager.approveIncoming(
-                        durationMs = duration.durationMillis,
-                        saveAllowed = saveAllowed,
+                        durationMs = ConsentDurationOption.THIS_SESSION.durationMillis,
+                        saveAllowed = true,
                     )
                 },
                 onReject = { InteropSessionManager.rejectIncoming() },
@@ -213,8 +231,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
                     "请求将在 ${remainSeconds / 60} 分 ${remainSeconds % 60} 秒后过期，" +
                         "不处理按拒绝",
                 saveRequestedByRequester = incoming.saveRequested,
-                saveAllowed = saveAllowed,
-                onSaveAllowedChange = { saveAllowed = it },
+                grantsAllStanding = incoming.grantsAllStanding,
             )
         }
     }

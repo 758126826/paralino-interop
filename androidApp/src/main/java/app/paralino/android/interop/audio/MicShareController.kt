@@ -82,10 +82,18 @@ class MicShareController(
     fun start(peerDeviceId: String, grant: ConsentGrant): Result<Unit> {
         val check = validateGrantAndPermission(peerDeviceId, grant)
         if (check.isFailure) return check
+        if (!MicShareService.start(appContext, peerDeviceId)) {
+            audit(peerDeviceId, AuditAction.REJECTED, "麦克风共享服务启动被系统拒绝，未开始共享")
+            return Result.failure(
+                IllegalStateException(
+                    "麦克风共享启动被系统拒绝（请保持应用在前台、" +
+                        "确认麦克风权限已允许后重新请求）",
+                ),
+            )
+        }
         registerSession(peerDeviceId, grant, attachedToCamera = false)
-        MicShareService.start(appContext, peerDeviceId)
         audit(peerDeviceId, AuditAction.STARTED, "开始共享麦克风")
-        onStateChanged(state, peerDeviceId)
+        runCatching { onStateChanged(state, peerDeviceId) }
         return Result.success(Unit)
     }
 
@@ -100,7 +108,7 @@ class MicShareController(
         if (check.isFailure) return check
         registerSession(peerDeviceId, grant, attachedToCamera = true)
         audit(peerDeviceId, AuditAction.STARTED, "开始共享麦克风（与摄像头同会话）")
-        onStateChanged(state, peerDeviceId)
+        runCatching { onStateChanged(state, peerDeviceId) }
         return Result.success(Unit)
     }
 
@@ -116,7 +124,9 @@ class MicShareController(
             audit(peerDeviceId, AuditAction.REJECTED, "票据无效或已过期，未启动麦克风")
             return Result.failure(SecurityException("授权票据无效或已过期"))
         }
-        if (grantVerifier != null && !grantVerifier.verify(grant)) {
+        if (grantVerifier != null &&
+            !runCatching { grantVerifier.verify(grant) }.getOrDefault(false)
+        ) {
             audit(peerDeviceId, AuditAction.REJECTED, "票据签名校验失败，未启动麦克风")
             return Result.failure(SecurityException("授权票据签名校验失败"))
         }
@@ -142,16 +152,16 @@ class MicShareController(
     fun setMuted(muted: Boolean) {
         if (!isSharing || muted == isMuted) return
         isMuted = muted
-        MicShareRuntime.audioSource?.setMuted(muted)
+        runCatching { MicShareRuntime.audioSource?.setMuted(muted) }
         if (!attachedToCameraSession) {
-            MicShareService.setMuted(appContext, muted)
+            runCatching { MicShareService.setMuted(appContext, muted) }
         }
         peerDeviceId?.let { peer ->
             // TODO(模型扩展)：AuditAction 暂无 MUTED/UNMUTED，先用 VIEWED + detail 承载，
             // 模型任务新增枚举后改用专用动作，避免审计语义混淆。
             audit(peer, AuditAction.VIEWED, if (muted) "麦克风已静音" else "麦克风已取消静音")
         }
-        onStateChanged(state, peerDeviceId)
+        runCatching { onStateChanged(state, peerDeviceId) }
     }
 
     /**
@@ -161,7 +171,7 @@ class MicShareController(
     fun setEchoCancelerEnabled(enabled: Boolean): Boolean {
         if (enabled && !isEchoCancelerAvailable()) return false
         echoCancelerEnabled = enabled
-        MicShareRuntime.audioSource?.setEchoCancelerEnabled(enabled)
+        runCatching { MicShareRuntime.audioSource?.setEchoCancelerEnabled(enabled) }
         return true
     }
 
@@ -169,7 +179,7 @@ class MicShareController(
     fun setNoiseSuppressorEnabled(enabled: Boolean): Boolean {
         if (enabled && !isNoiseSuppressorAvailable()) return false
         noiseSuppressorEnabled = enabled
-        MicShareRuntime.audioSource?.setNoiseSuppressorEnabled(enabled)
+        runCatching { MicShareRuntime.audioSource?.setNoiseSuppressorEnabled(enabled) }
         return true
     }
 
@@ -182,9 +192,9 @@ class MicShareController(
      */
     fun stop(reason: String = "用户停止") {
         val peer = peerDeviceId
-        MicShareRuntime.audioSource?.stop()
+        runCatching { MicShareRuntime.audioSource?.stop() }
         if (!attachedToCameraSession) {
-            MicShareService.stop(appContext)
+            runCatching { MicShareService.stop(appContext) }
         }
         if (state == MicShareState.ACTIVE && peer != null) {
             audit(peer, AuditAction.STOPPED, "停止共享麦克风：$reason")
@@ -194,7 +204,7 @@ class MicShareController(
         peerDeviceId = null
         activeGrant = null
         attachedToCameraSession = false
-        onStateChanged(state, peer)
+        runCatching { onStateChanged(state, peer) }
     }
 
     /**
@@ -207,16 +217,18 @@ class MicShareController(
     }
 
     private fun audit(peerDeviceId: String, action: AuditAction, detail: String) {
-        auditLog.append(
-            AuditEntry(
-                id = UUID.randomUUID().toString(),
-                timestamp = System.currentTimeMillis(),
-                peerDeviceId = peerDeviceId,
-                scope = ConsentScope.MIC_LIVE,
-                action = action,
-                detail = detail,
-            ),
-        )
+        runCatching {
+            auditLog.append(
+                AuditEntry(
+                    id = UUID.randomUUID().toString(),
+                    timestamp = System.currentTimeMillis(),
+                    peerDeviceId = peerDeviceId,
+                    scope = ConsentScope.MIC_LIVE,
+                    action = action,
+                    detail = detail,
+                ),
+            )
+        }
     }
 
     companion object {
@@ -232,10 +244,12 @@ class MicShareController(
          * 注意：走 org.webrtc 路线时优先用 WebRTC 内置处理，不要与系统效果叠加；
          * 本检查主要供 AudioRecord 路线与 UI 开关可用性判断。
          */
-        fun isEchoCancelerAvailable(): Boolean = AcousticEchoCanceler.isAvailable()
+        fun isEchoCancelerAvailable(): Boolean =
+            runCatching { AcousticEchoCanceler.isAvailable() }.getOrDefault(false)
 
         /** 系统降噪（NoiseSuppressor）是否可用，约定同 [isEchoCancelerAvailable]。 */
-        fun isNoiseSuppressorAvailable(): Boolean = NoiseSuppressor.isAvailable()
+        fun isNoiseSuppressorAvailable(): Boolean =
+            runCatching { NoiseSuppressor.isAvailable() }.getOrDefault(false)
     }
 }
 
