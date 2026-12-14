@@ -14,6 +14,10 @@ sealed interface AppScreen : NavKey {
 
     object LoggedOut {
 
+        /** 自有账号页（手机号默认页签）：未登录首屏默认路由。 */
+        @Serializable
+        data object OwnAccount : AppScreen
+
         @Serializable
         data object Welcome : AppScreen
 
@@ -78,6 +82,10 @@ sealed interface AppScreen : NavKey {
         /** 互通面板宿主（选成员 → InteropPanelScreen）；只传 groupId，状态以会话层为准。 */
         @Serializable
         data class InteropPanel(val groupId: String) : AppScreen
+
+        /** 自有账号页（已登录主流程内从互通面板账号卡进入）。 */
+        @Serializable
+        data object OwnAccount : AppScreen
 
         @Serializable
         data class BatteryNotificationSettings(val groupId: String) : AppScreen

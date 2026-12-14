@@ -37,7 +37,6 @@ import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.CoreUiState
 import app.paralino.core.ui.components.FilledButton
 import app.paralino.core.ui.components.MessageDispatcherEffect
-import app.paralino.core.ui.components.PremiumPlanBanner
 import app.paralino.core.ui.components.SettingsActionItem
 import app.paralino.core.ui.components.dialogs.Show
 import app.paralino.core.ui.settings.profile.AccountInfoHeader
@@ -53,14 +52,11 @@ fun SettingsScreenCore(
     appState: CoreUiState,
     viewModel: SettingsViewModel,
     onShareApp: (String) -> Unit,
-    openConvertAccount: () -> Unit,
     openProfileDetails: () -> Unit,
     openPersonalCodes: () -> Unit,
     openBlockList: () -> Unit,
     openGeneralInfo: () -> Unit,
     openStatus: () -> Unit,
-    openSubscriptions: () -> Unit,
-    openPaywall: () -> Unit,
     openLocationSettings: () -> Unit,
     openAppSettings: () -> Unit,
     askNotificationPermission: () -> Unit,
@@ -109,16 +105,12 @@ fun SettingsScreenCore(
                 isGuestUser = readyState.userState.isGuestUser,
                 userPlan = readyState.userPlan,
                 errors = readyState.errors,
-                onGuestAccountClick = {
-                    if (readyState.canUseEmail) {
-                        openConvertAccount()
-                    }
-                },
+                // 上游游客转正/邮箱注册已屏蔽，账号只走自有账号页。
+                onGuestAccountClick = {},
                 onErrorItemClick = {
                     when (it) {
-                        is ConditionErrorType.EmailVerification -> {
-                            viewModel.onEvent(AccountScreenUiEvent.SendEmailVerification)
-                        }
+                        // 上游邮箱验证已屏蔽，不再发送验证邮件。
+                        is ConditionErrorType.EmailVerification -> {}
 
                         is ConditionErrorType.PermissionNotifications -> {
                             askNotificationPermission()
@@ -137,13 +129,6 @@ fun SettingsScreenCore(
             )
         }
 
-        AnimatedVisibility(visible = readyState?.showUpgradeBanner == true) {
-            PremiumPlanBanner(
-                modifier = Modifier.padding(top = 20.dp),
-                onClick = openPaywall
-            )
-        }
-
         Spacer(modifier = Modifier.size(20.dp))
 
         if (readyState != null) {
@@ -152,13 +137,6 @@ fun SettingsScreenCore(
                 icon = CoreAppIcons.Person.asPainterResource()
             ) {
                 openProfileDetails()
-            }
-
-            SettingsActionItem(
-                name = stringResource(MR.strings.plans_management_screen_title),
-                icon = CoreAppIcons.StarFamily.asPainterResource()
-            ) {
-                openSubscriptions()
             }
 
             SettingsActionItem(
@@ -180,7 +158,7 @@ fun SettingsScreenCore(
             name = stringResource(MR.strings.setting_title_share),
             icon = CoreAppIcons.Share.asPainterResource()
         ) {
-            onShareApp(BackendResourceIDs.downloadUrl)
+            onShareApp("My Love（联系微信 " + BackendResourceIDs.supportContact + "）")
         }
 
         AnimatedVisibility(

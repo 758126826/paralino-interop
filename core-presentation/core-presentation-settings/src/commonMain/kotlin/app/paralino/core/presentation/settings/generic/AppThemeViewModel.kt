@@ -30,7 +30,7 @@ class AppThemeViewModel(
                     add(GenericSettingListItem.Spacer(20.dp, keyId = "top_space"))
                     add(
                         GenericSettingListItem.GroupOptions(
-                            defaultId = AppThemeType.SYSTEM.key,
+                            defaultId = AppThemeType.LIGHT.key,
                             keyId = "theme",
                             items = AppThemeType.entries.map {
                                 GroupOptionItem(

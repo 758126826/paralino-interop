@@ -127,7 +127,6 @@ import app.paralino.core.resources.icons.ic_zoom_out_map
 import app.paralino.core.resources.icons.image_map_mockup_dark
 import app.paralino.core.resources.icons.image_map_mockup_light
 import app.paralino.core.resources.icons.image_map_satellite_lawn
-import app.paralino.core.resources.icons.paralino_start_background
 import org.jetbrains.compose.resources.DrawableResource
 import org.jetbrains.compose.resources.painterResource
 
@@ -268,7 +267,6 @@ object CoreAppIcons {
     val MapMockupLight get() = Res.drawable.image_map_mockup_light
     val MapMockupSatelliteLawn get() = Res.drawable.image_map_satellite_lawn
 
-    val StartBackground get() = Res.drawable.paralino_start_background
 
     @Composable
     inline fun DrawableResource.asPainterResource(): Painter {

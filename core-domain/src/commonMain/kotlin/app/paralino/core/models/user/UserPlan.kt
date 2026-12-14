@@ -35,7 +35,8 @@ data class UserPlans(
         it.plan.provider == PlanProvider.WEB_POLAR
     }
 
-    val groupsLimit: Int = highestValidPlan?.plan?.groupsLimitOverride?.toInt() ?: highestValidPlanConfig.groupsLimit
+    // fork 定版：忽略上游套餐的群组限额覆盖，一律不限制。
+    val groupsLimit: Int = highestValidPlanConfig.groupsLimit
 }
 
 data class UserPlan(

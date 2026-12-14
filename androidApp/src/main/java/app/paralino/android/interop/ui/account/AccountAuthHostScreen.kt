@@ -1,0 +1,192 @@
+package app.paralino.android.interop.ui.account
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.account.AccountAuthResult
+import app.paralino.android.interop.account.AccountSessionStore
+import kotlinx.coroutines.launch
+
+/**
+ * 自有账号页宿主（第十六阶段 A 组）：首屏默认路由落点。
+ *
+ * 默认手机号页签（[AccountAuthUiState] 默认值），邮箱次之；
+ * 注册/登录只走自有 ECS relay（[ServerConfig] 单点取址），
+ * 不引用上游 Appwrite 登录/注册/邮箱验证任何界面与接口。
+ *
+ * 服务器 https 地址未注入时（[ServerConfig.isConfigured] 为 false）
+ * 顶部明示并禁用提交，绝不把账号密码发到上游或占位域名。
+ * 成功后会话加密落盘（[AccountSessionStore]）、清空密码输入，
+ * 经 [onAuthSuccess] 通知导航层；bind-device 登记本机待设备
+ * 标识来源接线后补（见 account/ACCOUNT.md 第 4 节），失败不回滚登录。
+ */
+@Composable
+fun AccountAuthHostScreen(
+    onBack: () -> Unit,
+    onAuthSuccess: (() -> Unit)? = null,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sessionStore = remember(context) {
+        AccountSessionStore(context.applicationContext)
+    }
+    val client = remember(sessionStore) {
+        ServerConfig.accountClient(sessionStore.authTokenProvider())
+    }
+    val serverConfigured = ServerConfig.isConfigured
+
+    var state by remember(sessionStore) {
+        val existing = sessionStore.load()
+        mutableStateOf(
+            AccountAuthUiState(
+                submitState = when {
+                    !serverConfigured -> AccountSubmitUiState.Failed(
+                        "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
+                    )
+                    existing != null -> AccountSubmitUiState.Success(
+                        "已登录：${existing.maskedIdentifier}，可直接返回使用。",
+                    )
+                    else -> AccountSubmitUiState.Idle
+                },
+            ),
+        )
+    }
+
+    val actions = remember(client, sessionStore, serverConfigured) {
+        object : AccountAuthActions {
+            override fun onBack() = onBack()
+
+            override fun onModeChange(mode: AccountAuthMode) {
+                state = state.copy(mode = mode)
+            }
+
+            override fun onIdentifierTypeChange(
+                type: app.paralino.android.interop.account.AccountIdentifierType,
+            ) {
+                state = state.copy(identifierType = type)
+            }
+
+            override fun onPhoneInputChange(raw: String) {
+                state = state.copy(phoneInput = raw)
+            }
+
+            override fun onEmailInputChange(raw: String) {
+                state = state.copy(emailInput = raw)
+            }
+
+            override fun onPasswordInputChange(raw: String) {
+                state = state.copy(passwordInput = raw)
+            }
+
+            override fun onInviteCodeInputChange(raw: String) {
+                state = state.copy(inviteCodeInput = raw)
+            }
+
+            override fun onSubmit() {
+                if (!serverConfigured) {
+                    state = state.copy(
+                        submitState = AccountSubmitUiState.Failed(
+                            "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
+                        ),
+                    )
+                    return
+                }
+                if (!state.canSubmit) return
+                val submitting = state
+                state = submitting.copy(
+                    submitState = AccountSubmitUiState.Submitting,
+                )
+                scope.launch {
+                    val result = if (submitting.isRegister) {
+                        client.register(
+                            type = submitting.identifierType,
+                            identifier = submitting.identifierInput,
+                            password = submitting.passwordInput,
+                            inviteCode = submitting.inviteCodeInput
+                                .takeIf { it.isNotBlank() },
+                        )
+                    } else {
+                        client.login(
+                            type = submitting.identifierType,
+                            identifier = submitting.identifierInput,
+                            password = submitting.passwordInput,
+                        )
+                    }
+                    state = when (result) {
+                        is AccountAuthResult.Success -> {
+                            val saved = runCatching {
+                                sessionStore.save(result.session)
+                            }.isSuccess
+                            if (saved) {
+                                onAuthSuccess?.invoke()
+                                submitting.copy(
+                                    passwordInput = "",
+                                    submitState = AccountSubmitUiState.Success(
+                                        if (submitting.isRegister) {
+                                            "注册成功，已登录：${result.session.maskedIdentifier}"
+                                        } else {
+                                            "登录成功：${result.session.maskedIdentifier}"
+                                        },
+                                    ),
+                                )
+                            } else {
+                                submitting.copy(
+                                    passwordInput = "",
+                                    submitState = AccountSubmitUiState.Failed(
+                                        "登录状态保存失败，请重试。",
+                                    ),
+                                )
+                            }
+                        }
+                        is AccountAuthResult.Failed -> submitting.copy(
+                            passwordInput = "",
+                            submitState = AccountSubmitUiState.Failed(result.message),
+                        )
+                    }
+                }
+            }
+        }
+    }
+
+    Column(modifier = modifier.fillMaxSize()) {
+        if (!serverConfigured) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(MaterialTheme.colors.error.copy(alpha = 0.12f))
+                    .padding(horizontal = 20.dp, vertical = 12.dp),
+            ) {
+                Text(
+                    text = "服务器地址还没配置好，暂时不能注册/登录。" +
+                        "账号只会注册在自己的服务器上，不会发到其他地方。",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colors.error,
+                    ),
+                )
+            }
+        }
+        AccountAuthScreen(
+            state = state,
+            actions = actions,
+            modifier = Modifier.weight(1f),
+        )
+    }
+}

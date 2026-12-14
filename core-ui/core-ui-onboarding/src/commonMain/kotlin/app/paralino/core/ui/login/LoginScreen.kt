@@ -137,7 +137,7 @@ fun LoginScreenCore(
             contentDescription = null,
             contentScale = ContentScale.Fit,
             modifier = Modifier
-                .background(color = MaterialTheme.colors.primary, shape = CircleShape)
+                .background(color = AppColors.roseLight, shape = CircleShape)
                 .size(80.dp)
                 .scale(1.3f)
                 .align(alignment = Alignment.CenterHorizontally)

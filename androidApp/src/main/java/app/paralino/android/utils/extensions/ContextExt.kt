@@ -63,14 +63,13 @@ fun Context.copy(data: String, copyKey: String = app.paralino.android.BuildConfi
 }
 
 fun Context.contactSupport() {
-    val intent = Intent(Intent.ACTION_SENDTO)
-    intent.setData(Uri.parse("mailto:")) // only email apps should handle this
-    intent.putExtra(Intent.EXTRA_EMAIL, arrayOf(BackendResourceIDs.supportEmail))
-    intent.putExtra(Intent.EXTRA_SUBJECT, "My Love support")
-
-    val chooserIntent = Intent.createChooser(intent, MR.strings.setting_title_contactSupport.getString(this))
-    chooserIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-    startActivity(chooserIntent)
+    // 原作者邮箱已清除：复制作者本人微信号并提示。
+    copy(BackendResourceIDs.supportContact)
+    android.widget.Toast.makeText(
+        this,
+        "作者微信已复制：JL39023",
+        android.widget.Toast.LENGTH_SHORT
+    ).show()
 }
 
 fun Context.openNotificationChannelSettings(channel: String) {

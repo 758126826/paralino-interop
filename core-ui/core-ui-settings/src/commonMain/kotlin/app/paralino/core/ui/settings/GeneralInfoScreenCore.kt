@@ -23,7 +23,6 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
@@ -57,7 +56,6 @@ fun GeneralInfoScreenCore(
     MessageDispatcherEffect(vm, appState)
     val uiState by vm.uiState.collectAsState()
 
-    val uriHandler = LocalUriHandler.current
     val focusManager = LocalFocusManager.current
 
     Column(
@@ -75,48 +73,14 @@ fun GeneralInfoScreenCore(
             .padding(horizontal = 20.dp)
             .padding(top = 20.dp, bottom = 60.dp)
     ) {
-        SettingsActionItem(
-            name = stringResource(MR.strings.setting_title_help),
-            icon = CoreAppIcons.OpenBook.asPainterResource(),
-            type = SettingsActionItemType.Link
-        ) {
-            uriHandler.openUri(BackendResourceIDs.helpSupportUrl)
-        }
+        // 原作者帮助/邮箱/反馈门户/更新日志/隐私/条款链接全部清除，
+        // 只留作者本人联系方式。
         SettingsActionItem(
             name = stringResource(MR.strings.setting_title_contactSupport),
             icon = CoreAppIcons.Email.asPainterResource(),
-            tag = BackendResourceIDs.supportEmail
+            tag = "微信 " + BackendResourceIDs.supportContact
         ) {
             onContactSupport()
-        }
-        SettingsActionItem(
-            name = stringResource(MR.strings.setting_feedbackPortal_title),
-            icon = CoreAppIcons.ChatBubbleList.asPainterResource(),
-            type = SettingsActionItemType.Link,
-            tag = stringResource(MR.strings.setting_feedbackPortal_info)
-        ) {
-            uriHandler.openUri(BackendResourceIDs.feedbackPortalHome)
-        }
-        SettingsActionItem(
-            name = stringResource(MR.strings.setting_feedbackChangelog_title),
-            icon = CoreAppIcons.AssignmentList.asPainterResource(),
-            type = SettingsActionItemType.Link
-        ) {
-            uriHandler.openUri(BackendResourceIDs.feedbackPortalChangelog)
-        }
-        SettingsActionItem(
-            name = stringResource(MR.strings.setting_title_privacy),
-            icon = CoreAppIcons.PrivacyTip.asPainterResource(),
-            type = SettingsActionItemType.Link
-        ) {
-            uriHandler.openUri(BackendResourceIDs.privacyPolicyUrl)
-        }
-        SettingsActionItem(
-            name = stringResource(MR.strings.setting_title_terms),
-            icon = CoreAppIcons.PrivacyTip.asPainterResource(),
-            type = SettingsActionItemType.Link
-        ) {
-            uriHandler.openUri(BackendResourceIDs.termsOfUseUrl)
         }
         SettingsActionItem(
             name = stringResource(MR.strings.setting_title_libraries),

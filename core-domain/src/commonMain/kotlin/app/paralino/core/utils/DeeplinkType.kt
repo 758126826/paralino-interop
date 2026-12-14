@@ -16,11 +16,15 @@ sealed class DeeplinkType() {
 
         companion object {
             fun buildUrl(paralinoID: String): String {
-                return "https://$host/$pathParalinoID/$paralinoID"
+                // 原作者域名已清除：分享只带 My Love ID 本身，不带外链。
+                return "My Love ID：$paralinoID"
             }
 
             fun getParalinoIDCode(input: String): String {
-                return (DeeplinkType.parse(input.lowercase()) as? ParalinoID)?.paralinoID ?: input
+                val parsed = (DeeplinkType.parse(input.lowercase()) as? ParalinoID)?.paralinoID
+                if (parsed != null) return parsed
+                return input.substringAfterLast("：").substringAfterLast(":").trim()
+                    .ifBlank { input.trim() }
             }
         }
     }

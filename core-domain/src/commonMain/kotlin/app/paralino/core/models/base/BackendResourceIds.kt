@@ -16,26 +16,32 @@ object BackendResourceIDs {
         publicServerUrl = "https://papi.paralino.app"
     )
 
-    const val passwordResetUrl = "https://paralino.app/recover"
-    const val emailConfirmationUrl = "https://paralino.app/verify"
+    // fork 定版（第十六阶段 A 组）：原作者可见信息全部清除。
+    // 上游找回/验证链接、官网、下载、帮助、隐私/条款、商店、
+    // 订阅管理、反馈门户一律不再指向原作者；联系方式只留作者本人
+    // 微信 JL39023。空串链接的调用点已全部屏蔽/改道，不得再打开。
+    const val passwordResetUrl = ""
+    const val emailConfirmationUrl = ""
 
-    const val homeUrl = "https://paralino.com"
-    const val downloadUrl = "https://paralino.app/download"
-    const val downloadLandingPageUrl = "https://paralino.com/download"
-    const val sourceCodeUrl = "https://github.com/paralino"
-    const val helpSupportUrl = "https://paralino.com/help/"
-    const val privacyPolicyUrl = "https://paralino.com/privacy"
-    const val termsOfUseUrl = "https://paralino.com/terms"
+    const val homeUrl = ""
+    const val downloadUrl = ""
+    const val downloadLandingPageUrl = ""
+    const val sourceCodeUrl = ""
+    const val helpSupportUrl = ""
+    const val privacyPolicyUrl = ""
+    const val termsOfUseUrl = ""
 
-    const val storeUrlGooglePlay = "https://play.google.com/store/apps/details?id=app.paralino.android"
-    const val storeUrlDeeplinkAppleAppStore = "https://apps.apple.com/app/id6736908747"
-    const val storeUrlDeeplinkAppleAppStoreReview = "https://apps.apple.com/app/id6736908747?action=write-review"
-    const val subscriptionUrlGooglePlay = "https://play.google.com/store/account/subscriptions"
-    const val subscriptionUrlAppleAppStore = "https://apps.apple.com/account/subscriptions"
+    const val storeUrlGooglePlay = ""
+    const val storeUrlDeeplinkAppleAppStore = ""
+    const val storeUrlDeeplinkAppleAppStoreReview = ""
+    const val subscriptionUrlGooglePlay = ""
+    const val subscriptionUrlAppleAppStore = ""
 
-    const val supportEmail = "contact@paralino.com"
-    const val feedbackPortalHome = "https://portal.paralino.com/"
-    const val feedbackPortalChangelog = "https://portal.paralino.com/changelog"
+    /** 作者本人联系方式（微信），界面唯一对外联系入口。 */
+    const val supportContact = "JL39023"
+    const val supportEmail = ""
+    const val feedbackPortalHome = ""
+    const val feedbackPortalChangelog = ""
 
     const val uniqueIdPlaceholder = "unique()"
 

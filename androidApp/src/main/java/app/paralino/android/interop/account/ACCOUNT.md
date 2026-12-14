@@ -63,11 +63,11 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 - 上游 Appwrite 登录代码全部保留，不删除、不改动：
   `ui/login/LoggedOutScreen.kt`、`ui/login/LoginScreen.kt`、
   `remote/appwrite/*`、core-presentation login 等。
-- 界面默认走自有账号的切换点（接线组执行，本组只留入口与文档）：
-  1. 未登录首屏：`LoggedOutScreen` 的登录入口默认跳自有账号页
-     （`ui/account/AccountAuthScreen`），不再默认跳
-     `AppScreen.LoggedOut.Login`（Appwrite）；Appwrite 路径保留为
-     代码内可达的备用入口（如设置里「旧版登录」），不删导航定义。
+- 界面默认走自有账号的切换点（第十六阶段 A 组已执行）：
+  1. 未登录首屏默认路由 `AppScreen.LoggedOut.OwnAccount`
+     （`ui/account/AccountAuthHostScreen`，手机号页签默认）；
+     上游登录/注册/邮箱验证/找回/改邮箱/改密码/游客转正路由
+     保留定义但一律落自有账号页，界面不可达、无备用入口。
   2. 互通面板 / 宿主账号卡：已在本组接好参数位，接线时传入真实
      状态与跳转（见第 4 节）。
   3. 鉴权令牌来源：`BillingServerConfig.authTokenProvider` 改接
@@ -77,10 +77,10 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
   自有账号也不能登录 Appwrite；已用 Appwrite 的用户需重新注册
   自有账号（群组 / 位置数据迁移不在本阶段范围，需另行决策）。
 
-## 4. 接线待做（导航 / ViewModel 组）
+## 4. 接线状态（第十六阶段 A 组）
 
-1. 导航：新增账号页路由，`onAccountClick` 跳 `AccountAuthScreen`；
-   登录 / 注册成功后关页并刷新账号卡状态。
+1. 导航已接：`LoggedOut.OwnAccount` / `MainHome.OwnAccount` 路由，
+   互通面板账号卡点击跳自有账号页，成功后返回并刷新账号卡状态。
 2. 状态持有：ViewModel 持有 `AccountAuthUiState`，提交调
    `AccountClient.login / register`；成功后依次
    `AccountSessionStore.save(session)` →
@@ -91,8 +91,10 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
    退出回调 `store.clear()` 后刷新（权益令牌不清，换账号流程另定）。
 4. 绑定预填：进绑定页时
    `state.withAccountPhoneCandidate(store.bindPhoneCandidate())`。
-5. `BillingServerConfig` 构造处接 `store.authTokenProvider()`，
-   baseUrl 与中继同源配置，不要多处写死。
+5. 服务器地址单点 `interop/ServerConfig.RELAY_BASE_URL`
+   （https 待注入，空串=未配置禁用提交）；`BillingServerConfig.baseUrl`
+   默认指向该常量，账号/绑定/邀请/付费客户端经 ServerConfig 工厂取址，
+   authTokenProvider 接 `store.authTokenProvider()`。
 6. 忘记密码：当前文案「联系作者处理」；服务器提供重置接口后再加页面，
    不做短信验证码前不要承诺自助找回。
 

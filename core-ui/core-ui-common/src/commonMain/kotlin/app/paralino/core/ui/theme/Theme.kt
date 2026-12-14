@@ -33,19 +33,20 @@ import app.paralino.core.models.settings.DarkThemeStyleType
 import app.paralino.core.provider.ComposeLocalUriHandler
 import app.paralino.core.provider.ComposeUriHandler
 
+// 白玉浅色主题（默认）：白玉底 #FAF7F2 + 纯白卡片 + 嫩粉主色 + 嫩红强调（按钮底深玫红配白字）
 private val LightThemeColors = lightColors(
 	background = AppColors.lightBackground,
 	surface = AppColors.lightSurface,
 	primary = AppColors.lightThemePrimary,
 	secondary = AppColors.lightThemeSecondary,
 	error = AppColors.redMain,
-	primaryVariant = AppColors.darkSurface,
-	secondaryVariant = AppColors.lightThemeSecondary,
-	onPrimary = AppColors.lightBackground,
-	onSecondary = AppColors.darkBackground,
-	onError = AppColors.lightBackground,
-	onBackground = AppColors.darkBackground,
-	onSurface = AppColors.darkBackground
+	primaryVariant = AppColors.lightThemePrimaryVariant,
+	secondaryVariant = AppColors.roseStrong,
+	onPrimary = AppColors.lightSurface,
+	onSecondary = AppColors.lightSurface,
+	onError = AppColors.lightSurface,
+	onBackground = AppColors.ink,
+	onSurface = AppColors.ink
 )
 
 private val DarkThemeColors = darkColors(
@@ -54,11 +55,11 @@ private val DarkThemeColors = darkColors(
 	primary = AppColors.darkThemePrimary,
 	secondary = AppColors.darkThemeSecondary,
 	error = AppColors.redMain,
-	primaryVariant = AppColors.lightSurface,
-	secondaryVariant = AppColors.darkThemeSecondary,
-	onPrimary = AppColors.lightBackground,
-	onSecondary = AppColors.lightBackground,
-	onError = AppColors.lightBackground,
+	primaryVariant = AppColors.accentLight,
+	secondaryVariant = AppColors.rose,
+	onPrimary = AppColors.ink,
+	onSecondary = AppColors.ink,
+	onError = AppColors.lightSurface,
 	onBackground = AppColors.lightBackground,
 	onSurface = AppColors.lightBackground
 )
@@ -69,9 +70,9 @@ private val PitchBlackThemeColors = darkColors(
 	primary = AppColors.pitchBlackThemePrimary,
 	secondary = AppColors.darkThemeSecondary,
 	error = AppColors.redMain,
-	primaryVariant = AppColors.lightSurface,
-	secondaryVariant = AppColors.darkThemeSecondary,
-	onPrimary = AppColors.pitchBlackOnBackground,
+	primaryVariant = AppColors.accentLight,
+	secondaryVariant = AppColors.rose,
+	onPrimary = AppColors.ink,
 	onSecondary = AppColors.pitchBlackOnBackground,
 	onError = AppColors.pitchBlackOnBackground,
 	onBackground = AppColors.pitchBlackOnBackground,

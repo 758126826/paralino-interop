@@ -74,7 +74,7 @@ import java.util.Locale
  *   面板、确认弹窗完全一致，避免两处文案漂移；本包只补充常设语义
  *   （系统弹窗提示、自动执行通知文案）。
  *
- * 风格与应用锁 / 保存库一致：AppColors accent 0xFF26A69A、Montserrat
+ * 风格与应用锁 / 保存库一致：AppColors accent 嫩粉 0xFFFF8FAB / 深玫红 0xFFC9184A（白玉底）、Montserrat
  * （经 MaterialTheme.typography）、16–20dp 圆角卡、胶囊按钮、深浅色跟随
  * MaterialTheme。
  */

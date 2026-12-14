@@ -10,7 +10,6 @@ import app.paralino.core.domain.user.ExpiredSessionHandler
 import app.paralino.core.domain.user.PremiumStatusManager
 import app.paralino.core.domain.user.UserSessionMonitor
 import app.paralino.core.logg
-import app.paralino.core.models.base.BackendResourceIDs
 import app.paralino.core.models.data
 import app.paralino.core.presentation.CoreViewModel
 import app.paralino.core.provider.IPlatformUrlHandler
@@ -114,7 +113,7 @@ class MainViewModel constructor(
                 when (event.action.dialog) {
                     is MainAlertDialog.AppVersionInfo -> {
                         if (event.action.action == MainAlertDialog.AppVersionInfo.buttonChangelog) {
-                            urlHandler.openUrl(BackendResourceIDs.feedbackPortalChangelog)
+                            // 原作者更新日志链接已清除，不打开任何外部页面。
                         } else if (event.action.isOk) {
                             startAppUpdate()
                         } else if (event.action.isCancel){

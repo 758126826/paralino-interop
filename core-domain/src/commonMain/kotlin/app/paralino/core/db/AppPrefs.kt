@@ -649,10 +649,12 @@ class AppPrefs(
         }
 
 
+    // 默认浅色（白玉主题）：首次启动不跟随系统深色；深色/跟随系统仍可在设置里切换，
+    // 已保存过选择的用户不受影响（只改无记录时的默认值）。
     var appTheme: AppThemeType
         get() = provider.appSettings.getString(keyDeviceTheme, "")
             .let { AppThemeType.fromKey(it) }
-            ?: AppThemeType.SYSTEM
+            ?: AppThemeType.LIGHT
         set(value) {
             provider.appSettings.putString(keyDeviceTheme, value.key)
         }

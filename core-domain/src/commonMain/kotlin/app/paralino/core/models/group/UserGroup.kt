@@ -125,7 +125,8 @@ data class UserGroupWithMetadata constructor(
     val image: ImageModel get() = group.image
 
     fun arePlacesOverLimits(config: ConfigData): Boolean {
-        val limit = group.placesLimit(config) ?: return true
+        // fork 定版：limit 为 null 表示无限（-1 约定），不算超限。
+        val limit = group.placesLimit(config) ?: return false
         return placesCount > limit
     }
 

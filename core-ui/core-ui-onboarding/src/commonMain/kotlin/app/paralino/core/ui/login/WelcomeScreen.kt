@@ -1,6 +1,7 @@
 package app.paralino.core.ui.login
 
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -22,6 +23,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
@@ -33,8 +35,8 @@ import app.paralino.core.presentation.login.LoggedOutViewModel
 import app.paralino.core.resources.icons.Res
 import app.paralino.core.resources.icons.ic_launcher_background
 import app.paralino.core.resources.icons.ic_launcher_foreground
-import app.paralino.core.resources.icons.paralino_start_background
 import app.paralino.core.ui.components.ActionScaffold
+import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
 import app.paralino.core.ui.theme.AppTypography
 import dev.icerock.moko.resources.compose.stringResource
@@ -64,7 +66,7 @@ fun WelcomeScreen(
     paddingValues: PaddingValues,
     onStartClick: () -> Unit,
 ) {
-    AppTheme(useDarkTheme = true) {
+    AppTheme {
         ActionScaffold(
             modifier = Modifier,
             additionalButtonBottomPadding = paddingValues.calculateBottomPadding(),
@@ -73,11 +75,19 @@ fun WelcomeScreen(
             buttonBackground = Color.Transparent,
             onConfirm = onStartClick
         ) {
-            Image(
-                painter = painterResource(resource = Res.drawable.paralino_start_background),
-                contentDescription = null,
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier.fillMaxSize()
+            // 白玉洁白底 + 嫩粉渐变（原上游深绿背景图已移除）
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.verticalGradient(
+                            listOf(
+                                MaterialTheme.colors.background,
+                                AppColors.roseLight.copy(alpha = 0.55f),
+                                MaterialTheme.colors.background,
+                            )
+                        )
+                    )
             )
 
             Column(
@@ -117,7 +127,7 @@ fun WelcomeScreen(
                         .align(alignment = Alignment.CenterHorizontally)
                         .border(
                             width = 4.dp,
-                            color = MaterialTheme.colors.background,
+                            color = AppColors.accentLight,
                             shape = CircleShape
                         )
                         .clip(CircleShape)

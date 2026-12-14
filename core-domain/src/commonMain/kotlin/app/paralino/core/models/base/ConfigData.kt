@@ -1,9 +1,7 @@
 package app.paralino.core.models.base
 
 import app.paralino.core.db.main.common.RemoteConfigEntity
-import app.paralino.core.logg
 import app.paralino.core.models.AppBuildConfig
-import app.paralino.core.utils.BaseRemoteModule
 import kotlinx.serialization.Serializable
 
 @Serializable
@@ -62,37 +60,30 @@ data class ConfigData(
                         PlanType.fromKey(key = it).takeIf { it !is PlanType.UNKNOWN }?.key
                     }
                     ?: PlanType.PRO.key,
-                plans = map.get("plans")?.let {
-                    try {
-                        BaseRemoteModule.formatter.decodeFromString<List<PlanConfig>?>(it)
-                    } catch (e: Exception) {
-                        logg.e("Error parsing plans from remote: ${e.message}")
-                        emptyList()
-                    }
-                } ?: emptyList(),
+                // fork 定版：上游远程套餐（Pro 订阅）一律忽略，
+                // 门禁只认 PlanConfig.default（全不限），防远程下发限额复活。
+                plans = emptyList(),
                 bulkLocationApiThreshold = map.get("bulkLocationApiThreshold")?.toIntOrNull() ?: 0,
             )
         }
     }
 
+    // fork 定版：无论账号/群组挂的什么上游套餐，一律全不限配置，
+    // 不展示套餐列表、不弹升级提示（唯一收费是互通 ¥50）。
     fun planConfigForPlanTypeOrDefault(planType: String): PlanConfig {
-        return planConfigForPlanType(planType) ?: defaultFreePlanConfig()
+        return PlanConfig.default
     }
 
     fun planConfigForPlanType(planType: String): PlanConfig? {
-        return plans.firstOrNull { it.planType == planType }
+        return PlanConfig.default
     }
 
     fun defaultFreePlanConfig(): PlanConfig {
-        return plans
-            .filter { !it.isPremium && it.isActive }
-            .maxByOrNull { it.planOrder }
-            ?: PlanConfig.default
+        return PlanConfig.default
     }
 
     fun listedPlanConfigs(): List<PlanConfig> {
-        val freePlan = defaultFreePlanConfig()
-        return listOf(freePlan) + plans.filter { it.isPremium && it.isActive }
+        return listOf(PlanConfig.default)
     }
 }
 

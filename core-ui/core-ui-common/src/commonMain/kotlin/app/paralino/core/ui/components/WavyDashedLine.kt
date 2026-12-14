@@ -13,6 +13,7 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import app.paralino.core.ui.theme.AppColors
 import kotlin.math.PI
 import kotlin.math.cos
 import kotlin.math.sin
@@ -21,7 +22,7 @@ import kotlin.math.sqrt
 @Composable
 fun WavyDashedLine(
     modifier: Modifier = Modifier,
-    lineColor: Color = Color(0xFF2196F3),
+    lineColor: Color = AppColors.accent,
     dotColor: Color = Color.White,
     lineStrokeWidth: Dp = 2.dp,
     dashLength: Dp = 10.dp,

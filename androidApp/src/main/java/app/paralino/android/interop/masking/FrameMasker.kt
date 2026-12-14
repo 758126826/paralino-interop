@@ -98,7 +98,7 @@ data class LiveMaskingPolicy(
 object FrameMasker {
 
     /** 设计系统 accent（Material2 / AppColors）。 */
-    private const val ACCENT: Int = 0xFF26A69A.toInt()
+    private const val ACCENT: Int = 0xFFFF5D73.toInt()
     private const val PLACEHOLDER_BG: Int = 0xFF0F1F1C.toInt()
     private const val OVERLAY: Int = 0x8C0F1F1C.toInt() // 深色半透明
 

@@ -4,7 +4,7 @@
   moko-resources 生成 Android 资源时映射为 values-zh，系统语言为中文时生效。）
   覆盖率：1260/1260（100%）。回退策略：本文件未包含的条目（今后 base 新增而未译的条目）不复制英文占位，
   直接缺失，由 moko/Android 回退到 base 英文。
-  占位符 %s/%d/%1$s 等与 base 原样一致；品牌名 Paralino 在界面文案中统一译作 My Love，Paralino.ID 译作 My Love ID。
+  占位符 %s/%d/%1$s 等与 base 原样一致；品牌名统一为 My Love，ID 统一为 My Love ID。
 -->
 <resources>
     <string name="app_name">My Love</string>
@@ -414,7 +414,7 @@
     <string name="setting_appTheme_dark_info">始终使用深色主题。</string>
     <string name="setting_appTheme_darkStyle_title">深色主题样式</string>
     <string name="setting_appTheme_darkStyle_paralino_title">My Love</string>
-    <string name="setting_appTheme_darkStyle_paralino_info">经典 My Love 主题的深绿色调。</string>
+    <string name="setting_appTheme_darkStyle_paralino_info">My Love 粉调深底。</string>
     <string name="setting_appTheme_darkStyle_pitchBlack_title">纯黑</string>
     <string name="setting_appTheme_darkStyle_pitchBlack_info">纯黑色背景。</string>
     <string name="setting_measurementSystem_title">计量系统</string>
@@ -512,11 +512,11 @@
     <string name="plans_management_action_explore">套餐</string>
     <string name="plans_management_providerInfo_google">订阅由 **Google Play 商店**提供。</string>
     <string name="plans_management_providerInfo_apple">订阅由 **Apple App Store** 提供。</string>
-    <string name="plans_management_providerInfo_polar">订阅由网页上的 **Polar.sh** 提供。</string>
+    <string name="plans_management_providerInfo_polar"></string>
     <string name="plans_management_providerInfo_paralino">会员由 **My Love** 提供。</string>
     <string name="plans_management_providerName_apple">Apple App Store</string>
     <string name="plans_management_providerName_google">Google Play 商店</string>
-    <string name="plans_management_providerName_polar">Polar.sh</string>
+    <string name="plans_management_providerName_polar"></string>
     <string name="plan_period_weekly_name">每周</string>
     <string name="plan_period_monthly_name">每月</string>
     <string name="plan_period_annually_name">每年</string>
@@ -641,11 +641,11 @@
     <string name="paywall_faq_answer_plan_features">%1$s 套餐中的每个群组可以有 %2$s 名成员和 %3$s 个地点。</string>
     <string name="paywall_faq_answer_premium_group_features">是的，**您群组中的所有成员都将可以使用高级群组功能。**只有一人支付高级套餐，但每位群组成员都可以使用额外权益。</string>
     <string name="paywall_faq_answer_refund_apple">由于 Apple 处理您的付款，您需要前往 reportaproblem.apple.com 并按照那里的步骤操作。</string>
-    <string name="paywall_faq_answer_refund_google">您可以发送电子邮件至 **contact@paralino.com** 联系我们的支持团队。</string>
+    <string name="paywall_faq_answer_refund_google">请通过微信 **JL39023** 联系作者。</string>
     <string name="paywall_faq_answer_payment_security_apple">是的，您的付款由 Apple App Store 直接处理。我们不处理或存储任何付款信息。</string>
     <string name="paywall_faq_answer_payment_security_google">是的，您的付款由 Google Play 商店直接处理。我们不处理或存储任何付款信息。</string>
     <string name="paywall_faq_answer_free_trial">是的，我们在某些套餐和计费周期上提供免费试用期，适用于您首次开始订阅时。您可以在试用期间免费享受所有高级功能。\n\n 试用结束后，订阅将按所选套餐价格自动续费。</string>
-    <string name="paywall_faq_answer_contact_support">您可以发送电子邮件至 **contact@paralino.com** 联系我们的支持团队。</string>
+    <string name="paywall_faq_answer_contact_support">请通过微信 **JL39023** 联系作者。</string>
     <string name="plans_gift_screen_title">让我们庆祝一下！</string>
     <string name="plans_gift_screen_box_title">早期用户礼物</string>
     <string name="plans_gift_screen_box_message">您将获得特殊的终身**入门版**套餐，完全免费！</string>
@@ -1255,7 +1255,7 @@
     <string name="licence_error_invalid">输入的许可证代码无效，请检查您的输入并重试。</string>
     <string name="licence_error_expired">此许可证代码已过期，请使用其他代码。</string>
     <string name="licence_error_inUse">此许可证已激活并正在使用中。</string>
-    <string name="licence_error_webBillingAccountConflict">此许可证属于不同的账单账户。\n请通过 **contact@paralino.com** 联系支持以解决并转移许可证。</string>
+    <string name="licence_error_webBillingAccountConflict">此许可证属于不同的账单账户。\n请通过微信 **JL39023** 联系作者以解决并转移许可证。</string>
     <string name="licence_error_notFound">未找到输入的许可证代码，请检查您的输入并重试。</string>
     <string name="licence_error_planActive">您的账户套餐已与此许可证的套餐匹配。</string>
     <string name="licence_loadingStep_activating">正在激活</string>

@@ -6,13 +6,11 @@ import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.appcompat.app.AppCompatActivity
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Scaffold
 import androidx.compose.material.ScaffoldState
@@ -23,8 +21,10 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.ui.Alignment
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
@@ -32,6 +32,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.paralino.android.app_rating.AppRatingPresenter
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import app.paralino.android.interop.account.AccountSession
+import app.paralino.android.interop.account.AccountSessionStore
+import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.navigation.MainNavHost
 import app.paralino.android.ui.navigation.loggedOutEntries
@@ -109,95 +112,66 @@ fun RootApp(
 
         val uiState by vm.uiState.collectAsState()
 
-        when (val state = uiState.userState) {
-            Resource.NotInitialized -> {
-                Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    CircularProgressIndicator(color = MaterialTheme.colors.secondary)
-                }
+        // 主门控（第十七阶段）：只看自有会话。自有会话有效即进主界面，
+        // 无会话/已过期进自有账号页；上游账号状态不再决定进出。
+        val context = LocalContext.current
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
+        var ownSession by remember(sessionStore) {
+            mutableStateOf<AccountSession?>(sessionStore.load())
+        }
+        // 会话运行中过期：每分钟复查，过期即清会话回账号页。
+        LaunchedEffect(sessionStore) {
+            while (true) {
+                delay(60_000)
+                ownSession = sessionStore.load()
             }
+        }
+        val onOwnAuthSuccess: () -> Unit = { ownSession = sessionStore.load() }
+        val onOwnLogout: () -> Unit = {
+            sessionStore.clear()
+            ownSession = null
+        }
 
+        val session = ownSession
+        if (session == null) {
+            AppStartScreen(
+                scaffoldState = scaffoldState,
+                start = AppScreen.LoggedOut.OwnAccount,
+                pendingDeeplink = null,
+                onDeeplinkComplete = { vm.setDeeplink(null) },
+                onAuthSuccess = onOwnAuthSuccess,
+            )
+        } else {
+            val upstreamReady = (uiState.userState as? Resource.Ready)
+                ?.data is AppAccountState.USER_READY
+            if (upstreamReady) {
+                MainAppScreen(
+                    scaffoldState = scaffoldState,
+                    pendingDeeplink = uiState.pendingDeeplinkType,
+                    onAppClose = onAppClose,
+                    onDeeplinkComplete = { vm.setDeeplink(null) },
+                    onOwnAccountLogout = onOwnLogout,
+                )
+            } else {
+                // 上游数据层未就绪：中文空状态主壳，不崩溃、不跳上游登录。
+                OwnMainShellScreen(
+                    maskedIdentifier = session.maskedIdentifier,
+                    onLogout = onOwnLogout,
+                )
+            }
+        }
+
+        when (uiState.userState) {
             is Resource.Ready -> {
-                when (val finalState = state.data) {
-                    is AppAccountState.ACCOUNT_RESET -> {
-                        AppStartScreen(
-                            scaffoldState = scaffoldState,
-                            start = AppScreen.LoggedOut.AccountRecovery,
-                            pendingDeeplink = null,
-                            onDeeplinkComplete = { vm.setDeeplink(null) }
-                        )
-                    }
-
-                    is AppAccountState.NO_PROFILE -> {
-                        AppStartScreen(
-                            scaffoldState = scaffoldState,
-                            start = AppScreen.LoggedOut.ProfileSetup,
-                            pendingDeeplink = null,
-                            onDeeplinkComplete = { vm.setDeeplink(null) }
-                        )
-                    }
-
-                    is AppAccountState.EMAIL_VERIFICATION -> {
-                        AppStartScreen(
-                            scaffoldState = scaffoldState,
-                            start = AppScreen.LoggedOut.EmailVerification,
-                            pendingDeeplink = null,
-                            onDeeplinkComplete = { vm.setDeeplink(null) }
-                        )
-                    }
-
-                    is AppAccountState.KEY_EXPIRED -> {
-                        AppStartScreen(
-                            scaffoldState = scaffoldState,
-                            start = AppScreen.LoggedOut.PasswordConfirmation,
-                            pendingDeeplink = null,
-                            onDeeplinkComplete = { vm.setDeeplink(null) }
-                        )
-                    }
-
-                    is AppAccountState.NO_USER -> {
-                        AppStartScreen(
-                            scaffoldState = scaffoldState,
-                            start = if (finalState.canRecoverGuest) {
-                                AppScreen.LoggedOut.Login()
-                            } else {
-                                AppScreen.LoggedOut.Welcome
-                            },
-                            pendingDeeplink = uiState.pendingDeeplinkType.takeIf { !finalState.canRecoverGuest },
-                            onDeeplinkComplete = { vm.setDeeplink(null) }
-                        )
-                    }
-
-                    is AppAccountState.NO_USER_DATA, AppAccountState.DATA_REFRESH -> {
-                        Box(
-                            modifier = Modifier.fillMaxSize(),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            CircularProgressIndicator(color = MaterialTheme.colors.primary)
-                        }
-                    }
-
-                    is AppAccountState.USER_READY -> {
-                        MainAppScreen(
-                            scaffoldState = scaffoldState,
-                            pendingDeeplink = uiState.pendingDeeplinkType,
-                            onAppClose = onAppClose,
-                            onDeeplinkComplete = { vm.setDeeplink(null) }
-                        )
-                    }
-                }
-
-                uiState.sessionExpiredDialog?.let { dialog ->
-                    dialog.Show {
-                        vm.onEvent(MainActivityUiEvent.DialogAction(AlertDialogAction(dialog, it)))
-                    }
-                }
-
                 uiState.appUpdateDialog?.let { dialog ->
                     dialog.Show {
                         vm.onEvent(MainActivityUiEvent.DialogAction(AlertDialogAction(dialog, it)))
                     }
                 }
             }
+            else -> {}
         }
 
         when (val finalState = uiState.appUpdateStatus) {
@@ -230,19 +204,15 @@ fun AppStartScreen(
     start: AppScreen,
     pendingDeeplink: DeeplinkType?,
     onDeeplinkComplete: () -> Unit,
+    onAuthSuccess: () -> Unit = {},
 ) {
     // new back stack when start screen changes
     val appState = key(start) { rememberAppState(startScreen = start, scaffoldState = scaffoldState) }
     LaunchedEffect(pendingDeeplink) {
         delay(500)
         when (pendingDeeplink) {
-            is DeeplinkType.PasswordReset -> {
-                appState.navController.navigate(
-                    AppScreen.LoggedOut.PasswordReset(deeplink = pendingDeeplink)
-                )
-                onDeeplinkComplete()
-            }
-
+            // 上游密码重置深链已屏蔽：不进上游流程，留在自有账号页。
+            is DeeplinkType.PasswordReset -> onDeeplinkComplete()
             else -> {}
         }
     }
@@ -262,7 +232,7 @@ fun AppStartScreen(
                 backStack = appState.navController.backStack,
                 onBack = { appState.navController.popBackStack() },
                 entryDecorators = rememberAppEntryDecorators(),
-                entryProvider = entryProvider { loggedOutEntries(appState) }
+                entryProvider = entryProvider { loggedOutEntries(appState, onAuthSuccess) }
             )
         }
     }
@@ -273,7 +243,8 @@ fun MainAppScreen(
     scaffoldState: ScaffoldState,
     pendingDeeplink: DeeplinkType?,
     onDeeplinkComplete: () -> Unit,
-    onAppClose: () -> Unit
+    onAppClose: () -> Unit,
+    onOwnAccountLogout: () -> Unit = {},
 ) {
     val appState = rememberAppState(startScreen = AppScreen.MainHome.MainMap(), scaffoldState = scaffoldState)
     LaunchedEffect(pendingDeeplink) {
@@ -325,7 +296,8 @@ fun MainAppScreen(
             MainNavHost(
                 modifier = Modifier.padding(innerPadding),
                 appState = appState,
-                onAppClose = onAppClose
+                onAppClose = onAppClose,
+                onOwnAccountLogout = onOwnAccountLogout,
             )
         }
     }

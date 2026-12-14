@@ -1,5 +1,6 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.interop.ServerConfig
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -50,20 +51,25 @@ import okhttp3.RequestBody.Companion.toRequestBody
  */
 
 /**
- * 付费服务器配置。[baseUrl] 与中继同 host，如 "https://relay.example.com"
- * （不带末尾斜杠）。接入时与 RelaySignalingClient 的 baseUrl 同源配置，
- * 不要在两处写死不同地址。
+ * 付费服务器配置。地址单点：[baseUrl] 默认取
+ * [ServerConfig.RELAY_BASE_URL]（与账号/绑定/信令同一 ECS relay），
+ * 调用处不要再传别的地址；账号、绑定、邀请、付费、单号、激活码、
+ * 截屏密钥全部经本配置取址。https 域名注入只改 ServerConfig 一行。
+ * 未注入（空串）时构造直接报错（fail-closed），绝不默认上游地址；
+ * 账号页占位构造走 ServerConfig.baseUrlOrPlaceholder()。
  */
 data class BillingServerConfig(
-    val baseUrl: String,
-    /** 短期鉴权令牌提供者；无鉴权时返回 null。令牌由登录 / 配对流程下发。 */
+    val baseUrl: String = ServerConfig.RELAY_BASE_URL,
+    /** 短期鉴权令牌提供者；无鉴权时返回 null。令牌由自有账号登录下发。 */
     val authTokenProvider: () -> String? = { null },
-    /** 仅本地调试（模拟器连本机服务）可 true；正式版必须 false。 */
-    val allowInsecureHttpForDebug: Boolean = false,
+    /** 仅本地调试可 true；正式版必须 false（单点开关，勿在调用处传 true）。 */
+    val allowInsecureHttpForDebug: Boolean = ServerConfig.ALLOW_INSECURE_HTTP_FOR_DEBUG,
 ) {
     init {
         val trimmed = baseUrl.trim()
-        require(trimmed.isNotEmpty()) { "付费服务器地址为空" }
+        require(trimmed.isNotEmpty()) {
+            "服务器地址还没配置好：请在 interop/ServerConfig.RELAY_BASE_URL 填入 https 域名"
+        }
         require(
             trimmed.startsWith("https://") ||
                 (allowInsecureHttpForDebug && trimmed.startsWith("http://")),

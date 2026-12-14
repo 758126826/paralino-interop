@@ -180,7 +180,7 @@ internal fun interopAccentContent(): Color =
  */
 @Composable
 internal fun interopGoldContent(): Color =
-    if (MaterialTheme.colors.isLight) Color(0xFF8D6E00) else AppColors.highlightGold
+    if (MaterialTheme.colors.isLight) AppColors.highlightGoldDark else AppColors.highlightGold
 
 /** 入口图标。无专用图标的入口用已有图标替代，接入补图标时只改这里。 */
 @Composable
@@ -284,7 +284,7 @@ internal fun InteropPrimaryButton(
         shape = RoundedCornerShape(percent = 50),
         elevation = ButtonDefaults.elevation(defaultElevation = 4.dp, pressedElevation = 2.dp),
         colors = ButtonDefaults.buttonColors(
-            backgroundColor = if (MaterialTheme.colors.isLight) AppColors.accentDark else AppColors.accent,
+            backgroundColor = AppColors.accentDark, // 深玫红底白字（嫩粉底白字对比度不足）
             contentColor = Color.White,
             disabledBackgroundColor = MaterialTheme.colors.onSurface.copy(alpha = 0.16f),
             disabledContentColor = MaterialTheme.colors.onSurface.copy(alpha = 0.42f),

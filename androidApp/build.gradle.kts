@@ -210,7 +210,8 @@ android {
             versionName = "2.7.1"
 
             val userProps = loadUserProperties(rootProject.rootDir)
-            buildConfigField("String", "revenueCatApiKey", userProps?.getProperty("revenueCatApiKey") ?: "null")
+            // 上游订阅（RevenueCat）已屏蔽：永不注入原作者密钥。
+            buildConfigField("String", "revenueCatApiKey", "null")
             manifestPlaceholders["MAPS_API_KEY"] = userProps?.getProperty("MAPS_API_KEY").orEmpty()
         }
         create("direct") {

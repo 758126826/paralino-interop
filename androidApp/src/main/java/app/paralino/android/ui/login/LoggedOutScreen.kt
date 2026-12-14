@@ -33,8 +33,9 @@ fun LoggedOutScreen(
     DisposableEffect(activity) {
         val window = activity?.window ?: return@DisposableEffect onDispose {}
         val insetsController = WindowCompat.getInsetsController(window, window.decorView)
-        insetsController.isAppearanceLightStatusBars = false
-        insetsController.isAppearanceLightNavigationBars = false
+        // 欢迎页已改白玉浅底：状态栏/导航栏用深色图标（深色主题下自动反之）
+        insetsController.isAppearanceLightStatusBars = darkIconsDefault
+        insetsController.isAppearanceLightNavigationBars = darkIconsDefault
         onDispose {
             insetsController.isAppearanceLightStatusBars = darkIconsDefault
             insetsController.isAppearanceLightNavigationBars = darkIconsDefault

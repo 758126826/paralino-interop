@@ -7,15 +7,12 @@ import android.content.Intent
 import android.content.pm.PackageInstaller
 import android.net.Uri
 import android.os.Build
-import androidx.core.net.toUri
 import androidx.documentfile.provider.DocumentFile
 import app.paralino.core.app_update.AppUpdateStatus
 import app.paralino.core.app_update.IAppUpdateManager
 import app.paralino.core.logg
-import app.paralino.core.models.base.BackendResourceIDs
 import app.paralino.core.models.base.ConfigData
 import app.paralino.core.provider.ICoroutineScopeProvider
-import app.paralino.core.utils.extensions.openUri
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.launchIn
@@ -33,8 +30,8 @@ class AppUpdateManager(
     override fun startUpdateProcess(data: ConfigData) {
         val url = data.androidAppUrl?.takeIf { it.isNotBlank() }
         if (url == null || !isAllowedDownloadUrl(url)) {
-            logg.w("app_update", "Rejected download url: $url")
-            appClass.openUri(BackendResourceIDs.downloadLandingPageUrl.toUri())
+            // 原作者下载页已清除；不合规地址直接拒绝，不跳转外部页面。
+            logg.w("app_update", "Rejected download url")
         } else {
             downloadAndInstall(url)
         }
@@ -43,10 +40,8 @@ class AppUpdateManager(
     private fun isAllowedDownloadUrl(url: String): Boolean {
         // keep the last "/" in url comparison so we don't have to do actual host matching
         // this way it is full base url that is compared
-        return url.startsWith("https://static.paralino.com/") ||
-            url.startsWith("https://paralino.com/") ||
-            url.startsWith("https://paralino.app/") ||
-            url.startsWith("https://github.com/paralino/")
+        // 自有更新域名未定前一律拒绝，禁止从原作者域名下载安装包。
+        return false
     }
 
     private fun downloadAndInstall(url: String) {
@@ -55,7 +50,7 @@ class AppUpdateManager(
             triggerRemoteOnly {
                 updateStatus.update { AppUpdateStatus.Downloading(progress = null, mb = null) }
 
-                val destinationFolder = File(appClass.cacheDir, "ParalinoUpdate")
+                val destinationFolder = File(appClass.cacheDir, "MyLoveUpdate")
                 if (destinationFolder.exists()) {
                     destinationFolder.deleteRecursively()
                 }
@@ -63,7 +58,7 @@ class AppUpdateManager(
                 destinationFolder.mkdirs()
 
                 val destination =
-                    File.createTempFile("paralino-app-update", ".apk", destinationFolder)
+                    File.createTempFile("mylove-app-update", ".apk", destinationFolder)
 
                 logg.v("app_update", "Download url: $url")
                 logg.i("app_update", "Download path: $destination")
@@ -128,7 +123,7 @@ class AppUpdateManager(
             val session = context.packageManager.packageInstaller.openSession(sessionId)
 
             logg.v("app_update", "Open install session stream")
-            session.openWrite("Paralino", 0, length).use { sessionStream ->
+            session.openWrite("MyLove", 0, length).use { sessionStream ->
                 apkStream.copyTo(sessionStream)
                 session.fsync(sessionStream)
             }

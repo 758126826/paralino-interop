@@ -1575,7 +1575,7 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(Color.White)
+            .background(AppColors.qrCardBackground)
             .border(
                 width = 1.dp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.14f),
@@ -1608,7 +1608,7 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
             text = label,
             style = MaterialTheme.typography.subtitle2.copy(
                 fontWeight = FontWeight.Bold,
-                color = Color(0xFF263238),
+                color = AppColors.qrCardText,
             ),
         )
         Spacer(Modifier.height(4.dp))
@@ -1616,7 +1616,7 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
             text = "应付金额 $payableText · 点击放大 · 长按保存到相册",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
-                color = Color(0xFF607D8B),
+                color = AppColors.qrCardSubText,
             ),
         )
     }
@@ -1639,7 +1639,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(20.dp))
-                .background(Color.White)
+                .background(AppColors.qrCardBackground)
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
@@ -1647,7 +1647,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
                 text = "$label · 应付 $payableText",
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
-                    color = Color(0xFF263238),
+                    color = AppColors.qrCardText,
                 ),
             )
             Spacer(Modifier.height(14.dp))
@@ -1670,7 +1670,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
-                    color = Color(0xFF607D8B),
+                    color = AppColors.qrCardSubText,
                 ),
             )
             Spacer(Modifier.height(16.dp))

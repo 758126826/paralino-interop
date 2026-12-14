@@ -12,7 +12,11 @@ import androidx.navigation3.runtime.NavKey
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.runtime.rememberSaveableStateHolderNavEntryDecorator
 import androidx.navigation3.ui.NavDisplay
+import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.ui.InteropPanelHostScreen
+import app.paralino.android.interop.ui.account.AccountAuthHostScreen
+import app.paralino.android.interop.ui.account.AccountEntryUiState
+import app.paralino.android.interop.ui.billing.OwnChargeInfoScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
 import app.paralino.android.ui.groups.GroupCreateScreen
@@ -21,16 +25,8 @@ import app.paralino.android.ui.groups.GroupSettingsScreen
 import app.paralino.android.ui.history.LocationHistoryDeleteScreen
 import app.paralino.android.ui.invite.input.MemberInviteScreen
 import app.paralino.android.ui.invite.manage.PersonalCodeScreen
-import app.paralino.android.ui.login.LoggedOutScreen
-import app.paralino.android.ui.login.LoginScreen
-import app.paralino.android.ui.login.PasswordConfirmationScreen
-import app.paralino.android.ui.login.ProfileSetupScreen
-import app.paralino.android.ui.login.RecoverKeysScreen
-import app.paralino.android.ui.login.ResetPasswordScreen
-import app.paralino.android.ui.login.VerifyEmailScreen
 import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.map.MapHomeScreen
-import app.paralino.android.ui.onboarding.FreePlanInfoScreen
 import app.paralino.android.ui.onboarding.GroupJoinWelcomeScreen
 import app.paralino.android.ui.onboarding.WelcomeOnboardingScreen
 import app.paralino.android.ui.personal_space.PersonalSpaceScreen
@@ -52,18 +48,10 @@ import app.paralino.android.ui.settings.LicencesScreen
 import app.paralino.android.ui.settings.LocationSettingsScreen
 import app.paralino.android.ui.settings.RawDataScreen
 import app.paralino.android.ui.settings.SettingsScreen
-import app.paralino.android.ui.settings.billing.LicenceCodeScreen
-import app.paralino.android.ui.settings.billing.PaywallScreen
-import app.paralino.android.ui.settings.billing.SubscriptionScreen
 import app.paralino.android.ui.settings.profile.AccountScreen
-import app.paralino.android.ui.settings.profile.ChangeEmailScreen
-import app.paralino.android.ui.settings.profile.ChangePasswordScreen
-import app.paralino.android.ui.settings.profile.ConvertAccountScreen
 import app.paralino.android.ui.settings.profile.EditProfileScreen
 import app.paralino.android.ui.settings.profile.UserDevicesScreen
 import app.paralino.android.ui.share.SharingStartScreen
-import app.paralino.core.presentation.login.LoginScreenState
-import app.paralino.core.presentation.login.LoginScreenUiType
 import app.paralino.core.presentation.places.detail.FalseLocationsViewModel
 import app.paralino.core.presentation.places.detail.PlaceImprovementsViewModel
 import app.paralino.core.presentation.places.detail.WifiNetworksViewModel
@@ -75,6 +63,8 @@ import app.paralino.core.presentation.settings.generic.PersonalSpaceFeatureSetti
 import app.paralino.core.presentation.settings.generic.PlaceSearchSettingsViewModel
 import app.paralino.core.presentation.settings.generic.maps.MapInteractionsViewModel
 import app.paralino.core.presentation.settings.generic.maps.MapsProviderViewModel
+import androidx.compose.runtime.remember
+import androidx.compose.ui.platform.LocalContext
 import org.koin.androidx.compose.koinViewModel
 import org.koin.core.parameter.parametersOf
 
@@ -83,7 +73,8 @@ import org.koin.core.parameter.parametersOf
 fun MainNavHost(
     modifier: Modifier = Modifier,
     appState: MainAppState,
-    onAppClose: () -> Unit
+    onAppClose: () -> Unit,
+    onOwnAccountLogout: () -> Unit = {},
 ) {
     NavDisplay(
         modifier = modifier,
@@ -94,7 +85,7 @@ fun MainNavHost(
         popTransitionSpec = { slidePopTransition() },
         predictivePopTransitionSpec = { slidePopTransition() },
         entryProvider = entryProvider {
-            homeEntries(appState = appState, onAppClose = onAppClose)
+            homeEntries(appState = appState, onAppClose = onAppClose, onOwnAccountLogout = onOwnAccountLogout)
             settingsEntries(appState)
             commonEntries(appState)
         }
@@ -123,6 +114,7 @@ private val slideTransitionMetadata: Map<String, Any> =
 fun EntryProviderScope<NavKey>.homeEntries(
     appState: MainAppState,
     onAppClose: () -> Unit,
+    onOwnAccountLogout: () -> Unit = {},
 ) {
     entry<AppScreen.MainHome.MainMap> {
         MapHomeScreen(appState = appState, groupId = it.groupId, onClose = onAppClose)
@@ -131,9 +123,24 @@ fun EntryProviderScope<NavKey>.homeEntries(
         GroupDetailScreen(appState = appState, groupId = it.groupId)
     }
     entry<AppScreen.MainHome.InteropPanel> {
+        val context = LocalContext.current
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
         InteropPanelHostScreen(
             groupId = it.groupId,
             onBack = { appState.navController.popBackStack() },
+            accountEntryState = AccountEntryUiState.fromSession(sessionStore.load()),
+            onAccountClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+            },
+            onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
+        )
+    }
+    entry<AppScreen.MainHome.OwnAccount> {
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.MainHome.GroupSettings> {
@@ -194,8 +201,9 @@ fun EntryProviderScope<NavKey>.homeEntries(
             lng = key.lng.takeIf { key.lat != null }
         )
     }
+    // 上游免费套餐提示已屏蔽：落点为自有收费说明（只有 ¥50 一项）。
     entry<AppScreen.MainHome.FreePlanNoticeScreen> {
-        FreePlanInfoScreen(appState)
+        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
     }
     entry<AppScreen.MainHome.LocationHistoryDelete> {
         LocationHistoryDeleteScreen(
@@ -254,25 +262,31 @@ fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
     entry<AppScreen.Settings.ProfileDetails.EditProfile> {
         EditProfileScreen(appState)
     }
+    // 上游改邮箱/改密码/游客转正（含邮箱验证）已屏蔽，统一落自有账号页。
     entry<AppScreen.Settings.ProfileDetails.ChangeEmail> {
-        ChangeEmailScreen(
-            appState = appState,
-            onNavigateBack = {
-                // do nothing, email verification will trigger new graph
-            }
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
         )
     }
     entry<AppScreen.Settings.ProfileDetails.ChangePassword> {
-        ChangePasswordScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.Settings.ProfileDetails.ConvertAccount> {
-        ConvertAccountScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.Settings.Licences> {
         LicencesScreen(appState)
     }
+    // 上游授权码（订阅）已屏蔽，落自有收费说明。
     entry<AppScreen.Settings.LicenceCode> {
-        LicenceCodeScreen(appState)
+        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
     }
     entry<AppScreen.Settings.AppStatusDebug> {
         AppStatusDebugScreen(appState)
@@ -349,24 +363,44 @@ fun EntryProviderScope<NavKey>.commonEntries(appState: MainAppState) {
     entry<AppScreen.Common.RawDataScreen> {
         RawDataScreen(appState = appState, type = it.type)
     }
+    // 上游订阅管理/Pro 付费墙（RevenueCat/Polar）已屏蔽：
+    // 所有旧入口统一落自有收费说明，收费只有摄像头+屏幕 ¥50。
     entry<AppScreen.Common.Subscriptions> {
-        SubscriptionScreen(appState)
+        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
     }
     entry<AppScreen.Common.BillingPaywall> {
-        PaywallScreen(appState, groupId = it.groupId, type = it.type)
+        OwnChargeInfoScreen(onBack = { appState.navController.popBackStack() })
     }
 }
 
-fun EntryProviderScope<NavKey>.loggedOutEntries(appState: MainAppState) {
+/**
+ * 未登录导航（第十六阶段 A 组）：首屏默认自有账号页（手机号页签）。
+ * 上游 Appwrite 登录/注册/邮箱验证/找回/资料设置界面全部不可达——
+ * 旧路由保留定义（深链/旧状态不崩），但一律落自有账号页，
+ * 不渲染上游界面、不发上游验证邮件、注册数据只进自有 ECS relay。
+ */
+fun EntryProviderScope<NavKey>.loggedOutEntries(
+    appState: MainAppState,
+    onAuthSuccess: () -> Unit = {},
+) {
+    entry<AppScreen.LoggedOut.OwnAccount> {
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
+    }
     entry<AppScreen.LoggedOut.Welcome> {
-        LoggedOutScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.WelcomeOnboarding> {
         WelcomeOnboardingScreen(
             isDemo = false,
             onFinish = {
                 appState.navController.navigate(
-                    screen = AppScreen.LoggedOut.Login(LoginScreenUiType.SIGNUP),
+                    screen = AppScreen.LoggedOut.OwnAccount,
                     popUpTo = AppScreen.LoggedOut.WelcomeOnboarding::class,
                     inclusive = true
                 )
@@ -374,24 +408,45 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(appState: MainAppState) {
         )
     }
     entry<AppScreen.LoggedOut.Login> {
-        LoginScreen(appState, it.screenUiType ?: LoginScreenState.defaultStartScreen)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.ProfileSetup> {
-        ProfileSetupScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.AccountRecovery> {
-        RecoverKeysScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.PasswordConfirmation> {
-        PasswordConfirmationScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.EmailVerification>(metadata = slideTransitionMetadata) {
-        VerifyEmailScreen(appState)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.ChangeEmail>(metadata = slideTransitionMetadata) {
-        ChangeEmailScreen(appState, onNavigateBack = { appState.navController.popBackStack() })
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
     entry<AppScreen.LoggedOut.PasswordReset> {
-        ResetPasswordScreen(appState, userId = it.userId, secret = it.secret)
+        AccountAuthHostScreen(
+            onBack = { appState.navController.popBackStack() },
+            onAuthSuccess = onAuthSuccess,
+        )
     }
 }

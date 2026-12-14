@@ -54,7 +54,7 @@ import app.paralino.core.ui.theme.AppColors
  * - 凭据明文只在提交回调的一瞬间交给接入层：UI 不落盘、不打日志、
  *   不进 SavedState；接入层拿到后应立即哈希比对/存储并丢弃引用。
  *
- * 风格与保存库锁屏/设置卡一致：Material2、AppColors accent 0xFF26A69A、
+ * 风格与保存库锁屏/设置卡一致：Material2、AppColors accent 嫩粉 0xFFFF8FAB / 深玫红 0xFFC9184A（白玉底）、
  * Montserrat（经 MaterialTheme.typography）、16–20dp 圆角卡、胶囊按钮、
  * 深浅色跟随 MaterialTheme。
  */

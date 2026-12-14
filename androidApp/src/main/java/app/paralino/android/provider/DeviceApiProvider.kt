@@ -54,7 +54,7 @@ class DeviceApiProvider constructor(
         get() = appConfig.appFlavor
 
     override fun createSystemLogr(): SystemLogr {
-        return DebugLogr(enabled = appConfig.logToConsole, tagPrefix = "Paralino")
+        return DebugLogr(enabled = appConfig.logToConsole, tagPrefix = "MyLove")
     }
 
     override fun copyToClipboard(data: String) {

@@ -8,12 +8,9 @@ import app.paralino.core.db.AppPrefs
 import app.paralino.core.domain.user.AppAccountStateMonitor
 import app.paralino.core.domain.user.LogoutUseCase
 import app.paralino.core.domain.user.PremiumStatusManager
-import app.paralino.core.models.AppFlavor
 import app.paralino.core.models.Payload
 import app.paralino.core.models.Resource
-import app.paralino.core.models.base.BackendResourceIDs
 import app.paralino.core.models.base.ConfigData
-import app.paralino.core.models.base.DeviceType
 import app.paralino.core.models.base.PushProvider
 import app.paralino.core.models.data
 import app.paralino.core.models.exception
@@ -164,22 +161,16 @@ class SettingsViewModel(
                                 personalCode = personalCode?.formattedCode,
                                 isGuestUser = userStateData.isGuestUser
                             ),
-                            canUseEmail = remoteConfig.isEmailEnabled,
+                            canUseEmail = false, // 上游邮箱体系已屏蔽
                             logoutState = null,
                             deleteAccountState = null,
                             versionName = deviceApiProvider.appVersionText,
                             userPlan = userPlans.highestValidPlanConfig,
                             showUpgradeBanner = !userPlans.highestValidPlanConfig.isPremium && !premiumStatusManager.highestGroupPlan(remoteConfig).isPremium,
-                            appReviewUrl = when (deviceApiProvider.deviceType) {
-                                DeviceType.Android -> BackendResourceIDs.storeUrlGooglePlay
-                                DeviceType.iOS -> BackendResourceIDs.storeUrlDeeplinkAppleAppStoreReview
-                            },
+                            // 原作者商店评价链接已清除，不再引导评价。
+                            appReviewUrl = null,
                             isAppReviewExpanded = previousState?.isAppReviewExpanded ?: false,
-                            isAppReviewVisible = when (appConfig.appFlavor) {
-                                AppFlavor.APPLE_IOS,
-                                AppFlavor.ANDROID_GOOGLE -> !appPrefs.wasAppReviewOpened
-                                AppFlavor.ANDROID_DIRECT -> false
-                            },
+                            isAppReviewVisible = false,
                             email = userStateData.email.takeIf { !userStateData.isGuestUser },
                             userId = userStateData.id.ifBlank { appPrefs.userId },
                             billingId = userConfig.billingCustomerId.orEmpty(),
@@ -190,19 +181,6 @@ class SettingsViewModel(
                             ),
                             memberSinceDateFormatted = formatMemberSinceDate(userStateData.registration),
                             errors = buildList {
-                                if (userStateData.canVerifyEmail) {
-                                    add(
-                                        ConditionErrorType.EmailVerification(
-                                            email = userStateData.email,
-                                            isLoading = previousState?.errors
-                                                ?.filterIsInstance<ConditionErrorType.EmailVerification>()
-                                                ?.firstOrNull()
-                                                ?.isLoading
-                                                ?: false
-                                        )
-                                    )
-                                }
-
                                 if (!deviceStatus.notificationStatus.isNotificationPermissionAllowed) {
                                     add(ConditionErrorType.PermissionNotifications)
                                 }

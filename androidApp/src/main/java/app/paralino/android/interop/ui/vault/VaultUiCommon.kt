@@ -59,7 +59,7 @@ import java.util.Locale
  * - 导出 = 脱离加密保护，必须二次确认并把后果写清；
  * - 删除 / 清空必须二次确认。
  *
- * 风格与第二阶段 UI 完全一致：Material2、AppColors accent 0xFF26A69A、
+ * 风格与第二阶段 UI 完全一致：Material2、AppColors accent 嫩粉 0xFFFF8FAB / 深玫红 0xFFC9184A（白玉底）、
  * Montserrat（经 MaterialTheme.typography）、16–20dp 圆角卡片、胶囊按钮、
  * 深浅色跟随 MaterialTheme、零新增依赖、图标只用原作者 CoreAppIcons。
  * 全部无状态 Composable：状态由参数传入，动作经回调上报。

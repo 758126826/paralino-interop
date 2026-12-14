@@ -1,19 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
 
-    <color name="light_theme_lightest">#FAFAFA</color>
-    <color name="light_theme_light">#B4B4B4</color>
-    <color name="light_theme_medium">#929292</color>
-    <color name="light_theme_high">#252525</color>
-    <color name="light_theme_highest">#151515</color>
+    <color name="light_theme_lightest">#FAF7F2</color> <!-- 白玉主背景，与 AppColors.lightBackground 一致 -->
+    <color name="light_theme_light">#FFFFFF</color> <!-- 卡片纯白 -->
+    <color name="light_theme_medium">#8A6D78</color> <!-- 次要/禁用粉调暖灰，白玉底上可读 -->
+    <color name="light_theme_high">#C9184A</color> <!-- 深玫红（colorPrimary，白字可读） -->
+    <color name="light_theme_highest">#2B1A20</color> <!-- 主文字暖墨 -->
 
-    <color name="dark_theme_lightest">#000E0A</color>
-    <color name="dark_theme_light">#0B1A17</color>
-    <color name="dark_theme_medium">#737373</color>
+    <color name="dark_theme_lightest">#1A0F14</color> <!-- 粉调深底 -->
+    <color name="dark_theme_light">#2A1822</color> <!-- 粉调深卡片 -->
+    <color name="dark_theme_medium">#C4A3B0</color>
     <color name="dark_theme_high">#DDDDDD</color>
     <color name="dark_theme_highest">#F1F1F1</color>
 
-    <color name="textColorDark">#383838</color>
+    <color name="textColorDark">#2B1A20</color>
     <color name="textColorLight">#DDDDDD</color>
 
 
@@ -21,9 +21,15 @@
 
     <color name="highlightRed">#F44336</color>
     <color name="highlightGold">#FFC107</color>
-    <color name="accent">#26A69A</color>
-    <color name="accentLight">#80CBC4</color>
-    <color name="accentDark">#00796B</color>
+    <color name="accent">#FF8FAB</color> <!-- 嫩粉主色 -->
+    <color name="accentLight">#FFB3C6</color>
+    <color name="accentDark">#C9184A</color> <!-- 深玫红（按钮底/文字） -->
+    <color name="rose">#FF5D73</color> <!-- 嫩红强调 -->
+    <color name="rose_strong">#F43F5E</color>
+    <color name="jade_background">#FAF7F2</color>
+    <color name="jade_background_soft">#FFF9F6</color>
+    <color name="jade_border">#F3DDE3</color>
+    <color name="card_white">#FFFFFF</color>
 
     <color name="alpha_grey_highlight">#20737373</color>
 

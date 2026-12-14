@@ -155,29 +155,37 @@ data class PlanConfig(
     }
 
     companion object {
+        /**
+         * fork 定版（第十六阶段 A 组）：上游订阅/Pro 门禁全部取消。
+         * 群组/成员/设备/地点/隐私区域/历史一律不限制（计数类用大数，
+         * 地点/隐私区域/历史用 -1 表示无限，沿用上游约定），
+         * 全部功能开关打开；isPremium=true 只为熄灭升级提示，
+         * isPaid=false 表示没有订阅付费。本 App 唯一收费是互通
+         * 摄像头+屏幕 ¥50（interop billing），与本配置无关。
+         */
         val default = PlanConfig(
             planType = PlanType.FREE.key,
-            planOrder = PlanType.FREE.order,
+            planOrder = PlanType.MAX.order,
             planName = PlanType.FREE.name,
-            groupsLimit = 1,
-            membersLimit = 2,
-            devicesLimit = 1,
-            personalDevicesLimit = 1,
-            placesLimit = 2,
-            personalPlacesLimit = 1,
-            privacyZonesLimit = 1,
-            historyDaysLimit = 0,
-            personalHistoryDaysLimit = 0,
-            paralinoIdsLimit = 1,
-            hasLocationRequests = false,
-            hasOngoingRealtime = false,
-            hasBestLocationPerformance = false,
-            hasPremiumMapStyles = false,
-            hasSharingAlerts = false,
+            groupsLimit = 9999,
+            membersLimit = 9999,
+            devicesLimit = 9999,
+            personalDevicesLimit = 9999,
+            placesLimit = -1,
+            personalPlacesLimit = -1,
+            privacyZonesLimit = -1,
+            historyDaysLimit = -1,
+            personalHistoryDaysLimit = -1,
+            paralinoIdsLimit = 9999,
+            hasLocationRequests = true,
+            hasOngoingRealtime = true,
+            hasBestLocationPerformance = true,
+            hasPremiumMapStyles = true,
+            hasSharingAlerts = true,
             hasLowBatteryAlerts = true,
-            hasPersonalSpace = false,
+            hasPersonalSpace = true,
             isPaid = false,
-            isPremium = false,
+            isPremium = true,
             isActive = true,
             productIds = listOf("free"),
             productPlanIds = listOf("free")
