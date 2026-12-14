@@ -1,4 +1,4 @@
-# 付费安卓接入说明（第六阶段 B 组）
+# 付费安卓接入说明（第六阶段 B 组 + 第七阶段 B 组）
 
 > 状态：核心代码已写，未编译、未真机验证（工具链未装）。本目录只新增文件，
 > 未改动现有文件（INTEGRATION.md 增补除外）。
@@ -11,9 +11,15 @@
   商品 `paid_features_v1`，令牌 `expiresAt=0` 永久）。
   免费：位置、相册、麦克风、应用情况、保存库动作本身。
   付费范围可配置（`PaidFeatureConfig`），默认如上。
-- **主方案：激活码**。用户无营业执照，微信 / 支付宝官方商户暂不开通。
-  流程：用户扫个人收款码付款 ¥50 → Young 核对到账后手动发激活码 →
-  用户在 App 付费页输入激活码兑换 → 服务器签发权益令牌 → 本机验签保存。
+- **主方案：交易单号提交（第七阶段 B 组定版）**。用户无营业执照，
+  微信 / 支付宝官方商户暂不开通，Young 用个人收款码收款；个人码无官方
+  验单接口，服务器不能向微信/支付宝核实单号真伪。Young 选定
+  「先自动开通、事后核查」：扫码付 ¥50 → 账单复制交易单号 →
+  付费墙提交 → 服务器格式/防重检查通过即签发令牌自动开通 →
+  Young 事后对照账单核查，虚假单号查实封禁权益（撤销机制）。
+  文案铁律：如实提示「提交交易单号后自动开通；请勿提交虚假单号，
+  查实将封禁权益」，不得声称服务器向渠道核实真伪。
+- **激活码兑换保留**为并行入口（Young 手动发码时用），与提交单号二选一。
 - **官方支付骨架保留、默认关**：`BillingConfig.officialPaymentEnabled=false`，
   `WechatPayProvider` / `AlipayProvider` 返回 `NotConfigured`，
   UI 隐藏微信 / 支付宝入口，只显示激活码兑换 + 购买指引。
@@ -34,12 +40,15 @@
 | `AlipayProvider.kt` | 支付宝骨架：orderString 透传、resultStatus 映射；未接入返回 NotConfigured |
 | `OrderClient.kt` | 订单创建/查单轮询（退避+超时）、支付后确认、恢复购买、权益状态、公钥拉取、撤销刷新；OkHttp 复用现有依赖 |
 | `LicenseRedeemClient.kt` | 激活码兑换：规范化、错误码通俗文案、客户端防爆破退避（持久化） |
+| `ClaimClient.kt` | 交易单号提交：POST /claim/submit、GET /claim/status、claimId 本地持久化、confirmed 令牌验签保存（来源 CLAIM） |
 | `BILLING_ANDROID.md` | 本文件 |
 
 ## 3. 服务器契约（A 组实现，安卓按此对接）
 
 | 接口 | 请求 | 响应 |
 |---|---|---|
+| `POST /claim/submit` | `{channel:"wechat"\|"alipay", tradeNo, amountFen:5000, paidAt(epoch 毫秒), deviceId, accountId?}` | `通过即 {claimId, status:"confirmed", entitlementToken} 直接开通；未通过 {claimId, status:"rejected", rejectReason}；pending 仅异常兜底` |
+| `GET /claim/status?claimId=&deviceId=` | — | 同上；confirmed 必须带 entitlementToken |
 | `POST /license/redeem` | `{code, deviceId, accountId}`（code 已规范化：大写、无空格连字符） | `{entitlementToken}`；失败 `{code, message?}` |
 | `POST /order/create` | `{deviceId, accountId, provider:"wechat"\|"alipay", productId:"paid_features_v1"}` | `{orderId, amountFen:5000, currency:"CNY", provider, expiresAt, payParams:{...}\|null, status}` |
 | `GET /order/status?orderId=` | — | `{orderId, status:"pending\|paid\|expired\|refunded\|revoked", amountFen, provider, entitlementToken?}` |
@@ -53,7 +62,16 @@ features 为 wireName 数组字典序排序去重，时间为 epoch 毫秒，`ex
 激活码令牌的 `orderId` 由服务器填兑换记录 ID。
 
 安卓侧容忍项（服务器不必依赖）：payParams 微信小写字段名、支付宝 `orderInfo`、
-订单 expiresAt 秒级时间、权益状态 `paid/not_purchased` 别名。正式契约以本表为准。
+订单 expiresAt 秒级时间、权益状态 `paid/not_purchased` 别名、claim 状态
+`submitted/reviewing→pending`、`approved→confirmed`、`denied→rejected`。
+正式契约以本表为准。
+
+claim 服务器要求：同一 tradeNo 全局只能开通一次（唯一约束，重复提交
+返回已有 claim 或明确拒绝，不得重复开通 / 泄露他人 claim）；claim 绑
+deviceId（+accountId 若有），查状态校验归属防冒领；提交接口按
+deviceId/IP 限速；日志不记完整交易单号。claim 令牌 orderId 由服务器
+填 claimId。错误码：`duplicate_trade_no` 单号已提交 / `amount_mismatch`
+金额不符 / `rate_limited` 或 429 限速（安卓按 HTTP 409/429 兜底）。
 
 激活码错误码（服务器返回 `code`，安卓映射通俗文案）：
 `license_not_found` 码不存在 / `already_redeemed` 已兑换 /
@@ -61,7 +79,25 @@ features 为 wireName 数组字典序排序去重，时间为 epoch 毫秒，`ex
 `rate_limited` 或 HTTP 429 限速锁定 / `invalid_format` 格式错误。
 安卓同时按 HTTP 状态兜底（404/409/410/429/400）。
 
-## 4. 激活码兑换时序（主路径）
+## 4. 交易单号提交时序（主路径，第七阶段 B 组）
+
+```
+付费墙四步文案：1 扫码付 ¥50 2 账单复制交易单号 3 下方提交 4 提交后自动开通
+收款码：真实图片 drawable-nodpi/pay_qr_wechat.png / pay_qr_alipay.png
+  （完整二维码带白边，白底等比展示，点击放大对话框，长按/按钮保存相册）
+用户提交 → ClaimClient.submit(channel, tradeNo, paidAt, deviceId, accountId?)
+  → 本地预检（单号 6–64 位、付款时间不晚于现在+10 分钟）+ 去空白规范化
+  → POST /claim/submit {channel, tradeNo, amountFen:5000, paidAt, deviceId, accountId?}
+      ├─ rejected → 展示原因，表单可改后重新提交
+      ├─ pending（异常兜底）→ 本地保存 claimId，UI 显示处理中可刷新
+      └─ confirmed（正常路径）→ entitlementToken 拉公钥 pinning →
+                     EntitlementStore 验签保存（来源 CLAIM）→ 自动开通
+事后核查：Young 对照账单查虚假单号 → 服务器撤销权益 → 客户端在线校验失效封禁
+pending 兜底时打开付费墙自动 refreshSavedClaim() / 用户点刷新
+  → GET /claim/status?claimId=&deviceId=（confirmed 补令牌开通）
+```
+
+## 4b. 激活码兑换时序（并行入口）
 
 ```
 用户点付费入口（面板四付费项/观看页/录制开关）
@@ -210,6 +246,11 @@ SDK 回调成功只是提示；用户取消也要查一次单防已扣款。
       金额篡改拦截、退款后权益失效。
 - [ ] Android 10（API 29）真机验签通过（parasodium 路径）；API 33+ 同样通过。
 - [ ] 抓包确认激活码 / 令牌只走 https，日志无激活码、无令牌、无 payParams 签名。
+- [ ] 收款码微信/支付宝切换、点击放大、长按保存相册后扫一扫可识别，金额 ¥50。
+- [ ] 提交单号 → 立即自动开通；pending 兜底杀进程重开自动查状态不丢；
+      拒绝带原因可改后重提；同一单号重复提交不重复开通；
+      虚假单号事后撤销后联网权益失效。
+- [ ] 单号粘贴带空格、付款时间改到过去/未来、渠道选错 → 提示通俗不误报成功。
 
 ## 11. 未验证项
 
@@ -219,5 +260,10 @@ SDK 回调成功只是提示；用户取消也要查一次单防已扣款。
   激活码规范化一致性、错误码取值、公钥编码、权益状态字段、
   换机重签与设备数策略，均需与 A 组对齐后用测试向量验证
   （服务器签一份已知令牌，安卓验签通过才算对齐）。
-- 付费页 UI、个人收款码与购买指引文案、联系方式待 UI 层与 Young 提供。
+- 收款码真实图片已嵌入（第七阶段 B 组）；联系方式（微信号/QQ）仍为
+  TODO 占位，待 Young 提供后经 PaywallConfig 注入。
+- claim 接口（/claim/submit、/claim/status）服务器未联调：字段、状态值、
+  重复单号与归属校验、confirmed 令牌下发需与服务器组对齐验证。
+- 付费墙 ViewModel 接线（PaywallActions 实现、打开自动查 claim 状态、
+  entitlement 转 Owned）不在本组范围，契约见 PaywallUiModels.kt。
 - 内置公钥未填（开发期 TOFU）；https 域名证书待 ECS 侧落实。

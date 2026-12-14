@@ -356,6 +356,7 @@ class OrderClient(
             source = when (response.stringOrNull("source")?.lowercase()) {
                 "order" -> EntitlementSource.ORDER
                 "license" -> EntitlementSource.LICENSE
+                "claim" -> EntitlementSource.CLAIM
                 else -> EntitlementSource.UNKNOWN
             },
         )
@@ -456,7 +457,8 @@ class OrderClient(
         token: String,
         source: EntitlementSource,
         deviceId: String,
-        accountId: String,
+        /** 可空：claim 路径 accountId 可选，为空时不校验令牌 accountId（只验签 + deviceId）。 */
+        accountId: String?,
         store: EntitlementStore,
     ): RestoreResult {
         val encodedKey = try {

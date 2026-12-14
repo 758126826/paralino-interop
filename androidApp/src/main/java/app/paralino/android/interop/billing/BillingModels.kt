@@ -130,6 +130,9 @@ enum class EntitlementStatus(val label: String) {
 enum class EntitlementSource(val label: String) {
     ORDER("官方支付"),
     LICENSE("激活码"),
+
+    /** 个人收款码付款 + 提交交易单号自动开通（事后核查封禁，第七阶段 B 组主路径）。 */
+    CLAIM("付款单号确认"),
     UNKNOWN("未知来源"),
 }
 
@@ -146,6 +149,8 @@ enum class EntitlementSource(val label: String) {
 data class BillingConfig(
     val officialPaymentEnabled: Boolean = false,
     val licenseRedeemEnabled: Boolean = true,
+    /** 交易单号提交自动开通开关，默认开，为当前主开通路径。 */
+    val claimSubmitEnabled: Boolean = true,
     val paidFeatureConfig: PaidFeatureConfig = PaidFeatureConfig.DEFAULT,
     val product: Product = Product.PAID_FEATURES_V1,
 ) {

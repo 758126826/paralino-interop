@@ -644,3 +644,28 @@ notification/ 包而非 screen/，避免 camera/audio 反向依赖 screen 包）
   激活码规范化一致性、错误码、公钥编码、换机重签策略需与 A 组对齐，
   用测试向量验证）。付费页 UI 与购买指引待接。客户端破解无法绝对防住，
   兜底靠服务器一次性激活码/账号绑定/撤销名单，见 BILLING_ANDROID.md。
+
+
+---
+
+## 第七阶段 B 组：收款码嵌入 + 交易单号提交（2026-12-14）
+
+- 定版流程（Young 选定先开通后核查）：扫真实个人收款码付 ¥50 →
+  微信/支付宝账单复制交易单号 → 付费墙提交后自动开通；虚假单号
+  事后查实封禁权益。个人码无官方验单接口，文案如实提示自动开通 +
+  虚假封禁，不声称服务器向渠道核实真伪。激活码保留，官方支付默认关。
+- UI（ui/billing/PaywallScreen.kt）：收款码占位卡替换为真实 Image
+  （drawable-nodpi/pay_qr_wechat.png、pay_qr_alipay.png，白底等比、
+  微信/支付宝切换、点击放大对话框、长按/按钮保存相册）；四步文案；
+  新增交易单号提交区（渠道、单号粘贴、金额固定 ¥50、付款时间默认
+  现在可改、提交即开通/处理中兜底/已拒绝状态）；收款码区、提交区、激活码区
+  已接进 PurchaseContent（此前只定义未接线）。诚实卡保留。
+- 核心（billing/ClaimClient.kt）：POST /claim/submit
+  {channel,tradeNo,amountFen:5000,paidAt,deviceId,accountId?} 通过即
+  {claimId,status:"confirmed",entitlementToken} 直接开通，令牌走
+  EntitlementStore 验签保存（来源 CLAIM）；GET /claim/status 仅
+  pending 异常兜底刷新；claimId 本地持久化防丢失。
+  契约细节见 billing/BILLING_ANDROID.md 第 3、4 节。
+- 待接线：PaywallActions 的 ViewModel 实现（调 ClaimClient/
+  LicenseRedeemClient、状态回流、打开自动查状态）；联系方式微信号/QQ
+  TODO 待 Young 提供。未编译、未真机、claim 接口未联调。

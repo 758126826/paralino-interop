@@ -1,11 +1,22 @@
 package app.paralino.android.interop.ui.billing
 
+import android.app.DatePickerDialog
+import android.app.TimePickerDialog
+import android.content.ContentValues
+import android.content.Context
 import android.content.res.Configuration
-import androidx.compose.foundation.Canvas
+import android.graphics.BitmapFactory
+import android.os.Environment
+import android.provider.MediaStore
+import android.widget.Toast
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -35,19 +46,27 @@ import androidx.compose.material.TextFieldDefaults
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.R
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -57,13 +76,22 @@ import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
 import app.paralino.android.interop.ui.iconPainter
 import app.paralino.android.interop.ui.interopAccentContent
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
 * 付费墙页（第六阶段 C 组）：摄像头 / 屏幕四项功能 ¥50 一次性解锁。
 *
 * 无状态 Composable：状态经 [PaywallUiState] 下发，动作经 [PaywallActions]
-* 上报；下单、拉起微信 / 支付宝、服务端回调确认、权益开通均由 billing
-* 核心组完成（契约见 PaywallUiModels.kt）。
+* 上报；主开通路径为个人收款码 + 交易单号提交自动开通（事后核查、
+* 虚假单号封禁权益，billing/ClaimClient），激活码兑换保留，官方支付
+* 默认关（契约见 PaywallUiModels.kt）。文案不得声称服务器向微信 /
+* 支付宝核实单号真伪。
 *
 * 文案铁律：
 * - 明示付费解锁的是功能使用权，不等于对方同意查看；对方授权与敏感内容
@@ -361,6 +389,14 @@ return
 
 // 官方商户支付：开关默认关，关时完全不渲染官方支付按钮（方案一定版）
 if (!state.config.officialPaymentEnabled) {
+// 主路径：真实收款码（扫码付 ¥50）→ 提交交易单号 → 自动开通；
+// 激活码兑换保留为并行入口（此前两区只定义未接线，本次接上）。
+PurchaseQrSection(state = state, actions = actions)
+Spacer(Modifier.height(16.dp))
+ClaimSubmitSection(state = state, actions = actions)
+Spacer(Modifier.height(16.dp))
+ActivationCodeSection(state = state, actions = actions)
+Spacer(Modifier.height(16.dp))
 RestorePurchaseSection(state = state, actions = actions)
 Spacer(Modifier.height(16.dp))
 Text(
@@ -458,6 +494,8 @@ color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 }
 
 Spacer(Modifier.height(18.dp))
+ActivationCodeSection(state = state, actions = actions)
+Spacer(Modifier.height(16.dp))
 RestorePurchaseSection(state = state, actions = actions)
 
 Spacer(Modifier.height(16.dp))
@@ -851,6 +889,11 @@ private val previewActions = object : PaywallActions {
     override fun onRetry() = Unit
     override fun onCodeInputChange(raw: String) = Unit
     override fun onRedeemCode() = Unit
+    override fun onClaimChannelSelected(channel: PayProvider) = Unit
+    override fun onClaimTradeNoChange(raw: String) = Unit
+    override fun onClaimPaidAtChange(paidAtMs: Long) = Unit
+    override fun onSubmitClaim() = Unit
+    override fun onRefreshClaimStatus() = Unit
     override fun onOpenPurchaseLink(link: PurchaseLink) = Unit
     override fun onCopyContact(kind: ContactKind) = Unit
     override fun onRestorePurchase() = Unit
@@ -999,7 +1042,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "付款后作者会发你一串激活码，输入后点「兑换解锁」即可自动开通。",
+            text = "如作者另外发了你激活码，输入后点「兑换解锁」即可开通（与提交交易单号二选一，勿重复付款）。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -1196,14 +1239,12 @@ private fun PaywallPreviewCodeFailed() {
 }
 
 /**
- * 购买区（方案一定版）：微信 / 支付宝个人收款码占位图（可切换）、
- * 步骤引导、联系方式一键复制、防诈骗提醒。
+ * 购买区（第七阶段 B 组定版）：微信 / 支付宝真实个人收款码（可切换、
+ * 点击放大、长按保存到相册）、四步引导、联系方式一键复制、防诈骗提醒。
  *
- * 收款码图片替换点：Young 提供真实收款码图片后，把 [QrPlaceholderCard]
- * 换成 Image(painterResource(R.drawable.pay_qr_wechat / pay_qr_alipay))，
- * 图片放 androidApp/src/main/res/drawable-nodpi/；或由配置下发图片 URL
- * 后用既有图片加载方式展示。替换前占位卡明示「待替换」，不可扫码付款，
- * 不得把占位图当真实收款码发布。
+ * 收款码图片为 Young 提供的真实图片（drawable-nodpi/pay_qr_wechat.png、
+ * pay_qr_alipay.png，完整二维码带白边），展示时白底、等比不变形；
+ * 换码须换图发版，不得在代码里改绘 / 裁切二维码。
  */
 @Composable
 private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
@@ -1215,15 +1256,16 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
             .padding(20.dp),
     ) {
         Text(
-            text = "还没有激活码？扫码付款购买",
+            text = "扫码付款购买（$PAYWALL_PRICE_TEXT）",
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(12.dp))
 
-        // 步骤引导：1 扫码付款 2 联系作者发付款截图 3 输入激活码解锁
-        PurchaseStepRow(step = "1", text = "扫下方收款码，付款 $PAYWALL_PRICE_TEXT。")
-        PurchaseStepRow(step = "2", text = "联系作者，把付款截图发给作者领取激活码。")
-        PurchaseStepRow(step = "3", text = "回到上方输入激活码，点「兑换解锁」自动开通。")
+        // 四步引导（定版文案）：扫码 → 复制单号 → 提交 → 自动开通
+        PurchaseStepRow(step = "1", text = "扫下方收款码，付款 $PAYWALL_PRICE_TEXT（付款前核对金额与收款人）。")
+        PurchaseStepRow(step = "2", text = "在微信 / 支付宝账单里找到这笔付款，复制交易单号。")
+        PurchaseStepRow(step = "3", text = "在下方「提交交易单号」处粘贴单号并提交。")
+        PurchaseStepRow(step = "4", text = "提交后自动开通。")
         Spacer(Modifier.height(16.dp))
 
         // 微信 / 支付宝切换（复用 selectedProvider 状态，整行 ≥48dp 可点）
@@ -1280,11 +1322,11 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         }
         Spacer(Modifier.height(16.dp))
 
-        QrPlaceholderCard(provider = state.selectedProvider)
+        QrImageCard(provider = state.selectedProvider)
         Spacer(Modifier.height(14.dp))
 
         Text(
-            text = "扫码付款 $PAYWALL_PRICE_TEXT 后，联系作者领取激活码",
+            text = "扫码付款 $PAYWALL_PRICE_TEXT 后，在下方提交交易单号",
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
                 color = interopAccentContent(),
@@ -1304,9 +1346,9 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
 
         Spacer(Modifier.height(18.dp))
 
-        // 联系方式占位：微信号 / QQ 待 Young 提供，配置后展示一键复制
+        // TODO(Young)：提供微信号 / QQ 后经 PaywallConfig 注入，配置后展示一键复制
         Text(
-            text = "付款后联系作者",
+            text = "遇到问题联系作者",
             style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(8.dp))
@@ -1316,7 +1358,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         if (contacts.isEmpty()) {
             Text(
-                text = "作者联系方式待公布（微信号 / QQ）。公布前请勿向任何自称作者的人付款。",
+                text = "作者联系方式待公布（微信号 / QQ，TODO 待 Young 提供）。公布前请勿向任何自称作者的人付款。",
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -1406,14 +1448,19 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
 }
 
 /**
- * 收款码占位卡：Compose 绘制的二维码样式占位（不可扫），
- * 明示「待替换」。Young 提供图片后按 [PurchaseQrSection] 注释替换。
+ * 真实收款码卡：白底、等比完整展示（图片自带白边，不裁切不变形）。
+ * 点击放大查看（对话框大图，方便另一台手机扫码 / 截图识别）；
+ * 长按保存到相册（可用微信 / 支付宝扫一扫从相册识别）。
  */
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QrPlaceholderCard(provider: PayProvider) {
+private fun QrImageCard(provider: PayProvider) {
+    var showEnlarged by remember(provider) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
     val label = when (provider) {
-        PayProvider.WECHAT -> "微信收款码（待替换）"
-        PayProvider.ALIPAY -> "支付宝收款码（待替换）"
+        PayProvider.WECHAT -> "微信收款码"
+        PayProvider.ALIPAY -> "支付宝收款码"
     }
     Column(
         modifier = Modifier
@@ -1425,37 +1472,29 @@ private fun QrPlaceholderCard(provider: PayProvider) {
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.14f),
                 shape = RoundedCornerShape(16.dp),
             )
+            .combinedClickable(
+                onClick = { showEnlarged = true },
+                onLongClick = {
+                    scope.launch { saveQrImageToGallery(context, provider) }
+                },
+            )
             .padding(20.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 占位二维码图案：固定伪随机方块，仅示意位置，不可扫码
-        Canvas(modifier = Modifier.size(200.dp)) {
-            val cells = 21
-            val cell = size.width / cells
-            val ink = Color(0xFF263238)
-            for (x in 0 until cells) {
-                for (y in 0 until cells) {
-                    val inCorner = (x < 7 && y < 7) || (x >= cells - 7 && y < 7) ||
-                        (x < 7 && y >= cells - 7)
-                    val filled = if (inCorner) {
-                        val cx = if (x < 7) x else x - (cells - 7)
-                        val cy = if (y < 7) y else y - (cells - 7)
-                        cx == 0 || cx == 6 || cy == 0 || cy == 6 ||
-                            (cx in 2..4 && cy in 2..4)
-                    } else {
-                        (x * 31 + y * 17 + x * y) % 3 == 0
-                    }
-                    if (filled) {
-                        drawRect(
-                            color = ink,
-                            topLeft = Offset(x * cell, y * cell),
-                            size = Size(cell, cell),
-                        )
-                    }
-                }
-            }
-        }
-        Spacer(Modifier.height(14.dp))
+        Image(
+            painter = painterResource(
+                when (provider) {
+                    PayProvider.WECHAT -> R.drawable.pay_qr_wechat
+                    PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
+                },
+            ),
+            contentDescription = "$label，金额 $PAYWALL_PRICE_TEXT，点击放大，长按保存到相册",
+            modifier = Modifier
+                .fillMaxWidth(0.78f)
+                .aspectRatio(1f),
+            contentScale = ContentScale.Fit,
+        )
+        Spacer(Modifier.height(12.dp))
         Text(
             text = label,
             style = MaterialTheme.typography.subtitle2.copy(
@@ -1465,13 +1504,472 @@ private fun QrPlaceholderCard(provider: PayProvider) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "金额 $PAYWALL_PRICE_TEXT · 占位图不可扫，正式版替换为作者收款码",
+            text = "金额 $PAYWALL_PRICE_TEXT · 点击放大 · 长按保存到相册",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = Color(0xFF607D8B),
             ),
         )
     }
+    if (showEnlarged) {
+        QrEnlargeDialog(provider = provider, onDismiss = { showEnlarged = false })
+    }
+}
+
+/** 收款码放大对话框：大图白底完整展示 + 保存到相册 + 关闭。 */
+@Composable
+private fun QrEnlargeDialog(provider: PayProvider, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val label = when (provider) {
+        PayProvider.WECHAT -> "微信收款码"
+        PayProvider.ALIPAY -> "支付宝收款码"
+    }
+    Dialog(onDismissRequest = onDismiss) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(Color.White)
+                .padding(20.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            Text(
+                text = "$label · $PAYWALL_PRICE_TEXT",
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = Color(0xFF263238),
+                ),
+            )
+            Spacer(Modifier.height(14.dp))
+            Image(
+                painter = painterResource(
+                    when (provider) {
+                        PayProvider.WECHAT -> R.drawable.pay_qr_wechat
+                        PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
+                    },
+                ),
+                contentDescription = "$label大图，金额 $PAYWALL_PRICE_TEXT",
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .aspectRatio(1f),
+                contentScale = ContentScale.Fit,
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "用另一台手机扫码，或保存到相册后用微信 / 支付宝扫一扫识别。付款前核对金额为 $PAYWALL_PRICE_TEXT。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = Color(0xFF607D8B),
+                ),
+            )
+            Spacer(Modifier.height(16.dp))
+            InteropPrimaryButton(
+                text = "保存到相册",
+                onClick = { scope.launch { saveQrImageToGallery(context, provider) } },
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(10.dp))
+            InteropSecondaryButton(
+                text = "关闭",
+                onClick = onDismiss,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+    }
+}
+
+/**
+ * 保存收款码原图到相册（MediaStore，minSdk 29 无需存储权限）。
+ * 保存的是资源原图字节重编码 PNG，二维码内容不变；失败 Toast 明示，不静默。
+ */
+private suspend fun saveQrImageToGallery(context: Context, provider: PayProvider) {
+    val resId = when (provider) {
+        PayProvider.WECHAT -> R.drawable.pay_qr_wechat
+        PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
+    }
+    val fileName = when (provider) {
+        PayProvider.WECHAT -> "pay_qr_wechat.png"
+        PayProvider.ALIPAY -> "pay_qr_alipay.png"
+    }
+    val saved = withContext(Dispatchers.IO) {
+        runCatching {
+            val bitmap = BitmapFactory.decodeResource(context.resources, resId)
+                ?: error("decode failed")
+            val values = ContentValues().apply {
+                put(MediaStore.Images.Media.DISPLAY_NAME, fileName)
+                put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+                put(
+                    MediaStore.Images.Media.RELATIVE_PATH,
+                    Environment.DIRECTORY_PICTURES + "/Paralino",
+                )
+                put(MediaStore.Images.Media.IS_PENDING, 1)
+            }
+            val uri = context.contentResolver.insert(
+                MediaStore.Images.Media.EXTERNAL_CONTENT_URI,
+                values,
+            ) ?: error("insert failed")
+            context.contentResolver.openOutputStream(uri)?.use { out ->
+                check(bitmap.compress(android.graphics.Bitmap.CompressFormat.PNG, 100, out))
+            } ?: error("openOutputStream failed")
+            values.clear()
+            values.put(MediaStore.Images.Media.IS_PENDING, 0)
+            context.contentResolver.update(uri, values, null, null)
+            true
+        }.getOrDefault(false)
+    }
+    Toast.makeText(
+        context,
+        if (saved) "收款码已保存到相册" else "保存失败，请截图保存收款码",
+        Toast.LENGTH_SHORT,
+    ).show()
+}
+
+/**
+ * 交易单号提交区（主开通路径）：渠道选择、单号粘贴输入、金额固定 ¥50、
+ * 付款时间默认现在可改、提交与状态展示（提交成功即自动开通；
+ * pending 仅异常兜底显示处理中可刷新；已拒绝带原因可重新提交）。
+ * 诚实文案：自动开通 + 虚假单号查实封禁，不声称向渠道核实真伪。
+ */
+@Composable
+private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
+    val claimState = state.claimState
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                width = 1.5.dp,
+                color = AppColors.accent.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .padding(20.dp),
+    ) {
+        Text(
+            text = "已付款？提交交易单号开通",
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = state.config.claimAutoUnlockNoticeText,
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+
+        // 状态区：处理中兜底 / 已开通时表单让位给状态卡，避免重复提交
+        when (claimState) {
+            is ClaimUiState.Pending, is ClaimUiState.Checking -> {
+                val pending = claimState as? ClaimUiState.Pending
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(22.dp),
+                        color = interopAccentContent(),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = if (claimState is ClaimUiState.Checking) {
+                                "正在查询开通状态…"
+                            } else {
+                                "已提交，处理中"
+                            },
+                            style = MaterialTheme.typography.subtitle2.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        if (pending != null) {
+                            Text(
+                                text = "受理编号 ${pending.claimId} · 单号 ${pending.tradeNoMasked}" +
+                                    (pending.submittedAtText?.let { " · $it 提交" } ?: ""),
+                                style = MaterialTheme.typography.body2.copy(
+                                    fontSize = 12.5.sp,
+                                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                                ),
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = "处理完成后会自动开通，请勿重复付款或重复提交。" +
+                        "可以先离开本页，之后打开付费墙会自动查询状态。",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.5.sp,
+                        lineHeight = 18.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+                Spacer(Modifier.height(12.dp))
+                InteropSecondaryButton(
+                    text = if (claimState is ClaimUiState.Checking) "正在查询…" else "刷新状态",
+                    onClick = actions::onRefreshClaimStatus,
+                    enabled = claimState !is ClaimUiState.Checking,
+                    modifier = Modifier.fillMaxWidth(),
+                )
+                return@Column
+            }
+            is ClaimUiState.Confirmed -> {
+                CodeStateBanner(
+                    text = "已自动开通四项功能。每次查看仍须对方在弹窗中同意；虚假单号查实将封禁权益。",
+                    isError = false,
+                )
+                return@Column
+            }
+            is ClaimUiState.Rejected -> {
+                CodeStateBanner(
+                    text = "提交未通过：${claimState.reason}。请核对单号、金额与付款时间，改对后可重新提交；确已付款请联系作者。",
+                    isError = true,
+                )
+                Spacer(Modifier.height(14.dp))
+            }
+            is ClaimUiState.Failed -> {
+                CodeStateBanner(text = claimState.message, isError = true)
+                Spacer(Modifier.height(14.dp))
+            }
+            is ClaimUiState.Submitting, is ClaimUiState.Idle -> Unit
+        }
+
+        // 渠道选择：微信 / 支付宝（与收款码切换独立，按实际付款渠道选）
+        Text(
+            text = "付款渠道",
+            style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+            PayProvider.entries.forEach { provider ->
+                val selected = state.claimChannel == provider
+                Box(
+                    modifier = Modifier
+                        .weight(1f)
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(percent = 50))
+                        .background(
+                            if (selected) {
+                                if (MaterialTheme.colors.isLight) {
+                                    AppColors.accentDark
+                                } else {
+                                    AppColors.accent
+                                }
+                            } else {
+                                MaterialTheme.colors.background
+                            },
+                        )
+                        .selectable(
+                            selected = selected,
+                            role = Role.RadioButton,
+                            onClick = { actions.onClaimChannelSelected(provider) },
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = when (provider) {
+                            PayProvider.WECHAT -> "微信"
+                            PayProvider.ALIPAY -> "支付宝"
+                        },
+                        style = MaterialTheme.typography.button.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = if (selected) {
+                                Color.White
+                            } else {
+                                MaterialTheme.colors.onSurface.copy(alpha = 0.72f)
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        // 金额固定展示（不可改，与服务器 amountFen=5000 一致）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "付款金额",
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = PAYWALL_PRICE_TEXT,
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.Bold,
+                    color = interopAccentContent(),
+                ),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+
+        OutlinedTextField(
+            value = state.claimTradeNoInput,
+            onValueChange = actions::onClaimTradeNoChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp),
+            enabled = claimState !is ClaimUiState.Submitting,
+            singleLine = true,
+            label = { Text("交易单号") },
+            placeholder = { Text("粘贴账单里的交易单号") },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Ascii,
+                autoCorrect = false,
+            ),
+            shape = RoundedCornerShape(14.dp),
+            colors = TextFieldDefaults.outlinedTextFieldColors(
+                focusedBorderColor = interopAccentContent(),
+                focusedLabelColor = interopAccentContent(),
+                cursorColor = interopAccentContent(),
+            ),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = when (state.claimChannel) {
+                PayProvider.WECHAT ->
+                    "单号位置：微信「我 → 服务 → 钱包 → 账单」点开这笔付款，复制「交易单号」整串粘贴到这里。"
+                PayProvider.ALIPAY ->
+                    "单号位置：支付宝「我的 → 账单」点开这笔付款，复制订单号 / 交易号整串粘贴到这里。"
+            },
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+
+        // 付款时间：默认现在，可改（先选日期再选时间）
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "付款时间",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+                Text(
+                    text = state.claimPaidAtMs?.let { formatClaimPaidAt(it) } ?: "现在",
+                    style = MaterialTheme.typography.subtitle2.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+            }
+            Box(
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(AppColors.accent.copy(alpha = 0.16f))
+                    .clickable(enabled = claimState !is ClaimUiState.Submitting) {
+                        showPaidAtPicker(
+                            context = context,
+                            initialMs = state.claimPaidAtMs ?: System.currentTimeMillis(),
+                            onPicked = actions::onClaimPaidAtChange,
+                        )
+                    }
+                    .padding(horizontal = 18.dp),
+                contentAlignment = Alignment.Center,
+            ) {
+                Text(
+                    text = "修改",
+                    style = MaterialTheme.typography.button.copy(
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = interopAccentContent(),
+                    ),
+                )
+            }
+        }
+        Spacer(Modifier.height(16.dp))
+
+        if (claimState is ClaimUiState.Submitting) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(20.dp),
+                    color = interopAccentContent(),
+                    strokeWidth = 2.5.dp,
+                )
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = "正在提交…",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+            Spacer(Modifier.height(12.dp))
+        }
+
+        InteropPrimaryButton(
+            text = if (claimState is ClaimUiState.Submitting) {
+                "正在提交…"
+            } else if (claimState is ClaimUiState.Rejected) {
+                "重新提交"
+            } else {
+                "提交交易单号"
+            },
+            onClick = actions::onSubmitClaim,
+            enabled = state.canSubmitClaim,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (state.claimTradeNoInput.isNotEmpty() &&
+            normalizeTradeNoInput(state.claimTradeNoInput).length < TRADE_NO_MIN_LENGTH
+        ) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "交易单号还没粘贴完整，请复制账单里的整串单号再粘贴。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+            )
+        }
+    }
+}
+
+/** 付款时间展示格式，如「2026-12-14 10:30」。 */
+private fun formatClaimPaidAt(epochMs: Long): String =
+    SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA).format(Date(epochMs))
+
+/** 付款时间选择：先日期后时间，选定回调 epoch 毫秒；取消任一步不改原值。 */
+private fun showPaidAtPicker(
+    context: Context,
+    initialMs: Long,
+    onPicked: (Long) -> Unit,
+) {
+    val calendar = Calendar.getInstance().apply { timeInMillis = initialMs }
+    DatePickerDialog(
+        context,
+        { _, year, month, day ->
+            TimePickerDialog(
+                context,
+                { _, hour, minute ->
+                    val picked = Calendar.getInstance().apply {
+                        set(year, month, day, hour, minute, 0)
+                        set(Calendar.MILLISECOND, 0)
+                    }
+                    onPicked(picked.timeInMillis)
+                },
+                calendar.get(Calendar.HOUR_OF_DAY),
+                calendar.get(Calendar.MINUTE),
+                true,
+            ).show()
+        },
+        calendar.get(Calendar.YEAR),
+        calendar.get(Calendar.MONTH),
+        calendar.get(Calendar.DAY_OF_MONTH),
+    ).show()
 }
 
 /** 防诈骗提醒（铁律展示）：只认软件内收款码与联系方式，激活码勿泄露。 */
@@ -1493,13 +1991,52 @@ private fun AntiFraudCard() {
         Spacer(Modifier.width(10.dp))
         Text(
             text = "防诈骗提醒：只认本软件内展示的收款码和联系方式，" +
-                "不要向软件外自称作者的人付款；激活码相当于钥匙，不要发给任何人，" +
-                "作者不会向你索要激活码或验证码。",
+                "不要向软件外自称作者的人付款；交易单号与激活码相当于钥匙，不要发给任何人，" +
+                "作者不会向你索要验证码。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 19.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
             ),
         )
+    }
+}
+
+@Preview(name = "付费墙 · 单号处理中兜底", showBackground = true, heightDp = 1400)
+@Composable
+private fun PaywallPreviewClaimProcessing() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            PaywallScreen(
+                state = PaywallUiState(
+                    entitlement = PaywallEntitlement.NotOwned,
+                    claimState = ClaimUiState.Pending(
+                        claimId = "clm_preview",
+                        tradeNoMasked = "…123456",
+                        submittedAtText = "2026-12-14 10:35",
+                    ),
+                ),
+                actions = previewActions,
+            )
+        }
+    }
+}
+
+@Preview(name = "付费墙 · 单号已拒绝深色", showBackground = true, heightDp = 1400,
+    uiMode = Configuration.UI_MODE_NIGHT_YES)
+@Composable
+private fun PaywallPreviewClaimRejectedDark() {
+    AppTheme(useDarkTheme = true) {
+        Surface(color = MaterialTheme.colors.background) {
+            PaywallScreen(
+                state = PaywallUiState(
+                    entitlement = PaywallEntitlement.NotOwned,
+                    claimChannel = PayProvider.ALIPAY,
+                    claimTradeNoInput = "202612142200123456",
+                    claimState = ClaimUiState.Rejected(reason = "账单里查不到这笔 ¥50 付款"),
+                ),
+                actions = previewActions,
+            )
+        }
     }
 }

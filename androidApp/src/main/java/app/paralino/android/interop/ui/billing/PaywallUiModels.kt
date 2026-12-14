@@ -25,9 +25,12 @@ import app.paralino.android.interop.ui.InteropFeature
  * - 支付成功只认服务端回调 / 查单确认（[PaywallOrderState.Success]），
  *   不认客户端拉起支付的返回码单独判定成功。
  *
- * 主方案（2026-12-14 调整，Young 无营业执照）：激活码兑换为主入口——
- * 用户经个人收款码 / 闲鱼 / 爱发电付款 ¥50，Young 手动发码，用户在
- * 付费墙输入激活码，服务端校验后自动解锁。微信 / 支付宝官方支付保留
+ * 主方案（第七阶段 B 组定版，Young 无营业执照、个人收款码收款）：
+ * 扫码付 ¥50 → 在微信 / 支付宝账单复制交易单号 → 付费墙提交单号 →
+ * 提交后自动开通（Young 定版：先自动开通、事后核查，虚假单号查实
+ * 封禁权益；个人码无官方验单接口，文案不得声称服务器向微信 / 支付宝
+ * 核实真伪，须如实提示虚假单号封禁后果）。
+ * 激活码兑换保留为并行入口。微信 / 支付宝官方支付保留
  * 但由 [PaywallConfig.officialPaymentEnabled] 控制，默认隐藏，待办个体户
  * 执照开通商户后再打开。办理路径对比见 interop/BILLING.md。
  */
@@ -161,6 +164,14 @@ data class PaywallUiState(
     val restoreMessage: String? = null,
     val codeInput: String = "",
     val codeState: ActivationCodeState = ActivationCodeState.Idle,
+    /** 交易单号提交渠道（与收款码切换独立；上层可按收款码选择同步初值）。 */
+    val claimChannel: PayProvider = PayProvider.WECHAT,
+    /** 交易单号输入框文本（粘贴友好，上层只去空白不改大小写）。 */
+    val claimTradeNoInput: String = "",
+    /** 付款时间 epoch 毫秒；null 表示「现在」，提交时上层取当前时间。 */
+    val claimPaidAtMs: Long? = null,
+    /** 交易单号提交状态机（提交自动开通 / 处理中兜底 / 已拒绝等）。 */
+    val claimState: ClaimUiState = ClaimUiState.Idle,
     val config: PaywallConfig = PaywallConfig(),
 ) {
     /** 兑换按钮是否可用：码长足够 + 未购/已撤销 + 非兑换中/限速中。 */
@@ -170,6 +181,16 @@ data class PaywallUiState(
             normalizeActivationCode(codeInput).length == ACTIVATION_CODE_LENGTH &&
             codeState !is ActivationCodeState.Redeeming &&
             codeState !is ActivationCodeState.RateLimited
+    /** 提交单号按钮是否可用：未购/已撤销 + 单号长度足够 + 非提交/查状态中。 */
+    val canSubmitClaim: Boolean
+        get() = (entitlement is PaywallEntitlement.NotOwned ||
+            entitlement is PaywallEntitlement.Revoked) &&
+            normalizeTradeNoInput(claimTradeNoInput).length >= TRADE_NO_MIN_LENGTH &&
+            claimState !is ClaimUiState.Submitting &&
+            claimState !is ClaimUiState.Checking &&
+            claimState !is ClaimUiState.Pending &&
+            claimState !is ClaimUiState.Confirmed
+
     /** 支付按钮是否可用：未购（或已撤销）+ 已勾协议 + 无进行中订单 + 非恢复中。 */
     val canPay: Boolean
         get() = (entitlement is PaywallEntitlement.NotOwned ||
@@ -202,6 +223,28 @@ interface PaywallActions {
 
     /** 点击兑换：服务端校验激活码并开通权益（同设备重兑须幂等，不重复消耗）。 */
     fun onRedeemCode()
+
+    /** 切换交易单号提交渠道（微信 / 支付宝）。 */
+    fun onClaimChannelSelected(channel: PayProvider)
+
+    /** 交易单号输入变化（粘贴整段也可，上层去空白后回填）。 */
+    fun onClaimTradeNoChange(raw: String)
+
+    /** 修改付款时间（epoch 毫秒，日期时间选择器选定后回调）。 */
+    fun onClaimPaidAtChange(paidAtMs: Long)
+
+    /**
+     * 提交交易单号：POST /claim/submit（金额固定 ¥50），本地保存 claimId；
+     * 结果经 [ClaimUiState] 回流；正常提交成功即 confirmed 自动开通。
+     */
+    fun onSubmitClaim()
+
+    /**
+     * 刷新 claim 状态：GET /claim/status（pending 异常兜底时用）；
+     * confirmed 时上层保存权益令牌并把 entitlement 转 Owned。打开付费墙
+     * 时上层应自动调一次（本地有未终结 claim 时），本回调供手动刷新。
+     */
+    fun onRefreshClaimStatus()
 
     /** 打开购买渠道链接（闲鱼 / 爱发电），链接来自 [PaywallConfig] 占位配置。 */
     fun onOpenPurchaseLink(link: PurchaseLink)
@@ -290,8 +333,10 @@ enum class PurchaseLink(val label: String) {
  * @param qqNumber 作者 QQ 号占位，待 Young 提供；为空时不展示复制行。
  * @param xianyuUrl 闲鱼商品链接占位，Young 上架后填入；为空时不展示该入口。
  * @param afdianUrl 爱发电链接占位，Young 上架后填入；为空时不展示该入口。
- * @param authorContactText 联系作者购买的说明文案（联系方式由 Young 填入，
- *   不写死在代码里，避免换号改版）。
+ * @param authorContactText 联系作者的说明文案（联系方式由 Young 填入，
+ *   不写死在代码里，避免换号改版）。TODO(Young)：提供微信号 / QQ 后
+ *   填入 [wechatId] / [qqNumber]，未填时 UI 明示待公布。
+ * @param claimAutoUnlockNoticeText 自动开通与虚假单号封禁提示文案。
  */
 data class PaywallConfig(
     val officialPaymentEnabled: Boolean = false,
@@ -299,7 +344,14 @@ data class PaywallConfig(
     val qqNumber: String? = null,
     val xianyuUrl: String? = null,
     val afdianUrl: String? = null,
-    val authorContactText: String = "联系作者购买：付款 ¥50 后把付款截图发给作者，作者发你激活码。",
+    val authorContactText: String =
+        "提交后未自动开通，或付款遇到问题，请联系作者并提供付款时间与交易单号后四位核对。",
+    /**
+     * 自动开通提示（定版文案）：提交即开通 + 虚假单号封禁警告。
+     * 不得改写为服务器向微信 / 支付宝核实真伪（个人码无此接口）。
+     */
+    val claimAutoUnlockNoticeText: String =
+        "提交交易单号后自动开通；请勿提交虚假单号，查实将封禁权益。",
 ) {
     /** 该渠道链接是否已配置（未配置不展示入口，不放死链接）。 */
     fun urlOf(link: PurchaseLink): String? = when (link) {
@@ -312,4 +364,53 @@ data class PaywallConfig(
 enum class ContactKind(val label: String) {
     WECHAT_ID("微信号"),
     QQ("QQ"),
+}
+
+/** 交易单号本地预检最小长度（与 billing ClaimClient.isWellFormedTradeNo 对齐）。 */
+const val TRADE_NO_MIN_LENGTH: Int = 6
+
+/** 交易单号输入规范化：去全部空白（含全角），不改大小写（与 ClaimClient 一致）。 */
+fun normalizeTradeNoInput(raw: String): String =
+    raw.replace(Regex("[\\s\\u3000]"), "")
+
+/**
+ * 交易单号提交状态机。流转：Idle → Submitting → Confirmed（提交成功
+ * 即自动开通，正常路径）/ Rejected（带原因，可改后重新提交）/
+ * Failed（网络等，可重试）；Pending 仅为服务器返回 pending 的异常
+ * 兜底（处理中，可刷新查状态）。打开付费墙时上层按本地保存的 claimId
+ * 自动查一次未终结状态，防用户以为提交丢失而重复付款。
+ */
+sealed interface ClaimUiState {
+    /** 未提交 / 可填写提交。 */
+    data object Idle : ClaimUiState
+
+    /** 正在提交单号到服务器。 */
+    data object Submitting : ClaimUiState
+
+    /** 正在查询开通状态（pending 兜底刷新）。 */
+    data object Checking : ClaimUiState
+
+    /**
+     * 异常兜底：服务器返回 pending（处理中），非正常路径。
+     * 正常提交成功直接 Confirmed 自动开通，不进本状态。
+     * [claimId] 受理编号，[tradeNoMasked] 打码单号（如「…123456」），
+     * [submittedAtText] 提交时间展示文案，可空。
+     */
+    data class Pending(
+        val claimId: String,
+        val tradeNoMasked: String,
+        val submittedAtText: String? = null,
+    ) : ClaimUiState
+
+    /** 已自动开通（随后 entitlement 转 Owned）。 */
+    data object Confirmed : ClaimUiState
+
+    /**
+     * 提交未通过。[reason] 为可直接展示的原因（如单号重复 / 格式不对）；
+     * 表单保持可编辑，用户改对后可重新提交。
+     */
+    data class Rejected(val reason: String) : ClaimUiState
+
+    /** 提交 / 查询失败（网络、限速、重复单号等）。[message] 通俗文案，可重试。 */
+    data class Failed(val message: String) : ClaimUiState
 }
