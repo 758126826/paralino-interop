@@ -104,12 +104,13 @@ import kotlinx.coroutines.withContext
 */
 
 /**
-* 退款政策文案占位。⚠️ 须 Young 确认退款规则后替换为正式文案，
-* 确认前不得对外发布本页（建议见 interop/BILLING.md 退款一节）。
+* 退款政策正式文案（Young 2026-12-14 确认采用通用规则）。
 */
 internal const val REFUND_POLICY_PLACEHOLDER: String =
-"退款说明：如支付成功但功能未能开通，可联系我们核实后退款；" +
-"已正常开通使用的，退款规则以正式发布版本为准。"
+"退款说明：付款后功能未能开通、重复付款或因系统故障无法使用的，可全额退款；" +
+"付费功能开通后 7 天内未使用的，可申请退款；已正常使用的虚拟商品不支持无理由退款；" +
+"提交虚假交易单号被封禁的，不予退款。退款原路返回微信/支付宝，一般 3-7 个工作日到账。" +
+"申请退款请联系 JL39023 并提供交易单号。"
 
 @Composable
 fun PaywallScreen(
@@ -1358,7 +1359,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         if (contacts.isEmpty()) {
             Text(
-                text = "作者联系方式待公布（微信号 / QQ，TODO 待 Young 提供）。公布前请勿向任何自称作者的人付款。",
+                text = "作者联系方式：JL39023（微信）。付款或退款问题请通过此方式联系，请勿向其他自称作者的人付款。",
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
