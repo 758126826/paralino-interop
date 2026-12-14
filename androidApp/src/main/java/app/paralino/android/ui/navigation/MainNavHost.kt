@@ -3,6 +3,7 @@ package app.paralino.android.ui.navigation
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.togetherWith
+import androidx.compose.material.ScaffoldState
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.viewmodel.navigation3.rememberViewModelStoreNavEntryDecorator
@@ -16,6 +17,9 @@ import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.ui.InteropPanelHostScreen
 import app.paralino.android.interop.ui.account.AccountAuthHostScreen
 import app.paralino.android.interop.ui.account.AccountEntryUiState
+import app.paralino.android.interop.ui.account.OwnMainShellScreen
+import app.paralino.android.interop.ui.group.OwnGroupsScreen
+import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.billing.OwnChargeInfoScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
@@ -26,6 +30,7 @@ import app.paralino.android.ui.history.LocationHistoryDeleteScreen
 import app.paralino.android.ui.invite.input.MemberInviteScreen
 import app.paralino.android.ui.invite.manage.PersonalCodeScreen
 import app.paralino.android.ui.main.MainAppState
+import app.paralino.android.ui.main.rememberAppState
 import app.paralino.android.ui.map.MapHomeScreen
 import app.paralino.android.ui.onboarding.GroupJoinWelcomeScreen
 import app.paralino.android.ui.onboarding.WelcomeOnboardingScreen
@@ -141,6 +146,28 @@ fun EntryProviderScope<NavKey>.homeEntries(
         AccountAuthHostScreen(
             onBack = { appState.navController.popBackStack() },
             onAuthSuccess = { appState.navController.popBackStack() },
+        )
+    }
+    // 第二十四阶段自有三页：群组 / 高德地图 / 互通（自有群组成员）。
+    entry<AppScreen.MainHome.OwnGroups> {
+        OwnGroupsScreen(onBack = { appState.navController.popBackStack() })
+    }
+    entry<AppScreen.MainHome.OwnMap> {
+        OwnMapScreen(onBack = { appState.navController.popBackStack() })
+    }
+    entry<AppScreen.MainHome.OwnInterop> {
+        val context = LocalContext.current
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
+        InteropPanelHostScreen(
+            groupId = null,
+            onBack = { appState.navController.popBackStack() },
+            accountEntryState = AccountEntryUiState.fromSession(sessionStore.load()),
+            onAccountClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+            },
+            onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
         )
     }
     entry<AppScreen.MainHome.GroupSettings> {
@@ -465,4 +492,95 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
             onGuestEnter = onGuestEnter,
         )
     }
+}
+
+/**
+ * 自有主壳导航宿主（第二十四阶段）：游客与「自有会话有效但上游
+ * 数据层未就绪」的已登录用户走这里，独立 NavDisplay 回退栈，
+ * 起点 [AppScreen.MainHome.OwnShell]。
+ *
+ * 三卡真实落点：群组 → OwnGroups、位置共享 → OwnMap（游客直达
+ * 浏览）、互通 → OwnInterop（自有群组成员）。游客点群组/互通在
+ * 主壳内先弹注册/登录提示（不进路由），提示里「去注册/登录」
+ * 经 [onRegisterLoginClick] 回账号页；登录用户三卡直达。
+ * 互通面板账号卡 → OwnAccount 路由；退出登录经
+ * [onOwnAccountLogout] 清会话回门控，退出游客经 [onExitGuestMode]。
+ */
+@Composable
+fun OwnShellNavHost(
+    scaffoldState: ScaffoldState,
+    maskedIdentifier: String,
+    isGuest: Boolean,
+    onLogout: () -> Unit,
+    onRegisterLoginClick: () -> Unit = {},
+    onExitGuestMode: () -> Unit = {},
+    onOwnAccountLogout: () -> Unit = {},
+) {
+    val appState = rememberAppState(
+        startScreen = AppScreen.MainHome.OwnShell,
+        scaffoldState = scaffoldState,
+    )
+    NavDisplay(
+        backStack = appState.navController.backStack,
+        onBack = { appState.navController.popBackStack() },
+        entryDecorators = rememberAppEntryDecorators(),
+        transitionSpec = { slidePushTransition() },
+        popTransitionSpec = { slidePopTransition() },
+        predictivePopTransitionSpec = { slidePopTransition() },
+        entryProvider = entryProvider {
+            entry<AppScreen.MainHome.OwnShell> {
+                OwnMainShellScreen(
+                    maskedIdentifier = maskedIdentifier,
+                    onLogout = onLogout,
+                    isGuest = isGuest,
+                    onRegisterLoginClick = onRegisterLoginClick,
+                    onExitGuestMode = onExitGuestMode,
+                    onGroupsClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnGroups)
+                    },
+                    onMapClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnMap)
+                    },
+                    onInteropClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnInterop)
+                    },
+                )
+            }
+            entry<AppScreen.MainHome.OwnGroups> {
+                OwnGroupsScreen(onBack = { appState.navController.popBackStack() })
+            }
+            entry<AppScreen.MainHome.OwnMap> {
+                OwnMapScreen(
+                    onBack = { appState.navController.popBackStack() },
+                    isGuest = isGuest,
+                )
+            }
+            entry<AppScreen.MainHome.OwnInterop> {
+                val context = LocalContext.current
+                val sessionStore = remember(context) {
+                    AccountSessionStore(context.applicationContext)
+                }
+                InteropPanelHostScreen(
+                    groupId = null,
+                    onBack = { appState.navController.popBackStack() },
+                    accountEntryState = AccountEntryUiState.fromSession(
+                        sessionStore.load(),
+                    ),
+                    onAccountClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+                    },
+                    onAccountLogoutClick = {
+                        sessionStore.clear()
+                        onOwnAccountLogout()
+                    },
+                )
+            }
+            entry<AppScreen.MainHome.OwnAccount> {
+                AccountAuthHostScreen(
+                    onBack = { appState.navController.popBackStack() },
+                    onAuthSuccess = { appState.navController.popBackStack() },
+                )
+            }
+        },
+    )
 }

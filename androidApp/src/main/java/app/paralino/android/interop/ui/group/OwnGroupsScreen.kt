@@ -1,0 +1,584 @@
+package app.paralino.android.interop.ui.group
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.Card
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.group.CreatedOwnGroup
+import app.paralino.android.interop.group.GroupResult
+import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnGroupMember
+import app.paralino.core.ui.theme.AppColors
+import kotlinx.coroutines.launch
+
+/**
+ * 自有群组页（第二十四阶段）：创建群组、邀请码加入、我的群组、
+ * 成员列表、退出群组，全部走 relay /group/*（[ServerConfig.groupClient]，
+ * 设备令牌由客户端经 /device/register 取得）。
+ *
+ * 中文 UI、白玉嫩粉（AppColors）。每个按钮都有反馈：忙碌转圈、
+ * 成功/失败中文提示条、邀请码可复制；失败不崩溃、可重试。
+ * 邀请码只在创建成功时显示一次（服务器只存哈希），页面明示。
+ */
+@Composable
+fun OwnGroupsScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val client = remember(context) { ServerConfig.groupClient(context.applicationContext) }
+    val scope = rememberCoroutineScope()
+
+    var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var busy by remember { mutableStateOf(false) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var messageIsError by remember { mutableStateOf(false) }
+    var newGroupName by remember { mutableStateOf("") }
+    var joinCode by remember { mutableStateOf("") }
+    var created by remember { mutableStateOf<CreatedOwnGroup?>(null) }
+    var expandedGroupId by remember { mutableStateOf<String?>(null) }
+    var membersByGroup by remember {
+        mutableStateOf<Map<String, List<OwnGroupMember>>>(emptyMap())
+    }
+    var membersLoadingGroupId by remember { mutableStateOf<String?>(null) }
+    var leaveTarget by remember { mutableStateOf<OwnGroup?>(null) }
+
+    fun showMessage(text: String, isError: Boolean) {
+        message = text
+        messageIsError = isError
+    }
+
+    fun refreshGroups(showLoading: Boolean = true) {
+        scope.launch {
+            if (showLoading) loading = true
+            when (val result = client.listGroups()) {
+                is GroupResult.Success -> {
+                    groups = result.data
+                    loading = false
+                }
+                is GroupResult.Failed -> {
+                    loading = false
+                    showMessage(result.message, isError = true)
+                }
+            }
+        }
+    }
+
+    LaunchedEffect(client) { refreshGroups() }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "群组",
+                style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "创建群组后把邀请码发给家人，对方输入邀请码即可加入。" +
+                "群组数据只存在自己的服务器上。",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+        )
+        Spacer(Modifier.height(16.dp))
+
+        message?.let { text ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(
+                        if (messageIsError) {
+                            AppColors.roseLight
+                        } else {
+                            AppColors.accent.copy(alpha = 0.16f)
+                        },
+                    )
+                    .border(
+                        1.dp,
+                        if (messageIsError) AppColors.rose else AppColors.accent,
+                        RoundedCornerShape(12.dp),
+                    )
+                    .padding(horizontal = 14.dp, vertical = 10.dp),
+            ) {
+                Text(text = text, style = MaterialTheme.typography.body2)
+            }
+            Spacer(Modifier.height(14.dp))
+        }
+
+        // ---- 创建群组 ----
+        SectionCard(title = "创建群组") {
+            OutlinedTextField(
+                value = newGroupName,
+                onValueChange = { newGroupName = it },
+                label = { Text("群组名称") },
+                placeholder = { Text("例如：一家人") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    if (newGroupName.isBlank()) {
+                        showMessage("先填群组名称，再点创建", isError = true)
+                    } else {
+                        scope.launch {
+                            busy = true
+                            when (val result = client.createGroup(newGroupName)) {
+                                is GroupResult.Success -> {
+                                    created = result.data
+                                    newGroupName = ""
+                                    showMessage(
+                                        "群组「${result.data.group.name}」创建成功",
+                                        isError = false,
+                                    )
+                                    refreshGroups(showLoading = false)
+                                }
+                                is GroupResult.Failed ->
+                                    showMessage(result.message, isError = true)
+                            }
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    backgroundColor = AppColors.accentDark,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(if (busy) "处理中…" else "创建群组", fontSize = 15.sp)
+            }
+            created?.let { createdGroup ->
+                Spacer(Modifier.height(14.dp))
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppColors.jadeInset)
+                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                        .padding(14.dp),
+                ) {
+                    Column {
+                        Text(
+                            text = "「${createdGroup.group.name}」的邀请码（只显示这一次）",
+                            style = MaterialTheme.typography.body2.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = createdGroup.inviteCode ?: "邀请码未返回，请重新创建群组",
+                            style = MaterialTheme.typography.h5.copy(
+                                fontWeight = FontWeight.Bold,
+                                letterSpacing = 3.sp,
+                            ),
+                            color = AppColors.accentDark,
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "把邀请码发给家人，对方在下方「用邀请码加入」输入即可。" +
+                                "邀请码只显示这一次，先复制保存再离开本页。",
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                        )
+                        val code = createdGroup.inviteCode
+                        if (!code.isNullOrBlank()) {
+                            Spacer(Modifier.height(10.dp))
+                            OutlinedButton(
+                                onClick = {
+                                    val clipboard = context.getSystemService(
+                                        Context.CLIPBOARD_SERVICE,
+                                    ) as? ClipboardManager
+                                    clipboard?.setPrimaryClip(
+                                        ClipData.newPlainText("群组邀请码", code),
+                                    )
+                                    showMessage("邀请码已复制：$code", isError = false)
+                                },
+                                modifier = Modifier.heightIn(min = 44.dp),
+                                shape = RoundedCornerShape(10.dp),
+                            ) { Text("复制邀请码") }
+                        }
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        // ---- 邀请码加入 ----
+        SectionCard(title = "用邀请码加入") {
+            OutlinedTextField(
+                value = joinCode,
+                onValueChange = { joinCode = it.uppercase() },
+                label = { Text("8 位邀请码") },
+                placeholder = { Text("例如：ABCD2345") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    if (joinCode.isBlank()) {
+                        showMessage("先输入家人给你的 8 位邀请码", isError = true)
+                    } else {
+                        scope.launch {
+                            busy = true
+                            when (val result = client.joinGroup(joinCode)) {
+                                is GroupResult.Success -> {
+                                    joinCode = ""
+                                    showMessage(
+                                        "已加入群组「${result.data.name}」",
+                                        isError = false,
+                                    )
+                                    refreshGroups(showLoading = false)
+                                }
+                                is GroupResult.Failed ->
+                                    showMessage(result.message, isError = true)
+                            }
+                            busy = false
+                        }
+                    }
+                },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    backgroundColor = AppColors.accentDark,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(if (busy) "处理中…" else "加入群组", fontSize = 15.sp)
+            }
+        }
+        Spacer(Modifier.height(14.dp))
+
+        // ---- 我的群组 ----
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "我的群组",
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(
+                onClick = { refreshGroups() },
+                enabled = !loading,
+            ) { Text(if (loading) "刷新中…" else "刷新") }
+        }
+        Spacer(Modifier.height(8.dp))
+
+        when {
+            loading -> Row(
+                modifier = Modifier.fillMaxWidth().padding(vertical = 20.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    color = AppColors.accentDark,
+                    strokeWidth = 2.dp,
+                )
+                Spacer(Modifier.width(12.dp))
+                Text("正在加载群组…", style = MaterialTheme.typography.body2)
+            }
+            groups.isEmpty() -> SectionCard(title = "还没有群组") {
+                Text(
+                    text = "在上方创建第一个群组，或输入家人的邀请码加入。",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                )
+            }
+            else -> groups.forEach { group ->
+                GroupCard(
+                    group = group,
+                    expanded = expandedGroupId == group.groupId,
+                    members = membersByGroup[group.groupId],
+                    membersLoading = membersLoadingGroupId == group.groupId,
+                    onToggleMembers = {
+                        if (expandedGroupId == group.groupId) {
+                            expandedGroupId = null
+                        } else {
+                            expandedGroupId = group.groupId
+                            scope.launch {
+                                membersLoadingGroupId = group.groupId
+                                when (val result = client.members(group.groupId)) {
+                                    is GroupResult.Success ->
+                                        membersByGroup = membersByGroup +
+                                            (group.groupId to result.data)
+                                    is GroupResult.Failed ->
+                                        showMessage(result.message, isError = true)
+                                }
+                                membersLoadingGroupId = null
+                            }
+                        }
+                    },
+                    onLeaveClick = { leaveTarget = group },
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    leaveTarget?.let { group ->
+        AlertDialog(
+            onDismissRequest = { leaveTarget = null },
+            title = { Text("退出群组") },
+            text = {
+                Text(
+                    "确定退出「${group.name}」吗？" +
+                        if (group.role == "owner") {
+                            "你是群主，退出后群主会自动转给最早加入的成员；" +
+                                "如果群里只剩你一人，群组会解散。"
+                        } else {
+                            "退出后不再能看到这个群组，需要邀请码才能重新加入。"
+                        },
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        leaveTarget = null
+                        scope.launch {
+                            busy = true
+                            when (val result = client.leaveGroup(group.groupId)) {
+                                is GroupResult.Success -> {
+                                    if (expandedGroupId == group.groupId) {
+                                        expandedGroupId = null
+                                    }
+                                    showMessage(
+                                        if (result.data) {
+                                            "已退出，群组「${group.name}」已解散"
+                                        } else {
+                                            "已退出群组「${group.name}」"
+                                        },
+                                        isError = false,
+                                    )
+                                    refreshGroups(showLoading = false)
+                                }
+                                is GroupResult.Failed ->
+                                    showMessage(result.message, isError = true)
+                            }
+                            busy = false
+                        }
+                    },
+                ) { Text("确定退出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { leaveTarget = null }) { Text("取消") }
+            },
+        )
+    }
+}
+
+@Composable
+private fun SectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 1.dp,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            Spacer(Modifier.height(12.dp))
+            content()
+        }
+    }
+}
+
+@Composable
+private fun GroupCard(
+    group: OwnGroup,
+    expanded: Boolean,
+    members: List<OwnGroupMember>?,
+    membersLoading: Boolean,
+    onToggleMembers: () -> Unit,
+    onLeaveClick: () -> Unit,
+) {
+    Card(
+        modifier = Modifier.fillMaxWidth(),
+        shape = RoundedCornerShape(16.dp),
+        elevation = 1.dp,
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(10.dp))
+                    .clickable(onClick = onToggleMembers)
+                    .padding(vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(44.dp)
+                        .clip(CircleShape)
+                        .background(AppColors.accent.copy(alpha = 0.22f)),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = group.name.trim().take(1).ifEmpty { "群" },
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.accentDark,
+                        ),
+                    )
+                }
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = group.name,
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    Text(
+                        text = "${if (group.role == "owner") "群主" else "成员"}" +
+                            " · ${group.memberCount} 人 · 点这里看成员",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                    )
+                }
+                Text(
+                    text = if (expanded) "收起" else "成员",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppColors.accentDark,
+                )
+            }
+
+            if (expanded) {
+                Spacer(Modifier.height(12.dp))
+                when {
+                    membersLoading -> Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            color = AppColors.accentDark,
+                            strokeWidth = 2.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("正在加载成员…", style = MaterialTheme.typography.body2)
+                    }
+                    members.isNullOrEmpty() -> Text(
+                        text = "成员列表暂时为空，点上方「刷新」后重试。",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                    )
+                    else -> members.forEach { member ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(36.dp)
+                                    .clip(CircleShape)
+                                    .background(AppColors.accent.copy(alpha = 0.18f)),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = (member.displayName ?: "家")
+                                        .trim().take(1).ifEmpty { "家" },
+                                    style = MaterialTheme.typography.body1.copy(
+                                        fontWeight = FontWeight.Bold,
+                                        color = AppColors.accentDark,
+                                    ),
+                                )
+                            }
+                            Spacer(Modifier.width(10.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = (member.displayName ?: "未命名设备") +
+                                        if (member.isMe) "（我）" else "",
+                                    style = MaterialTheme.typography.body1,
+                                )
+                                Text(
+                                    text = if (member.role == "owner") "群主" else "成员",
+                                    style = MaterialTheme.typography.body2,
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.65f),
+                                )
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedButton(
+                    onClick = onLeaveClick,
+                    modifier = Modifier.heightIn(min = 44.dp),
+                    shape = RoundedCornerShape(10.dp),
+                ) { Text("退出这个群组") }
+            }
+        }
+    }
+}

@@ -87,6 +87,22 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data object OwnAccount : AppScreen
 
+        /** 自有主壳（第二十四阶段）：三卡入口，游客/已登录共用。 */
+        @Serializable
+        data object OwnShell : AppScreen
+
+        /** 自有群组页：创建/邀请码加入/我的群组/成员（relay /group/*）。 */
+        @Serializable
+        data object OwnGroups : AppScreen
+
+        /** 自有位置共享地图页：高德瓦片，游客可浏览。 */
+        @Serializable
+        data object OwnMap : AppScreen
+
+        /** 自有互通面板：成员来自自有群组（InteropPanelHostScreen 自有模式）。 */
+        @Serializable
+        data object OwnInterop : AppScreen
+
         @Serializable
         data class BatteryNotificationSettings(val groupId: String) : AppScreen
 

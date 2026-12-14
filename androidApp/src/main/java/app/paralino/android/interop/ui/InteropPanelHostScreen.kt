@@ -24,6 +24,7 @@ import androidx.compose.material.Scaffold
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -31,12 +32,15 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.core.models.Payload
@@ -76,9 +80,51 @@ import org.koin.core.parameter.parametersOf
  * 互通请求点击一律先提示注册/登录，并提供跳账号页路径
  * （[onAccountClick]，无导航条件时中文提示 + 返回）；绝不为游客
  * 创建账号、绝不发送任何注册信息。游客只可浏览功能介绍。
+ *
+ * 第二十四阶段自有模式：[groupId] 为 null/空时不走上游
+ * [GroupDetailViewModel]，成员改从自有服务器群组来
+ * （GroupClient /group/list + /group/members，排除本机设备），
+ * 主壳互通卡直达此模式；带上游 groupId 时保持原路径。
+ * 两种模式选成员后共用同一互通面板（八项+绑定+邀请+付费入口）。
  */
 @Composable
 fun InteropPanelHostScreen(
+    groupId: String?,
+    onBack: () -> Unit,
+    vm: GroupDetailViewModel? = null,
+    accountEntryState: AccountEntryUiState = AccountEntryUiState.LoggedOut,
+    onAccountClick: (() -> Unit)? = null,
+    onAccountLogoutClick: (() -> Unit)? = null,
+) {
+    if (groupId.isNullOrBlank()) {
+        OwnInteropPanelHostContent(
+            onBack = onBack,
+            accountEntryState = accountEntryState,
+            onAccountClick = onAccountClick,
+            onAccountLogoutClick = onAccountLogoutClick,
+        )
+    } else if (vm != null) {
+        UpstreamInteropPanelHostContent(
+            groupId = groupId,
+            onBack = onBack,
+            vm = vm,
+            accountEntryState = accountEntryState,
+            onAccountClick = onAccountClick,
+            onAccountLogoutClick = onAccountLogoutClick,
+        )
+    } else {
+        UpstreamInteropPanelHostContent(
+            groupId = groupId,
+            onBack = onBack,
+            accountEntryState = accountEntryState,
+            onAccountClick = onAccountClick,
+            onAccountLogoutClick = onAccountLogoutClick,
+        )
+    }
+}
+
+@Composable
+private fun UpstreamInteropPanelHostContent(
     groupId: String,
     onBack: () -> Unit,
     vm: GroupDetailViewModel = koinViewModel { parametersOf(groupId) },
@@ -113,70 +159,13 @@ fun InteropPanelHostScreen(
     ) { padding ->
         val member = selectedMember
         if (member != null) {
-            InteropPanelScreen(
+            InteropPanelWithNotices(
                 memberName = member.second,
-                memberSubtitle = "互通确认 · 对方同意后才能查看",
-                statuses = emptyList(),
-                paidFeaturesUnlocked = false,
-                onPaidFeatureLockedClick = { feature ->
-                    if (guestWithoutSession) {
-                        guestBlock(feature.title)
-                    } else {
-                        notice = "「${feature.title}」是付费功能，¥50 一次性解锁后才能发起。" +
-                            "买的是本机使用权，对方仍需同意后才能查看。"
-                    }
-                },
-                onFeatureClick = { feature ->
-                    if (guestWithoutSession) {
-                        guestBlock(feature.title)
-                    } else {
-                        notice = "「${feature.title}」需要对方同意：${feature.consentDetail}" +
-                            "发起请求功能接线中，本页暂不发送请求。"
-                    }
-                },
-                onStopFeature = { },
-                // TODO 接线：邀请页（ui/invite/InviteScreen）+ InviteClient 拉
-                // /invite/my-code、/invite/status 后替换本说明弹窗为真实跳转，
-                // 并把 inviteDiscountText 填为「已减 ¥X · 应付 ¥Y」。
-                // 邀请与绑定严格区分：邀请码（ML 开头）只用于减免；
-                // 绑定对方设备走 ui/bind/BindDeviceScreen + BindClient，
-                // 输入对方手机号查找、对方确认后绑定，不用邀请码。
-                onInviteClick = {
-                    if (guestWithoutSession) {
-                        guestBlock("邀请好友减免")
-                    } else notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                        "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                        "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
-                        "输入对方手机号。邀请页接线中，暂不能打开。"
-                },
-                // TODO 接线：绑定页（ui/bind/BindDeviceScreen）+ BindClient
-                // （/device/bind-phone、/device/lookup-by-phone、/bind/＊）
-                // 后替换本说明弹窗为真实跳转，并把 bindDeviceText 填为
-                // 「已绑定 N 台设备」等状态文案。
-                onBindDeviceClick = {
-                    if (guestWithoutSession) {
-                        guestBlock("绑定对方设备")
-                    } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
-                        "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
-                        "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
-                        "授权在常设授权里设置。绑定页接线中，暂不能打开。"
-                },
-                accountEntryState = accountEntryState,
-                onAccountClick = {
-                    if (onAccountClick != null) {
-                        onAccountClick()
-                    } else {
-                        notice = accountNoticeText(accountEntryState)
-                    }
-                },
-                onAccountLogoutClick = {
-                    if (onAccountLogoutClick != null) {
-                        onAccountLogoutClick()
-                    } else {
-                        notice = "退出登录接线中，暂不能退出。"
-                    }
-                },
                 onBack = { selectedMember = null },
+                guestWithoutSession = guestWithoutSession,
+                accountEntryState = accountEntryState,
+                onAccountClick = onAccountClick,
+                onAccountLogoutClick = onAccountLogoutClick,
                 modifier = Modifier.padding(padding),
             )
         } else {
@@ -282,6 +271,299 @@ fun InteropPanelHostScreen(
                             onAccountClick()
                         } else {
                             // 无导航条件：中文提示 + 返回，不放死入口。
+                            notice = accountNoticeText(accountEntryState)
+                        }
+                    },
+                ) { Text("去注册/登录") }
+            },
+            dismissButton = {
+                TextButton(onClick = { guestNotice = null }) { Text("返回") }
+            },
+        )
+    }
+}
+
+
+/**
+ * 自有模式成员选择（第二十四阶段）：成员来自自有服务器群组
+ * （/group/list + /group/members），排除本机设备、跨群去重。
+ * 加载失败中文提示 + 重试；无群组/无其他成员明示先去群组页
+ * 创建或加入。选成员后进与上游模式共用的互通面板。
+ */
+@Composable
+private fun OwnInteropPanelHostContent(
+    onBack: () -> Unit,
+    accountEntryState: AccountEntryUiState,
+    onAccountClick: (() -> Unit)?,
+    onAccountLogoutClick: (() -> Unit)?,
+) {
+    val context = LocalContext.current
+    val client = remember(context) {
+        ServerConfig.groupClient(context.applicationContext)
+    }
+    var selectedMember by remember { mutableStateOf<Pair<String, String>?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var members by remember { mutableStateOf<List<Pair<String, String>>>(emptyList()) }
+    var hasAnyGroup by remember { mutableStateOf(false) }
+    var loading by remember { mutableStateOf(true) }
+    var loadError by remember { mutableStateOf<String?>(null) }
+    var reloadKey by remember { mutableStateOf(0) }
+    val guestWithoutSession =
+        accountEntryState is AccountEntryUiState.LoggedOut
+
+    LaunchedEffect(client, reloadKey) {
+        loading = true
+        loadError = null
+        when (val groupsResult = client.listGroups()) {
+            is GroupResult.Failed -> {
+                loading = false
+                loadError = groupsResult.message
+            }
+            is GroupResult.Success -> {
+                hasAnyGroup = groupsResult.data.isNotEmpty()
+                val collected = linkedMapOf<String, String>()
+                var firstError: String? = null
+                for (group in groupsResult.data) {
+                    when (val membersResult = client.members(group.groupId)) {
+                        is GroupResult.Success -> membersResult.data
+                            .filter { !it.isMe }
+                            .forEach { member ->
+                                collected.putIfAbsent(
+                                    member.deviceId,
+                                    member.displayName ?: "未命名设备",
+                                )
+                            }
+                        is GroupResult.Failed ->
+                            if (firstError == null) firstError = membersResult.message
+                    }
+                }
+                members = collected.entries.map { it.key to it.value }
+                loading = false
+                if (members.isEmpty() && firstError != null) {
+                    loadError = firstError
+                }
+            }
+        }
+    }
+
+    Scaffold(
+        modifier = Modifier
+            .background(MaterialTheme.colors.background)
+            .safeDrawingPadding(),
+        topBar = {
+            DefaultToolbar(
+                title = null,
+                navigationIcon = { ToolbarButtons.Close { onBack() } },
+            )
+        },
+    ) { padding ->
+        val member = selectedMember
+        if (member != null) {
+            InteropPanelWithNotices(
+                memberName = member.second,
+                onBack = { selectedMember = null },
+                guestWithoutSession = guestWithoutSession,
+                accountEntryState = accountEntryState,
+                onAccountClick = onAccountClick,
+                onAccountLogoutClick = onAccountLogoutClick,
+                modifier = Modifier.padding(padding),
+            )
+        } else {
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(padding)
+                    .verticalScroll(rememberScrollState())
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp, bottom = 32.dp),
+            ) {
+                Text(
+                    text = "互通",
+                    style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "选择一位群组成员。每一项都要对方点「同意」后才会开始，" +
+                        "没有静默查看；屏幕与摄像头为 ¥50 付费功能。",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                        lineHeight = 20.sp,
+                    ),
+                )
+                Spacer(Modifier.height(16.dp))
+
+                if (guestWithoutSession) {
+                    InteropHostHint(
+                        "游客模式：可浏览互通功能介绍。绑定、邀请、付费和" +
+                            "互通请求需先注册/登录，点击时会提示并可跳账号页。",
+                    )
+                    Spacer(Modifier.height(16.dp))
+                }
+
+                AccountEntryCard(
+                    state = accountEntryState,
+                    onAccountClick = {
+                        if (onAccountClick != null) {
+                            onAccountClick()
+                        } else {
+                            notice = accountNoticeText(accountEntryState)
+                        }
+                    },
+                    onLogoutClick = {
+                        if (onAccountLogoutClick != null) {
+                            onAccountLogoutClick()
+                        } else {
+                            notice = "退出登录接线中，暂不能退出。"
+                        }
+                    },
+                )
+                Spacer(Modifier.height(16.dp))
+
+                when {
+                    loading -> InteropHostHint("正在从自己的服务器加载群组成员…")
+                    loadError != null -> {
+                        InteropHostHint(loadError ?: "成员加载失败，请重试。")
+                        Spacer(Modifier.height(12.dp))
+                        TextButton(onClick = { reloadKey += 1 }) {
+                            Text("重新加载")
+                        }
+                    }
+                    members.isEmpty() -> InteropHostHint(
+                        if (hasAnyGroup) {
+                            "你的群组里还没有其他成员。先在「群组」页把邀请码" +
+                                "发给家人，对方加入后这里就能选人互通。"
+                        } else {
+                            "还没有群组。先回主界面进「群组」创建群组或用" +
+                                "邀请码加入，成员加入后这里就能选人互通。"
+                        },
+                    )
+                    else -> members.forEach { (deviceId, name) ->
+                        InteropMemberRow(
+                            name = name,
+                            onClick = { selectedMember = deviceId to name },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+            }
+        }
+    }
+
+    notice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text("互通确认") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { notice = null }) { Text("知道了") }
+            },
+        )
+    }
+}
+
+/**
+ * 选成员后的互通面板 + 说明/游客拦截弹窗（自有与上游模式共用）。
+ * 八项功能、绑定、邀请、付费入口都在 [InteropPanelScreen] 内；
+ * 本层只负责点击反馈弹窗，不发起请求、不绕过同意/付费门禁。
+ */
+@Composable
+private fun InteropPanelWithNotices(
+    memberName: String,
+    onBack: () -> Unit,
+    guestWithoutSession: Boolean,
+    accountEntryState: AccountEntryUiState,
+    onAccountClick: (() -> Unit)?,
+    onAccountLogoutClick: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    var notice by remember { mutableStateOf<String?>(null) }
+    var guestNotice by remember { mutableStateOf<String?>(null) }
+    fun guestBlock(actionTitle: String) {
+        guestNotice = "游客模式不能使用「$actionTitle」。绑定对方设备、" +
+            "邀请好友、付费开通和互通请求都需要先注册/登录；" +
+            "不会为游客创建账号，也不会发送任何注册信息。"
+    }
+
+    InteropPanelScreen(
+        memberName = memberName,
+        memberSubtitle = "互通确认 · 对方同意后才能查看",
+        statuses = emptyList(),
+        paidFeaturesUnlocked = false,
+        onPaidFeatureLockedClick = { feature ->
+            if (guestWithoutSession) {
+                guestBlock(feature.title)
+            } else {
+                notice = "「${feature.title}」是付费功能，¥50 一次性解锁后才能发起。" +
+                    "买的是本机使用权，对方仍需同意后才能查看。"
+            }
+        },
+        onFeatureClick = { feature ->
+            if (guestWithoutSession) {
+                guestBlock(feature.title)
+            } else {
+                notice = "「${feature.title}」需要对方同意：${feature.consentDetail}" +
+                    "发起请求功能接线中，本页暂不发送请求。"
+            }
+        },
+        onStopFeature = { },
+        onInviteClick = {
+            if (guestWithoutSession) {
+                guestBlock("邀请好友减免")
+            } else notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
+                "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
+                "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
+                "输入对方手机号。邀请页接线中，暂不能打开。"
+        },
+        onBindDeviceClick = {
+            if (guestWithoutSession) {
+                guestBlock("绑定对方设备")
+            } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
+                "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
+                "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
+                "授权在常设授权里设置。绑定页接线中，暂不能打开。"
+        },
+        accountEntryState = accountEntryState,
+        onAccountClick = {
+            if (onAccountClick != null) {
+                onAccountClick()
+            } else {
+                notice = accountNoticeText(accountEntryState)
+            }
+        },
+        onAccountLogoutClick = {
+            if (onAccountLogoutClick != null) {
+                onAccountLogoutClick()
+            } else {
+                notice = "退出登录接线中，暂不能退出。"
+            }
+        },
+        onBack = onBack,
+        modifier = modifier,
+    )
+
+    notice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { notice = null },
+            title = { Text("互通确认") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { notice = null }) { Text("知道了") }
+            },
+        )
+    }
+
+    guestNotice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { guestNotice = null },
+            title = { Text("先注册/登录") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        guestNotice = null
+                        if (onAccountClick != null) {
+                            onAccountClick()
+                        } else {
                             notice = accountNoticeText(accountEntryState)
                         }
                     },

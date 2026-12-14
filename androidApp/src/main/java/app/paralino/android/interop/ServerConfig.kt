@@ -4,6 +4,7 @@ import android.content.Context
 import app.paralino.android.interop.account.AccountClient
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.bind.BindClient
+import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.billing.BillingServerConfig
 import app.paralino.android.interop.billing.ClaimClient
 import app.paralino.android.interop.billing.InviteClient
@@ -105,6 +106,9 @@ object ServerConfig {
             authTokenProvider = authTokenProvider,
         ),
     )
+
+    /** 群组客户端：设备令牌由客户端内部经 /device/register 取得。 */
+    fun groupClient(context: Context): GroupClient = GroupClient(context)
 
     fun bindClient(
         authTokenProvider: () -> String? = { null },

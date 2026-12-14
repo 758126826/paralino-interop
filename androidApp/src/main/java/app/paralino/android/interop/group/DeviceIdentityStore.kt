@@ -1,0 +1,89 @@
+package app.paralino.android.interop.group
+
+import android.content.Context
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import android.util.Base64
+import java.security.KeyPairGenerator
+import java.security.KeyStore
+import java.security.spec.ECGenParameterSpec
+import java.util.UUID
+
+/**
+ * 本机设备身份（第二十四阶段）：relay /group/* 只认设备令牌
+ * （/device/register 签发），不认账号令牌。此前客户端没有现成的
+ * 设备注册/令牌注入（ScreenshotKeyClient 注释亦注明待接线），
+ * 这里补最小实现：
+ *
+ * - deviceId：首次生成随机 id 存应用私有 prefs，之后不变
+ *   （格式满足 relay DEVICE_ID_RE：字母数字与 _.:-）。
+ * - 公钥：Android Keystore EC P-256 密钥对（别名 [KEY_ALIAS]），
+ *   私钥不出 Keystore；公钥 SPKI DER base64 发给 relay。
+ *   同 deviceId + 同公钥重复注册是幂等的（relay 返回新令牌），
+ *   换公钥无旧令牌会被 relay 拒绝，防冒充。
+ * - 设备令牌本身不落盘：只在 [GroupClient] 内存里缓存，
+ *   过期/401 时重新走 /device/register 取得。
+ *
+ * 任一步失败抛 [DeviceIdentityException]（中文文案），由上层
+ * 转成页面提示，绝不崩溃、绝不伪造公钥凑数。
+ */
+class DeviceIdentityStore(context: Context) {
+
+    private val prefs = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** 本机 deviceId；首次调用生成并持久化。 */
+    @Synchronized
+    fun deviceId(): String {
+        prefs.getString(KEY_DEVICE_ID, null)
+            ?.takeIf { it.isNotBlank() }
+            ?.let { return it }
+        val created = "dev-" + UUID.randomUUID().toString().replace("-", "")
+        prefs.edit().putString(KEY_DEVICE_ID, created).apply()
+        return created
+    }
+
+    /** 本机公钥（SPKI DER，base64 标准编码）；无密钥时在 Keystore 生成。 */
+    @Synchronized
+    fun publicKeyBase64(): String {
+        return try {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+            val existing = keyStore.getCertificate(KEY_ALIAS)?.publicKey
+            val publicKey = existing ?: run {
+                val generator = KeyPairGenerator.getInstance(
+                    KeyProperties.KEY_ALGORITHM_EC,
+                    ANDROID_KEYSTORE,
+                )
+                generator.initialize(
+                    KeyGenParameterSpec.Builder(
+                        KEY_ALIAS,
+                        KeyProperties.PURPOSE_SIGN or KeyProperties.PURPOSE_VERIFY,
+                    )
+                        .setAlgorithmParameterSpec(ECGenParameterSpec("secp256r1"))
+                        .setDigests(KeyProperties.DIGEST_SHA256)
+                        .build(),
+                )
+                generator.generateKeyPair().public
+            }
+            Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
+        } catch (error: Exception) {
+            throw DeviceIdentityException(
+                "本机设备身份生成失败，请重启应用后再试",
+                error,
+            )
+        }
+    }
+
+    private companion object {
+        const val PREFS_NAME = "interop_device_identity"
+        const val KEY_DEVICE_ID = "device_id"
+        const val KEY_ALIAS = "mylove_device_identity_ec"
+        const val ANDROID_KEYSTORE = "AndroidKeyStore"
+    }
+}
+
+/** 设备身份不可用（Keystore 异常等）；[message] 为可直接展示的中文提示。 */
+class DeviceIdentityException(
+    message: String,
+    cause: Throwable? = null,
+) : Exception(message, cause)

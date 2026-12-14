@@ -35,9 +35,9 @@ import androidx.navigation3.ui.NavDisplay
 import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.GuestModeStore
-import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.navigation.MainNavHost
+import app.paralino.android.ui.navigation.OwnShellNavHost
 import app.paralino.android.ui.navigation.loggedOutEntries
 import app.paralino.android.ui.navigation.rememberAppEntryDecorators
 import app.paralino.core.resources.moko.*
@@ -167,14 +167,16 @@ fun RootApp(
 
         val session = ownSession
         if (session == null && isGuest && !guestWantsAuth) {
-            // 游客主界面：游客模式标识、地图卡、互通八项（点击拦截）、
-            // 注册/登录入口、退出游客模式。
-            OwnMainShellScreen(
+            // 游客主界面（第二十四阶段三卡落点）：群组/互通点击拦截
+            // 弹注册/登录提示，位置共享直达真实高德地图浏览。
+            OwnShellNavHost(
+                scaffoldState = scaffoldState,
                 maskedIdentifier = "",
-                onLogout = onExitGuestMode,
                 isGuest = true,
+                onLogout = onExitGuestMode,
                 onRegisterLoginClick = { guestWantsAuth = true },
                 onExitGuestMode = onExitGuestMode,
+                onOwnAccountLogout = onOwnLogout,
             )
         } else if (session == null) {
             AppStartScreen(
@@ -203,10 +205,14 @@ fun RootApp(
                     onOwnAccountLogout = onOwnLogout,
                 )
             } else {
-                // 上游数据层未就绪：中文空状态主壳，不崩溃、不跳上游登录。
-                OwnMainShellScreen(
+                // 上游数据层未就绪：自有主壳三卡直达群组/高德地图/
+                // 互通（自有服务器），不崩溃、不跳上游登录。
+                OwnShellNavHost(
+                    scaffoldState = scaffoldState,
                     maskedIdentifier = session.maskedIdentifier,
+                    isGuest = false,
                     onLogout = onOwnLogout,
+                    onOwnAccountLogout = onOwnLogout,
                 )
             }
         }

@@ -54,6 +54,13 @@ import app.paralino.core.ui.theme.AppColors
  * 点击任一提示先注册/登录并可跳账号页）、「注册/登录」入口与
  * 「退出游客模式」。游客只浏览，不创建账号、不上传任何信息；
  * 绑定/邀请/付费/互通请求一律拦截到注册/登录。
+ *
+ * 第二十四阶段三卡真实落点：群组卡 → [onGroupsClick]（自有群组页）、
+ * 位置共享卡 → [onMapClick]（真实高德地图页）、互通卡 →
+ * [onInteropClick]（互通面板宿主）。登录用户三卡直达；游客点
+ * 地图直达地图页浏览，点群组/互通（含八项任一）弹注册/登录
+ * 提示并可跳账号页。所有卡片可点、有「点这里进入」反馈文案，
+ * 不放死按钮；退出登录/退出游客模式保持可用。
  */
 @Composable
 fun OwnMainShellScreen(
@@ -63,6 +70,9 @@ fun OwnMainShellScreen(
     isGuest: Boolean = false,
     onRegisterLoginClick: () -> Unit = {},
     onExitGuestMode: () -> Unit = {},
+    onGroupsClick: () -> Unit = {},
+    onMapClick: () -> Unit = {},
+    onInteropClick: () -> Unit = {},
 ) {
     // 游客点击互通功能时的拦截提示（功能名），null 不弹窗。
     var guestBlockedFeature by remember { mutableStateOf<String?>(null) }
@@ -108,11 +118,21 @@ fun OwnMainShellScreen(
             }
             Spacer(Modifier.height(20.dp))
 
-            EmptyStateCard(
-                title = "地图",
-                body = "地图默认显示中国范围，可自由浏览。游客模式只看地图与" +
-                    "功能介绍，不上传你的位置；注册并与家人互相确认后，" +
-                    "对方位置才会显示在地图上。",
+            ClickableShellCard(
+                title = "群组",
+                body = "创建群组、邀请家人加入。游客模式不能使用群组，" +
+                    "点这里会提示先注册/登录。",
+                actionHint = "点这里进入",
+                onClick = { guestBlockedFeature = "群组" },
+            )
+            Spacer(Modifier.height(12.dp))
+            ClickableShellCard(
+                title = "位置共享",
+                body = "真实高德地图，默认显示中国范围，可自由浏览。" +
+                    "游客模式只看地图，不上传你的位置；注册并与家人" +
+                    "互相确认后，对方位置才会显示在地图上。",
+                actionHint = "点这里看地图",
+                onClick = onMapClick,
             )
             Spacer(Modifier.height(12.dp))
 
@@ -123,12 +143,29 @@ fun OwnMainShellScreen(
                 elevation = 1.dp,
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
-                    Text(
-                        text = "互通功能",
-                        style = MaterialTheme.typography.subtitle1.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .clickable { guestBlockedFeature = "互通" }
+                            .padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = "互通",
+                            style = MaterialTheme.typography.subtitle1.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                        Text(
+                            text = "点这里进入 ›",
+                            style = MaterialTheme.typography.body2.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                            color = AppColors.accentDark,
+                        )
+                    }
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = "绑定对方设备后，在对方同意下使用。游客可先看" +
@@ -218,23 +255,29 @@ fun OwnMainShellScreen(
             )
             Spacer(Modifier.height(20.dp))
 
-            EmptyStateCard(
+            ClickableShellCard(
                 title = "群组",
-                body = "还没有群组。群组功能正在迁移到自己的服务器，" +
-                    "接通后可在这里创建群组、邀请家人加入。",
+                body = "创建群组、把邀请码发给家人，或输入邀请码加入。" +
+                    "群组与成员都在自己的服务器上。",
+                actionHint = "点这里进入",
+                onClick = onGroupsClick,
             )
             Spacer(Modifier.height(12.dp))
-            EmptyStateCard(
+            ClickableShellCard(
                 title = "位置共享",
-                body = "位置共享正在迁移到自己的服务器。" +
-                    "接通后，互相确认的家人位置会显示在这里。",
+                body = "真实高德地图，默认显示中国范围，可查看本机位置；" +
+                    "互相确认的家人位置接通后会显示在地图上。",
+                actionHint = "点这里看地图",
+                onClick = onMapClick,
             )
             Spacer(Modifier.height(12.dp))
-            EmptyStateCard(
+            ClickableShellCard(
                 title = "互通",
-                body = "绑定对方设备后，可在对方同意下查看相册、屏幕、" +
-                    "摄像头等。免费截屏只显示右半边，左半边马赛克；" +
-                    "付费 ¥50 解锁完整截屏与摄像头/屏幕功能。",
+                body = "选一位群组成员，绑定对方设备后可在对方同意下查看" +
+                    "相册、屏幕、摄像头等。免费截屏只显示右半边，左半边" +
+                    "马赛克；付费 ¥50 解锁完整截屏与摄像头/屏幕功能。",
+                actionHint = "点这里进入",
+                onClick = onInteropClick,
             )
             Spacer(Modifier.height(24.dp))
             OutlinedButton(
@@ -255,9 +298,10 @@ fun OwnMainShellScreen(
             title = { Text("先注册/登录") },
             text = {
                 Text(
-                    "游客模式不能使用「$featureTitle」。绑定对方设备、邀请好友、" +
-                        "付费开通和互通请求都需要先注册/登录；注册后仍要对方" +
-                        "同意才能查看。游客浏览不会创建账号，也不会上传任何信息。",
+                    "游客模式不能使用「$featureTitle」。群组、绑定对方设备、" +
+                        "邀请好友、付费开通和互通请求都需要先注册/登录；" +
+                        "注册后仍要对方同意才能查看。地图可直接浏览，" +
+                        "游客浏览不会创建账号，也不会上传任何信息。",
                 )
             },
             confirmButton = {
@@ -278,19 +322,40 @@ fun OwnMainShellScreen(
 }
 
 @Composable
-private fun EmptyStateCard(title: String, body: String) {
+private fun ClickableShellCard(
+    title: String,
+    body: String,
+    actionHint: String,
+    onClick: () -> Unit,
+) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         elevation = 1.dp,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
-            Text(
-                text = title,
-                style = MaterialTheme.typography.subtitle1.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-            )
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = "$actionHint ›",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppColors.accentDark,
+                )
+            }
             Spacer(Modifier.height(6.dp))
             Text(
                 text = body,
