@@ -44,8 +44,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.android.interop.ui.InteropSecondaryButton
 import app.paralino.android.interop.ui.interopAccentContent
+import app.paralino.android.interop.vault.ScreenshotKeyState
 import app.paralino.android.interop.vault.VaultItem
 import app.paralino.android.interop.vault.VaultItemType
 import app.paralino.core.resources.CoreAppIcons
@@ -95,6 +97,12 @@ data class VaultLocationDetail(
  * @param videoContent 真实视频画面注入点（PlayerView）；null 时占位块。
  * @param onExport 确认导出后回调（上层走系统分享/保存，文件脱离加密保护）。
  * @param onDelete 确认删除后回调（上层删文件+索引并返回列表）。
+ * @param screenshotPaid 本机是否已付费（验签权益口径）；第十一阶段
+ *   ESCROWED 半屏截图据此显示付费提示或解锁重试入口。
+ * @param screenshotUnlocking 完整图解锁进行中（按钮禁用防重复申请）。
+ * @param onRetryScreenshotUnlock 手动重试解锁（接 ScreenshotUnlockManager.unlockOne）；
+ *   null 时只显示提示不显示按钮。
+ * @param onOpenPaywall 未付费时去付费页入口；null 时只显示提示。
  */
 @Composable
 fun VaultDetailScreen(
@@ -110,6 +118,10 @@ fun VaultDetailScreen(
     onBack: (() -> Unit)? = null,
     imageContent: (@Composable () -> Unit)? = null,
     videoContent: (@Composable () -> Unit)? = null,
+    screenshotPaid: Boolean = false,
+    screenshotUnlocking: Boolean = false,
+    onRetryScreenshotUnlock: (() -> Unit)? = null,
+    onOpenPaywall: (() -> Unit)? = null,
 ) {
     var showDeleteConfirm by remember(item.id) { mutableStateOf(false) }
     var showExportConfirm by remember(item.id) { mutableStateOf(false) }
@@ -189,6 +201,19 @@ fun VaultDetailScreen(
         }
         Spacer(Modifier.height(16.dp))
 
+        // 第十一阶段：已保存半屏截图的完整图解锁提示/重试入口。
+        if (item.type == VaultItemType.SCREENSHOT &&
+            item.screenshotKeyState == ScreenshotKeyState.ESCROWED
+        ) {
+            VaultScreenshotEscrowBanner(
+                paid = screenshotPaid,
+                unlocking = screenshotUnlocking,
+                onRetryUnlock = onRetryScreenshotUnlock,
+                onOpenPaywall = onOpenPaywall,
+            )
+            Spacer(Modifier.height(16.dp))
+        }
+
         VaultGrantInfoCard(item = item)
         Spacer(Modifier.height(16.dp))
 
@@ -255,6 +280,56 @@ fun VaultDetailScreen(
             },
             onDismiss = { showExportConfirm = false },
         )
+    }
+}
+
+/**
+ * 第十一阶段半屏截图横幅：未付费显示半屏 +「付费后可完整打开已保存
+ * 截图」提示（可去付费页）；已付费显示完整图待解锁 + 手动重试入口
+ * （自动解锁失败/离线遗留时用，失败保留半屏可再试）。
+ */
+@Composable
+private fun VaultScreenshotEscrowBanner(
+    paid: Boolean,
+    unlocking: Boolean,
+    onRetryUnlock: (() -> Unit)?,
+    onOpenPaywall: (() -> Unit)?,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(16.dp),
+    ) {
+        Text(
+            text = if (paid) {
+                ScreenshotEscrowCopy.UNLOCK_PENDING_HINT
+            } else {
+                ScreenshotEscrowCopy.LOCKED_HINT
+            },
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                lineHeight = 20.sp,
+            ),
+        )
+        if (!paid && onOpenPaywall != null) {
+            Spacer(Modifier.height(12.dp))
+            InteropSecondaryButton(
+                text = "付费解锁完整截图",
+                onClick = onOpenPaywall,
+                modifier = Modifier.fillMaxWidth(),
+            )
+        }
+        if (paid && onRetryUnlock != null) {
+            Spacer(Modifier.height(12.dp))
+            InteropSecondaryButton(
+                text = if (unlocking) "正在解锁完整图…" else "重试解锁完整图",
+                onClick = onRetryUnlock,
+                modifier = Modifier.fillMaxWidth(),
+                enabled = !unlocking,
+            )
+        }
     }
 }
 

@@ -1,0 +1,668 @@
+package app.paralino.android.interop.ui.invite
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.content.Intent
+import android.content.res.Configuration
+import android.widget.Toast
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.Icon
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Surface
+import androidx.compose.material.Text
+import androidx.compose.material.TextFieldDefaults
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardCapitalization
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.tooling.preview.Preview
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.InteropErrorBanner
+import app.paralino.android.interop.ui.InteropPrimaryButton
+import app.paralino.android.interop.ui.InteropSecondaryButton
+import app.paralino.android.interop.ui.billing.PAYWALL_PRICE_TEXT
+import app.paralino.android.interop.ui.billing.formatFenText
+import app.paralino.android.interop.ui.interopAccentContent
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
+import app.paralino.core.ui.theme.AppColors
+import app.paralino.core.ui.theme.AppTheme
+
+/**
+ * 邀请好友减免页（My Love 付费 ¥50 的邀请减免）。
+ *
+ * 规则定版：邀请一人减 ¥2，减免不封顶，邀满 25 人减 ¥50、应付为 0
+ * 免费开通；一机一码；被邀请人完成配对后才计入已邀请人数与减免
+ * （只注册未配对不计，防刷）。邀请页显示进度「已邀 N/25 人」。
+ * 减免只影响付费金额，不改变互通确认 / 对方同意 / 敏感内容屏蔽。
+ *
+ * 无状态 Composable：状态经 [InviteUiState] 下发（上层用 billing/
+ * InviteClient 拉 GET /invite/my-code + /invite/status 后映射），
+ * 动作经 [InviteActions] 上报；复制 / 系统分享是纯 UI 副作用，
+ * 本页内直接完成（同付费墙收款码保存到相册的做法），不经上层。
+ *
+ * 填写邀请码接线点：fork 内没有 interop 自己的注册页（登录走原作者
+ * Appwrite 流程），故本页含「填写邀请码」区供已注册用户补填；
+ * 注册 / 配对页接入时复用 [InviteCodeInputSection]，把填好的码经
+ * InviteClient.savePendingInviteCode 暂存，注册请求带 inviteCode
+ * 字段提交，成功后 clearPendingInviteCode。绑定后不可改，UI 明示。
+ */
+
+/** 邀请减免规则文案常量（与 billing/InviteClient 的分值一致，改规则两处同步）。 */
+const val INVITE_DISCOUNT_PER_PERSON_TEXT: String = "¥2"
+
+/** 免费开通所需邀请人数：25 人 × ¥2 = ¥50（原价减满）。 */
+const val INVITE_FREE_ACTIVATE_COUNT: Int = 25
+
+/** 邀请页加载状态。Loaded 的金额均为分，以服务器返回为准。 */
+sealed interface InviteLoadState {
+    data object Loading : InviteLoadState
+
+    data class Loaded(
+        /** 我的邀请码（服务器原样，复制 / 分享用此值）。 */
+        val myCode: String,
+        /** 已邀请成功人数（对方完成配对后计入）。 */
+        val invitedCount: Int = 0,
+        /** 可用减免分，0 = 暂无减免。 */
+        val availableDiscountFen: Long = 0L,
+        /** 应付分（原价 ¥50 减减免，钳制 0..5000；0 = 可免费开通）。 */
+        val payableFen: Long = 5000L,
+        /** 本机已绑定的好友邀请码；只知已绑不知码时为 null 且 [hasBoundInviter] 为 true。 */
+        val boundInviteCode: String? = null,
+        val hasBoundInviter: Boolean = false,
+    ) : InviteLoadState {
+        val hasDiscount: Boolean get() = availableDiscountFen > 0
+    }
+
+    data class Failed(val message: String) : InviteLoadState
+}
+
+/** 填写 / 绑定邀请码状态机。 */
+sealed interface InviteBindUiState {
+    data object Idle : InviteBindUiState
+    data object Binding : InviteBindUiState
+
+    /** 绑定成功（随后 loadState 应刷新为已绑，输入区让位给已绑展示）。 */
+    data class Bound(val boundCode: String) : InviteBindUiState
+
+    data class Failed(val message: String) : InviteBindUiState
+}
+
+data class InviteUiState(
+    val loadState: InviteLoadState = InviteLoadState.Loading,
+    /** 填写邀请码输入框文本（上层可规范化后回填，也可原样保留粘贴内容）。 */
+    val bindInput: String = "",
+    val bindState: InviteBindUiState = InviteBindUiState.Idle,
+) {
+    /** 绑定按钮可用：格式预检通过 + 非绑定中 + 尚未绑定。 */
+    val canBind: Boolean
+        get() {
+            // 注册 / 配对页复用填写区时 loadState 可能不是 Loaded，同样允许提交；
+            // 邀请页已绑状态由 hasBoundInviter 拦截。
+            val loaded = loadState as? InviteLoadState.Loaded
+            return loaded?.hasBoundInviter != true &&
+                bindState !is InviteBindUiState.Binding &&
+                bindState !is InviteBindUiState.Bound &&
+                isWellFormedInviteInput(bindInput)
+        }
+}
+
+/** 邀请码输入规范化（去空白 / 连字符、转大写），与 billing/InviteClient 口径一致。 */
+fun normalizeInviteInput(raw: String): String =
+    raw.replace(Regex("[\\s\\u3000\\-]"), "").uppercase()
+
+/** 输入格式预检：规范化后 4–32 位字母数字，只拦明显填错。 */
+fun isWellFormedInviteInput(raw: String): Boolean {
+    val code = normalizeInviteInput(raw)
+    return code.length in 4..32 && code.all { it in 'A'..'Z' || it in '0'..'9' }
+}
+
+interface InviteActions {
+    fun onBack()
+
+    /** 重新拉取我的邀请码与邀请状态（加载失败重试 / 下拉刷新均走此回调）。 */
+    fun onRefresh()
+
+    fun onBindInputChange(raw: String)
+
+    /**
+     * 提交绑定邀请码：上层调 InviteClient.bindInviteCode，
+     * 结果经 [InviteBindUiState] 回流；成功后刷新 loadState 为已绑。
+     */
+    fun onBindSubmit()
+}
+
+@Composable
+fun InviteScreen(
+    state: InviteUiState,
+    actions: InviteActions,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp, bottom = 32.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colors.surface)
+                    .clickable(onClick = actions::onBack),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = CoreAppIcons.ChevronLeft.asPainterResource(),
+                    contentDescription = "返回",
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "邀请好友减免",
+                    style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "邀请一人减 $INVITE_DISCOUNT_PER_PERSON_TEXT · 邀满 $INVITE_FREE_ACTIVATE_COUNT 人免费开通",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(20.dp))
+
+        when (val load = state.loadState) {
+            is InviteLoadState.Loading -> InviteLoadingCard()
+            is InviteLoadState.Failed -> {
+                InteropErrorBanner(text = load.message, onRetry = actions::onRefresh)
+                Spacer(Modifier.height(16.dp))
+                InviteRulesCard()
+            }
+            is InviteLoadState.Loaded -> {
+                MyInviteCodeCard(code = load.myCode)
+                Spacer(Modifier.height(16.dp))
+                InviteStatsCard(load = load)
+                Spacer(Modifier.height(16.dp))
+                InviteRulesCard()
+                Spacer(Modifier.height(16.dp))
+                InviteCodeInputSection(state = state, actions = actions)
+            }
+        }
+    }
+}
+
+/** 我的邀请码卡：大字展示 + 一键复制 + 系统分享。 */
+@Composable
+private fun MyInviteCodeCard(code: String) {
+    val context = LocalContext.current
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .shadow(elevation = 8.dp, shape = RoundedCornerShape(20.dp), spotColor = AppColors.accent)
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                width = 1.5.dp,
+                color = AppColors.accent.copy(alpha = 0.55f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .padding(20.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Icon(
+                painter = CoreAppIcons.PersonAdd.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = interopAccentContent(),
+            )
+            Spacer(Modifier.width(8.dp))
+            Text(
+                text = "我的邀请码",
+                style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+        Text(
+            text = code,
+            style = MaterialTheme.typography.h4.copy(
+                fontSize = 34.sp,
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 3.sp,
+                color = interopAccentContent(),
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 2,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "好友注册 / 配对时填这个码，完成配对后你减 $INVITE_DISCOUNT_PER_PERSON_TEXT。",
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+        ) {
+            InteropPrimaryButton(
+                text = "复制邀请码",
+                onClick = { copyInviteCode(context, code) },
+                modifier = Modifier.weight(1f),
+                icon = CoreAppIcons.ContentCopy.asPainterResource(),
+            )
+            InteropSecondaryButton(
+                text = "分享给好友",
+                onClick = { shareInviteCode(context, code) },
+                modifier = Modifier.weight(1f),
+            )
+        }
+    }
+}
+
+/** 已邀请人数 / 可用减免 / 应付金额三格统计。 */
+@Composable
+private fun InviteStatsCard(load: InviteLoadState.Loaded) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(20.dp),
+    ) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            InviteStatCell(
+                label = "邀请进度",
+                value = "${load.invitedCount} / $INVITE_FREE_ACTIVATE_COUNT 人",
+                modifier = Modifier.weight(1f),
+            )
+            InviteStatCell(
+                label = "可用减免",
+                value = formatFenText(load.availableDiscountFen),
+                modifier = Modifier.weight(1f),
+            )
+            InviteStatCell(
+                label = "应付金额",
+                value = formatFenText(load.payableFen),
+                modifier = Modifier.weight(1f),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = when {
+                load.payableFen <= 0L ->
+                    "已邀 ${load.invitedCount}/$INVITE_FREE_ACTIVATE_COUNT 人，" +
+                        "已减满 $PAYWALL_PRICE_TEXT，应付 ¥0，去付费墙点「免费开通」即可。"
+                load.hasDiscount ->
+                    "已邀 ${load.invitedCount}/$INVITE_FREE_ACTIVATE_COUNT 人，" +
+                        "原价 $PAYWALL_PRICE_TEXT，已减 ${formatFenText(load.availableDiscountFen)}，" +
+                        "付费时按应付 ${formatFenText(load.payableFen)} 付款；" +
+                        "邀满 $INVITE_FREE_ACTIVATE_COUNT 人免费开通。"
+                else ->
+                    "已邀 ${load.invitedCount}/$INVITE_FREE_ACTIVATE_COUNT 人，暂无减免。" +
+                        "邀请好友完成配对后，每人减 $INVITE_DISCOUNT_PER_PERSON_TEXT，" +
+                        "邀满 $INVITE_FREE_ACTIVATE_COUNT 人免费开通。"
+            },
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+    }
+}
+
+@Composable
+private fun InviteStatCell(label: String, value: String, modifier: Modifier = Modifier) {
+    Column(modifier = modifier, horizontalAlignment = Alignment.CenterHorizontally) {
+        Text(
+            text = value,
+            style = MaterialTheme.typography.h6.copy(
+                fontWeight = FontWeight.Bold,
+                color = interopAccentContent(),
+            ),
+            maxLines = 1,
+        )
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+    }
+}
+
+/** 规则说明（定版文案，防刷口径与服务器一致，不得弱化）。 */
+@Composable
+private fun InviteRulesCard() {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(20.dp),
+    ) {
+        Text(
+            text = "减免规则",
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(10.dp))
+        listOf(
+            "邀请一人减 $INVITE_DISCOUNT_PER_PERSON_TEXT，减免不封顶；" +
+                "邀满 $INVITE_FREE_ACTIVATE_COUNT 人减 $PAYWALL_PRICE_TEXT，应付为 0，免费开通。",
+            "好友填你的邀请码并完成配对后，才计入已邀请人数；只注册、未配对不计。",
+            "一台手机只能绑定一个邀请码，绑定后不能更改；不能填自己的邀请码。",
+            "同一台手机重复注册、自己邀请自己等刷减免行为不计入，查实将取消减免。",
+            "减免只减少付费金额；查看对方内容仍须对方同意，敏感内容屏蔽照常生效。",
+            "截屏免费半屏不受影响，付费后完整显示。",
+        ).forEach { rule ->
+            Row(modifier = Modifier.padding(vertical = 3.dp)) {
+                Text(
+                    text = "·",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.Bold,
+                        color = interopAccentContent(),
+                    ),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = rule,
+                    style = MaterialTheme.typography.body2.copy(
+                        lineHeight = 19.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                    ),
+                )
+            }
+        }
+    }
+}
+
+/**
+ * 填写邀请码区（可选填）：邀请页补填与注册 / 配对页接入共用。
+ * 已绑定时只展示已绑状态，不再给输入框（绑定后不可改）。
+ */
+@Composable
+fun InviteCodeInputSection(
+    state: InviteUiState,
+    actions: InviteActions,
+    modifier: Modifier = Modifier,
+) {
+    val load = state.loadState as? InviteLoadState.Loaded
+    val bindState = state.bindState
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(20.dp),
+    ) {
+        Text(
+            text = "填写好友的邀请码（可选）",
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = "是好友邀请你来的，填好友的邀请码；没有邀请人可不填。" +
+                "一台手机只能绑定一次，绑定后不能更改，请核对无误再提交。",
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+
+        val boundCode = (bindState as? InviteBindUiState.Bound)?.boundCode
+            ?: load?.boundInviteCode
+        if (load?.hasBoundInviter == true || bindState is InviteBindUiState.Bound) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    painter = CoreAppIcons.CheckCircle.asPainterResource(),
+                    contentDescription = null,
+                    modifier = Modifier.size(20.dp),
+                    tint = interopAccentContent(),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = if (boundCode != null) {
+                        "已绑定邀请码 $boundCode，不能更改。"
+                    } else {
+                        "已绑定好友的邀请码，不能更改。"
+                    },
+                    style = MaterialTheme.typography.body2.copy(fontWeight = FontWeight.SemiBold),
+                )
+            }
+            return@Column
+        }
+
+        OutlinedTextField(
+            value = state.bindInput,
+            onValueChange = actions::onBindInputChange,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 56.dp),
+            enabled = bindState !is InviteBindUiState.Binding,
+            singleLine = true,
+            label = { Text("好友的邀请码") },
+            placeholder = { Text("粘贴好友发你的邀请码") },
+            keyboardOptions = KeyboardOptions(
+                capitalization = KeyboardCapitalization.Characters,
+                keyboardType = KeyboardType.Ascii,
+                autoCorrect = false,
+            ),
+            shape = RoundedCornerShape(14.dp),
+            colors = TextFieldDefaults.outlinedTextFieldColors(
+                focusedBorderColor = interopAccentContent(),
+                focusedLabelColor = interopAccentContent(),
+                cursorColor = interopAccentContent(),
+            ),
+            textStyle = MaterialTheme.typography.subtitle1.copy(
+                fontWeight = FontWeight.Bold,
+                letterSpacing = 1.sp,
+            ),
+        )
+        Spacer(Modifier.height(12.dp))
+
+        when (bindState) {
+            is InviteBindUiState.Binding -> {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    CircularProgressIndicator(
+                        modifier = Modifier.size(20.dp),
+                        color = interopAccentContent(),
+                        strokeWidth = 2.5.dp,
+                    )
+                    Spacer(Modifier.width(10.dp))
+                    Text(
+                        text = "正在绑定…",
+                        style = MaterialTheme.typography.body2.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                    )
+                }
+                Spacer(Modifier.height(12.dp))
+            }
+            is InviteBindUiState.Failed -> {
+                InteropErrorBanner(text = bindState.message)
+                Spacer(Modifier.height(12.dp))
+            }
+            is InviteBindUiState.Idle, is InviteBindUiState.Bound -> Unit
+        }
+
+        InteropPrimaryButton(
+            text = if (bindState is InviteBindUiState.Binding) "正在绑定…" else "绑定邀请码",
+            onClick = actions::onBindSubmit,
+            enabled = state.canBind,
+            modifier = Modifier.fillMaxWidth(),
+        )
+        if (state.bindInput.isNotEmpty() && !isWellFormedInviteInput(state.bindInput)) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "邀请码还没填完整或格式不对，可直接粘贴好友发的整串邀请码。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+            )
+        }
+    }
+}
+
+@Composable
+private fun InviteLoadingCard() {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(20.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        CircularProgressIndicator(
+            modifier = Modifier.size(24.dp),
+            color = interopAccentContent(),
+            strokeWidth = 3.dp,
+        )
+        Spacer(Modifier.width(14.dp))
+        Text(
+            text = "正在加载邀请码…",
+            style = MaterialTheme.typography.body2.copy(fontWeight = FontWeight.SemiBold),
+        )
+    }
+}
+
+/** 一键复制邀请码到剪贴板并 Toast 反馈（邀请码不是密钥，可明文复制）。 */
+private fun copyInviteCode(context: Context, code: String) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (clipboard == null) {
+        Toast.makeText(context, "复制失败，请长按邀请码手动复制", Toast.LENGTH_SHORT).show()
+        return
+    }
+    clipboard.setPrimaryClip(ClipData.newPlainText("My Love 邀请码", code))
+    Toast.makeText(context, "邀请码已复制", Toast.LENGTH_SHORT).show()
+}
+
+/** 系统分享邀请文案（只承诺邀请方减免，不虚构被邀请人优惠）。 */
+private fun shareInviteCode(context: Context, code: String) {
+    val text = "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
+        "注册 / 配对时填写我的邀请码：$code，完成配对后我可获得付费减免。"
+    val intent = Intent(Intent.ACTION_SEND).apply {
+        type = "text/plain"
+        putExtra(Intent.EXTRA_TEXT, text)
+    }
+    runCatching {
+        context.startActivity(Intent.createChooser(intent, "分享邀请码"))
+    }.onFailure {
+        Toast.makeText(context, "没有可用的分享应用，请复制邀请码发给好友", Toast.LENGTH_SHORT).show()
+    }
+}
+
+private val previewInviteActions = object : InviteActions {
+    override fun onBack() = Unit
+    override fun onRefresh() = Unit
+    override fun onBindInputChange(raw: String) = Unit
+    override fun onBindSubmit() = Unit
+}
+
+@Preview(name = "邀请页 · 有减免浅色", showBackground = true, heightDp = 1200)
+@Composable
+private fun InvitePreviewLoaded() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            InviteScreen(
+                state = InviteUiState(
+                    loadState = InviteLoadState.Loaded(
+                        myCode = "ML8K2P9Q",
+                        invitedCount = 5,
+                        availableDiscountFen = 1000L,
+                        payableFen = 4000L,
+                    ),
+                ),
+                actions = previewInviteActions,
+            )
+        }
+    }
+}
+
+@Preview(
+    name = "邀请页 · 已绑定深色",
+    showBackground = true,
+    heightDp = 1200,
+    uiMode = Configuration.UI_MODE_NIGHT_YES,
+)
+@Composable
+private fun InvitePreviewBoundDark() {
+    AppTheme(useDarkTheme = true) {
+        Surface(color = MaterialTheme.colors.background) {
+            InviteScreen(
+                state = InviteUiState(
+                    loadState = InviteLoadState.Loaded(
+                        myCode = "ML8K2P9Q",
+                        invitedCount = 0,
+                        boundInviteCode = "FRIEND01",
+                        hasBoundInviter = true,
+                    ),
+                ),
+                actions = previewInviteActions,
+            )
+        }
+    }
+}
+
+@Preview(name = "邀请页 · 加载失败", showBackground = true, heightDp = 800)
+@Composable
+private fun InvitePreviewFailed() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            InviteScreen(
+                state = InviteUiState(
+                    loadState = InviteLoadState.Failed("网络连接失败，请检查网络后重试"),
+                ),
+                actions = previewInviteActions,
+            )
+        }
+    }
+}

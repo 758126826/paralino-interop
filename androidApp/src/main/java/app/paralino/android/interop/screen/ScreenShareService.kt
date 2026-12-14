@@ -21,8 +21,11 @@ import android.os.IBinder
 import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.billing.CaptureQuality
 import app.paralino.android.interop.notification.CompactShareNotification
+import app.paralino.android.interop.vault.ScreenshotKeyState
 import java.io.ByteArrayOutputStream
+import java.util.UUID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,6 +33,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeout
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
  * 实时屏幕共享 / 单帧截屏的前台服务。
@@ -45,6 +49,9 @@ import kotlinx.coroutines.withTimeout
  * - 屏蔽在源头（第五阶段）：截屏帧先停 projection，再经 MaskingGate 打码后
  *   才编码回传；原文不传输、不保存、不进日志。屏蔽启用而 MaskingGate 未注入/
  *   打码失败/超时 → 截屏失败报错，绝不发送原文（fail-closed）。
+ * - 第十一阶段：免费截屏 + 对方同意保存时，屏蔽后完整图加密成密文随
+ *   半屏预览回传，密钥由本机直传 relay 托管（不经观看方明文）；
+ *   付费后观看方可解锁已保存的半屏截图。托管失败/未同意保存只发半屏。
  *   实时帧同理：屏蔽启用而帧接收端未接入打码时直接丢帧。
  * - 停止/销毁时释放 VirtualDisplay、ImageReader、MediaProjection，并回调审计。
  *
@@ -224,41 +231,113 @@ class ScreenShareService : Service() {
     }
 
     /**
-     * 截屏打码 + 编码（后台线程）。顺序不可换：先打码，后编码发送；
+     * 截屏打码 + 编码 + 完整图托管（后台线程，第十一阶段）。
+     * 顺序不可换：先敏感屏蔽，再半屏/完整分流，后编码；
      * 原文 Bitmap 编码前不产生任何字节流。异常向上抛，由调用方转失败结果。
+     *
+     * 免费 + 同意保存：完整图（已屏蔽）JPEG 加密为密文，密钥由本机
+     * 直传 relay 托管成功后才把密文放入结果；托管器未注入/失败/超时
+     * 一律丢弃密文与密钥，只回半屏预览（状态 NONE），不冒充可解锁。
+     * 未同意保存不产密文不托管；付费直接完整图、无需托管。
      */
-    private suspend fun maskAndEncodeScreenshot(raw: Bitmap): ByteArray {
+    private suspend fun maskAndEncodeScreenshot(raw: Bitmap): ScreenshotCaptureResult {
         val settings = ScreenShareRuntime.maskingSettings()
         val foregroundPackage = runCatching {
             (ScreenShareRuntime.foregroundPackageProvider
                 ?: UsageStatsForegroundPackageProvider(this))
                 .currentForegroundPackage()
         }.getOrNull()
-        var masked: Bitmap? = null
+        // 完整度认验签权益；未注入/异常一律免费半屏，不给完整图明文。
+        val quality = runCatching {
+            ScreenShareRuntime.captureQualityProvider?.invoke()
+        }.getOrNull() ?: CaptureQuality.HALF_FREE
+        // 保存同意认本次票据；未注入/异常一律未同意，不产完整图密文。
+        val saveAllowed = runCatching {
+            ScreenShareRuntime.screenshotSaveAllowedProvider?.invoke()
+        }.getOrNull() ?: false
+        var prepared: PreparedScreenshotBitmaps? = null
         try {
-            val maskedBitmap = withTimeout(ScreenMaskingPolicy.SCREENSHOT_TIMEOUT_MS) {
-                maskScreenshotBitmap(
+            val bitmaps = withTimeout(ScreenMaskingPolicy.SCREENSHOT_TIMEOUT_MS) {
+                prepareScreenshotBitmaps(
                     bitmap = raw,
                     gate = ScreenShareRuntime.maskingGate,
                     settings = settings,
                     foregroundPackage = foregroundPackage,
-                    // 完整度认验签权益；未注入/异常一律免费半屏，不给完整图。
-                    quality = runCatching {
-                        ScreenShareRuntime.captureQualityProvider?.invoke()
-                    }.getOrNull() ?: app.paralino.android.interop.billing.CaptureQuality.HALF_FREE,
+                    quality = quality,
+                    saveAllowed = saveAllowed,
                 )
             }
-            masked = maskedBitmap
-            return bitmapToJpeg(maskedBitmap)
+            prepared = bitmaps
+            val previewJpeg = bitmapToJpeg(bitmaps.preview)
+            val fullMasked = bitmaps.fullMasked
+                ?: return ScreenshotCaptureResult(
+                    previewJpeg = previewJpeg,
+                    quality = quality,
+                )
+            return escrowFullImage(previewJpeg, fullMasked, quality)
         } finally {
-            // 原文与打码图用完即回收，不留内存副本。
-            if (masked !== raw && !raw.isRecycled) raw.recycle()
-            masked?.takeIf { !it.isRecycled }?.recycle()
+            // 原文与打码图用完即回收（互不相同的每一张只回收一次）。
+            val bitmaps = prepared
+            listOfNotNull(raw, bitmaps?.preview, bitmaps?.fullMasked)
+                .distinct()
+                .forEach { bitmap ->
+                    if (!bitmap.isRecycled) bitmap.recycle()
+                }
         }
     }
 
-    /** 单帧收尾：回调结果（打码后 JPEG 或失败）并停服务；只执行一次。 */
-    private fun finishSingleShot(result: Result<ByteArray>) {
+    /**
+     * 完整图加密 + 密钥托管。托管成功才返回带密文的结果；
+     * 任何失败（无托管器/断网/超时/服务器拒绝）丢弃密文只回半屏，
+     * 密钥与完整图明文字节清零。完整图已敏感屏蔽，付费不恢复。
+     */
+    private suspend fun escrowFullImage(
+        previewJpeg: ByteArray,
+        fullMasked: Bitmap,
+        quality: CaptureQuality,
+    ): ScreenshotCaptureResult {
+        val previewOnly = ScreenshotCaptureResult(
+            previewJpeg = previewJpeg,
+            quality = quality,
+        )
+        val escrower = ScreenShareRuntime.screenshotKeyEscrower ?: return previewOnly
+        val requesterDeviceId = peerDeviceId?.takeIf { it.isNotBlank() }
+            ?: return previewOnly
+        val screenshotId = UUID.randomUUID().toString()
+        var fullJpeg: ByteArray? = null
+        var encrypted: ScreenshotFullImageCrypto.EncryptedFullImage? = null
+        return try {
+            fullJpeg = bitmapToJpeg(fullMasked)
+            val enc = ScreenshotFullImageCrypto.encrypt(screenshotId, fullJpeg)
+            encrypted = enc
+            val escrowed = withTimeoutOrNull(ESCROW_TIMEOUT_MS) {
+                escrower.escrow(screenshotId, requesterDeviceId, enc.key)
+                true
+            } ?: false
+            if (!escrowed) {
+                previewOnly
+            } else {
+                ScreenshotCaptureResult(
+                    previewJpeg = previewJpeg,
+                    fullImageCiphertext = enc.ciphertext,
+                    screenshotId = screenshotId,
+                    keyState = ScreenshotKeyState.ESCROWED,
+                    quality = quality,
+                )
+            }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Throwable) {
+            // 托管失败不拖垮截屏：半屏预览照常回传，完整图不可恢复。
+            previewOnly
+        } finally {
+            encrypted?.key?.fill(0)
+            fullJpeg?.fill(0)
+        }
+    }
+
+    /** 单帧收尾：回调结果（预览 + 可选完整图密文，或失败）并停服务；只执行一次。 */
+    private fun finishSingleShot(result: Result<ScreenshotCaptureResult>) {
         val callback = ScreenShareRuntime.singleShotCallback
         ScreenShareRuntime.singleShotCallback = null
         stopping = true
@@ -389,6 +468,9 @@ class ScreenShareService : Service() {
         private const val NOTIFICATION_ID = 0x1A7E
         private const val REQUEST_STOP = 1
         private const val MAX_IMAGES = 2
+
+        /** 密钥托管网络超时；超时丢弃密文只发半屏，不无限等服务器。 */
+        private const val ESCROW_TIMEOUT_MS = 20_000L
 
         /**
          * 启动实时共享。[resultCode]/[data] 必须来自本次

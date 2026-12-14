@@ -71,6 +71,7 @@ import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
+import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
@@ -220,7 +221,7 @@ color = interopAccentContent(),
 modifier = Modifier.padding(bottom = 6.dp),
 )
 Text(
-text = PAYWALL_PRICE_YUAN.toString(),
+text = state.inviteDiscount.payableText.removePrefix("¥"),
 style = MaterialTheme.typography.h3.copy(
 fontSize = 44.sp,
 fontWeight = FontWeight.Bold,
@@ -239,11 +240,77 @@ modifier = Modifier.padding(bottom = 8.dp),
 }
 Spacer(Modifier.height(6.dp))
 Text(
-text = "一次付款，长期有效（默认永久解锁），没有自动续费。",
+text = if (state.inviteDiscount.isFreeActivate) {
+"已邀满 25 人，免费开通，长期有效（默认永久解锁），没有自动续费。"
+} else {
+"一次付款，长期有效（默认永久解锁），没有自动续费。"
+},
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
 )
+// 邀请减免明细：有减免才显示原价 / 减免 / 应付三行，无减免不显示减免行
+if (state.inviteDiscount.hasDiscount) {
+Spacer(Modifier.height(14.dp))
+InvitePriceBreakdown(discount = state.inviteDiscount)
+} else if (state.inviteDiscount.loadFailed) {
+Spacer(Modifier.height(10.dp))
+Text(
+text = "邀请减免加载失败，暂按原价 $PAYWALL_PRICE_TEXT 显示；如已有减免，请稍后刷新或去邀请页查看后再付款。",
+style = MaterialTheme.typography.body2.copy(
+fontSize = 12.5.sp,
+lineHeight = 18.sp,
+color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+),
+)
+}
+if (state.config.inviteEntryEnabled) {
+Spacer(Modifier.height(14.dp))
+Row(
+modifier = Modifier
+.fillMaxWidth()
+.heightIn(min = 48.dp)
+.clip(RoundedCornerShape(14.dp))
+.background(AppColors.accent.copy(alpha = 0.12f))
+.clickable(onClick = actions::onOpenInvite)
+.padding(horizontal = 14.dp),
+verticalAlignment = Alignment.CenterVertically,
+) {
+Icon(
+painter = CoreAppIcons.PersonAdd.asPainterResource(),
+contentDescription = null,
+modifier = Modifier.size(20.dp),
+tint = interopAccentContent(),
+)
+Spacer(Modifier.width(10.dp))
+Column(modifier = Modifier.weight(1f)) {
+Text(
+text = "邀请好友减免",
+style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
+)
+Text(
+text = if (state.inviteDiscount.isFreeActivate) {
+"已邀 ${state.inviteDiscount.invitedCount}/25 人，已减满 ¥50，可免费开通"
+} else if (state.inviteDiscount.hasDiscount) {
+"已邀 ${state.inviteDiscount.invitedCount}/25 人，已减 " +
+"${state.inviteDiscount.discountText}，邀满 25 人免费开通"
+} else {
+"邀请一人减 ¥2，邀满 25 人免费开通"
+},
+style = MaterialTheme.typography.body2.copy(
+fontSize = 12.5.sp,
+color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+),
+)
+}
+Icon(
+painter = CoreAppIcons.ChevronRight.asPainterResource(),
+contentDescription = null,
+modifier = Modifier.size(20.dp),
+tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+)
+}
+}
 }
 
 Spacer(Modifier.height(20.dp))
@@ -303,7 +370,9 @@ style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
 Spacer(Modifier.height(2.dp))
 Text(
 text = if (feature == app.paralino.android.interop.ui.InteropFeature.SCREEN_CAPTURE) {
-"未付费可免费截屏，只显示右半边、左半边马赛克；付费后完整显示。对方同意与系统弹窗照常。"
+"未付费可免费截屏，只显示右半边、左半边马赛克；付费后完整显示。" +
+ScreenshotEscrowCopy.PAYWALL_SELLING_POINT +
+"。对方同意与系统弹窗照常，验证码等敏感内容屏蔽永久生效。"
 } else {
 feature.consentDetail
 },
@@ -394,12 +463,36 @@ return
 
 // 官方商户支付：开关默认关，关时完全不渲染官方支付按钮（方案一定版）
 if (!state.config.officialPaymentEnabled) {
-// 主路径：真实收款码（扫码付 ¥50）→ 提交交易单号 → 自动开通；
-// 激活码兑换保留为并行入口（此前两区只定义未接线，本次接上）。
+// 主路径：真实收款码（扫码付应付）→ 提交交易单号 → 自动开通；
+// 激活码兑换保留为并行入口。应付为 0（邀满 25 人）时只展示
+// 「免费开通」，隐藏收款码与单号提交区（单号金额范围 1..5000）。
+if (state.inviteDiscount.isFreeActivate) {
+FreeActivateSection(state = state, actions = actions)
+} else {
 PurchaseQrSection(state = state, actions = actions)
 Spacer(Modifier.height(16.dp))
 ClaimSubmitSection(state = state, actions = actions)
+}
 Spacer(Modifier.height(16.dp))
+ActivationCodeSection(state = state, actions = actions)
+Spacer(Modifier.height(16.dp))
+RestorePurchaseSection(state = state, actions = actions)
+Spacer(Modifier.height(16.dp))
+Text(
+text = REFUND_POLICY_PLACEHOLDER,
+style = MaterialTheme.typography.body2.copy(
+fontSize = 12.5.sp,
+lineHeight = 18.sp,
+color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+),
+)
+return
+}
+
+// 应付为 0 时不拉起官方支付，只展示「免费开通」
+if (state.inviteDiscount.isFreeActivate) {
+FreeActivateSection(state = state, actions = actions)
+Spacer(Modifier.height(18.dp))
 ActivationCodeSection(state = state, actions = actions)
 Spacer(Modifier.height(16.dp))
 RestorePurchaseSection(state = state, actions = actions)
@@ -482,7 +575,7 @@ AgreementLink(text = "《隐私政策》", onClick = actions::onOpenPrivacy)
 Spacer(Modifier.height(10.dp))
 
 InteropPrimaryButton(
-text = "用${state.selectedProvider.label}支付 $PAYWALL_PRICE_TEXT",
+text = "用${state.selectedProvider.label}支付 ${state.inviteDiscount.payableText}",
 onClick = { actions.onPay(state.selectedProvider)},
 enabled = state.canPay,
 modifier = Modifier.fillMaxWidth(),
@@ -1261,13 +1354,22 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
             .padding(20.dp),
     ) {
         Text(
-            text = "扫码付款购买（$PAYWALL_PRICE_TEXT）",
+            text = "扫码付款购买（应付 ${state.inviteDiscount.payableText}）",
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(12.dp))
 
         // 四步引导（定版文案）：扫码 → 复制单号 → 提交 → 自动开通
-        PurchaseStepRow(step = "1", text = "扫下方收款码，付款 $PAYWALL_PRICE_TEXT（付款前核对金额与收款人）。")
+        PurchaseStepRow(
+            step = "1",
+            text = if (state.inviteDiscount.hasDiscount) {
+                "扫下方收款码，付款金额改为应付 ${state.inviteDiscount.payableText}" +
+                    "（原价 $PAYWALL_PRICE_TEXT，邀请减免 ${state.inviteDiscount.discountText}；" +
+                    "付款前核对金额与收款人）。"
+            } else {
+                "扫下方收款码，付款 $PAYWALL_PRICE_TEXT（付款前核对金额与收款人）。"
+            },
+        )
         PurchaseStepRow(step = "2", text = "在微信 / 支付宝账单里找到这笔付款，复制交易单号。")
         PurchaseStepRow(step = "3", text = "在下方「提交交易单号」处粘贴单号并提交。")
         PurchaseStepRow(step = "4", text = "提交后自动开通。")
@@ -1327,11 +1429,11 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         }
         Spacer(Modifier.height(16.dp))
 
-        QrImageCard(provider = state.selectedProvider)
+        QrImageCard(provider = state.selectedProvider, payableText = state.inviteDiscount.payableText)
         Spacer(Modifier.height(14.dp))
 
         Text(
-            text = "扫码付款 $PAYWALL_PRICE_TEXT 后，在下方提交交易单号",
+            text = "扫码付款 ${state.inviteDiscount.payableText} 后，在下方提交交易单号",
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
                 color = interopAccentContent(),
@@ -1340,7 +1442,8 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "一次性解锁摄像头与实时屏幕，截屏由免费半屏升级为完整显示，长期有效，没有自动续费。付款前请核对金额为 $PAYWALL_PRICE_TEXT。",
+            text = "一次性解锁摄像头与实时屏幕，截屏由免费半屏升级为完整显示，长期有效，没有自动续费。" +
+                "付款前请核对金额为应付 ${state.inviteDiscount.payableText}。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -1459,7 +1562,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
  */
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun QrImageCard(provider: PayProvider) {
+private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRICE_TEXT) {
     var showEnlarged by remember(provider) { mutableStateOf(false) }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -1493,7 +1596,7 @@ private fun QrImageCard(provider: PayProvider) {
                     PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
                 },
             ),
-            contentDescription = "$label，金额 $PAYWALL_PRICE_TEXT，点击放大，长按保存到相册",
+            contentDescription = "$label，应付金额 $payableText，点击放大，长按保存到相册",
             modifier = Modifier
                 .fillMaxWidth(0.78f)
                 .aspectRatio(1f),
@@ -1509,7 +1612,7 @@ private fun QrImageCard(provider: PayProvider) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "金额 $PAYWALL_PRICE_TEXT · 点击放大 · 长按保存到相册",
+            text = "应付金额 $payableText · 点击放大 · 长按保存到相册",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = Color(0xFF607D8B),
@@ -1517,13 +1620,13 @@ private fun QrImageCard(provider: PayProvider) {
         )
     }
     if (showEnlarged) {
-        QrEnlargeDialog(provider = provider, onDismiss = { showEnlarged = false })
+        QrEnlargeDialog(provider = provider, payableText = payableText, onDismiss = { showEnlarged = false })
     }
 }
 
 /** 收款码放大对话框：大图白底完整展示 + 保存到相册 + 关闭。 */
 @Composable
-private fun QrEnlargeDialog(provider: PayProvider, onDismiss: () -> Unit) {
+private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismiss: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val label = when (provider) {
@@ -1540,7 +1643,7 @@ private fun QrEnlargeDialog(provider: PayProvider, onDismiss: () -> Unit) {
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "$label · $PAYWALL_PRICE_TEXT",
+                text = "$label · 应付 $payableText",
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                     color = Color(0xFF263238),
@@ -1554,7 +1657,7 @@ private fun QrEnlargeDialog(provider: PayProvider, onDismiss: () -> Unit) {
                         PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
                     },
                 ),
-                contentDescription = "$label大图，金额 $PAYWALL_PRICE_TEXT",
+                contentDescription = "${label}大图，应付金额 $payableText",
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f),
@@ -1562,7 +1665,7 @@ private fun QrEnlargeDialog(provider: PayProvider, onDismiss: () -> Unit) {
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "用另一台手机扫码，或保存到相册后用微信 / 支付宝扫一扫识别。付款前核对金额为 $PAYWALL_PRICE_TEXT。",
+                text = "用另一台手机扫码，或保存到相册后用微信 / 支付宝扫一扫识别。付款金额请改为应付 $payableText，付款前核对金额与收款人。",
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -1632,7 +1735,8 @@ private suspend fun saveQrImageToGallery(context: Context, provider: PayProvider
 }
 
 /**
- * 交易单号提交区（主开通路径）：渠道选择、单号粘贴输入、金额固定 ¥50、
+ * 交易单号提交区（主开通路径）：渠道选择、单号粘贴输入、应付金额
+ * （原价 ¥50 减邀请减免，应付 1..5000 分；应付为 0 时本区隐藏、走免费开通）、
  * 付款时间默认现在可改、提交与状态展示（提交成功即自动开通；
  * pending 仅异常兜底显示处理中可刷新；已拒绝带原因可重新提交）。
  * 诚实文案：自动开通 + 虚假单号查实封禁，不声称向渠道核实真伪。
@@ -1793,26 +1897,48 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
         }
         Spacer(Modifier.height(14.dp))
 
-        // 金额固定展示（不可改，与服务器 amountFen=5000 一致）
+        // 应付金额展示（不可改：原价 ¥50 减邀请减免，与服务器应付分一致，
+        // 提交时 amountFen 传应付分，服务器按自身邀请记录复核）
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "应付金额",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+                if (state.inviteDiscount.hasDiscount) {
+                    Text(
+                        text = "原价 ${state.inviteDiscount.baseText} · " +
+                            "邀请减免 -${state.inviteDiscount.discountText}",
+                        style = MaterialTheme.typography.body2.copy(
+                            fontSize = 12.5.sp,
+                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                        ),
+                    )
+                }
+            }
             Text(
-                text = "付款金额",
-                style = MaterialTheme.typography.body2.copy(
-                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = PAYWALL_PRICE_TEXT,
+                text = state.inviteDiscount.payableText,
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                     color = interopAccentContent(),
                 ),
             )
         }
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "请确认这笔付款的金额为应付 ${state.inviteDiscount.payableText}；" +
+                "金额对不上时提交不会开通，请勿重复付款，联系作者 JL39023 核对。",
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
         Spacer(Modifier.height(14.dp))
 
         OutlinedTextField(
@@ -1975,6 +2101,150 @@ private fun showPaidAtPicker(
         calendar.get(Calendar.MONTH),
         calendar.get(Calendar.DAY_OF_MONTH),
     ).show()
+}
+
+/**
+ * 免费开通区：应付为 0（邀满 25 人减 ¥50）时展示，替代收款码与
+ * 单号提交区。点击经 [PaywallActions.onFreeActivate] 调服务器
+ * POST /invite/free-activate，成功只认服务器签发并验签保存的权益。
+ */
+@Composable
+private fun FreeActivateSection(state: PaywallUiState, actions: PaywallActions) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(20.dp),
+    ) {
+        Text(
+            text = "已邀满 25 人，免费开通",
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = "邀请减免已减满 $PAYWALL_PRICE_TEXT，应付 ¥0，不用付款、" +
+                "不用提交交易单号。点下方按钮即可开通，长期有效。",
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                lineHeight = 18.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+        Spacer(Modifier.height(14.dp))
+        when (val freeState = state.freeActivateState) {
+            is FreeActivateUiState.Failed -> {
+                InteropErrorBanner(text = freeState.message)
+                Spacer(Modifier.height(12.dp))
+            }
+            is FreeActivateUiState.Success -> {
+                Text(
+                    text = "已免费开通，正在刷新解锁状态…",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = interopAccentContent(),
+                    ),
+                )
+                Spacer(Modifier.height(12.dp))
+            }
+            else -> Unit
+        }
+        InteropPrimaryButton(
+            text = when (state.freeActivateState) {
+                is FreeActivateUiState.Activating -> "正在免费开通…"
+                is FreeActivateUiState.Success -> "已免费开通"
+                else -> "免费开通"
+            },
+            onClick = actions::onFreeActivate,
+            enabled = state.canFreeActivate,
+            modifier = Modifier.fillMaxWidth(),
+        )
+    }
+}
+
+/** 价格明细三行：原价 / 邀请减免 / 应付（真实减免，不做划线原价营销）。 */
+@Composable
+private fun InvitePriceBreakdown(discount: InviteDiscountUiState) {
+    Column(modifier = Modifier.fillMaxWidth()) {
+        InvitePriceRow(label = "原价", value = discount.baseText)
+        InvitePriceRow(
+            label = "邀请减免（已邀 ${discount.invitedCount}/25 人）",
+            value = "-${discount.discountText}",
+        )
+        InvitePriceRow(label = "应付金额", value = discount.payableText, bold = true)
+    }
+}
+
+@Composable
+private fun InvitePriceRow(label: String, value: String, bold: Boolean = false) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.body2.copy(
+                fontWeight = if (bold) FontWeight.Bold else FontWeight.Normal,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+            ),
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.body2.copy(
+                fontWeight = FontWeight.Bold,
+                color = if (bold) {
+                    interopAccentContent()
+                } else {
+                    MaterialTheme.colors.onSurface.copy(alpha = 0.82f)
+                },
+            ),
+        )
+    }
+}
+
+@Preview(name = "付费墙 · 邀请减免", showBackground = true, heightDp = 1500)
+@Composable
+private fun PaywallPreviewInviteDiscount() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            PaywallScreen(
+                state = PaywallUiState(
+                    entitlement = PaywallEntitlement.NotOwned,
+                    inviteDiscount = InviteDiscountUiState(
+                        invitedCount = 5,
+                        availableDiscountFen = 1000L,
+                        payableFen = 4000L,
+                    ),
+                    config = PaywallConfig(inviteEntryEnabled = true),
+                ),
+                actions = previewActions,
+            )
+        }
+    }
+}
+
+@Preview(name = "付费墙 · 邀满25人免费开通", showBackground = true, heightDp = 1500)
+@Composable
+private fun PaywallPreviewFreeActivate() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            PaywallScreen(
+                state = PaywallUiState(
+                    entitlement = PaywallEntitlement.NotOwned,
+                    inviteDiscount = InviteDiscountUiState(
+                        invitedCount = 25,
+                        availableDiscountFen = 5000L,
+                        payableFen = 0L,
+                    ),
+                    config = PaywallConfig(inviteEntryEnabled = true),
+                ),
+                actions = previewActions,
+            )
+        }
+    }
 }
 
 /** 防诈骗提醒（铁律展示）：只认软件内收款码与联系方式，激活码勿泄露。 */

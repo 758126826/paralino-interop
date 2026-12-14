@@ -161,6 +161,48 @@ suspend fun maskScreenshotBitmap(
     foregroundPackage: String?,
     quality: CaptureQuality = CaptureQuality.HALF_FREE,
 ): Bitmap {
+    val prepared = prepareScreenshotBitmaps(
+        bitmap = bitmap,
+        gate = gate,
+        settings = settings,
+        foregroundPackage = foregroundPackage,
+        quality = quality,
+        // 旧入口不产完整图：只给可发送图，完整图密文走托管管线。
+        saveAllowed = false,
+    )
+    return prepared.preview
+}
+
+/**
+ * 第十一阶段截屏产物（编码前）：[preview] 可直接显示/保存；
+ * [fullMasked] 为敏感屏蔽后的完整图，仅免费截屏 + 对方同意保存时
+ * 非空，调用方加密托管后回收，绝不明文发送/保存。
+ * 所有权：调用方负责回收 [preview] 与 [fullMasked] 及原文图中
+ * 互不相同的每一张（同一张只回收一次）。
+ */
+class PreparedScreenshotBitmaps(
+    val preview: Bitmap,
+    val fullMasked: Bitmap?,
+)
+
+/**
+ * 截屏源头处理（第十一阶段）：先敏感屏蔽（永久，付费不恢复），再按
+ * 完整度与保存同意分流——
+ * - FULL_PAID：preview = 完整图，fullMasked = null（无需托管）；
+ * - HALF_FREE + saveAllowed：preview = 半屏马赛克图，
+ *   fullMasked = 屏蔽后完整图（待加密托管，付费后可解锁）；
+ * - HALF_FREE + 未同意保存：只产半屏预览，完整图不保留、不托管。
+ * fail-closed 口径同 [maskScreenshotBitmap]：屏蔽启用而 gate 未注入
+ * 抛异常，不发送任何画面。
+ */
+suspend fun prepareScreenshotBitmaps(
+    bitmap: Bitmap,
+    gate: MaskingGate?,
+    settings: MaskingSettings,
+    foregroundPackage: String?,
+    quality: CaptureQuality = CaptureQuality.HALF_FREE,
+    saveAllowed: Boolean = false,
+): PreparedScreenshotBitmaps {
     // 顺序不可换：先敏感内容屏蔽，再免费半屏马赛克（第十阶段）。
     // 半屏与屏蔽开关无关：主人关闭屏蔽也不等于免费给完整图。
     val sensitiveMasked: Bitmap = if (!settings.enabled) {
@@ -171,10 +213,19 @@ suspend fun maskScreenshotBitmap(
         )
         activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
     }
-    if (quality == CaptureQuality.FULL_PAID) return sensitiveMasked
-    val half = FrameMasker.halfScreenMosaic(sensitiveMasked)
-    if (half !== sensitiveMasked && sensitiveMasked !== bitmap && !sensitiveMasked.isRecycled) {
-        sensitiveMasked.recycle()
+    if (quality == CaptureQuality.FULL_PAID) {
+        return PreparedScreenshotBitmaps(preview = sensitiveMasked, fullMasked = null)
     }
-    return half
+    val half = FrameMasker.halfScreenMosaic(sensitiveMasked)
+    return if (saveAllowed) {
+        // 保留屏蔽后完整图待加密托管；half 是副本，两图互不影响。
+        PreparedScreenshotBitmaps(preview = half, fullMasked = sensitiveMasked)
+    } else {
+        if (half !== sensitiveMasked && sensitiveMasked !== bitmap &&
+            !sensitiveMasked.isRecycled
+        ) {
+            sensitiveMasked.recycle()
+        }
+        PreparedScreenshotBitmaps(preview = half, fullMasked = null)
+    }
 }

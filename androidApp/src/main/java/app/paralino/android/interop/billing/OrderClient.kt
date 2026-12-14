@@ -357,6 +357,7 @@ class OrderClient(
                 "order" -> EntitlementSource.ORDER
                 "license" -> EntitlementSource.LICENSE
                 "claim" -> EntitlementSource.CLAIM
+                "invite_free", "free_activate", "invite" -> EntitlementSource.INVITE_FREE
                 else -> EntitlementSource.UNKNOWN
             },
         )

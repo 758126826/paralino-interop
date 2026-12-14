@@ -44,6 +44,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -471,7 +472,13 @@ fun IncomingConsentDialogContent(
                 title = "同意对方保存到其手机",
                 description = "对方申请保存：同意后，对方可将本次内容保存到其手机中随时查看。" +
                     "这个开关默认关——你可以只同意查看、拒绝保存，那样对方只能看、不能保存。" +
-                    "保存、查看保存内容、删除、导出都会留下双方可见的记录",
+                    "保存、查看保存内容、删除、导出都会留下双方可见的记录。" +
+                    // 第十一阶段：截屏保存追加完整图加密托管说明（被截方知情）。
+                    if (feature == InteropFeature.SCREEN_CAPTURE) {
+                        ScreenshotEscrowCopy.CONSENT_SAVE_SCREENSHOT
+                    } else {
+                        ""
+                    },
                 checked = saveAllowed,
                 onCheckedChange = onSaveAllowedChange,
             )

@@ -47,6 +47,55 @@ const val PAYWALL_PRICE_TEXT: String = "¥$PAYWALL_PRICE_YUAN"
 /** 商品名（订单信息展示用，须与服务端下单商品名一致）。 */
 const val PAYWALL_PRODUCT_NAME: String = "摄像头与屏幕功能解锁（一次性）"
 
+/** 分转展示文案：整元「¥40」，带角分「¥40.50」。金额一律以服务器返回分为准。 */
+fun formatFenText(fen: Long): String =
+    if (fen % 100L == 0L) "¥${fen / 100}" else "¥${fen / 100}.${(fen % 100).toString().padStart(2, '0')}"
+
+/**
+ * 邀请减免展示状态（GET /invite/status 映射，上层打开付费墙时拉取后填入）。
+ * 规则：邀请一人减 ¥2，减免不封顶，邀满 25 人减 ¥50、应付为 0
+ * 免费开通，一机一码，被邀请人完成配对后计入（见 billing/InviteClient、
+ * ui/invite/InviteScreen）。应付钳制到 0..5000 分。
+ * 无减免（默认）时付费墙不显示减免行，应付即原价 ¥50，与旧行为一致。
+ * [loadFailed] 时只按原价展示并提示可去邀请页查看，不得按猜测的减免收款。
+ * 应付为 0 时付费墙只展示「免费开通」按钮，隐藏收款码与单号提交区。
+ */
+data class InviteDiscountUiState(
+    val invitedCount: Int = 0,
+    val availableDiscountFen: Long = 0L,
+    val payableFen: Long = PAYWALL_PRICE_FEN.toLong(),
+    val isLoading: Boolean = false,
+    val loadFailed: Boolean = false,
+) {
+    val hasDiscount: Boolean get() = availableDiscountFen > 0
+    val baseText: String get() = PAYWALL_PRICE_TEXT
+
+    /** 可用减免钳制到 0..原价（超过原价部分不展示为可抵扣金额）。 */
+    val clampedDiscountFen: Long
+        get() = availableDiscountFen.coerceIn(0L, PAYWALL_PRICE_FEN.toLong())
+    val discountText: String get() = formatFenText(clampedDiscountFen)
+
+    /** 应付钳制到 0..5000 分；扫码 / 单号 / 官方支付金额都用本值。 */
+    val clampedPayableFen: Long
+        get() = payableFen.coerceIn(0L, PAYWALL_PRICE_FEN.toLong())
+    val payableText: String get() = formatFenText(clampedPayableFen)
+
+    /** 应付为 0（邀满 25 人）：展示「免费开通」，隐藏收款码 / 单号区。 */
+    val isFreeActivate: Boolean get() = clampedPayableFen == 0L && !loadFailed
+}
+
+/**
+ * 免费开通状态机（应付为 0 时点「免费开通」→ POST /invite/free-activate）。
+ * 流转：Idle → Activating → Success（随后 entitlement 转 Owned）/
+ * Failed（通俗文案，可重试）。成功只认服务器签发并验签保存的权益。
+ */
+sealed interface FreeActivateUiState {
+    data object Idle : FreeActivateUiState
+    data object Activating : FreeActivateUiState
+    data object Success : FreeActivateUiState
+    data class Failed(val message: String) : FreeActivateUiState
+}
+
 /**
  * 付费锁定三项：前置摄像头 / 后置摄像头 / 实时屏幕。
  * 截屏免费可用（未付费右半显示、左半马赛克，付费完整显示），不锁定。
@@ -180,6 +229,10 @@ data class PaywallUiState(
     val claimPaidAtMs: Long? = null,
     /** 交易单号提交状态机（提交自动开通 / 处理中兜底 / 已拒绝等）。 */
     val claimState: ClaimUiState = ClaimUiState.Idle,
+    /** 邀请减免（原价 / 减免 / 应付展示与单号提交金额提示用）。 */
+    val inviteDiscount: InviteDiscountUiState = InviteDiscountUiState(),
+    /** 免费开通状态机（应付为 0 时用）。 */
+    val freeActivateState: FreeActivateUiState = FreeActivateUiState.Idle,
     val config: PaywallConfig = PaywallConfig(),
 ) {
     /** 兑换按钮是否可用：码长足够 + 未购/已撤销 + 非兑换中/限速中。 */
@@ -197,7 +250,9 @@ data class PaywallUiState(
             claimState !is ClaimUiState.Submitting &&
             claimState !is ClaimUiState.Checking &&
             claimState !is ClaimUiState.Pending &&
-            claimState !is ClaimUiState.Confirmed
+            claimState !is ClaimUiState.Confirmed &&
+            // 应付为 0 走免费开通，不走单号提交（amountFen 范围 1..5000）
+            !inviteDiscount.isFreeActivate
 
     /** 支付按钮是否可用：未购（或已撤销）+ 已勾协议 + 无进行中订单 + 非恢复中。 */
     val canPay: Boolean
@@ -205,7 +260,17 @@ data class PaywallUiState(
             entitlement is PaywallEntitlement.Revoked) &&
             agreementChecked &&
             !orderState.isInProgress &&
-            !isRestoring
+            !isRestoring &&
+            // 应付为 0 走免费开通，不拉起官方支付
+            !inviteDiscount.isFreeActivate
+
+    /** 「免费开通」按钮可用：应付为 0 + 未购/已撤销 + 非开通中。 */
+    val canFreeActivate: Boolean
+        get() = (entitlement is PaywallEntitlement.NotOwned ||
+            entitlement is PaywallEntitlement.Revoked) &&
+            inviteDiscount.isFreeActivate &&
+            freeActivateState !is FreeActivateUiState.Activating &&
+            freeActivateState !is FreeActivateUiState.Success
 }
 
 /**
@@ -242,7 +307,23 @@ interface PaywallActions {
     fun onClaimPaidAtChange(paidAtMs: Long)
 
     /**
-     * 提交交易单号：POST /claim/submit（金额固定 ¥50），本地保存 claimId；
+     * 打开邀请好友减免页（ui/invite/InviteScreen）。默认空实现：
+     * 未接线时配合 [PaywallConfig.inviteEntryEnabled]=false 隐藏入口，不放死按钮。
+     */
+    fun onOpenInvite() {}
+
+    /**
+     * 点击「免费开通」（应付为 0、邀满 25 人时展示）：上层调
+     * InviteClient.freeActivate（POST /invite/free-activate）验签保存
+     * 权益，结果经 [FreeActivateUiState] 回流，成功后 entitlement 转
+     * Owned。默认空实现，未接线时按钮无动作（接线后须覆盖）。
+     */
+    fun onFreeActivate() {}
+
+    /**
+     * 提交交易单号：POST /claim/submit（金额为应付分，范围 1..5000，
+     * 原价 ¥50 减邀请减免；应付为 0 走免费开通不走单号；服务器按
+     * 自身邀请记录复核），本地保存 claimId；
      * 结果经 [ClaimUiState] 回流；正常提交成功即 confirmed 自动开通。
      */
     fun onSubmitClaim()
@@ -347,6 +428,11 @@ enum class PurchaseLink(val label: String) {
  */
 data class PaywallConfig(
     val officialPaymentEnabled: Boolean = false,
+    /**
+     * 是否展示「邀请好友减免」入口。默认 false（邀请页接线后置 true）；
+     * 减免金额行不受此开关影响，有减免数据即展示。
+     */
+    val inviteEntryEnabled: Boolean = false,
     val wechatId: String? = "JL39023",
     val qqNumber: String? = null,
     val xianyuUrl: String? = null,

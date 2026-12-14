@@ -30,6 +30,7 @@ import org.webrtc.AudioSource
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Capturer
 import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -187,7 +188,7 @@ class WebRtcScreenPeer internal constructor(
     private var videoTrack: VideoTrack? = null
     private var audioSource: AudioSource? = null
     private var audioTrack: AudioTrack? = null
-    private var cameraCapturer: VideoCapturer? = null
+    private var cameraCapturer: CameraVideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var remoteVideoTrack: VideoTrack? = null
     private var dataChannel: DataChannel? = null
@@ -271,7 +272,7 @@ class WebRtcScreenPeer internal constructor(
             onError("摄像头未启动")
             return
         }
-        capturer.switchCamera(object : VideoCapturer.CameraSwitchHandler {
+        capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
             override fun onCameraSwitchDone(isFrontCamera: Boolean) = Unit
             override fun onCameraSwitchError(errorDescription: String) =
                 onError(errorDescription)
@@ -426,7 +427,7 @@ class WebRtcScreenPeer internal constructor(
         return channel.send(DataChannel.Buffer(ByteBuffer.wrap(data), false))
     }
 
-    private val dataChannelObserver = object : DataChannel.Observer {
+    private val dataChannelObserver: DataChannel.Observer by lazy { object : DataChannel.Observer {
         override fun onBufferedAmountChange(previousAmount: Long) = Unit
         override fun onStateChange() = Unit
         override fun onMessage(buffer: DataChannel.Buffer) {
@@ -434,11 +435,11 @@ class WebRtcScreenPeer internal constructor(
             buffer.data.get(bytes)
             listener.onDataChannelMessage(bytes)
         }
-    }
+    } }
 
     // ---- Observer / 生命周期 ------------------------------------------------
 
-    private val cameraEventsHandler = object : VideoCapturer.CameraEventsHandler {
+    private val cameraEventsHandler = object : CameraVideoCapturer.CameraEventsHandler {
         override fun onCameraError(errorDescription: String) {
             listener.onError(IllegalStateException("摄像头错误: $errorDescription"))
         }
@@ -453,7 +454,7 @@ class WebRtcScreenPeer internal constructor(
         override fun onCameraClosed() = Unit
     }
 
-    private val observer = object : PeerConnection.Observer {
+    private val observer: PeerConnection.Observer by lazy { object : PeerConnection.Observer {
         override fun onSignalingChange(state: PeerConnection.SignalingState) = Unit
 
         override fun onIceConnectionChange(state: PeerConnection.IceConnectionState) {
@@ -493,7 +494,7 @@ class WebRtcScreenPeer internal constructor(
         override fun onConnectionChange(state: PeerConnection.PeerConnectionState) {
             listener.onConnectionStateChanged(state.name.lowercase())
         }
-    }
+    } }
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return

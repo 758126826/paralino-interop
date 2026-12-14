@@ -86,7 +86,10 @@ data class PaidFeatureConfig(
  * 左半边在被截手机源头马赛克（竖着分，左不显示、右显示）；
  * 付费后完整显示。判定只认服务器签发且验签通过的 [Entitlement]
  * （令牌 features 含 screen.capture 且未过期未撤销），
- * 不得用客户端明文开关决定——源头按此结果处理，左半原文不传输不保存。
+ * 不得用客户端明文开关决定——源头按此结果处理。
+ * 第十一阶段：免费截屏且对方同意保存时，敏感屏蔽后的完整图以密文
+ * 传观看方、密钥托管服务器，付费后可解锁打开已保存的半屏截图
+ * （见 screen/ScreenshotEscrow.kt）；未同意保存仍只发半屏。
  * 客户端被破解改判定属已知边界（见 BILLING 文档），服务器令牌是主防线。
  */
 enum class CaptureQuality(val label: String) {
@@ -159,6 +162,8 @@ enum class EntitlementSource(val label: String) {
 
     /** 个人收款码付款 + 提交交易单号自动开通（事后核查封禁，第七阶段 B 组主路径）。 */
     CLAIM("付款单号确认"),
+    /** 邀请满 25 人减 ¥50、应付为 0 免费开通（POST /invite/free-activate）。 */
+    INVITE_FREE("邀请免费开通"),
     UNKNOWN("未知来源"),
 }
 

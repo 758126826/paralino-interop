@@ -24,6 +24,8 @@ import kotlinx.serialization.json.Json
  *   index.json          条目索引（VaultItem 列表，kotlinx.serialization）
  *   files/<id>.bin      加密后的内容文件（VaultCrypto 密文）
  *   files/<id>.thumb.bin 加密后的缩略图（可选）
+ *   files/<id>.fullcipher.bin 完整图密文（第十一阶段，VaultCrypto 再加密一层）
+ *   files/<id>.unlocked.bin   解锁后的完整图（替换半屏预览为主图时写入）
  * ```
  * 索引中只存相对路径（files/<id>.bin），禁止绝对路径外泄。
  *
@@ -98,6 +100,11 @@ class FileVaultRepository(
                         thumbnailRelativePath = null,
                         sizeBytes = plainBytes.size.toLong(),
                         sha256 = sha256Hex(plainBytes),
+                        // 完整图托管字段只许 saveWithFullImageCipher 写入，
+                        // 普通 save 一律清零，防止伪造 ESCROWED 态。
+                        screenshotId = null,
+                        fullImageCipherRelativePath = null,
+                        screenshotKeyState = ScreenshotKeyState.NONE,
                     )
                 } else {
                     // 纯元数据条目：内容在 detailJson，无文件。
@@ -106,6 +113,9 @@ class FileVaultRepository(
                         thumbnailRelativePath = null,
                         sizeBytes = 0L,
                         sha256 = sha256Hex(item.detailJson.toByteArray(Charsets.UTF_8)),
+                        screenshotId = null,
+                        fullImageCipherRelativePath = null,
+                        screenshotKeyState = ScreenshotKeyState.NONE,
                     )
                 }
                 items.add(stored)
@@ -117,6 +127,118 @@ class FileVaultRepository(
                 stored
             }
         }
+
+    override suspend fun saveWithFullImageCipher(
+        item: VaultItem,
+        plainBytes: ByteArray,
+        fullImageCipher: ByteArray?,
+        screenshotId: String?,
+    ): VaultItem {
+        if (fullImageCipher == null) return save(item, plainBytes)
+        require(item.type == VaultItemType.SCREENSHOT) {
+            "完整图密文只适用于截屏条目"
+        }
+        require(!screenshotId.isNullOrBlank()) {
+            "保存完整图密文必须带 screenshotId（密钥托管的键）"
+        }
+        // 门禁与 save 一致：未同意保存，半屏与密文都不落盘。
+        if (!item.saveAllowed) {
+            runCatching {
+                auditLog.appendVaultAudit(
+                    AuditAction.VAULT_SAVED, item, "vault.save.rejected",
+                    "reason=save-not-allowed",
+                )
+            }
+            throw IllegalStateException(
+                "对方未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
+            )
+        }
+        validateNewItem(item)
+        return withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val items = loadIndexLocked()
+                check(items.none { it.id == item.id }) { "条目 id 已存在：${item.id}" }
+                val relativePath = "$FILES_DIR_NAME/${item.id}.bin"
+                writeEncryptedLocked(relativePath, plainBytes)
+                // 完整图密文存保险库加密区：托管密文外再套本机 VaultCrypto，
+                // 拿到文件的人既无托管密钥、也过不了本机加密层。
+                val cipherRelativePath = "$FILES_DIR_NAME/${item.id}.fullcipher.bin"
+                writeEncryptedLocked(cipherRelativePath, fullImageCipher)
+                val stored = item.copy(
+                    relativePath = relativePath,
+                    thumbnailRelativePath = null,
+                    // 容量口径含完整图密文，避免密文绕过保留策略上限；
+                    // sha256 仍为半屏预览明文哈希（主图完整性校验口径不变）。
+                    sizeBytes = plainBytes.size.toLong() + fullImageCipher.size.toLong(),
+                    sha256 = sha256Hex(plainBytes),
+                    screenshotId = screenshotId,
+                    fullImageCipherRelativePath = cipherRelativePath,
+                    screenshotKeyState = ScreenshotKeyState.ESCROWED,
+                )
+                items.add(stored)
+                persistIndexLocked(items)
+                auditLog.appendVaultAudit(
+                    AuditAction.VAULT_SAVED, stored, "vault.save",
+                    "screenshotKeyState=ESCROWED",
+                )
+                if (retention.autoCleanup) {
+                    runRetentionCleanupLocked(System.currentTimeMillis(), items)
+                }
+                stored
+            }
+        }
+    }
+
+    override suspend fun readFullImageCipher(id: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            mutex.withLock {
+                val item = loadIndexLocked().firstOrNull { it.id == id }
+                    ?: return@withLock null
+                val relativePath = item.fullImageCipherRelativePath
+                    ?: return@withLock null
+                val file = resolveInsideVault(relativePath)
+                    ?: throw IllegalStateException("条目路径越界，拒绝读取：$id")
+                if (!file.isFile) {
+                    throw IllegalStateException("完整图密文文件丢失：$id")
+                }
+                crypto.decrypt(file.readBytes())
+            }
+        }
+
+    override suspend fun replaceWithUnlockedFullImage(
+        id: String,
+        fullPlainBytes: ByteArray,
+    ): VaultItem? = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            val items = loadIndexLocked()
+            val index = items.indexOfFirst { it.id == id }
+            if (index < 0) return@withLock null
+            val item = items[index]
+            if (item.screenshotKeyState != ScreenshotKeyState.ESCROWED) {
+                return@withLock null
+            }
+            // 先写完整图新文件、再切索引、最后删旧半屏与密文：
+            // 中途崩溃最多留孤儿文件，旧条目仍可打开半屏重试。
+            val unlockedRelativePath = "$FILES_DIR_NAME/$id.unlocked.bin"
+            writeEncryptedLocked(unlockedRelativePath, fullPlainBytes)
+            val updated = item.copy(
+                relativePath = unlockedRelativePath,
+                sizeBytes = fullPlainBytes.size.toLong(),
+                sha256 = sha256Hex(fullPlainBytes),
+                fullImageCipherRelativePath = null,
+                screenshotKeyState = ScreenshotKeyState.UNLOCKED,
+            )
+            items[index] = updated
+            persistIndexLocked(items)
+            listOfNotNull(item.relativePath, item.fullImageCipherRelativePath)
+                .filter { it != unlockedRelativePath }
+                .forEach { path -> resolveInsideVault(path)?.delete() }
+            auditLog.appendVaultAudit(
+                AuditAction.VAULT_SAVED, updated, "vault.screenshot.unlock",
+            )
+            updated
+        }
+    }
 
     /**
      * 为已保存条目补写加密缩略图（接口外扩展，UI 生成缩略图后调用）。
@@ -350,7 +472,12 @@ class FileVaultRepository(
     }
 
     private fun deleteItemFilesLocked(item: VaultItem) {
-        listOfNotNull(item.relativePath, item.thumbnailRelativePath).forEach { path ->
+        listOfNotNull(
+            item.relativePath,
+            item.thumbnailRelativePath,
+            // 删除条目连带删完整图密文（clear/保留清理共用本函数）。
+            item.fullImageCipherRelativePath,
+        ).forEach { path ->
             // 路径越界的索引项只删索引不删文件，绝不跟随越界路径删 vault 外文件。
             resolveInsideVault(path)?.delete()
         }

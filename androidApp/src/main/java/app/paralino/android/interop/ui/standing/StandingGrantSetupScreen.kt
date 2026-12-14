@@ -35,6 +35,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
@@ -216,7 +217,9 @@ internal fun StandingGrantForm(
                 title = "允许保存到对方手机",
                 subtitle = if (state.saveAllowed) {
                     "已允许：对方可将自动执行的内容保存到其手机中随时查看，" +
-                        "保存、查看、删除、导出都会留下双方可见的记录"
+                        "保存、查看、删除、导出都会留下双方可见的记录。" +
+                        // 第十一阶段：常设保存含截屏完整图加密托管，须明示。
+                        ScreenshotEscrowCopy.CONSENT_SAVE_SCREENSHOT
                 } else {
                     "不允许：对方只能查看，不能把内容保存到其手机中随时查看"
                 },

@@ -578,6 +578,33 @@ class EntitlementStore(
         (load(expectedAccountId, expectedDeviceId) as? EntitlementLoadResult.Valid)?.entitlement
 
     /**
+     * 取验签通过的权益令牌原文，供向服务器出示（第十一阶段完整图密钥
+     * 释放 POST /screenshot/key/release 的 entitlementToken）。
+     * 仅当本地令牌重验签通过、未撤销、未过期且含完整截屏功能
+     * （screen.capture）时返回；否则返回 null，调用方按未付费处理、
+     * 不得向服务器申请。令牌只许放 POST body 走 https，
+     * 不写日志、不落盘、不进审计。
+     */
+    @Synchronized
+    fun loadRawTokenForServerCall(
+        expectedAccountId: String? = null,
+        expectedDeviceId: String? = null,
+    ): String? {
+        val valid = load(expectedAccountId, expectedDeviceId)
+            as? EntitlementLoadResult.Valid ?: return null
+        val entitlement = valid.entitlement
+        if (entitlement.status == EntitlementStatus.REVOKED ||
+            entitlement.isExpiredAt(nowProvider()) ||
+            !entitlement.covers(app.paralino.android.interop.model.ConsentScope.SCREEN_CAPTURE)
+        ) {
+            return null
+        }
+        val encryptedToken = prefs.getString(KEY_TOKEN, null) ?: return null
+        return decryptFromBase64(encryptedToken)?.toString(Charsets.UTF_8)
+            ?.takeIf { it.isNotBlank() }
+    }
+
+    /**
      * 记录一次在线校验结论（/entitlement/status 或订单状态查到退款撤销时调用）。
      * [revoked] true 立即失效（下次 load 即 REVOKED）；false 更新校验时间。
      * 只更新元数据，不动令牌本身——撤销是服务器状态叠加，令牌签名仍然有效，

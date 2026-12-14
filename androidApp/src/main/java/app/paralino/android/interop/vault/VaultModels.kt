@@ -45,6 +45,22 @@ enum class VaultItemType(val labelZh: String, val consentScope: ConsentScope) {
 }
 
 /**
+ * 截屏完整图密钥状态（第十一阶段，仅 [VaultItemType.SCREENSHOT] 有意义）。
+ *
+ * - [NONE]：无完整图——付费完整截屏、未同意保存的免费半屏、托管失败、
+ *   或第十一阶段之前的旧条目，付费也无法恢复完整图；
+ * - [ESCROWED]：完整图密文在本机保险库、密钥托管在 relay 服务器，
+ *   付费校验通过后可申请释放密钥解锁；
+ * - [UNLOCKED]：已解锁，完整图已替换半屏预览为主图，密文已删除。
+ */
+@Serializable
+enum class ScreenshotKeyState(val labelZh: String) {
+    NONE("无完整图"),
+    ESCROWED("完整图已加密保存"),
+    UNLOCKED("已完整打开"),
+}
+
+/**
  * 一条已保存记录的索引项。
  *
  * - [id]：全局唯一，建议 UUID；同时用作加密文件名的一部分，只允许
@@ -61,6 +77,10 @@ enum class VaultItemType(val labelZh: String, val consentScope: ConsentScope) {
  * - [durationMs]：录制类条目的时长；图片/快照为 null。
  * - [detailJson]：结构化附加信息（坐标、朝向、应用列表等）的 JSON 字符串；
  *   不要往里塞大块二进制或密钥。
+ * - [screenshotId] / [fullImageCipherRelativePath] / [screenshotKeyState]：
+ *   第十一阶段完整图托管字段（见 [ScreenshotKeyState]）。密文文件存
+ *   vault 加密区（`files/<id>.fullcipher.bin`，保险库本机加密再套一层），
+ *   删除条目连带删除。旧索引无此三字段时按默认值解析（NONE），不报错。
  */
 @Serializable
 data class VaultItem(
@@ -78,6 +98,12 @@ data class VaultItem(
     val sha256: String = "",
     val title: String = "",
     val detailJson: String = "{}",
+    /** 完整图标识（密钥托管/释放的键）；无完整图为 null。 */
+    val screenshotId: String? = null,
+    /** 完整图密文相对路径（vault 加密区）；无完整图/已解锁为 null。 */
+    val fullImageCipherRelativePath: String? = null,
+    /** 完整图密钥状态，见 [ScreenshotKeyState]。 */
+    val screenshotKeyState: ScreenshotKeyState = ScreenshotKeyState.NONE,
 )
 
 /**

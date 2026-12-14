@@ -32,6 +32,42 @@ interface VaultRepository {
     suspend fun save(item: VaultItem, plainBytes: ByteArray?): VaultItem
 
     /**
+     * 保存免费半屏截屏及其完整图密文（第十一阶段）。
+     * [plainBytes] 为半屏预览 JPEG 明文（仓库加密落盘同 [save]）；
+     * [fullImageCipher] 为被截方产出的完整图密文（AES-256-GCM，
+     * 密钥托管在服务器，本机无密钥），仓库再套一层本机加密存加密区，
+     * 条目状态置 [ScreenshotKeyState.ESCROWED]。
+     * [fullImageCipher] 为 null 时等同 [save]（状态 NONE）。
+     * 门禁同 [save]：saveAllowed=false 必须拒绝且不落任何文件——
+     * 未同意保存时完整图密文不保存、密钥不托管，只显示半屏预览。
+     *
+     * @throws IllegalArgumentException 密文非空但 screenshotId 为空、
+     *   或条目类型不是 SCREENSHOT。
+     */
+    suspend fun saveWithFullImageCipher(
+        item: VaultItem,
+        plainBytes: ByteArray,
+        fullImageCipher: ByteArray?,
+        screenshotId: String?,
+    ): VaultItem
+
+    /**
+     * 读取完整图密文（已剥保险库本机加密层，仍是托管密钥加密的密文）。
+     * 条目不存在/无完整图返回 null。读密文不等于查看内容，不写查看审计；
+     * 解锁成功由 [replaceWithUnlockedFullImage] 写审计。
+     */
+    suspend fun readFullImageCipher(id: String): ByteArray?
+
+    /**
+     * 解锁落盘：以解密出的完整图明文替换半屏预览为主图，删除完整图
+     * 密文与旧半屏文件，状态置 [ScreenshotKeyState.UNLOCKED]
+     * （替换而非双份保留，理由见 ScreenshotUnlockManager）。
+     * 条目不存在或非 ESCROWED 态返回 null，不改动任何文件。
+     * 写 vault.screenshot.unlock 审计（元信息，不含内容/密钥）。
+     */
+    suspend fun replaceWithUnlockedFullImage(id: String, fullPlainBytes: ByteArray): VaultItem?
+
+    /**
      * 列出条目，按 createdAt 倒序（最新在前）。
      * [type]/[peerDeviceId] 非空时过滤；[query] 非空时对 title/peerName/detailJson
      * 做不区分大小写的子串匹配。列出元数据本身不写审计，打开内容走 [readDecrypted] 才记查看。
@@ -52,7 +88,7 @@ interface VaultRepository {
      */
     suspend fun readDecrypted(id: String): ByteArray?
 
-    /** 删除一条（加密文件+缩略图+索引），写 vault.delete 审计。不存在返回 false。 */
+    /** 删除一条（加密文件+缩略图+完整图密文+索引），写 vault.delete 审计。不存在返回 false。 */
     suspend fun delete(id: String): Boolean
 
     /**

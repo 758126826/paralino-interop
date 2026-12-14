@@ -98,6 +98,13 @@ fun InteropPanelHostScreen(
                         "发起请求功能接线中，本页暂不发送请求。"
                 },
                 onStopFeature = { },
+                // TODO 接线：邀请页（ui/invite/InviteScreen）+ InviteClient 拉
+                // /invite/my-code、/invite/status 后替换本说明弹窗为真实跳转，
+                // 并把 inviteDiscountText 填为「已减 ¥X · 应付 ¥Y」。
+                onInviteClick = {
+                    notice = "邀请好友减免：邀请一人减 ¥2，邀满 25 人免费开通；" +
+                        "好友填你的邀请码并完成配对后计入。邀请页接线中，暂不能打开。"
+                },
                 onBack = { selectedMember = null },
                 modifier = Modifier.padding(padding),
             )

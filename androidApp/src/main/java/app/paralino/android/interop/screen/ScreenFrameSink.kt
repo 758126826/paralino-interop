@@ -49,9 +49,27 @@ object ScreenShareRuntime {
     var onSharingStateChanged: ((sharing: Boolean, peerDeviceId: String?, reason: String?) -> Unit)? =
         null
 
-    /** 单帧截屏结果回调（JPEG 字节），由 SingleShotCapture 注册，截完即清空。 */
+    /**
+     * 单帧截屏结果回调，由 SingleShotCapture 注册，截完即清空。
+     * 第十一阶段结果含半屏预览 + 可选完整图密文（见 ScreenshotCaptureResult）。
+     */
     @Volatile
-    var singleShotCallback: ((Result<ByteArray>) -> Unit)? = null
+    var singleShotCallback: ((Result<ScreenshotCaptureResult>) -> Unit)? = null
+
+    /**
+     * 本次截屏对方是否同意保存（ConsentGrant.saveAllowed）。
+     * 未注入/判定失败一律 false：不生成完整图密文、不托管密钥，
+     * 只发半屏预览。接入层须按本次会话票据注入，不得预置为 true。
+     */
+    @Volatile
+    var screenshotSaveAllowedProvider: (() -> Boolean)? = null
+
+    /**
+     * 完整图密钥托管器（被截方直传 relay，见 ScreenshotKeyEscrower）。
+     * 未注入时免费截屏只发半屏预览，不产无密钥密文。
+     */
+    @Volatile
+    var screenshotKeyEscrower: ScreenshotKeyEscrower? = null
 
     /**
      * 截屏完整度提供者（第十阶段）：接入层以验签通过的请求方权益令牌

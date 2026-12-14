@@ -21,7 +21,10 @@ import okhttp3.OkHttpClient
  *
  * 契约（服务器实现，字段以此为准）：
  * - POST /claim/submit
- *   请求 {channel:"wechat"|"alipay", tradeNo, amountFen:5000,
+ *   请求 {channel:"wechat"|"alipay", tradeNo, amountFen:应付分
+ *         （原价 5000 减邀请减免，范围 1..5000；应付为 0 时走
+ *         InviteClient.freeActivate 免费开通，不走单号提交；
+ *         服务器按自身邀请记录复核应付，不得只信客户端申报金额）,
  *         paidAt(epoch 毫秒), deviceId, accountId?}
  *   响应：检查通过即 {claimId, status:"confirmed", entitlementToken}
  *         （提交成功直接开通）；未通过 {claimId, status:"rejected",
@@ -57,8 +60,12 @@ class ClaimClient(
     private var memoryRecord: ClaimRecord? = null
 
     /**
-     * 提交交易单号。金额固定 [Product.PAID_FEATURES_V1] 的 5000 分，
-     * 不接受 UI 传金额（防改价提交）；[paidAtMs] 为用户填写的付款时间。
+     * 提交交易单号。[amountFen] 为应付分，范围 1..5000：上层只能填
+     * 服务器 GET /invite/status 返回的 payableFen（无减免即原价
+     * 5000），不接受用户手填金额；应付为 0（邀满 25 人）走
+     * [InviteClient.freeActivate] 免费开通，本方法直接拒绝 0。
+     * 服务器按自身邀请记录复核应付，客户端金额只是申报。
+     * [paidAtMs] 为用户填写的付款时间。
      * 正常成功即 confirmed 带令牌，直接验签保存权益自动开通；
      * pending（异常兜底）/ rejected 保存本地记录供刷新 / 重提。
      */
@@ -69,29 +76,41 @@ class ClaimClient(
         deviceId: String,
         accountId: String?,
         store: EntitlementStore,
+        amountFen: Long = Product.PAID_FEATURES_V1.amountFen,
     ): ClaimSubmitResult {
         val tradeNo = normalizeTradeNo(rawTradeNo)
         validateLocally(tradeNo, paidAtMs)?.let { return ClaimSubmitResult.Failed(it) }
+        if (amountFen == 0L) {
+            return ClaimSubmitResult.Failed(
+                "已邀满 25 人应付为 0，请点「免费开通」，不要提交交易单号",
+            )
+        }
+        if (amountFen !in 1L..Product.PAID_FEATURES_V1.amountFen) {
+            return ClaimSubmitResult.Failed(
+                "应付金额异常，请刷新邀请减免后重试；已付款请联系作者核对，勿重复付款",
+            )
+        }
         val response = try {
             http.postJson(
                 "/claim/submit",
                 buildJsonObject {
                     put("channel", channel.wireName)
                     put("tradeNo", tradeNo)
-                    put("amountFen", Product.PAID_FEATURES_V1.amountFen)
+                    put("amountFen", amountFen)
                     put("paidAt", paidAtMs)
                     put("deviceId", deviceId)
                     if (!accountId.isNullOrBlank()) put("accountId", accountId)
                 },
             )
         } catch (error: BillingApiException) {
-            return ClaimSubmitResult.Failed(mapSubmitError(error))
+            return ClaimSubmitResult.Failed(mapSubmitError(error, amountFen))
         }
         val record = parseRecord(
             response = response,
             fallbackChannel = channel,
             fallbackTradeNo = tradeNo,
             fallbackPaidAtMs = paidAtMs,
+            fallbackAmountFen = amountFen,
         ) ?: return ClaimSubmitResult.Failed("服务器未返回受理编号，请稍后重试或联系作者")
         saveRecord(record)
         return ClaimSubmitResult.Submitted(
@@ -255,6 +274,7 @@ class ClaimClient(
         fallbackTradeNo: String,
         fallbackPaidAtMs: Long,
         fallbackClaimId: String? = null,
+        fallbackAmountFen: Long = Product.PAID_FEATURES_V1.amountFen,
     ): ClaimRecord? {
         val claimId = response.stringOrNull("claimId") ?: fallbackClaimId ?: return null
         return ClaimRecord(
@@ -262,8 +282,7 @@ class ClaimClient(
             channel = PayProvider.fromWireName(response.stringOrNull("channel"))
                 ?: fallbackChannel,
             tradeNo = response.stringOrNull("tradeNo") ?: fallbackTradeNo,
-            amountFen = response.longOrNull("amountFen")
-                ?: Product.PAID_FEATURES_V1.amountFen,
+            amountFen = response.longOrNull("amountFen") ?: fallbackAmountFen,
             paidAtMs = normalizeEpochMs(response.longOrNull("paidAt")) ?: fallbackPaidAtMs,
             status = ClaimStatus.fromWireName(response.stringOrNull("status")),
             rejectReason = response.stringOrNull("rejectReason")
@@ -285,12 +304,13 @@ class ClaimClient(
         else -> null
     }
 
-    private fun mapSubmitError(error: BillingApiException): String = when {
+    private fun mapSubmitError(error: BillingApiException, amountFen: Long): String = when {
         error.isRateLimited -> "提交太频繁，请稍后再试"
         error.serverCode in DUPLICATE_CODES || error.httpCode == 409 ->
             "这个交易单号已提交过，请勿重复提交；如长时间未开通请联系作者核对"
         error.serverCode in AMOUNT_CODES ->
-            "金额与 ¥50 不符，无法受理；请核对付款金额后联系作者处理"
+            "金额与应付 ¥${amountFen / 100} 不符，无法受理；" +
+                "请核对付款金额后联系作者处理，勿重复付款"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
         else -> error.userMessage
     }
