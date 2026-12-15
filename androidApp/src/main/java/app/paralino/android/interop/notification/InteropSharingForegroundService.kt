@@ -52,10 +52,10 @@ class InteropSharingForegroundService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
-        val latestAction = intent.getStringExtra(EXTRA_LATEST_ACTION)
-        val includeLocation = intent.getBooleanExtra(
+        val latestAction = intent?.getStringExtra(EXTRA_LATEST_ACTION)
+        val includeLocation = intent?.getBooleanExtra(
             EXTRA_INCLUDE_LOCATION, false,
-        )
+        ) ?: false
         val notification = CategoryNotifiers
             .buildSharingActivityNotification(this, lines, latestAction)
         val typeMask = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
