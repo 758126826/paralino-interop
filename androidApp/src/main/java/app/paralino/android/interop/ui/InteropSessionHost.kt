@@ -376,7 +376,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 onReject = { InteropSessionManager.rejectIncoming() },
                 requestExpiresText =
                     "请求将在 ${remainSeconds / 60} 分 ${remainSeconds % 60} 秒后过期，" +
-                        "不处理按拒绝",
+                        "暂未同意请及时处理；到期后请求过期，不会自动同意",
                 saveRequestedByRequester = incoming.saveRequested,
                 grantsAllStanding = incoming.grantsAllStanding,
                 standingDiag = incoming.standingDiag,

@@ -33,8 +33,7 @@ object ConsentPromptStatusText {
         val waited = waitedText(ageMs)
         val base = when {
             status == "DELIVERED" ->
-                "请求已送达对方手机，正在等对方手机弹出确认" +
-                    "（对方还没点同意）$waited"
+                "请求已送达对方手机，正在等对方手机弹出确认$waited"
             detail == "standing_auto" ->
                 "对方已长期授权，正在自动开始（免对方确认）…"
             detail?.startsWith("prompt_reminded") == true ->
@@ -75,7 +74,7 @@ object ConsentPromptStatusText {
             ageMs >= STRONG_HINT_AFTER_MS ->
                 "；已等较久对方仍未处理，可能没看到或不在手机旁，" +
                     "请直接提醒对方打开 My Love 查看，" +
-                    "有效期内不处理将按拒绝"
+                    "有效期内对方暂未同意，请等待；到期后请求过期，可重新发起"
             ageMs >= UNSEEN_HINT_AFTER_MS ->
                 "；对方可能没看到提醒（在用其他软件/没看手机），" +
                     "请提醒对方看手机"
@@ -86,33 +85,40 @@ object ConsentPromptStatusText {
         } else {
             ""
         }
-        return base + unseenHint + screenHint
+        // 对方还没选择时只说暂未同意请等待；只有收到明确
+        // REJECTED 回执才说拒绝，等待/超时都不冒充拒绝。
+        val pendingPrefix = if (detail == "standing_auto") {
+            ""
+        } else {
+            "对方暂未同意，请等待；"
+        }
+        return pendingPrefix + base + unseenHint + screenHint
     }
 
     /** TIMED_OUT 终态文案：区分提醒没弹出 / 划掉未处理 / 弹出未处理。 */
     fun timedOutDetail(detail: String?): String = when {
-        detail == null -> "对方没有在有效期内处理，请求已超时按拒绝"
+        detail == null -> "对方暂未同意，请求已过期（不是对方明确拒绝），请重新发起"
         detail.contains("prompt_suppressed_setting") ->
             "对方关了互通请求通知、一直没打开应用处理，" +
-                "请求已超时按拒绝；请提醒对方打开应用后重试"
+                "对方暂未同意，请求已过期（不是对方明确拒绝）；请提醒对方打开应用后重新发起"
         detail.contains("prompt_no_permission") ->
             "对方没给通知权限、提醒发不出去且一直没处理，" +
-                "请求已超时按拒绝；请让对方打开应用并允许通知后重试"
+                "对方暂未同意，请求已过期（不是对方明确拒绝）；请让对方打开应用并允许通知后重新发起"
         detail.contains("prompt_channel_low") ->
             "对方通知被调成不横幅/不响、可能没注意到，" +
-                "请求已超时按拒绝；请提醒对方看手机后重试"
+                "对方暂未同意，请求已过期（不是对方明确拒绝）；请提醒对方看手机后重新发起"
         detail.contains("prompt_show_failed") ->
             "对方手机提醒没能发出且一直没处理，" +
-                "请求已超时按拒绝；请提醒对方打开应用后重试"
+                "对方暂未同意，请求已过期（不是对方明确拒绝）；请提醒对方打开应用后重新发起"
         detail.contains("prompt_dismissed") ->
-            "对方划掉提醒后一直没处理，请求已超时按拒绝" +
+            "对方划掉提醒后暂未同意，请求已过期" +
                 "（不是对方明确拒绝）"
         detail.contains("queued") ->
             "对方上一条请求还没处理完，本条排队到过期，" +
-                "已按拒绝；请稍后再发"
+                "对方暂未同意，请求已过期（不是对方明确拒绝）；请稍后再发"
         else ->
             "对方手机已收到提醒，但没在有效期内处理，" +
-                "请求已超时按拒绝（不等于对方明确拒绝）"
+                "对方暂未同意，请求已过期（不是对方明确拒绝），请重新发起"
     }
 
     private fun waitedText(ageMs: Long): String {

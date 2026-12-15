@@ -159,9 +159,9 @@ fun RecordingToggle(
                         saveAllowed ->
                             "对方已同意保存，开启后录制内容存入保存库"
                         peerName != null ->
-                            "${peerName}未同意保存，不能录制。保存需对方事先同意"
+                            "${peerName}暂未同意保存，不能录制。保存需对方事先同意"
                         else ->
-                            "对方未同意保存，不能录制。保存需对方事先同意"
+                            "对方暂未同意保存，不能录制。保存需对方事先同意"
                     },
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,

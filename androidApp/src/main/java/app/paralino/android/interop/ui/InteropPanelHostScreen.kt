@@ -1031,7 +1031,7 @@ private fun InteropPanelWithNotices(
                         Text(
                             text = when (ui.phase) {
                                 OutgoingPhase.WAITING ->
-                                    ui.detail.ifBlank { "等待对方确认…" }
+                                    ui.detail.ifBlank { "对方暂未同意，请等待…" }
                                 OutgoingPhase.REJECTED ->
                                     "对方已拒绝。${ui.detail}"
                                 OutgoingPhase.FAILED ->
@@ -1362,7 +1362,7 @@ private fun InteropViewerContent(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = ui?.detail ?: "等待对方同意并完成系统授权…",
+                    text = ui?.detail ?: "对方暂未同意，请等待对方同意并完成系统授权…",
                     style = MaterialTheme.typography.body2,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -1391,7 +1391,7 @@ private fun InteropViewerContent(
                         ) { Text("保存到保险库（对方已同意保存）") }
                     } else {
                         Text(
-                            text = "对方只同意查看、未同意保存，本图不保存。",
+                            text = "对方只同意查看、暂未同意保存，本图不保存。",
                             style = MaterialTheme.typography.body2,
                         )
                     }
@@ -1424,7 +1424,7 @@ private fun InteropViewerContent(
                         thumbnailFailed = photo.thumbFailed,
                     )
                 },
-                scopeText = ui?.detail ?: "等待对方同意后回传相册…",
+                scopeText = ui?.detail ?: "对方暂未同意，请等待；同意后回传相册…",
                 onPhotoClick = { item ->
                     selectedPhotoId = item.id
                     InteropSessionManager.requestAlbumPhoto(memberDeviceId, item.id)
@@ -1556,7 +1556,7 @@ private fun InteropViewerContent(
                 // 粘贴到主页地图搜索框可直接定位。旧版对端只有
                 // 纯文本位置时复制整行文本；还没回传时不显示按钮。
                 val locationLine = ui?.locationText ?: ui?.detail
-                    ?: "等待对方同意后回传位置…"
+                    ?: "对方暂未同意，请等待；同意后回传位置…"
                 val locationCopyText = ui?.peerLocation?.let { peer ->
                     String.format(
                         java.util.Locale.US,

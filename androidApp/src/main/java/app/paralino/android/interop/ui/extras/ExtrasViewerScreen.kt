@@ -72,7 +72,7 @@ fun ExtrasViewerContent(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = ui?.detail ?: "等待对方同意…",
+            text = ui?.detail ?: "对方暂未同意，请等待…",
             style = MaterialTheme.typography.body2,
         )
         Spacer(Modifier.height(16.dp))

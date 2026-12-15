@@ -63,7 +63,7 @@ import app.paralino.core.ui.theme.AppTheme
 /** 观看页连接状态。REJECTED / EXPIRED / STOPPED 为终态，整屏展示。 */
 enum class ViewerConnectionState(val label: String) {
     /** 请求已发出，等对方在弹窗中确认。 */
-    WAITING_CONSENT("等待对方确认"),
+    WAITING_CONSENT("暂未同意，请等待"),
 
     /** 对方已同意，正在建立连接。 */
     CONNECTING("连接中"),
@@ -592,7 +592,7 @@ private fun ViewerPlaceholder(
         ViewerConnectionState.LIVE ->
             "${feature.title}画面" to "视频画面将显示在这里"
         ViewerConnectionState.REJECTED ->
-            "${memberName}拒绝了请求" to "对方没有同意，这次没有看到任何内容"
+            "${memberName}拒绝了请求" to "对方已明确拒绝，这次没有看到任何内容"
         ViewerConnectionState.EXPIRED ->
             "授权已过期" to "查看已自动停止，需要的话重新发起请求"
         ViewerConnectionState.STOPPED ->

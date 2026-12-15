@@ -726,7 +726,7 @@ fun ConsentOutcomeDialog(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = detailText ?: if (isRejected) {
-                    "对方没有同意，这次没有看到任何内容。可以换个时间再请求。"
+                    "对方已明确拒绝，这次没有看到任何内容。可以换个时间再请求。"
                 } else {
                     "授权时间已结束，查看已自动停止。需要的话可以重新发起请求。"
                 },

@@ -699,7 +699,7 @@ fun motionText(): String = when {
         activityText.ifBlank { "移动中" }
     motionState == PeerStatusWire.MOTION_UNKNOWN ->
         "未知（定位信号缺失或已过期）"
-    else -> "未提供（对方未同意定位共享或暂无定位信号）"
+    else -> "未提供（对方暂未同意定位共享或暂无定位信号）"
 }
 
 /** 海拔人话：未提供与定位未给海拔分开明示。 */
@@ -707,7 +707,7 @@ fun altitudeText(): String = when {
     altitudeMeters != null -> "约 %.0f 米".format(altitudeMeters)
     !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
     motionState == PeerStatusWire.MOTION_NOT_PROVIDED ->
-        "未提供（对方未同意定位共享或暂无定位信号）"
+        "未提供（对方暂未同意定位共享或暂无定位信号）"
     else -> "未知（定位未提供海拔）"
 }
 

@@ -388,7 +388,7 @@ internal fun peerCurrentStatus(
     }
     val model = if (deviceAuthorized) input.model.trim() else ""
     val brandText = when {
-        !deviceAuthorized -> "未授权查看设备状态，不显示"
+        !deviceAuthorized -> "暂未同意查看设备状态，不显示"
         brandLabel != null && model.isNotBlank() ->
             "$brandLabel · 型号 $model"
         brandLabel != null -> brandLabel
@@ -401,7 +401,7 @@ internal fun peerCurrentStatus(
     val poorAccuracy = input.accuracyMeters
         ?.let { !it.isFinite() || it > 100f } == true
     val altitudeText = when {
-        !locationAuthorized -> "未授权查看位置，不显示"
+        !locationAuthorized -> "暂未同意查看位置，不显示"
         altitude == null -> "暂无数据（对方定位未提供海拔）"
         else -> buildString {
             append("约 ${Math.round(altitude)} 米")
@@ -424,7 +424,7 @@ internal fun peerCurrentStatus(
     val movementKnown = locationFresh && speedKmh != null && !poorAccuracy
     val isMoving = if (movementKnown) speedKmh!! >= 1f else null
     val movementText = when {
-        !locationAuthorized -> "未授权查看位置，无法判断"
+        !locationAuthorized -> "暂未同意查看位置，无法判断"
         !locationFresh && locationAge != null ->
             "位置数据已过期（$locationAge），无法判断当前移动/静止"
         !locationFresh -> "暂无新鲜位置数据，无法判断"
@@ -496,7 +496,7 @@ internal fun peerCurrentStatus(
     } else {
         when {
             !locationAuthorized && !deviceAuthorized ->
-                "未授权查看位置/设备状态，不推测"
+                "暂未同意查看位置/设备状态，不推测"
             locationAuthorized && !locationFresh && !deviceFresh ->
                 "数据已过期或暂无新鲜数据，不推测"
             else -> "暂无足够数据，不推测"
@@ -920,7 +920,7 @@ private fun PeerCurrentStatusDetail(peer: PeerCurrentStatus) {
             ) {
                 "品牌未知"
             } else {
-                "品牌未授权"
+                "品牌暂未同意查看"
             },
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,

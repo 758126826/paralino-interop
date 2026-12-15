@@ -231,7 +231,7 @@ fun AlbumPhotoViewerScreen(
             }
             Text(
                 text = when {
-                    !saveAllowed -> "对方只同意查看、未同意保存，本图不保存"
+                    !saveAllowed -> "对方只同意查看、暂未同意保存，本图不保存"
                     current?.fullFailed == true ->
                         "原图加载失败，点图上的重试按钮再试"
                     current?.fullJpeg == null -> "原图加载中，加载完成后可保存"

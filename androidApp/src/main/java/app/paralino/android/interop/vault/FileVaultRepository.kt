@@ -88,7 +88,7 @@ class FileVaultRepository(
                     )
                 }
                 throw IllegalStateException(
-                    "对方未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
+                    "对方暂未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
                 )
             }
             validateNewItem(item)
@@ -156,7 +156,7 @@ class FileVaultRepository(
                 )
             }
             throw IllegalStateException(
-                "对方未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
+                "对方暂未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
             )
         }
         validateNewItem(item)

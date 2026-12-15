@@ -1917,11 +1917,11 @@ object InteropSessionManager {
                     phase = OutgoingPhase.WAITING,
                     commandId = commandId,
                     detail = when {
-                        scope.isCall -> "正在呼叫对方…"
+                        scope.isCall -> "正在呼叫对方，对方暂未接听，请等待…"
                         scope in _state.value.peerStanding[peerDeviceId]
                             .orEmpty() ->
                             "对方已长期授权，正在自动开始（免对方确认）…"
-                        else -> "正在发送请求到服务器…"
+                        else -> "正在发送请求到服务器；对方暂未同意，请等待…"
                     },
                     expiresAtMs = request.expiresAt,
                 )),
@@ -1989,12 +1989,12 @@ object InteropSessionManager {
             it.copy(
                 detail = timingText + "。" + when {
                     scope.isCall && (deliveryHint == "ws" || targetOnline) ->
-                        "对方手机在线，正在响铃等待对方接听…"
+                        "对方手机在线，正在响铃；对方暂未接听，请等待…"
                     deliveryHint == "ws" || targetOnline ->
-                        "对方手机在线，请求已发出，正在等对方手机" +
+                        "对方手机在线，请求已发出；对方暂未同意，请等待对方手机" +
                             "确认收到（还不等于对方已看到）"
                     deliveryHint == "webhook" ->
-                        "请求已发出并已推送提醒对方，正在等对方手机" +
+                        "请求已发出并已推送提醒对方；对方暂未同意，请等待对方手机" +
                             "确认收到（还不等于对方已看到）"
                     scope.isCall ->
                         "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
@@ -4438,11 +4438,11 @@ object InteropSessionManager {
             managerScope.launch {
                 diag(
                     session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                    "本机未同意系统屏幕捕获授权",
+                    "本机暂未同意系统屏幕捕获授权",
                 )
                 audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未同意系统屏幕捕获授权")
-                sendSessionError(session, "对方未同意系统屏幕捕获授权")
-                stopSharing(session, "未同意系统授权")
+                sendSessionError(session, "对方暂未同意系统屏幕捕获授权，本次未开始")
+                stopSharing(session, "暂未同意系统授权")
             }
             return
         }
@@ -7279,7 +7279,7 @@ object InteropSessionManager {
             return
         }
         if (!ui.saveAllowed) {
-            notice("对方没有同意保存，只能查看")
+            notice("对方暂未同意保存，只能查看")
             return
         }
         managerScope.launch {
@@ -7326,7 +7326,7 @@ object InteropSessionManager {
             return
         }
         if (!ui.saveAllowed) {
-            notice("对方没有同意保存，只能查看")
+            notice("对方暂未同意保存，只能查看")
             return
         }
         managerScope.launch {
@@ -7391,7 +7391,7 @@ object InteropSessionManager {
             return
         }
         if (!session.saveAllowed || session.ticket?.nonce.isNullOrBlank()) {
-            notice("对方没有同意保存，只能观看，不能录制")
+            notice("对方暂未同意保存，只能观看，不能录制")
             return
         }
         val output = File(
@@ -8874,7 +8874,7 @@ object InteropSessionManager {
                     if (session.scope.isCall) {
                         "对方未接听（响铃超时）"
                     } else {
-                        "请求已过期，对方没有在有效期内同意"
+                        "对方暂未同意，请求已过期（不是对方明确拒绝），请重新发起"
                     },
                 )
                 audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求过期")
@@ -8913,7 +8913,7 @@ object InteropSessionManager {
                             it.copy(
                                 detail = "对方还没收到：对方离线或没打开应用" +
                                     "（${lastSeenText(lastSeenMs)}），请求在服务器" +
-                                    "排队中；对方打开应用后，已授权的直接开始、" +
+                                    "排队中，对方暂未同意，请等待；对方打开应用后，已授权的直接开始、" +
                                     "关闭的直接拒绝，只有首次才弹窗同意。过期前" +
                                     "请提醒对方打开应用",
                             )
@@ -8942,7 +8942,7 @@ object InteropSessionManager {
                 "EXPIRED" -> closeOutgoing(
                     session, OutgoingPhase.EXPIRED,
                     "请求已过期：对方可能一直离线/没打开应用，" +
-                        "或没在有效期内处理，已按拒绝；请提醒对方后重试",
+                        "或暂未同意、没在有效期内处理；这不是对方明确拒绝，请提醒对方后重新发起",
                 )
                 "FAILED" -> closeOutgoing(
                     session, OutgoingPhase.FAILED,

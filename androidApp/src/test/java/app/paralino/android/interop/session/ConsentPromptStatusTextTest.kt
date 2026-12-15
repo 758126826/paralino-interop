@@ -16,7 +16,9 @@ class ConsentPromptStatusTextTest {
             "DELIVERED", "", ageMs = 5_000L, screenScope = false,
         )
         assertTrue(text.contains("已送达对方手机"))
-        assertTrue(text.contains("还没点同意"))
+        assertTrue(text.contains("对方暂未同意，请等待"))
+        assertFalse(text.contains("还没点同意"))
+        assertFalse(text.contains("拒绝"))
     }
 
     @Test fun fullscreenAndHeadsUpDistinguished() {
@@ -69,6 +71,7 @@ class ConsentPromptStatusTextTest {
         )
         assertTrue(auto.contains("长期授权"))
         assertFalse(auto.contains("请提醒对方"))
+        assertFalse(auto.contains("暂未同意"))
     }
 
     @Test fun longWaitEscalatesHintAndScreenScopeNoted() {
@@ -108,5 +111,24 @@ class ConsentPromptStatusTextTest {
                 "consent_prompt_timed_out:prompt_fullscreen",
             ).contains("已收到提醒"),
         )
+        // 未选择/超时不是拒绝：只说暂未同意、请求过期，
+        // 不出现「按拒绝」；明确拒绝才由 REJECTED 文案展示。
+        for (detail in listOf(
+            null,
+            "consent_prompt_timed_out:prompt_no_permission",
+            "consent_prompt_timed_out:prompt_dismissed",
+            "consent_prompt_queued_timed_out",
+            "consent_prompt_timed_out:prompt_fullscreen",
+        )) {
+            val text = ConsentPromptStatusText.timedOutDetail(detail)
+            assertTrue(text.contains("暂未同意"))
+            assertTrue(text.contains("不是对方明确拒绝"))
+            assertFalse(text.contains("按拒绝"))
+        }
+        val longWait = ConsentPromptStatusText.waitingDetail(
+            "WOKEN", "prompt_heads_up", 150_000L, false,
+        )
+        assertTrue(longWait.contains("对方暂未同意，请等待"))
+        assertFalse(longWait.contains("按拒绝"))
     }
 }

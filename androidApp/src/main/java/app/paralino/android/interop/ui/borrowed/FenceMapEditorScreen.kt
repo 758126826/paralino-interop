@@ -483,7 +483,15 @@ private fun FenceMapEditorScreen(
                 pendingWatchLocateDeviceId = null
                 val memberName = watchName ?: "群成员"
                 val text = "定位到「$memberName」没成功：" +
-                    ui.detail.ifBlank { "对方未同意或请求已过期" } +
+                    ui.detail.ifBlank {
+                        when (ui.phase) {
+                            OutgoingPhase.REJECTED -> "对方已明确拒绝"
+                            OutgoingPhase.EXPIRED ->
+                                "对方暂未同意，请求已过期" +
+                                    "（不是对方明确拒绝）"
+                            else -> "未接通（不是对方拒绝）"
+                        }
+                    } +
                     "。围栏仍可手动在地图上标记后保存，" +
                     "也可点「重新定位到他」再试。"
                 watchMessage = text

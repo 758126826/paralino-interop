@@ -167,7 +167,7 @@ enum class InteropConsentState(val label: String) {
     IDLE("未授权"),
 
     /** 请求已发出，等对方在弹窗中同意或拒绝。 */
-    WAITING("等待对方确认"),
+    WAITING("暂未同意，请等待"),
 
     /** 对方已同意，正在共享 / 查看中。必须同时显示常驻状态条。 */
     ACTIVE("共享中"),

@@ -152,7 +152,7 @@ private fun ConsentPromptContent(onClose: () -> Unit) {
                                 "共享状态在通知栏和应用内常驻条明示"
                         waitedTooLong && !seenAny ->
                             "没有待确认的互通请求\n" +
-                                "（可能已处理或已过期，不处理按拒绝）"
+                                "（可能已处理，或对方暂未同意、请求已过期）"
                         else -> "互通请求 · 正在打开确认…"
                     },
                     fontSize = 16.sp,
