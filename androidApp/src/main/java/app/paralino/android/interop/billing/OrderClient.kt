@@ -89,7 +89,19 @@ class BillingApiException(
     val serverCode: String?,
     message: String,
     cause: Throwable? = null,
+    /** 服务器 429 给出的等待秒数；null 表示服务器没给。 */
+    val retryAfterSeconds: Int? = null,
 ) : Exception(message, cause) {
+
+    /** 限流文案明示等待时长，不再只说稍后再试。 */
+    fun rateLimitMessage(action: String = "操作"): String {
+        val wait = retryAfterSeconds?.takeIf { it > 0 }
+        return if (wait != null) {
+            "${action}太频繁，请等 ${wait} 秒后再试"
+        } else {
+            "${action}太频繁，请等约 1 分钟后再试"
+        }
+    }
     val userMessage: String
         get() = message ?: "请求失败，请稍后重试"
 
@@ -159,12 +171,19 @@ internal class BillingHttp(
                     json.parseToJsonElement(text).jsonObject
                 }.getOrNull()
                 if (!resp.isSuccessful) {
+                    val retryAfter = parsed?.longOrNull("retryAfterSeconds")?.toInt()
+                        ?: resp.header("Retry-After")?.toIntOrNull()
                     throw BillingApiException(
                         httpCode = resp.code,
                         serverCode = parsed?.stringOrNull("code")
                             ?: parsed?.stringOrNull("error"),
                         message = parsed?.stringOrNull("message")
-                            ?: defaultMessageFor(resp.code),
+                            ?: if (resp.code == 429 && retryAfter != null) {
+                                "操作太频繁，请等 $retryAfter 秒后再试"
+                            } else {
+                                defaultMessageFor(resp.code)
+                            },
+                        retryAfterSeconds = retryAfter,
                     )
                 }
                 parsed ?: throw BillingApiException(
@@ -180,7 +199,7 @@ internal class BillingHttp(
         401, 403 -> "登录状态已失效，请重新登录后重试"
         404 -> "未找到相关记录"
         409 -> "状态冲突，请刷新后重试"
-        429 -> "操作太频繁，请稍后再试"
+        429 -> "操作太频繁，请等约 1 分钟后再试"
         in 500..599 -> "服务器繁忙，请稍后重试"
         else -> "请求失败（$httpCode），请稍后重试"
     }

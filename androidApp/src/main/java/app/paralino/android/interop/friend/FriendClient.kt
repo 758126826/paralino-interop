@@ -270,7 +270,7 @@ class FriendClient(
     }
 
     private fun mapRequestError(error: BillingApiException): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.serverCode == "already_friend" -> "你们已经是好友了，不用重复申请"
         error.serverCode == "friend_request_reverse_pending" ->
             "对方已经向你发送了好友申请，请在下方申请列表里处理"
@@ -284,7 +284,7 @@ class FriendClient(
     }
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 -> "登录状态已失效，请重新登录后重试"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
         // 服务器中文 message 优先（relay 好友接口错误都带中文 message，

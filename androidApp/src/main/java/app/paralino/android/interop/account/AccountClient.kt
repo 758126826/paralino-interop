@@ -749,7 +749,7 @@ class AccountClient(
     }
 
     private fun mapProfileError(error: BillingApiException): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 ->
             "登录状态已失效，请重新登录后重试"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
@@ -774,7 +774,7 @@ class AccountClient(
 
     private fun mapBindDeviceError(error: BillingApiException): String = when {
         error.serverCode == SESSION_REPLACED_CODE -> SESSION_REPLACED_MESSAGE
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 ->
             "登录状态已失效，请重新登录后重试"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"

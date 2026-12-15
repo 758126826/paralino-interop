@@ -285,7 +285,7 @@ class BindClient(
     }
 
     private fun mapRequestError(error: BillingApiException): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.serverCode in ALREADY_BOUND_CODES || error.httpCode == 409 ->
             "这台设备已经和你绑定了，不用重复请求；或已有请求在等对方确认"
         error.serverCode in BLOCKED_CODES ->
@@ -298,7 +298,7 @@ class BindClient(
     }
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 ->
             "登录状态已失效，请重新登录后重试"
         error.httpCode == 400 -> "填写内容格式不对，请检查后重试"

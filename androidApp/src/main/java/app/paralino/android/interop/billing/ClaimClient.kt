@@ -305,7 +305,7 @@ class ClaimClient(
     }
 
     private fun mapSubmitError(error: BillingApiException, amountFen: Long): String = when {
-        error.isRateLimited -> "提交太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage("提交")
         error.serverCode in DUPLICATE_CODES || error.httpCode == 409 ->
             "这个交易单号已提交过，请勿重复提交；如长时间未开通请联系作者核对"
         error.serverCode in AMOUNT_CODES ->

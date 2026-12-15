@@ -269,14 +269,14 @@ class InviteClient(
     }
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 -> "登录状态已失效，请重新登录后重试"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
         else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
     }
 
     private fun mapFreeActivateError(error: BillingApiException): String = when {
-        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.isRateLimited -> error.rateLimitMessage()
         error.serverCode in NOT_ENOUGH_INVITES_CODES ->
             "邀请人数还没满 25 人，应付还不是 0，不能免费开通；请刷新邀请状态核对"
         error.serverCode in ALREADY_ACTIVATED_CODES || error.httpCode == 409 ->

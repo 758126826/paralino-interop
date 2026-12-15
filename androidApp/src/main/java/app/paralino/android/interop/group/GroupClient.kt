@@ -691,7 +691,7 @@ class GroupClient(
             "network_error" -> "网络连接失败，请检查网络后重试"
             else -> when {
                 error.httpCode == 401 -> "设备登录状态失效，请重试"
-                error.httpCode == 429 -> "操作太频繁，请稍后再试"
+                error.httpCode == 429 -> error.rateLimitMessage()
                 error.httpCode in 500..599 -> "服务器繁忙，请稍后重试"
                 else -> fallback
             }

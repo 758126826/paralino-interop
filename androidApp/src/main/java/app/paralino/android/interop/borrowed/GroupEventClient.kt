@@ -438,7 +438,7 @@ class GroupEventClient(context: Context) {
         when (error.serverCode) {
             "not_group_member" -> "你不在这个群组里了，事件没能投递"
             "group_not_found" -> "这个群组不存在了，事件没能投递"
-            "rate_limited" -> "发送太频繁，请稍后再试"
+            "rate_limited" -> error.rateLimitMessage("发送")
             "group_event_mailbox_full" -> "群组信箱满了，请稍后再试"
             "no_group_membership" -> NO_GROUP_MESSAGE
             "duplicate_event_id", "sos_id_mismatch" ->
@@ -449,7 +449,7 @@ class GroupEventClient(context: Context) {
             "bad_response" -> "服务器回执对不上，事件留在发件箱重试"
             else -> when {
                 error.httpCode == 401 -> "设备登录状态失效，请重试"
-                error.httpCode == 429 -> "操作太频繁，请稍后再试"
+                error.httpCode == 429 -> error.rateLimitMessage()
                 error.httpCode in 500..599 -> "服务器繁忙，事件留在发件箱稍后重试"
                 else -> "投递失败，事件留在本机发件箱，稍后自动重试"
             }

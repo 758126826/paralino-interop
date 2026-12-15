@@ -7526,7 +7526,7 @@ object InteropSessionManager {
             "device_mismatch" ->
                 "请求没发出去：本机设备身份与服务器不一致，请到群组页刷新后重试"
             "network_error" -> "请求没发出去：网络连接失败，请检查网络后重试"
-            "rate_limited" -> "请求没发出去：操作太频繁，请稍后再试"
+            "rate_limited" -> "请求没发出去：" + (api?.rateLimitMessage() ?: "操作太频繁，请等约 1 分钟后再试")
             "unauthorized" -> "请求没发出去：设备登录状态失效，请重新登录后重试"
             else -> error.message?.takeIf { it.isNotBlank() }
                 ?.let { "请求发送失败：$it" }

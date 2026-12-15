@@ -364,7 +364,7 @@ class GroupChatClient(context: Context) {
         when (error.serverCode) {
             "not_group_member" -> "你不在这个群组里了，消息没发出去"
             "group_not_found" -> "这个群组不存在了"
-            "rate_limited" -> "发送太频繁，请稍后再试"
+            "rate_limited" -> error.rateLimitMessage("发送")
             "invalid_text" -> "消息内容不合规（太长或含特殊字符），改一下再发"
             "duplicate_message_id" -> "这条消息编号与服务器记录冲突"
             "bad_response" -> "服务器回执对不上，消息留在本机可点重试"
@@ -372,7 +372,7 @@ class GroupChatClient(context: Context) {
             else -> when {
                 error.httpCode == 401 -> "设备登录状态失效，请重试"
                 error.httpCode == 404 -> "服务器还没有群聊功能，请等服务器更新后再试"
-                error.httpCode == 429 -> "操作太频繁，请稍后再试"
+                error.httpCode == 429 -> error.rateLimitMessage()
                 error.httpCode in 500..599 -> "服务器繁忙，稍后重试"
                 else -> "发送失败，消息留在本机，可点重试"
             }
