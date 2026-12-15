@@ -1,10 +1,14 @@
 package app.paralino.android.ui.map
 
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateTopPadding
 import androidx.compose.foundation.layout.calculateStartPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawing
@@ -25,6 +29,8 @@ import androidx.compose.ui.unit.coerceIn
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import app.paralino.android.interop.ui.borrowed.SosHomeSection
+import app.paralino.android.interop.ui.chat.GroupChatEntryCard
 import app.paralino.android.ui.groups.GroupBottomSheetPicker
 import app.paralino.android.ui.groups.GroupPickerAction
 import app.paralino.android.ui.groups.rememberGroupBottomSheetPickerState
@@ -197,6 +203,26 @@ private fun MapHomeContent(
             )
         }
     )
+
+    // SOS 红卡 + 群聊入口叠加在地图主页顶部（登录时）：地图页是
+    // 登录后真实落点，SOS 接收器在此启动同步，接收方不进更多
+    // 功能也能在主页看到 SOS；无 SOS 时红卡不占位，只剩群聊小卡。
+    if (!isGuest) {
+        Box(modifier = Modifier.fillMaxSize()) {
+            Column(
+                modifier = Modifier
+                    .padding(
+                        top = WindowInsets.safeDrawing.asPaddingValues()
+                            .calculateTopPadding() + 72.dp,
+                        start = 12.dp,
+                        end = 12.dp,
+                    ),
+            ) {
+                SosHomeSection(compact = true)
+                GroupChatEntryCard()
+            }
+        }
+    }
 
     GroupBottomSheetPicker(
         state = pickerState,

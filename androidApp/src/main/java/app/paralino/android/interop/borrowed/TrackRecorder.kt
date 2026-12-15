@@ -38,8 +38,10 @@ import kotlinx.coroutines.launch
  *   正在记的自动段立即封段。手动记录不受此开关影响（用户点开的）。
  * - 记录期间常驻一条不可滑走的通知明示「正在记录轨迹」，界面
  *   （安全与轨迹卡）同步显示状态与已记点数。
- * - 轨迹只存本机加密存储（[BorrowedStore]），不上送；采样间隔、
- *   去重、限容在 BorrowedStore.appendTrackPointToSession。
+ * - 轨迹只存本机加密存储（[BorrowedStore]），采样间隔、去重、限容
+ *   在 BorrowedStore.appendTrackPointToSession。唯一上送例外是 SOS
+ *   段：用户确认发出 SOS 后由 SosTrackController 把本段轨迹点批量
+ *   同步给群组成员，点「结束 SOS」即停（见 [startSos] / [stopSos]）。
  * - 记录期间顺带用本机围栏缓存做进出判定（圆形+多边形，
  *   [GeofenceEngine]），事件走既有发件箱/群事件信箱投递，
  *   这样共享开着时到达/离开提醒不用打开页面也能触发。
@@ -60,11 +62,16 @@ object TrackRecorder {
         val idleReason: String = "位置共享开启时自动记录",
     ) {
         fun statusText(): String = if (recording) {
-            val what = when (source) {
-                TrackSource.AUTO_SHARING -> "位置共享中，正在自动记录轨迹"
-                else -> "正在手动记录轨迹"
+            when (source) {
+                TrackSource.SOS ->
+                    "SOS 进行中，正在记录实时轨迹并同步给群组成员" +
+                        " · 本段已记 $pointCount 个点"
+                TrackSource.AUTO_SHARING ->
+                    "位置共享中，正在自动记录轨迹" +
+                        " · 已记 $pointCount 个点（只存本机）"
+                else ->
+                    "正在手动记录轨迹 · 已记 $pointCount 个点（只存本机）"
             }
-            "$what · 已记 $pointCount 个点（只存本机）"
         } else {
             idleReason
         }
@@ -86,6 +93,9 @@ object TrackRecorder {
     private var activeSource: TrackSource? = null
     private var sharingActive = false
     private var manualActive = false
+    private var sosActive = false
+    private var cachedBatteryPercent: Int? = null
+    private var cachedBatteryAtMs: Long = 0L
 
     /** 幂等启动：订阅共享状态，共享位置开/关即自动开/封记录段。 */
     @Synchronized
@@ -145,6 +155,30 @@ object TrackRecorder {
     fun isManualActive(): Boolean = manualActive
 
     /**
+     * SOS 实时轨迹记录（用户确认发出 SOS 后由 SosTrackController 调用）：
+     * 优先级最高，正在自动/手动记录时封旧段开 SOS 段，来源不混；
+     * SOS 结束后按共享/手动状态恢复。没定位权限时不开段并返回
+     * false，调用方周期重试（用户授权后自动开始），不假装在记。
+     */
+    @Synchronized
+    fun startSos(context: Context): Boolean {
+        start(context)
+        sosActive = true
+        reconcile()
+        return _state.value.recording &&
+            _state.value.source == TrackSource.SOS
+    }
+
+    /** 结束 SOS 记录（用户点「结束 SOS」）：封 SOS 段，恢复自动/手动。 */
+    @Synchronized
+    fun stopSos() {
+        sosActive = false
+        reconcile()
+    }
+
+    fun isSosActive(): Boolean = sosActive
+
+    /**
      * 界面删除了轨迹（单段/全部）后调用：正在记录的段若已被删，
      * 按当前共享/手动状态重开新段，不留指向已删段的僵尸状态。
      */
@@ -177,6 +211,7 @@ object TrackRecorder {
         val borrowedStore = store ?: return
         val wantAuto = sharingActive && borrowedStore.autoTrackEnabled()
         val wantSource = when {
+            sosActive -> TrackSource.SOS
             wantAuto -> TrackSource.AUTO_SHARING
             manualActive -> TrackSource.MANUAL
             else -> null
@@ -193,7 +228,11 @@ object TrackRecorder {
         }
         if (!hasLocationPermission()) {
             stopRecordingLocked(
-                idleReason = "没有定位权限，轨迹没有在记录",
+                idleReason = if (sosActive) {
+                    "SOS 进行中，但没有定位权限，实时轨迹没有在记录"
+                } else {
+                    "没有定位权限，轨迹没有在记录"
+                },
             )
             return
         }
@@ -374,7 +413,23 @@ object TrackRecorder {
         capturedAtMs = if (time > 0) time else System.currentTimeMillis(),
         accuracyMeters = if (hasAccuracy()) accuracy else 0f,
         speedMps = if (hasSpeed()) speed else null,
+        altitudeMeters = if (hasAltitude()) altitude else null,
+        batteryPercent = currentBatteryPercent(),
     )
+
+    /** 电量快照缓存 30 秒：轨迹点带电量供 SOS 同步，不逐点读系统。 */
+    private fun currentBatteryPercent(): Int? {
+        val now = System.currentTimeMillis()
+        if (now - cachedBatteryAtMs < 30_000L) return cachedBatteryPercent
+        cachedBatteryAtMs = now
+        cachedBatteryPercent = appContext?.let { ctx ->
+            runCatching {
+                DeviceStatusProvider.snapshot(ctx).batteryPercent
+                    .takeIf { it in 0..100 }
+            }.getOrNull()
+        }
+        return cachedBatteryPercent
+    }
 
     // ------------------------------------------------------------ 常驻通知
 
@@ -401,8 +456,16 @@ object TrackRecorder {
             )
         }
         val what = when (activeSource) {
+            TrackSource.SOS -> "SOS 进行中，正在记录并同步你的实时轨迹"
             TrackSource.AUTO_SHARING -> "位置共享中，正在自动记录你的轨迹"
             else -> "正在记录你的轨迹"
+        }
+        val detail = if (activeSource == TrackSource.SOS) {
+            "实时轨迹正在同步给群组成员。在「更多功能 → 安全与轨迹」" +
+                "点「结束 SOS」即停止记录与同步；已同步的轨迹不会撤回。"
+        } else {
+            "轨迹只存本机、不上送。停止位置共享即停止记录；" +
+                "也可在「更多功能 → 安全与轨迹」关闭自动记录或删除轨迹。"
         }
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         val pendingIntent = launch?.let {
@@ -420,15 +483,9 @@ object TrackRecorder {
         val notification = NotificationCompat.Builder(ctx, CHANNEL_ID)
             .setSmallIcon(android.R.drawable.ic_dialog_map)
             .setContentTitle(what)
-            .setContentText(
-                "轨迹只存本机、不上送。停止位置共享即停止记录；" +
-                    "也可在「更多功能 → 安全与轨迹」关闭自动记录或删除轨迹。",
-            )
+            .setContentText(detail)
             .setStyle(
-                NotificationCompat.BigTextStyle().bigText(
-                    "轨迹只存本机、不上送。停止位置共享即停止记录；" +
-                        "也可在「更多功能 → 安全与轨迹」关闭自动记录或删除轨迹。",
-                ),
+                NotificationCompat.BigTextStyle().bigText(detail),
             )
             .setOngoing(true)
             .setPriority(NotificationCompat.PRIORITY_LOW)

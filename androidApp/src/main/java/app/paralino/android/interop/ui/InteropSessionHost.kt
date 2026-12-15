@@ -72,6 +72,10 @@ fun InteropSessionHost(loggedIn: Boolean) {
         if (loggedIn) {
             app.paralino.android.interop.borrowed.TrackRecorder
                 .start(context.applicationContext)
+            // 未结束的 SOS（进程被杀后重开）恢复实时轨迹记录与同步；
+            // 待结束确认的只补传收尾，不再开记录。游客不启动。
+            app.paralino.android.interop.borrowed.SosTrackController
+                .resumeIfActive(context.applicationContext)
         }
     }
     // ---- 崩溃日志（界面可看）：上次闪退未确认则启动自动弹窗，

@@ -34,6 +34,7 @@
 | 12 | 主地图我的位置 + 授权同步 | 已改，待真机查验 |
 | 13 | 应用情况显示名称（QQ/微信/抖音中文名） | 已改，待真机查验 |
 | 14 | 手画围栏偏移 + 主地图图层切换 + 加载误报 | 已改，待真机查验 |
+| 15 | SOS 投递断点修复 + 群聊 | 已改，待真机查验 |
 
 ---
 
@@ -412,3 +413,87 @@ B. 群组不消失
            加载不出时仍有中文失败原因+重试按钮，恢复网络点
            重试能加载。
 - 实测记录：
+
+## 15. SOS 投递断点修复 + 群聊（relay 定版契约对齐）
+
+- 改了什么（SOS 断点彻查结论）：
+  1. 主断点：登录后真实主页是地图页（MainMap），SOS 红卡原挂在
+     从未被调用的 OwnShellNavHost/OwnMainShellScreen 里，信箱
+     接收器也只在那张卡和更多功能页启动——接收方停在地图主页
+     时没人轮询、没卡可挂，发送方却已真实投递进 relay 信箱，
+     所以「已投递但无人收到、主页找不到」。已把 SOS 红卡
+     （紧凑模式，无 SOS 不占地图）+ 群聊入口叠加到地图主页
+     顶部（登录时），接收器随主页启动同步；主壳页原挂载保留。
+  2. 发送对齐定版契约：POST /group/event 省略 groupId，
+     relay 默认扇出全部已加入群组（不选群也发全部）；解析
+     响应 deliveries 逐群确认、recipientCount、noRecipients、
+     persisted。recipientCount=0（群里只有自己）不标已投递、
+     明示「已存入信箱但没人能收到」；没加入任何群组（422）
+     明示无处可投；SOS persisted=false 不算确认、留在发件箱
+     重试；部分群失败明示哪个群什么原因，补投扇出重发幂等。
+     过期 SOS（24 小时）不补投，旧版已投递不重发。
+  3. 接收对齐定版契约：GET /group/events?groupId=&since=
+     &includeUnread=1，各群独立游标；未 ack 事件无视游标
+     重投，本机先落盘再记已见、随后 ack，ack 后停重投，
+     进程中途被杀不吞事件。主页 24 小时窗口按服务器收到
+     时间算；WS group.event/group.sos.*/group.message 提示
+     分别触发信箱/群聊增量同步。
+  4. 轨迹对齐定版契约：POST /group/sos/track
+     {groupId,sosId,points} 每批 1..50 点（发送方分批 50，
+     原 100 会整批 400），点字段 lat/lng/capturedAt 必填、
+     accuracyMeters/batteryPercent/speedMps 可选，
+     clientPointId 稳定幂等键（时间+坐标，同点重试同 id）；
+     accepted+duplicates 合计确认数。GET /group/sos/track
+     ?groupId=&sosId=&since=&limit=200 解析 points/
+     nextCursor/status；POST /group/sos/end {groupId,sosId,
+     endedAt} 只认 status=ended 回执。轨迹同步目标全部群组，
+     新纳入的群先补投 SOS 本体再传轨迹。
+  5. 群聊对齐定版契约：POST /group/message
+     {groupId,messageId,text}（messageId 本机稳定幂等键，
+     响应不回文本、用已知文本组装确认，recipientCount=0
+     明示没人能收到、readCount 显示已读人数）；GET
+     /group/messages?groupId=&since=&includeOwn=1
+     &includeRead=1&includeUnread=1 各群独立游标增量接收；
+     打开会话标已读并 POST /group/message/ack {groupId,
+     upToSeq}，入口同步不 ack 保未读数。白玉嫩粉气泡界面；
+     入口：地图主页群聊卡、主壳群聊卡、群组页每群「群聊」
+     按钮（未读徽标）。
+- 验证方法与预期结果：
+  1. 双机同群（最好再加第二个共同群组），A 机更多功能发 SOS
+     并确认；B 机只停在地图主页不进任何页面等 1 分钟内。
+     - [ ] A 机显示「已投递到全部 N 个群组（共 M 位收件人）」；
+           B 机地图主页顶部出现红色 SOS 卡（谁/时间/位置/
+           电量/未读），点开详情看轨迹地图与导航，标已读后
+           未读消失。
+  2. B 机杀进程重开停在地图主页；A 机再发一次 SOS。
+     - [ ] B 机主页自动补收新 SOS 红卡，不用进更多功能。
+  3. A 机只在一个只有自己的群里发 SOS；再退出全部群组发一次。
+     - [ ] 前者明示「已存入信箱但群里只有你，没人能收到」，
+           不显示已投递；后者明示「还没加入任何群组」。
+           家人加入群后打开应用能看到已存 SOS。
+  4. A 机断网发 SOS，再恢复网络。
+     - [ ] 断网时明示未投递成功+原因；联网后自动扇出投递，
+           B 机主页收到，A 机状态变已投递。
+  5. SOS 进行中 A 机走动 2 分钟，B 机点开 SOS 详情。
+     - [ ] 轨迹点持续增加（每批不超过 50 点）、最新位置/
+           电量更新；A 机结束 SOS 后 B 机显示已结束、停轮询。
+  6. 群聊：主页点群聊卡选群，A 机发两句；B 机看主页群聊卡
+     与群组页该群按钮未读数，点进会话。
+     - [ ] B 机未读数正确，进会话看到消息、未读清零；
+           B 机回一句，A 机会话内 5 秒左右收到，A 机气泡
+           显示已读人数；自己发的显示「已发送」，群里只有
+           自己时明示没人能收到；断网发显示失败、点消息
+           可重试成功，不重复显示两条。
+  7. 游客模式进地图主页。
+     - [ ] 不挂 SOS 卡与群聊卡，不启动信箱同步。
+- 实测记录（静态+冒烟，非真机）：临时 relay 实例按 Android
+  定版载荷冒烟 21/21 通过——SOS 省略 groupId 扇出双群
+  （deliveries=2、recipientCount=1、persisted=true）、扇出
+  重试幂等、单人群 recipientCount=0、无群 422、
+  includeUnread 游标过头重投+ack 停重投+各群独立、轨迹
+  50 点批 accepted/第二群 duplicates=50/51 点拒收、
+  since 增量拉取、end status=ended、群聊 messageId 幂等
+  发送/includeOwn 拉取/upToSeq ack 停重投/单人群
+  recipientCount=0。单测 GroupChatParserTest、
+  EventOutboxPolicyTest 已按定版契约更新（未运行，
+  本阶段不编译）。

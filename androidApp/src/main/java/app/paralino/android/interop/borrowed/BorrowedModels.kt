@@ -16,13 +16,21 @@ import kotlin.math.sqrt
  * - 只处理本机自己的位置；围栏检测由本机用户建围栏即开启、可逐个关；
  *   轨迹在位置共享开启时自动记录（默认开、设置可关），但绝不静默：
  *   共享没开不记，记录期间常驻通知 + 界面状态明示正在记录。
- * - SOS / 到达提醒是本机用户主动发出的一次性事件；事件先落本机发件箱，
+ * - SOS / 到达提醒是本机用户主动发出的事件；事件先落本机发件箱，
  *   再经自有 relay 群事件信箱投递给群组成员（见 GroupEventClient 与
  *   GroupEventReceiver）；服务器确认收下前不假装已送达对方。
  * - 轨迹默认只存本机应用私有目录，不上送；清除入口在同一张卡片上。
+ *   唯一例外是 SOS：用户二次确认发出即同意自动开启实时轨迹记录，
+ *   并把轨迹点批量同步给群组成员，直到用户点「结束 SOS」才停止
+ *   记录与同步（见 SosTrackController）；已同步的点不因结束撤回。
  */
 
-/** 一个轨迹点（本机记录）。accuracyMeters 为系统估计半径，0 = 未知。 */
+/**
+ * 一个轨迹点（本机记录）。accuracyMeters 为系统估计半径，0 = 未知。
+ * [altitudeMeters] / [batteryPercent] 供 SOS 实时轨迹同步带上
+ * （定位无海拔、电量读不到时为 null，不编造）；旧数据无此二字段，
+ * 默认 null 向后兼容。
+ */
 @Serializable
 data class TrackPoint(
     val lat: Double,
@@ -30,6 +38,8 @@ data class TrackPoint(
     val capturedAtMs: Long,
     val accuracyMeters: Float = 0f,
     val speedMps: Float? = null,
+    val altitudeMeters: Double? = null,
+    val batteryPercent: Int? = null,
 ) {
     fun isValid(): Boolean =
         lat in -90.0..90.0 && lng in -180.0..180.0 && capturedAtMs > 0
@@ -125,9 +135,9 @@ data class PlaceFence(
     }
 }
 
-/** 轨迹来源：位置共享期间自动记录 / 本机手动记录。 */
+/** 轨迹来源：位置共享自动 / 本机手动 / SOS 求助期间自动开启。 */
 @Serializable
-enum class TrackSource { AUTO_SHARING, MANUAL }
+enum class TrackSource { AUTO_SHARING, MANUAL, SOS }
 
 /**
  * 一次轨迹记录（一个会话）：共享开启自动开一段、共享结束封段；
@@ -153,6 +163,7 @@ data class TrackSession(
     fun sourceText(): String = when (source) {
         TrackSource.AUTO_SHARING -> "位置共享时自动记录"
         TrackSource.MANUAL -> "手动记录"
+        TrackSource.SOS -> "SOS 求助时记录"
     }
 }
 
@@ -193,6 +204,27 @@ data class BorrowedEvent(
     val senderDisplayName: String? = null,
     /** 收到的家人事件来源群组（本机事件为 null）。 */
     val groupId: String? = null,
+    /**
+     * SOS 事件才有：本次求助的标识，与事件 [id] 相同；SOS 实时
+     * 轨迹点与结束通知都带同一个 sosId，接收方按事件 id 拉轨迹
+     * 即可对齐。旧事件为 null。
+     */
+    val sosId: String? = null,
+    /**
+     * 本机事件已被 relay 确认收下的群组 id 集合（发送省略
+     * groupId，relay 默认扇出全部已加入群组，响应 deliveries
+     * 逐群确认）。还没确认的群组留在发件箱下一轮补投（扇出
+     * 重发幂等）。旧版本事件此字段为空但 [delivered] 为 true，
+     * 按已全部投递处理、不重发（避免过期 SOS 变假警报）。
+     */
+    val deliveredGroupIds: List<String> = emptyList(),
+    /**
+     * relay 响应 recipientCount：全部群组去重后的收件人数。
+     * 0 = 群里只有自己，事件虽已存入信箱但没人能收到，
+     * [delivered] 必须保持 false，界面不许显示已投递。
+     * null = 还没投递过/旧版本无此数据。
+     */
+    val recipientCount: Int? = null,
 ) {
     /** 是否为从信箱收到的家人事件（而非本机发出）。 */
     @Transient
@@ -206,6 +238,80 @@ data class BorrowedEvent(
         BorrowedEventKind.SOS -> "SOS 求助（我需要帮助）"
     }
 }
+
+/**
+ * 发件箱投递口径（纯逻辑，可单测）：省略 groupId 默认扇出
+ * 全部已加入群组；recipientCount 大于 0 才算已投递（等于 0
+ * 是群里只有自己，不冒充）；部分群失败补投；过期事件
+ * 不再补投（relay SOS 信箱存 24 小时、其它 7 天，过期重发会
+ * 变成一条新的假警报）。
+ */
+object EventOutboxPolicy {
+
+    const val SOS_TTL_MS = 24L * 60L * 60L * 1000L
+    const val EVENT_TTL_MS = 7L * 24L * 60L * 60L * 1000L
+
+    fun ttlMs(kind: BorrowedEventKind): Long =
+        if (kind == BorrowedEventKind.SOS) SOS_TTL_MS else EVENT_TTL_MS
+
+    fun isExpired(event: BorrowedEvent, nowMs: Long): Boolean =
+        nowMs - event.createdAtMs > ttlMs(event.kind)
+
+    /**
+     * 这条本机事件还缺哪些群组没确认。空 = 不用再投：
+     * 收到的事件、已过期、或旧版本已投递（无逐群记录）都不补投。
+     */
+    fun missingGroups(
+        event: BorrowedEvent,
+        currentGroupIds: Collection<String>,
+        nowMs: Long,
+    ): List<String> {
+        if (event.isReceived) return emptyList()
+        if (currentGroupIds.isEmpty()) return emptyList()
+        if (isExpired(event, nowMs)) return emptyList()
+        if (event.delivered && event.deliveredGroupIds.isEmpty()) {
+            return emptyList()
+        }
+        val done = event.deliveredGroupIds.toSet()
+        return currentGroupIds.filter { it !in done }
+    }
+
+    fun needsDelivery(
+        event: BorrowedEvent,
+        currentGroupIds: Collection<String>,
+        nowMs: Long,
+    ): Boolean = missingGroups(event, currentGroupIds, nowMs).isNotEmpty()
+}
+
+/**
+ * 本机正在进行的 SOS 实时轨迹同步状态（发送方，落本机加密存储，
+ * 进程被杀/重开应用后据此恢复记录与补传，见 SosTrackController）。
+ *
+ * 同意/停止口径：用户二次确认发出 SOS 即同意开启记录并同步；
+ * 点「结束 SOS」立即停止记录，[pendingEnd] 置 true 后把剩余点
+ * 补传完再通知群组结束，服务器确认前状态不清除、自动重试；
+ * 已同步出去的点不会因结束撤回。
+ */
+@Serializable
+data class SosTrackState(
+    val sosId: String,
+    /** 轨迹同步到的群组；发出时还没解析到群组时为空，同步循环里补解析。 */
+    val groupIds: List<String> = emptyList(),
+    /** 当前记录段 id（TrackRecorder 的 SOS 段）；没定位权限时为 null。 */
+    val sessionId: String? = null,
+    val startedAtMs: Long,
+    /** 已被 relay 确认收下的轨迹点总数（界面「已同步 X 个点」）。 */
+    val syncedPointCount: Int = 0,
+    /** 当前段内已同步到的下标（段内点只追加，下标即水位）。 */
+    val syncedInSession: Int = 0,
+    /** 已记录点总数估计（已同步 + 当前段未同步），结束收尾时展示。 */
+    val recordedPointCount: Int = 0,
+    /** true = 用户已点结束、记录已停，剩余点补传与结束通知待确认。 */
+    val pendingEnd: Boolean = false,
+    val endedAtMs: Long? = null,
+    /** 最近一次同步失败的中文原因；成功后清掉，界面如实展示。 */
+    val lastError: String? = null,
+)
 
 /** 纯几何计算：haversine 距离、轨迹统计与回放取点。自研实现。 */
 object GeoTrack {

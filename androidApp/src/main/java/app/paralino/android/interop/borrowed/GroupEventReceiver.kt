@@ -2,6 +2,7 @@ package app.paralino.android.interop.borrowed
 
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.chat.GroupChatSync
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.CoroutineScope
@@ -35,18 +36,83 @@ import kotlin.coroutines.resume
  *   才弹通知并存入「家人动态」；随后回已读回执并推进游标。
  *   回执失败时游标不推进，下一轮重拉靠已见集合防重复弹、
  *   再重试回执。
- * - 发件箱：同一轮顺带把本机待投递事件发到全部群组信箱，
- *   至少一个群组确认收下即标记已投递；没群组/没网时留在
- *   发件箱，下一轮自动重试。
+ * - 发件箱：同一轮顺带把本机待投递事件省略 groupId 扇出到
+ *   全部已加入群组（relay 定版契约）；recipientCount 大于 0
+ *   才标记已投递，等于 0（群里只有自己）明示没人能收到；
+ *   没群组/没网时留在发件箱，下一轮自动重试。
+ * - 拉取带 includeUnread=1：未 ack 事件无视各群独立游标
+ *   重投，落盘后 ack，ack 后停。
  *
  * 生命周期：[start] 幂等，进程内只跑一份；不做前台服务常驻，
  * 进程被杀后靠下次打开应用时补收（事件在信箱里保留到过期）。
  */
+/**
+ * 一轮发件箱投递的真实结果（界面文案据此如实汇报，不冒充）：
+ * - [groupsKnown] false = 群组列表没拉到（没网/登录失效），
+ *   本轮什么都没投，[failureMessage] 是原因；
+ * - [totalGroups] 0 = 还没加入任何群组，事件无处可投；
+ * - [deliveredEventIds] 本轮至少一个群组新确认的事件；
+ * - [fullyDeliveredEventIds] 本轮后已确认全部群组的事件；
+ * - [partialFailures] 逐群失败明细（「群名：原因」），失败的
+ *   群组留在发件箱下一轮补投（扇出重发幂等）；
+ * - [recipientCountByEvent] relay 回执的去重收件人数，
+ *   0 = 群里只有自己，不许显示已投递。
+ */
+data class OutboxReport(
+    val groupsKnown: Boolean,
+    val totalGroups: Int,
+    val deliveredEventIds: Set<String> = emptySet(),
+    val fullyDeliveredEventIds: Set<String> = emptySet(),
+    val partialFailures: List<String> = emptyList(),
+    val failureMessage: String? = null,
+    val recipientCountByEvent: Map<String, Int> = emptyMap(),
+) {
+    /**
+     * 给用户看的一句真实状态（SOS/到达共用口径）。
+     * [alreadyDelivered] = 本轮之前已至少一群确认（部分送达）。
+     */
+    fun userMessage(
+        eventId: String,
+        what: String,
+        alreadyDelivered: Boolean = false,
+    ): String = when {
+        !groupsKnown ->
+            "$what 还没投递出去：${failureMessage ?: "群组列表没拉到"}" +
+                "，事件留在本机发件箱，联网后自动重试。"
+        totalGroups == 0 ->
+            "$what 还没投递出去：你还没加入任何群组，没人能收到。" +
+                "先创建或加入群组，加入后会自动补投（SOS 24 小时内有效）。"
+        recipientCountByEvent[eventId] == 0 ->
+            "$what 已存入全部 $totalGroups 个群组的信箱，但群里" +
+                "只有你一个人，没人能收到。把家人邀请进群后，" +
+                "对方打开应用就能看到；紧急情况请直接打电话。"
+        eventId in fullyDeliveredEventIds ->
+            "$what 已投递到全部 $totalGroups 个群组的信箱" +
+                (recipientCountByEvent[eventId]
+                    ?.let { "（共 $it 位收件人）" } ?: "") +
+                "，成员联网打开应用后会在主页看到提醒。"
+        eventId in deliveredEventIds || alreadyDelivered ->
+            "$what 已投递到部分群组，还有群组没确认" +
+                partialFailures.firstOrNull()
+                    ?.let { "（$it）" }.orEmpty() +
+                "，没确认的群组会自动重试。"
+        partialFailures.isNotEmpty() ->
+            "$what 还没投递成功：${partialFailures.first()}。" +
+                "事件留在本机发件箱，稍后自动重试。"
+        else ->
+            "$what 已记录在本机，正在投递给全部群组成员…"
+    }
+}
+
 object GroupEventReceiver {
 
     private const val POLL_INTERVAL_MS = 60_000L
     private const val WS_ROOM = "group-mailbox"
     private const val MAX_PAGES_PER_PULL = 10
+    private val HINT_TYPES = setOf(
+        "group.event", "group.sos.track", "group.sos.ended",
+        "group.message",
+    )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
@@ -82,38 +148,116 @@ object GroupEventReceiver {
     }
 
     /** 只投递发件箱（SOS / 到达刚发出时立即调用，不等轮询）。 */
-    suspend fun flushOutbox(context: Context): Int = mutex.withLock {
+    suspend fun flushOutbox(context: Context): OutboxReport = mutex.withLock {
         val appContext = context.applicationContext
         flushOutboxLocked(GroupEventClient(appContext), BorrowedStore(appContext))
     }
 
     // ------------------------------------------------------------ 发件箱
 
-    /** 返回本轮成功投递的事件条数。 */
+    /**
+     * 默认投递全部已加入群组（不选群也发全部）：每条待投事件
+     * 一次扇出请求（省略 groupId），按回执 deliveries 逐群
+     * 记录确认；recipientCount 大于 0 才算已投递，等于 0
+     * 明示没人能收到且不标已投递；SOS persisted=false 不算
+     * 确认、留在发件箱重试。失败逐群记原因供界面明示。
+     */
     private suspend fun flushOutboxLocked(
         client: GroupEventClient,
         store: BorrowedStore,
-    ): Int {
-        val pending = store.pendingEvents()
-        if (pending.isEmpty()) return 0
+    ): OutboxReport {
         val groups = when (val r = client.listGroups()) {
             is GroupEventResult.Success -> r.data
-            is GroupEventResult.Failed -> return 0
+            is GroupEventResult.Failed -> return OutboxReport(
+                groupsKnown = false,
+                totalGroups = 0,
+                failureMessage = r.message,
+            )
         }
-        if (groups.isEmpty()) return 0
-        var delivered = 0
+        if (groups.isEmpty()) {
+            return OutboxReport(groupsKnown = true, totalGroups = 0)
+        }
+        val groupIds = groups.map { it.groupId }
+        val nameById = groups.associate { it.groupId to it.name }
+        val pending = store.pendingEvents(groupIds)
+        val delivered = mutableSetOf<String>()
+        val fully = mutableSetOf<String>()
+        val failures = mutableListOf<String>()
+        val recipientCounts = mutableMapOf<String, Int>()
         for (event in pending) {
-            var accepted = false
-            for (group in groups) {
-                val result = client.send(group.groupId, event)
-                if (result is GroupEventResult.Success) accepted = true
-            }
-            if (accepted) {
-                store.markDelivered(event.id)
-                delivered += 1
+            when (val result = client.sendToAllGroups(event)) {
+                is GroupEventResult.Success -> {
+                    val report = result.data
+                    if (report.noGroups) {
+                        return OutboxReport(
+                            groupsKnown = true, totalGroups = 0,
+                        )
+                    }
+                    if (event.kind == BorrowedEventKind.SOS &&
+                        report.persisted == false
+                    ) {
+                        failures += "服务器没能把 SOS 落盘，稍后自动重试"
+                        continue
+                    }
+                    report.recipientCount?.let {
+                        recipientCounts[event.id] = it
+                    }
+                    store.markDelivered(
+                        event.id,
+                        report.deliveredGroupIds,
+                        report.recipientCount,
+                    )
+                    val hasRecipients =
+                        (report.recipientCount ?: 0) > 0 ||
+                            (report.recipientCount == null &&
+                                report.deliveredGroupIds.isNotEmpty())
+                    if (hasRecipients &&
+                        report.deliveredGroupIds.isNotEmpty()
+                    ) {
+                        delivered += event.id
+                    }
+                    for ((groupId, error) in report.failedGroups) {
+                        failures += "「${nameById[groupId] ?: "群组"}」" +
+                            deliveryErrorText(error)
+                    }
+                }
+                is GroupEventResult.Failed -> failures += result.message
             }
         }
-        return delivered
+        // 已全部确认且有人收的事件（本轮或之前）算全送达口径，
+        // 供界面重复同步时如实显示；recipientCount=0 的不算。
+        store.loadEvents()
+            .filter {
+                !it.isReceived && it.delivered &&
+                    (it.deliveredGroupIds.isEmpty() ||
+                        it.deliveredGroupIds.toSet().containsAll(groupIds))
+            }
+            .forEach { event ->
+                fully += event.id
+                event.recipientCount?.let {
+                    recipientCounts.putIfAbsent(event.id, it)
+                }
+            }
+        // 已存入全部群组但没人能收的事件，人数口径也要带给界面。
+        store.loadEvents()
+            .filter { !it.isReceived && it.recipientCount == 0 }
+            .forEach { recipientCounts.putIfAbsent(it.id, 0) }
+        return OutboxReport(
+            groupsKnown = true,
+            totalGroups = groups.size,
+            deliveredEventIds = delivered,
+            fullyDeliveredEventIds = fully,
+            partialFailures = failures,
+            recipientCountByEvent = recipientCounts,
+        )
+    }
+
+    private fun deliveryErrorText(code: String): String = when (code) {
+        "group_event_mailbox_full" -> "群组信箱满了，稍后自动重试"
+        "duplicate_event_id", "sos_id_mismatch" ->
+            "事件编号与服务器记录冲突"
+        "sos_ended" -> "这次 SOS 在服务器上已结束"
+        else -> "投递失败（$code），稍后自动重试"
     }
 
     // ------------------------------------------------------------ 拉取
@@ -149,8 +293,12 @@ object GroupEventReceiver {
             }
             for (event in page.events) {
                 if (event.senderDeviceId == client.myDeviceId()) continue
+                // 先落盘再记已见：进程在两步之间被杀时，下一轮
+                // 重拉靠 appendReceived 去重、markSeen 仍为首次，
+                // 通知照弹、主页卡照挂；反序会把事件吞掉
+                // （已见+已回执，主页永远找不到）。
+                store.appendReceived(event.toBorrowedEvent())
                 if (store.markSeen(groupId, event.eventId)) {
-                    store.appendReceived(event.toBorrowedEvent())
                     BorrowedNotifier.notifyReceived(context, event)
                     received += 1
                 }
@@ -209,16 +357,24 @@ object GroupEventReceiver {
                 }
 
                 override fun onMessage(webSocket: WebSocket, text: String) {
-                    val groupId = parseHintGroupId(text) ?: return
+                    val hint = parseHint(text) ?: return
                     scope.launch {
-                        mutex.withLock {
+                        if (hint.first == "group.message") {
+                            // 群聊提示：增量同步该群消息（不 ack，
+                            // 未读数靠本机已读水位，打开会话才 ack）。
                             runCatching {
-                                pullGroupLocked(
-                                    context,
-                                    GroupEventClient(context),
-                                    BorrowedStore(context),
-                                    groupId,
-                                )
+                                GroupChatSync.syncGroup(context, hint.second)
+                            }
+                        } else {
+                            mutex.withLock {
+                                runCatching {
+                                    pullGroupLocked(
+                                        context,
+                                        GroupEventClient(context),
+                                        BorrowedStore(context),
+                                        hint.second,
+                                    )
+                                }
                             }
                         }
                     }
@@ -242,14 +398,21 @@ object GroupEventReceiver {
         return opened
     }
 
-    /** 只认 type 为 group.event 的提示，取 groupId；其余消息忽略。 */
-    private fun parseHintGroupId(text: String): String? {
+    /**
+     * 认群事件 / SOS 轨迹 / 结束 / 群聊提示，返回 type to
+     * groupId；其余消息忽略。SOS 轨迹提示也触发信箱拉取：
+     * 万一事件提示丢了，轨迹提示能把 SOS 本体补拉挂上主页。
+     */
+    private fun parseHint(text: String): Pair<String, String>? {
         val obj = runCatching {
             json.parseToJsonElement(text) as? JsonObject
         }.getOrNull() ?: return null
         val type = (obj["type"] as? JsonPrimitive)?.contentOrNull
-        if (type != "group.event") return null
-        return (obj["groupId"] as? JsonPrimitive)?.contentOrNull
+            ?: return null
+        if (type !in HINT_TYPES) return null
+        val groupId = (obj["groupId"] as? JsonPrimitive)?.contentOrNull
+            ?: return null
+        return type to groupId
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")

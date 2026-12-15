@@ -36,6 +36,8 @@ object BorrowedNotifier {
         val body = when (event.kind) {
             BorrowedEventKind.SOS ->
                 "SOS 已记录在本机发件箱，正在投递给群组成员；" +
+                    "实时轨迹记录已开启并同步中，在应用内「安全与轨迹」" +
+                    "点「结束 SOS」停止。" +
                     "紧急情况请同时打电话或发微信给家人。"
             BorrowedEventKind.ARRIVED ->
                 "到达提醒已记录，正在通知群组成员。"

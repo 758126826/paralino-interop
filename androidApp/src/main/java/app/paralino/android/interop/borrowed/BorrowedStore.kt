@@ -311,18 +311,51 @@ class BorrowedStore(context: Context) {
         prefs.edit().remove(KEY_EVENTS).remove(KEY_RECEIVED).apply()
     }
 
-    /** 发件箱里还没投递成功的本机事件（旧到新，逐条重试）。 */
-    fun pendingEvents(): List<BorrowedEvent> =
-        loadEvents()
-            .filter { !it.delivered && !it.isReceived }
+    /**
+     * 发件箱里还没投递到全部已加入群组的本机事件（旧到新）。
+     * 口径见 [EventOutboxPolicy]：部分群已确认的只补投缺的群，
+     * 过期不补投，旧版本已投递不重发。
+     */
+    fun pendingEvents(currentGroupIds: Collection<String>): List<BorrowedEvent> {
+        val nowMs = System.currentTimeMillis()
+        return loadEvents()
+            .filter { EventOutboxPolicy.needsDelivery(it, currentGroupIds, nowMs) }
             .sortedBy { it.createdAtMs }
+    }
 
-    /** relay 信箱确认收下后回写投递状态（至少一个群组收下即算投递）。 */
-    fun markDelivered(eventId: String) {
+    /**
+     * relay 扇出响应回写：[groupIds] 是 deliveries 里确认收下
+     * 的群组，并入已确认集合；[recipientCount] 大于 0 才置
+     * [BorrowedEvent.delivered]，等于 0（群里只有自己）保持
+     * false 并记录人数，界面明示没人能收到、不冒充已投递。
+     * 已存入全部群组但人数为 0 时不再重试扇出（后来加入的
+     * 成员拉信箱能看到已存事件）；新加入别的群组时
+     * missingGroups 非空会再补投。
+     */
+    fun markDelivered(
+        eventId: String,
+        groupIds: Collection<String>,
+        recipientCount: Int?,
+    ) {
         val current = loadEvents()
-        if (current.none { it.id == eventId && !it.delivered }) return
+        if (current.none { it.id == eventId }) return
         val next = current.map {
-            if (it.id == eventId) it.copy(delivered = true) else it
+            if (it.id == eventId) {
+                val mergedRecipients = when {
+                    recipientCount == null -> it.recipientCount
+                    it.recipientCount == null -> recipientCount
+                    else -> maxOf(it.recipientCount, recipientCount)
+                }
+                it.copy(
+                    delivered = (mergedRecipients ?: 0) > 0 ||
+                        (recipientCount == null && groupIds.isNotEmpty()),
+                    deliveredGroupIds =
+                        (it.deliveredGroupIds + groupIds).distinct(),
+                    recipientCount = mergedRecipients,
+                )
+            } else {
+                it
+            }
         }
         prefs.edit().putString(KEY_EVENTS, json.encodeToString(next)).apply()
     }
@@ -382,6 +415,28 @@ class BorrowedStore(context: Context) {
     fun newEventId(): String =
         "bev-" + UUID.randomUUID().toString().replace("-", "")
 
+    // ------------------------------------------------------------ SOS 轨迹同步状态
+
+    /** 正在进行的 SOS 同步状态（加密落盘）；没有进行中的 SOS 时 null。 */
+    @Synchronized
+    fun loadSosTrackState(): SosTrackState? {
+        val raw = getDecrypted(KEY_SOS_TRACK) ?: return null
+        return runCatching {
+            json.decodeFromString<SosTrackState>(raw)
+        }.getOrNull()?.takeIf { it.sosId.isNotBlank() }
+    }
+
+    @Synchronized
+    fun saveSosTrackState(state: SosTrackState) {
+        putEncrypted(KEY_SOS_TRACK, json.encodeToString(state))
+    }
+
+    /** SOS 结束且服务器已确认后清除；清除后不再记录/同步。 */
+    @Synchronized
+    fun clearSosTrackState() {
+        prefs.edit().remove(KEY_SOS_TRACK).apply()
+    }
+
     private companion object {
         const val PREFS_NAME = "interop_borrowed_safety"
         const val KEY_TRACK = "track_points_v1"
@@ -395,6 +450,7 @@ class BorrowedStore(context: Context) {
         const val KEY_RECEIVED = "received_events_v1"
         const val KEY_CURSOR_PREFIX = "group_event_cursor_"
         const val KEY_SEEN = "group_event_seen_v1"
+        const val KEY_SOS_TRACK = "sos_track_state_v1"
 
         /** 约 10 秒一个点时可存两天多；超限丢最旧段。 */
         const val MAX_TRACK_POINTS = 20_000

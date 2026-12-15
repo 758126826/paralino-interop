@@ -54,7 +54,11 @@ import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.group.OwnAccountDevice
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.core.ui.theme.AppColors
+import app.paralino.android.interop.chat.GroupChatStore
+import app.paralino.android.interop.chat.GroupChatSync
+import app.paralino.android.interop.ui.chat.GroupChatHost
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -103,6 +107,14 @@ fun OwnGroupsScreen(
     var devicesLoading by remember { mutableStateOf(false) }
     var removeDeviceTarget by remember { mutableStateOf<OwnAccountDevice?>(null) }
     var standingTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
+    // 群聊：点某群「群聊」直达该群会话；未读数随同步刷新。
+    var chatTargetGroupId by remember { mutableStateOf<String?>(null) }
+    var chatUnreadByGroup by remember {
+        mutableStateOf<Map<String, Int>>(emptyMap())
+    }
+    val chatStore = remember(context) {
+        GroupChatStore(context.applicationContext)
+    }
 
     fun showMessage(text: String, isError: Boolean) {
         message = text
@@ -156,6 +168,22 @@ fun OwnGroupsScreen(
     LaunchedEffect(client) {
         refreshGroups()
         refreshDevices()
+    }
+
+    // 群聊未读同步：群组列表变化后增量拉各群消息，未读数上卡。
+    LaunchedEffect(groups) {
+        while (true) {
+            for (group in groups) {
+                GroupChatSync.syncGroup(
+                    context.applicationContext, group.groupId,
+                )
+            }
+            val me = runCatching { client.myDeviceId() }.getOrNull()
+            chatUnreadByGroup = groups.associate {
+                it.groupId to chatStore.unreadCount(it.groupId, me)
+            }
+            delay(30_000L)
+        }
     }
 
     val standing = standingTarget
@@ -469,6 +497,8 @@ fun OwnGroupsScreen(
                         }
                     },
                     onMemberClick = onMemberClick,
+                    chatUnread = chatUnreadByGroup[group.groupId] ?: 0,
+                    onChatClick = { chatTargetGroupId = group.groupId },
                     onLeaveClick = { leaveTarget = group },
                     onStandingClick = { member ->
                         standingTarget = member.deviceId to
@@ -552,6 +582,13 @@ fun OwnGroupsScreen(
             ) { Text(if (devicesLoading) "刷新中…" else "刷新设备列表") }
         }
         Spacer(Modifier.height(24.dp))
+    }
+
+    chatTargetGroupId?.let { groupId ->
+        GroupChatHost(
+            initialGroupId = groupId,
+            onClose = { chatTargetGroupId = null },
+        )
     }
 
     removeDeviceTarget?.let { device ->
@@ -687,6 +724,8 @@ private fun GroupCard(
     onToggleMembers: () -> Unit,
     onRetryMembers: () -> Unit = {},
     onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
+    chatUnread: Int = 0,
+    onChatClick: () -> Unit = {},
     onLeaveClick: () -> Unit,
     onStandingClick: (OwnGroupMember) -> Unit = {},
 ) {
@@ -741,6 +780,27 @@ private fun GroupCard(
                         fontWeight = FontWeight.SemiBold,
                     ),
                     color = AppColors.accentDark,
+                )
+            }
+
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onChatClick,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
+                shape = RoundedCornerShape(10.dp),
+            ) {
+                Text(
+                    text = if (chatUnread > 0) {
+                        "群聊（$chatUnread 条未读）"
+                    } else {
+                        "群聊"
+                    },
+                    color = if (chatUnread > 0) {
+                        AppColors.roseStrong
+                    } else {
+                        AppColors.accentDark
+                    },
+                    fontWeight = FontWeight.SemiBold,
                 )
             }
 

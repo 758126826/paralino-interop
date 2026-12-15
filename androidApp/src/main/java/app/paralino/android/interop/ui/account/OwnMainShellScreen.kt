@@ -41,6 +41,8 @@ import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.PaywallRoute
 import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
+import app.paralino.android.interop.ui.borrowed.SosHomeSection
+import app.paralino.android.interop.ui.chat.GroupChatEntryCard
 import app.paralino.android.interop.ui.parity.FeatureParityScreen
 import app.paralino.core.ui.theme.AppColors
 
@@ -309,6 +311,13 @@ fun OwnMainShellScreen(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
             )
             Spacer(Modifier.height(20.dp))
+
+            // 第三十五阶段：接收方 SOS 红卡 + 主页轨迹入口，
+            // 挂主页顶部（群组卡上方）；游客分支不挂。
+            SosHomeSection()
+            Spacer(Modifier.height(12.dp))
+            GroupChatEntryCard()
+            Spacer(Modifier.height(12.dp))
 
             ClickableShellCard(
                 title = "群组",

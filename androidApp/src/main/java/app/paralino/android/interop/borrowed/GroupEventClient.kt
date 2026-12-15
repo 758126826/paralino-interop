@@ -19,26 +19,33 @@ import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
 
 /**
- * 群事件信箱客户端（自研，接自有 relay）：SOS / 到达 / 离开事件
- * 跨机投递。服务器契约（字段以 relay server.js 为准）：
- * - 发送：POST 群事件接口，body 含 eventId、groupId、kind
- *   （sos / arrived / left / fence_enter）、placeName、batteryPercent、
- *   createdAt；坐标只允许 SOS 带，到达/离开带坐标会被服务器拒绝。
- *   同一 eventId 重发是幂等的（发件箱重试不重复报警），同一
- *   eventId 可发到多个群组（每个群组各一份）。
- * - 拉取：GET 群事件列表，参数 groupId 与 since 游标；只返回未读
- *   （未回执）的他人事件，响应带 nextCursor 与 hasMore。
- * - 已读：POST 已读回执接口，body 含 groupId 与 eventIds 数组；
- *   幂等，重复回执不报错。
- * - 实时提示：既有信令 WebSocket 会收到 type 为 group.event 的
- *   最小提示（只有 eventId 与 groupId），收到后走拉取拿本体；
- *   离线时事件留在信箱里，下次拉取补收（SOS 存 24 小时，
- *   到达/离开存 7 天，过期自动删）。
+ * 群事件信箱客户端（自研，接自有 relay 定版契约）：SOS / 到达 /
+ * 离开事件跨机投递。
+ * - 发送：POST /group/event，省略 groupId = relay 默认扇出
+ *   全部已加入群组。body 含 eventId、kind（sos / arrived /
+ *   left / fence_enter）、placeName、batteryPercent、createdAt；
+ *   坐标与 sosId 只允许 SOS 带。响应 deliveries[] 逐群确认、
+ *   recipientCount（去重收件人数，0 = 群里只有自己，不许
+ *   显示已投递）、noRecipients、persisted（SOS 同步落盘）。
+ *   同一 eventId 重发幂等，内容不同会被 relay 409 拒绝。
+ *   没加入任何群组时 relay 422 no_group_membership。
+ * - 拉取：GET /group/events?groupId=&since=&includeUnread=1，
+ *   各群独立游标；includeUnread 让未 ack 事件无视游标重投，
+ *   ack 后停。响应 events/nextCursor/hasMore/unreadCount。
+ * - 已读：POST /group/event/ack {groupId, eventIds}，幂等。
+ * - SOS 轨迹：POST /group/sos/track {groupId, sosId, points}
+ *   每批 1..50 点，点字段 lat/lng/capturedAt 必填，
+ *   accuracyMeters/batteryPercent/speedMps/headingDeg 可选，
+ *   clientPointId 稳定幂等键；GET /group/sos/track?groupId=
+ *   &sosId=&since=&limit= 响应 points/nextCursor/status；
+ *   结束 POST /group/sos/end {groupId, sosId, endedAt}。
+ * - 实时提示：信令 WebSocket type=group.event 最小提示，
+ *   收到后走拉取拿本体；离线事件留在信箱补收（SOS 24 小时，
+ *   到达/离开 7 天）。
  *
- * 鉴权与群组客户端一致：设备令牌 Bearer，发送方由服务器按令牌
- * 盖章，本机不能冒充其他成员。载荷最小化：到达/离开只带地点名
- * 与电量，不带坐标；SOS 坐标只在用户二次确认后才上送。
- * 所有失败映射为中文 [GroupEventResult.Failed]，不抛给 UI。
+ * 鉴权：设备令牌 Bearer，发送方由服务器按令牌盖章。载荷
+ * 最小化：到达/离开只带地点名与电量；SOS 坐标只在用户
+ * 二次确认后上送。失败映射中文 [GroupEventResult.Failed]。
  */
 
 /** 一条从信箱拉到的家人事件（他人发出）。 */
@@ -55,6 +62,8 @@ data class ReceivedGroupEvent(
     val accuracyMeters: Float?,
     val batteryPercent: Int?,
     val createdAtMs: Long,
+    /** SOS 事件才有：与轨迹点/结束通知相同的求助标识。 */
+    val sosId: String? = null,
 ) {
     /** 来源成员显示名：没设昵称时用「家人」，不展示 deviceId。 */
     val senderName: String
@@ -73,6 +82,7 @@ data class ReceivedGroupEvent(
         senderDeviceId = senderDeviceId,
         senderDisplayName = senderDisplayName,
         groupId = groupId,
+        sosId = sosId,
     )
 }
 
@@ -81,6 +91,22 @@ data class GroupEventPage(
     val events: List<ReceivedGroupEvent>,
     val nextCursor: Long,
     val hasMore: Boolean,
+)
+
+/**
+ * 一次扇出投递的 relay 回执（定版契约）：[deliveredGroupIds]
+ * 是 deliveries 里确认收下的群组，[failedGroups] 是逐群失败
+ * （groupId to relay 错误码），[recipientCount] 去重收件人数
+ * （0 = 没人能收到，不算已投递），[noGroups] 表示没加入
+ * 任何群组（422），[persisted] 是 SOS 同步落盘结果。
+ */
+data class EventDeliveryReport(
+    val deliveredGroupIds: List<String>,
+    val failedGroups: List<Pair<String, String>>,
+    val recipientCount: Int?,
+    val noRecipients: Boolean,
+    val noGroups: Boolean = false,
+    val persisted: Boolean? = null,
 )
 
 sealed interface GroupEventResult<out T> {
@@ -108,20 +134,29 @@ class GroupEventClient(context: Context) {
         }
 
     /**
-     * 把一条本机事件投递到指定群组的信箱。
-     * 成功返回 true（含服务器判定为重复投递的幂等成功）。
+     * 把一条本机事件扇出投递到全部已加入群组：省略 groupId，
+     * relay 默认投所有群（不选群也发全部）。回执解析
+     * deliveries/recipientCount/noRecipients/persisted；
+     * recipientCount=0 时调用方不许标已投递。没加入任何
+     * 群组（422）返回 noGroups 报告而非失败，供界面明示。
      */
-    suspend fun send(groupId: String, event: BorrowedEvent): GroupEventResult<Boolean> =
-        request { http ->
+    suspend fun sendToAllGroups(
+        event: BorrowedEvent,
+    ): GroupEventResult<EventDeliveryReport> {
+        val result = request { http ->
             val body = buildJsonObject {
                 put("eventId", event.id)
-                put("groupId", groupId)
+                // 省略 groupId：relay 扇出全部已加入群组。
                 put("kind", event.kind.toWire())
                 event.placeName?.takeIf { it.isNotBlank() }?.let {
                     put("placeName", it.take(64))
                 }
-                // 坐标只随 SOS 上送（用户已二次确认）；到达/离开不带。
+                // 坐标与 sosId 只随 SOS 上送（用户已二次确认，
+                // 同意开启实时轨迹同步）；到达/离开不带。
                 if (event.kind == BorrowedEventKind.SOS) {
+                    event.sosId?.takeIf { it.isNotBlank() }?.let {
+                        put("sosId", it)
+                    }
                     if (event.lat != null && event.lng != null) {
                         put("lat", event.lat)
                         put("lng", event.lng)
@@ -135,15 +170,156 @@ class GroupEventClient(context: Context) {
                 }
                 put("createdAt", event.createdAtMs)
             }
-            http.postJson("/group/event", body)
-            true
+            val response = http.postJson("/group/event", body)
+            // 投递判定只认服务器回执：eventId 对不上不算确认，
+            // 事件留在发件箱重试，绝不凭 HTTP 2xx 冒充已投递。
+            if (response.stringOrNull("eventId") != event.id) {
+                throw BillingApiException(
+                    httpCode = -1,
+                    serverCode = "bad_response",
+                    message = "服务器回执对不上，事件留在发件箱重试",
+                )
+            }
+            parseDeliveryReport(response)
         }
+        // 422 no_group_membership：没加入任何群组，明示而非报错。
+        if (result is GroupEventResult.Failed &&
+            result.message == NO_GROUP_MESSAGE
+        ) {
+            return GroupEventResult.Success(
+                EventDeliveryReport(
+                    deliveredGroupIds = emptyList(),
+                    failedGroups = emptyList(),
+                    recipientCount = 0,
+                    noRecipients = true,
+                    noGroups = true,
+                ),
+            )
+        }
+        return result
+    }
 
-    /** 拉取某群组游标之后的未读事件（一页）。 */
+    private fun parseDeliveryReport(
+        response: JsonObject,
+    ): EventDeliveryReport {
+        val deliveries = (response["deliveries"] as? JsonArray).orEmpty()
+            .mapNotNull { it as? JsonObject }
+        val delivered = deliveries
+            .filter { it.stringOrNull("error") == null }
+            .mapNotNull { it.stringOrNull("groupId") }
+        val failed = deliveries.mapNotNull { delivery ->
+            val groupId = delivery.stringOrNull("groupId")
+                ?: return@mapNotNull null
+            val error = delivery.stringOrNull("error")
+                ?: return@mapNotNull null
+            groupId to error
+        }
+        val recipientCount = response.longOrNull("recipientCount")
+            ?.toInt()
+        return EventDeliveryReport(
+            deliveredGroupIds = delivered,
+            failedGroups = failed,
+            recipientCount = recipientCount,
+            noRecipients = (response["noRecipients"] as? JsonPrimitive)
+                ?.content == "true" || recipientCount == 0,
+            persisted = (response["persisted"] as? JsonPrimitive)
+                ?.content?.toBooleanStrictOrNull(),
+        )
+    }
+
+    /**
+     * 批量上报 SOS 实时轨迹点到一个群组。成功返回服务器确认收下
+     * 的点数（响应没给点数时按整批收下，见类注释的容错口径）。
+     */
+    suspend fun uploadSosTrack(
+        groupId: String,
+        sosId: String,
+        points: List<TrackPoint>,
+    ): GroupEventResult<Int> {
+        if (points.isEmpty()) return GroupEventResult.Success(0)
+        // relay 定版每批 1..50 点，超批整批 400；调用方分批，
+        // 这里再截断兜底，确认数按实际送出批计算。
+        val batch = points.take(MAX_TRACK_POINTS_PER_BATCH)
+        return request { http ->
+            val body = buildJsonObject {
+                put("groupId", groupId)
+                put("sosId", sosId)
+                put(
+                    "points",
+                    JsonArray(batch.map { point ->
+                        buildJsonObject {
+                            // 定版字段：lat/lng/capturedAt 必填，
+                            // accuracyMeters/batteryPercent/
+                            // speedMps 可选（无 headingDeg 来源
+                            // 就不带；海拔 relay 不收，不上送）。
+                            put("lat", point.lat)
+                            put("lng", point.lng)
+                            put("capturedAt", point.capturedAtMs)
+                            // 稳定幂等键：同一点重试/多群组重发
+                            // 同 id 去重，不同点靠时间+坐标区分。
+                            put("clientPointId", clientPointId(point))
+                            point.accuracyMeters.takeIf { it > 0f }?.let {
+                                put("accuracyMeters", it.toDouble())
+                            }
+                            point.speedMps?.takeIf { it in 0f..500f }
+                                ?.let { put("speedMps", it.toDouble()) }
+                            point.batteryPercent
+                                ?.takeIf { it in 0..100 }?.let {
+                                    put("batteryPercent", it)
+                                }
+                        }
+                    }),
+                )
+            }
+            val response = http.postJsonOrEmpty("/group/sos/track", body)
+            val accepted = response.longOrNull("accepted")
+            // relay 的 accepted 只算新存点，duplicates 是已存过
+            // 的（同一批先经群 A 存下、再发群 B 时全是 duplicates）。
+            // 两者相加才是「服务器已确认收下」的点数；只认
+            // accepted 会让多群组同步在第二个群卡死报 0。
+            val duplicates = response.longOrNull("duplicates") ?: 0L
+            val confirmed = accepted?.plus(duplicates)
+            (confirmed?.toInt() ?: batch.size)
+                .coerceIn(0, batch.size)
+        }
+    }
+
+    /** 通知群组 SOS 结束（记录已在本机停止，剩余点已先补传）。 */
+    suspend fun endSos(
+        groupId: String,
+        sosId: String,
+        endedAtMs: Long,
+    ): GroupEventResult<Boolean> = request { http ->
+        val response = http.postJsonOrEmpty(
+            "/group/sos/end",
+            buildJsonObject {
+                put("groupId", groupId)
+                put("sosId", sosId)
+                put("endedAt", endedAtMs)
+            },
+        )
+        // 只认 status=ended 回执；空响应按状态码确认（容错）。
+        val status = response.stringOrNull("status")
+        if (status != null && status != "ended") {
+            throw BillingApiException(
+                httpCode = -1,
+                serverCode = "bad_response",
+                message = "服务器没确认 SOS 结束，稍后重试",
+            )
+        }
+        true
+    }
+
+    /**
+     * 拉取某群组事件（一页，各群独立游标）：includeUnread=1
+     * 让未 ack 事件无视游标重投（游标跑过头也不丢 SOS），
+     * 本机落盘后 ack，ack 后 relay 停重投。
+     */
     suspend fun pull(groupId: String, sinceCursor: Long): GroupEventResult<GroupEventPage> =
         request { http ->
             val path = "/group/events?groupId=${enc(groupId)}" +
-                "&since=${sinceCursor.coerceAtLeast(0L)}&limit=50"
+                "&since=${sinceCursor.coerceAtLeast(0L)}" +
+                "&includeUnread=1&limit=50"
             val obj = http.getJson(path)
             val events = (obj["events"] as? JsonArray).orEmpty()
                 .mapNotNull { (it as? JsonObject)?.let { e -> parseEvent(e, groupId) } }
@@ -227,9 +403,12 @@ class GroupEventClient(context: Context) {
             accuracyMeters = (obj["accuracyMeters"] as? JsonPrimitive)
                 ?.doubleOrNull?.toFloat(),
             batteryPercent = (obj["batteryPercent"] as? JsonPrimitive)?.intOrNull,
-            createdAtMs = obj.longOrNull("createdAt")
-                ?: obj.longOrNull("receivedAt")
+            // 主页 24 小时窗口按服务器收到时间算：发送方时钟
+            // 偏慢时只认 createdAt 会把刚到的 SOS 误判过期藏掉。
+            createdAtMs = obj.longOrNull("receivedAt")
+                ?: obj.longOrNull("createdAt")
                 ?: System.currentTimeMillis(),
+            sosId = obj.stringOrNull("sosId"),
         )
     }
 
@@ -239,7 +418,13 @@ class GroupEventClient(context: Context) {
             "group_not_found" -> "这个群组不存在了，事件没能投递"
             "rate_limited" -> "发送太频繁，请稍后再试"
             "group_event_mailbox_full" -> "群组信箱满了，请稍后再试"
+            "no_group_membership" -> NO_GROUP_MESSAGE
+            "duplicate_event_id", "sos_id_mismatch" ->
+                "这条事件编号与服务器已有记录冲突，已停止重试这条"
+            "sos_not_found" -> "服务器还没收到这次 SOS，轨迹先存本机稍后重试"
+            "sos_ended" -> "这次 SOS 在服务器上已结束"
             "network_error" -> "网络连接失败，事件留在本机发件箱，联网后自动重试"
+            "bad_response" -> "服务器回执对不上，事件留在发件箱重试"
             else -> when {
                 error.httpCode == 401 -> "设备登录状态失效，请重试"
                 error.httpCode == 429 -> "操作太频繁，请稍后再试"
@@ -251,6 +436,21 @@ class GroupEventClient(context: Context) {
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
 
     companion object {
+        /** relay 定版：SOS 轨迹每批最多 50 点。 */
+        const val MAX_TRACK_POINTS_PER_BATCH = 50
+
+        internal const val NO_GROUP_MESSAGE =
+            "还没加入任何群组，事件没处可投"
+
+        /**
+         * 稳定 clientPointId：同一点重试/多群组重发同 id，
+         * relay 按 id 幂等去重；时间+坐标（微度）区分不同点。
+         */
+        fun clientPointId(point: TrackPoint): String =
+            "sospt-${point.capturedAtMs}" +
+                "-${(point.lat * 1_000_000).toLong()}" +
+                "-${(point.lng * 1_000_000).toLong()}"
+
         fun BorrowedEventKind.toWire(): String = when (this) {
             BorrowedEventKind.SOS -> "sos"
             BorrowedEventKind.ARRIVED -> "arrived"

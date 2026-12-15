@@ -114,6 +114,22 @@ internal class BillingHttp(
     suspend fun postJson(path: String, body: JsonObject): JsonObject =
         execute(path, body.toString())
 
+    /**
+     * 同 [postJson]，但服务器 2xx 返回空 body / 非 JSON 时按成功
+     * 返回空对象（SOS 轨迹/结束等只认状态码的接口容错用）；
+     * 非 2xx 仍抛 [BillingApiException]。
+     */
+    suspend fun postJsonOrEmpty(path: String, body: JsonObject): JsonObject =
+        try {
+            execute(path, body.toString())
+        } catch (e: BillingApiException) {
+            if (e.httpCode in 200..299 && e.serverCode == "bad_response") {
+                JsonObject(emptyMap())
+            } else {
+                throw e
+            }
+        }
+
     suspend fun getJson(path: String): JsonObject = execute(path, null)
 
     private suspend fun execute(path: String, bodyJson: String?): JsonObject =

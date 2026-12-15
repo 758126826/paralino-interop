@@ -1,0 +1,526 @@
+package app.paralino.android.interop.chat
+
+import android.content.Context
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.billing.BillingApiException
+import app.paralino.android.interop.billing.BillingHttp
+import app.paralino.android.interop.billing.longOrNull
+import app.paralino.android.interop.billing.stringOrNull
+import app.paralino.android.interop.group.GroupClient
+import app.paralino.android.interop.group.GroupResult
+import app.paralino.android.interop.group.OwnGroup
+import java.net.URLEncoder
+import java.util.UUID
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.longOrNull
+import kotlinx.serialization.json.put
+
+/**
+ * 群聊（自研，接自有 relay 定版契约）：群组内文字消息交流。
+ * - 发送：POST /group/message {groupId, messageId, text}；
+ *   messageId 是本机稳定幂等键（本机 clientId 即 messageId，
+ *   重发同 id 不重复，内容不同 relay 409）。响应
+ *   {messageId, seq, groupId, duplicate, recipientCount,
+ *   noRecipients, wsHinted}（不回文本，本机用已知文本组装）。
+ * - 拉取：GET /group/messages?groupId=&since=&includeOwn=1
+ *   &includeRead=1&includeUnread=1，各群独立 seq 游标；
+ *   includeUnread 让未 ack 消息无视游标重投，打开会话 ack
+ *   后停。响应 {messages, nextCursor, unreadCount, hasMore}，
+ *   消息字段 messageId/seq/senderDeviceId/senderDisplayName/
+ *   text/createdAt/read/recipientCount/readCount。
+ * - 已读：POST /group/message/ack {groupId, upToSeq}。
+ * - 鉴权：设备令牌 Bearer，发送方服务器盖章。
+ *
+ * 本机存储：消息按群组落应用私有 SharedPreferences（上限
+ * 500 条/群），已读水位 readSeq 与拉取游标分开；未读数 =
+ * seq 大于 readSeq 且不是自己发的。发送先落 pending，
+ * 确认转 sent，失败标 failed 可点重试，不假装发出去；
+ * recipientCount=0（群里只有自己）明示没人能收到。
+ */
+
+@Serializable
+enum class ChatSendState { SENT, PENDING, FAILED }
+
+@Serializable
+data class GroupChatMessage(
+    /** 服务器消息 id；pending/failed 时为 clientId。 */
+    val id: String,
+    /** 服务器序号（增量游标口径）；未确认时 0。 */
+    val seq: Long = 0L,
+    val groupId: String,
+    val text: String,
+    val senderDeviceId: String? = null,
+    val senderDisplayName: String? = null,
+    val createdAtMs: Long,
+    /** 本机发送的幂等键（自己发的才有，即 relay messageId）。 */
+    val clientId: String? = null,
+    val state: ChatSendState = ChatSendState.SENT,
+    /** relay 收件人数（自己发的才有）；0 = 群里只有自己。 */
+    val recipientCount: Int? = null,
+    /** 已读人数（relay readCount）。 */
+    val readCount: Int? = null,
+) {
+    val senderName: String
+        get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
+}
+
+data class GroupChatPage(
+    val messages: List<GroupChatMessage>,
+    val nextAfter: Long?,
+    val hasMore: Boolean,
+)
+
+sealed interface GroupChatResult<out T> {
+    data class Success<T>(val data: T) : GroupChatResult<T>
+    data class Failed(val message: String) : GroupChatResult<Nothing>
+}
+
+/** 容错解析（纯逻辑，可单测）：认常见响应形态与字段别名。 */
+object GroupChatParser {
+
+    fun parsePage(root: JsonElement, groupId: String): GroupChatPage {
+        val obj = unwrap(root)
+        val array = when {
+            obj != null -> listOf("messages", "items", "list", "chat")
+                .firstNotNullOfOrNull { obj[it] as? JsonArray }
+            root is JsonArray -> root
+            else -> null
+        }.orEmpty()
+        val messages = array.mapNotNull {
+            (it as? JsonObject)?.let { m -> parseMessage(m, groupId) }
+        }.sortedWith(compareBy({ it.seq }, { it.createdAtMs }))
+        val nextAfter = obj?.let {
+            listOf("nextCursor", "nextAfter", "cursor", "after")
+                .firstNotNullOfOrNull { key -> it.longOrNull(key) }
+        } ?: messages.maxOfOrNull { it.seq }?.takeIf { it > 0L }
+        val hasMore = (obj?.get("hasMore") as? JsonPrimitive)
+            ?.contentOrNull == "true"
+        return GroupChatPage(messages, nextAfter, hasMore)
+    }
+
+    /**
+     * 发送响应（定版不回文本）：{messageId, seq, groupId,
+     * duplicate, recipientCount, noRecipients, wsHinted}。
+     * 用本机已知 [text]/[messageId] 组装确认消息；响应带
+     * 文本的旧形态也认。messageId 对不上返回 null。
+     */
+    fun parseSent(
+        root: JsonElement,
+        groupId: String,
+        messageId: String,
+        text: String,
+        senderDeviceId: String?,
+        createdAtMs: Long,
+    ): GroupChatMessage? {
+        val obj = unwrap(root) ?: return null
+        val inner = (obj["message"] as? JsonObject) ?: obj
+        parseMessage(inner, groupId)?.let { parsed ->
+            return parsed.copy(
+                clientId = parsed.clientId ?: messageId,
+                recipientCount = parsed.recipientCount
+                    ?: inner.longOrNull("recipientCount")?.toInt(),
+                readCount = parsed.readCount
+                    ?: inner.longOrNull("readCount")?.toInt(),
+            )
+        }
+        val ackId = inner.stringOrNull("messageId") ?: return null
+        if (ackId != messageId) return null
+        return GroupChatMessage(
+            id = ackId,
+            seq = inner.longOrNull("seq") ?: 0L,
+            groupId = inner.stringOrNull("groupId") ?: groupId,
+            text = text,
+            senderDeviceId = senderDeviceId,
+            createdAtMs = createdAtMs,
+            clientId = messageId,
+            state = ChatSendState.SENT,
+            recipientCount = inner.longOrNull("recipientCount")?.toInt(),
+            readCount = inner.longOrNull("readCount")?.toInt(),
+        )
+    }
+
+    fun parseMessage(obj: JsonObject, groupId: String): GroupChatMessage? {
+        val text = listOf("text", "content", "body", "message")
+            .firstNotNullOfOrNull { obj.stringOrNull(it) }
+            ?.takeIf { it.isNotBlank() } ?: return null
+        val seq = listOf("seq", "sequence", "cursor")
+            .firstNotNullOfOrNull { obj.longOrNull(it) } ?: 0L
+        val clientId = listOf("clientId", "client_id")
+            .firstNotNullOfOrNull { obj.stringOrNull(it) }
+        val id = listOf("messageId", "id", "msgId")
+            .firstNotNullOfOrNull { obj.stringOrNull(it) }
+            ?: clientId
+            ?: if (seq > 0L) "seq-$seq" else return null
+        val createdRaw = listOf(
+            "createdAt", "createdAtMs", "ts", "timestamp", "sentAt",
+        ).firstNotNullOfOrNull { obj.longOrNull(it) }
+        // 秒级时间戳（< 2100 年的毫秒值量级以下）转毫秒。
+        val createdAtMs = when {
+            createdRaw == null -> System.currentTimeMillis()
+            createdRaw in 1L until 10_000_000_000L -> createdRaw * 1000L
+            else -> createdRaw
+        }
+        return GroupChatMessage(
+            id = id,
+            seq = seq,
+            groupId = obj.stringOrNull("groupId") ?: groupId,
+            text = text,
+            senderDeviceId = listOf(
+                "senderDeviceId", "fromDeviceId", "senderId", "deviceId",
+            ).firstNotNullOfOrNull { obj.stringOrNull(it) },
+            senderDisplayName = listOf(
+                "senderDisplayName", "senderName", "displayName", "name",
+            ).firstNotNullOfOrNull { obj.stringOrNull(it) },
+            createdAtMs = createdAtMs,
+            // clientId 只认显式字段；relay 定版消息 id 就是
+            // messageId，自己 pending 的 id 与之相同，靠 id 对齐。
+            clientId = clientId,
+            state = ChatSendState.SENT,
+            recipientCount = obj.longOrNull("recipientCount")?.toInt(),
+            readCount = obj.longOrNull("readCount")?.toInt(),
+        )
+    }
+
+    private fun unwrap(root: JsonElement): JsonObject? {
+        val obj = root as? JsonObject ?: return null
+        val data = obj["data"] as? JsonObject
+        return data ?: obj
+    }
+}
+
+class GroupChatClient(context: Context) {
+    private val appContext = context.applicationContext
+    private val groupClient: GroupClient = ServerConfig.groupClient(appContext)
+
+    fun myDeviceId(): String = groupClient.myDeviceId()
+
+    suspend fun listGroups(): GroupChatResult<List<OwnGroup>> =
+        when (val r = groupClient.listGroups()) {
+            is GroupResult.Success -> GroupChatResult.Success(r.data)
+            is GroupResult.Failed -> GroupChatResult.Failed(r.message)
+        }
+
+    /**
+     * 发送一条：POST /group/message {groupId, messageId, text}，
+     * messageId 用本机稳定幂等键。成功返回确认消息（含 seq 与
+     * recipientCount）；回执 messageId 对不上按失败处理。
+     */
+    suspend fun send(
+        groupId: String,
+        text: String,
+        clientId: String,
+        createdAtMs: Long = System.currentTimeMillis(),
+    ): GroupChatResult<GroupChatMessage?> = request { http ->
+        val response = http.postJson(
+            "/group/message",
+            buildJsonObject {
+                put("groupId", groupId)
+                put("messageId", clientId)
+                put("text", text)
+            },
+        )
+        val confirmed = GroupChatParser.parseSent(
+            response, groupId, clientId, text,
+            runCatching { myDeviceId() }.getOrNull(), createdAtMs,
+        )
+        if (confirmed == null) {
+            throw BillingApiException(
+                httpCode = -1,
+                serverCode = "bad_response",
+                message = "服务器回执对不上，消息留在本机可点重试",
+            )
+        }
+        confirmed
+    }
+
+    /**
+     * 增量拉取（一页，各群独立游标）：since + includeOwn=1
+     * （自己发的也回来对齐 seq）+ includeRead=1 +
+     * includeUnread=1（未 ack 无视游标重投，ack 后停）。
+     */
+    suspend fun pull(
+        groupId: String,
+        since: Long,
+    ): GroupChatResult<GroupChatPage> = request { http ->
+        val path = "/group/messages?groupId=${enc(groupId)}" +
+            "&since=${since.coerceAtLeast(0L)}" +
+            "&includeOwn=1&includeRead=1&includeUnread=1&limit=100"
+        GroupChatParser.parsePage(http.getJson(path), groupId)
+    }
+
+    /** 已读回执：ack 到 [upToSeq] 为止，relay 停重投未读。 */
+    suspend fun ack(
+        groupId: String,
+        upToSeq: Long,
+    ): GroupChatResult<Boolean> {
+        if (upToSeq <= 0L) return GroupChatResult.Success(true)
+        return request { http ->
+            http.postJson(
+                "/group/message/ack",
+                buildJsonObject {
+                    put("groupId", groupId)
+                    put("upToSeq", upToSeq)
+                },
+            )
+            true
+        }
+    }
+
+    private suspend fun <T> request(
+        block: suspend (BillingHttp) -> T,
+    ): GroupChatResult<T> {
+        val token = when (val r = groupClient.deviceToken()) {
+            is GroupResult.Success -> r.data
+            is GroupResult.Failed -> return GroupChatResult.Failed(r.message)
+        }
+        return try {
+            GroupChatResult.Success(block(httpWith(token)))
+        } catch (e: BillingApiException) {
+            if (e.httpCode == 401) {
+                val refreshed = when (val r = groupClient.refreshedDeviceToken()) {
+                    is GroupResult.Success -> r.data
+                    is GroupResult.Failed ->
+                        return GroupChatResult.Failed(r.message)
+                }
+                try {
+                    GroupChatResult.Success(block(httpWith(refreshed)))
+                } catch (e2: BillingApiException) {
+                    GroupChatResult.Failed(mapError(e2))
+                } catch (e2: Exception) {
+                    GroupChatResult.Failed("请求失败，请检查网络后重试")
+                }
+            } else {
+                GroupChatResult.Failed(mapError(e))
+            }
+        } catch (e: Exception) {
+            GroupChatResult.Failed("请求失败，请检查网络后重试")
+        }
+    }
+
+    private fun httpWith(token: String): BillingHttp = BillingHttp(
+        ServerConfig.serverConfig(authTokenProvider = { token }),
+    )
+
+    private fun mapError(error: BillingApiException): String =
+        when (error.serverCode) {
+            "not_group_member" -> "你不在这个群组里了，消息没发出去"
+            "group_not_found" -> "这个群组不存在了"
+            "rate_limited" -> "发送太频繁，请稍后再试"
+            "invalid_text" -> "消息内容不合规（太长或含特殊字符），改一下再发"
+            "duplicate_message_id" -> "这条消息编号与服务器记录冲突"
+            "bad_response" -> "服务器回执对不上，消息留在本机可点重试"
+            "network_error" -> "网络连接失败，消息留在本机，联网后点重试"
+            else -> when {
+                error.httpCode == 401 -> "设备登录状态失效，请重试"
+                error.httpCode == 404 -> "服务器还没有群聊功能，请等服务器更新后再试"
+                error.httpCode == 429 -> "操作太频繁，请稍后再试"
+                error.httpCode in 500..599 -> "服务器繁忙，稍后重试"
+                else -> "发送失败，消息留在本机，可点重试"
+            }
+        }
+
+    private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+}
+
+/**
+ * 群聊本机存储：消息 / 拉取游标 / 已读水位，按群组分开。
+ * 只存应用私有目录；上限封顶防无限增长。
+ */
+class GroupChatStore(context: Context) {
+
+    private val prefs = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+    private val json = Json { ignoreUnknownKeys = true }
+
+    fun newClientId(): String =
+        "chat-" + UUID.randomUUID().toString().replace("-", "")
+
+    @Synchronized
+    fun loadMessages(groupId: String): List<GroupChatMessage> {
+        val raw = prefs.getString(KEY_MESSAGES_PREFIX + groupId, null)
+            ?: return emptyList()
+        return runCatching {
+            json.decodeFromString<List<GroupChatMessage>>(raw)
+        }.getOrDefault(emptyList())
+            .sortedWith(compareBy({ it.createdAtMs }, { it.seq }))
+    }
+
+    @Synchronized
+    fun saveMessages(groupId: String, messages: List<GroupChatMessage>) {
+        val trimmed = messages
+            .sortedWith(compareBy({ it.createdAtMs }, { it.seq }))
+            .takeLast(MAX_MESSAGES_PER_GROUP)
+        prefs.edit()
+            .putString(
+                KEY_MESSAGES_PREFIX + groupId,
+                json.encodeToString(trimmed),
+            )
+            .apply()
+    }
+
+    /**
+     * 合并服务器拉到的消息：按 id/clientId 去重，自己 pending
+     * 的消息被服务器版本确认后转 sent（不重复显示两条）。
+     * 返回合并后的全量列表。
+     */
+    @Synchronized
+    fun mergeIncoming(
+        groupId: String,
+        incoming: List<GroupChatMessage>,
+        myDeviceId: String? = null,
+    ): List<GroupChatMessage> {
+        if (incoming.isEmpty()) return loadMessages(groupId)
+        val current = loadMessages(groupId).toMutableList()
+        for (message in incoming) {
+            val index = current.indexOfFirst {
+                it.id == message.id ||
+                    (message.clientId != null &&
+                        it.clientId == message.clientId) ||
+                    // relay 不回 clientId 时，自己刚发的消息拉回来
+                    // 会成第二条：同发送方+同文本+时间接近按同一条对齐。
+                    (myDeviceId != null &&
+                        message.senderDeviceId == myDeviceId &&
+                        it.clientId != null &&
+                        it.text == message.text &&
+                        kotlin.math.abs(
+                            it.createdAtMs - message.createdAtMs,
+                        ) < 10 * 60 * 1000L)
+            }
+            if (index >= 0) {
+                val old = current[index]
+                current[index] = message.copy(
+                    clientId = message.clientId ?: old.clientId,
+                    state = ChatSendState.SENT,
+                    recipientCount = message.recipientCount
+                        ?: old.recipientCount,
+                    readCount = message.readCount ?: old.readCount,
+                )
+            } else {
+                current += message
+            }
+        }
+        saveMessages(groupId, current)
+        return loadMessages(groupId)
+    }
+
+    @Synchronized
+    fun upsertLocal(message: GroupChatMessage): List<GroupChatMessage> {
+        val current = loadMessages(message.groupId).toMutableList()
+        val index = current.indexOfFirst {
+            it.id == message.id ||
+                (message.clientId != null && it.clientId == message.clientId)
+        }
+        if (index >= 0) current[index] = message else current += message
+        saveMessages(message.groupId, current)
+        return loadMessages(message.groupId)
+    }
+
+    fun cursor(groupId: String): Long =
+        prefs.getLong(KEY_CURSOR_PREFIX + groupId, 0L)
+
+    fun saveCursor(groupId: String, cursor: Long) {
+        if (cursor != cursor(groupId)) {
+            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor).apply()
+        }
+    }
+
+    fun readSeq(groupId: String): Long =
+        prefs.getLong(KEY_READ_PREFIX + groupId, 0L)
+
+    /** 打开会话即已读：水位推进到当前最大 seq。 */
+    fun markRead(groupId: String) {
+        val maxSeq = loadMessages(groupId).maxOfOrNull { it.seq } ?: 0L
+        if (maxSeq > readSeq(groupId)) {
+            prefs.edit().putLong(KEY_READ_PREFIX + groupId, maxSeq).apply()
+        }
+    }
+
+    /** 未读数：seq 超过已读水位、且不是自己发的。 */
+    fun unreadCount(groupId: String, myDeviceId: String?): Int {
+        val read = readSeq(groupId)
+        return loadMessages(groupId).count {
+            it.seq > read && it.state == ChatSendState.SENT &&
+                it.senderDeviceId != myDeviceId
+        }
+    }
+
+    private companion object {
+        const val PREFS_NAME = "interop_group_chat"
+        const val KEY_MESSAGES_PREFIX = "chat_messages_"
+        const val KEY_CURSOR_PREFIX = "chat_cursor_"
+        const val KEY_READ_PREFIX = "chat_read_seq_"
+        const val MAX_MESSAGES_PER_GROUP = 500
+    }
+}
+
+/**
+ * 群聊同步：一轮增量拉取（翻页到 hasMore 为假或游标不动），
+ * 合并落盘并推进游标。入口卡与会话页共用；失败返回中文原因，
+ * 不清本机已有消息。
+ */
+object GroupChatSync {
+
+    private const val MAX_PAGES = 10
+
+    /**
+     * 同步一群：since 游标增量拉取翻页合并。[ackRead] 为 true
+     * 时（会话打开期间）同步后标已读并 POST ack upToSeq，
+     * relay 停重投未读；入口卡/群组页同步传 false 保未读数。
+     */
+    suspend fun syncGroup(
+        context: Context,
+        groupId: String,
+        ackRead: Boolean = false,
+    ): GroupChatResult<List<GroupChatMessage>> {
+        val appContext = context.applicationContext
+        val client = GroupChatClient(appContext)
+        val store = GroupChatStore(appContext)
+        var since = store.cursor(groupId)
+        var failure: String? = null
+        var pages = 0
+        while (pages < MAX_PAGES) {
+            pages += 1
+            when (val result = client.pull(groupId, since)) {
+                is GroupChatResult.Success -> {
+                    val page = result.data
+                    store.mergeIncoming(
+                        groupId, page.messages, client.myDeviceId(),
+                    )
+                    val next = page.nextAfter
+                        ?: page.messages.maxOfOrNull { it.seq }
+                    val advanced = next != null && next != since
+                    if (advanced) {
+                        since = next
+                        store.saveCursor(groupId, since)
+                    }
+                    // 游标不动或没有更多：本轮结束（includeUnread
+                    // 重投的未 ack 消息已合并，ack 后不再来）。
+                    if (!page.hasMore || !advanced) break
+                }
+                is GroupChatResult.Failed -> {
+                    failure = result.message
+                    break
+                }
+            }
+        }
+        if (ackRead && failure == null) {
+            store.markRead(groupId)
+            val upToSeq = store.loadMessages(groupId)
+                .maxOfOrNull { it.seq } ?: 0L
+            client.ack(groupId, upToSeq)
+        }
+        return if (failure != null) {
+            GroupChatResult.Failed(failure)
+        } else {
+            GroupChatResult.Success(store.loadMessages(groupId))
+        }
+    }
+}

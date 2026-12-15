@@ -53,6 +53,7 @@ import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.GeofenceEngine
 import app.paralino.android.interop.borrowed.GroupEventReceiver
 import app.paralino.android.interop.borrowed.PlaceFence
+import app.paralino.android.interop.borrowed.SosTrackController
 import app.paralino.android.interop.borrowed.TrackRecorder
 import app.paralino.android.interop.borrowed.TrackSession
 import app.paralino.android.interop.borrowed.TrackPoint
@@ -75,7 +76,10 @@ import kotlinx.coroutines.launch
  *
  * 同意门禁：只用本机自己的位置；位置共享开启时自动记录轨迹
  * （默认开、本卡可关，常驻通知+本卡状态明示，共享没开不记），
- * 手动记录由本机用户点开；SOS 要二次确认。事件先落本机发件箱，再经
+ * 手动记录由本机用户点开；SOS 要二次确认，确认即同意自动开启
+ * 实时轨迹记录并同步给群组成员，直到点「结束 SOS」才停止
+ * （SosTrackController，本卡明示进行中/已同步点数/结束按钮）。
+ * 事件先落本机发件箱，再经
  * relay 群事件信箱投递给群组成员（GroupEventReceiver 轮询加
  * WebSocket 双通道收取）；服务器确认前文案如实写「待投递」。
  */
@@ -103,6 +107,8 @@ fun BorrowedSafetyCard(
     var deletingSession by remember { mutableStateOf<TrackSession?>(null) }
     var confirmClearAllTracks by remember { mutableStateOf(false) }
     val recorderState by TrackRecorder.state.collectAsState()
+    val sosUiState by SosTrackController.state.collectAsState()
+    val sosTrack = sosUiState?.track
     var events by remember { mutableStateOf<List<BorrowedEvent>>(emptyList()) }
     var receivedEvents by remember {
         mutableStateOf<List<BorrowedEvent>>(emptyList())
@@ -124,18 +130,27 @@ fun BorrowedSafetyCard(
         presence = store.loadFencePresence()
     }
 
-    // 把发件箱投递到群组信箱并拉一轮家人动态，完成后刷新列表。
-    // onDone 收到本轮投递成功条数，供 SOS/到达文案如实汇报。
-    fun syncMailbox(onDone: ((Int) -> Unit)? = null) {
+    // 把发件箱投递到全部已加入群组信箱并拉一轮家人动态，
+    // 完成后刷新列表。onDone 收到逐群投递报告，供 SOS/到达
+    // 文案如实汇报（全送达/部分/无群组/失败原因，不冒充）。
+    fun syncMailbox(
+        onDone: ((app.paralino.android.interop.borrowed.OutboxReport) -> Unit)? = null,
+    ) {
         scope.launch {
-            val delivered = runCatching {
+            val report = runCatching {
                 GroupEventReceiver.flushOutbox(context.applicationContext)
-            }.getOrDefault(0)
+            }.getOrElse {
+                app.paralino.android.interop.borrowed.OutboxReport(
+                    groupsKnown = false,
+                    totalGroups = 0,
+                    failureMessage = "投递时出错，请检查网络后重试",
+                )
+            }
             runCatching {
                 GroupEventReceiver.syncOnce(context.applicationContext)
             }
             refreshLocal()
-            onDone?.invoke(delivered)
+            onDone?.invoke(report)
         }
     }
 
@@ -159,7 +174,10 @@ fun BorrowedSafetyCard(
         ).mapNotNull { provider ->
             runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
         }.maxByOrNull { it.time } ?: return null
-        return location.toTrackPoint()
+        return location.toTrackPoint().copy(
+            batteryPercent = deviceStatus?.batteryPercent
+                ?.takeIf { it in 0..100 },
+        )
     }
 
     fun evaluateFences(point: TrackPoint) {
@@ -169,6 +187,7 @@ fun BorrowedSafetyCard(
         val nextPresence = previous.toMutableMap()
         val battery = deviceStatus?.batteryPercent?.takeIf { it in 0..100 }
         var newEvents = 0
+        val newEventIds = mutableListOf<String>()
         transitions.forEach { transition ->
             if (transition.presence != GeofenceEngine.Presence.UNKNOWN) {
                 nextPresence[transition.fence.recordId] = transition.presence
@@ -184,6 +203,7 @@ fun BorrowedSafetyCard(
                 store.appendEvent(event)
                 BorrowedNotifier.notifyEvent(context, event)
                 newEvents += 1
+                newEventIds += event.id
             }
         }
         store.saveFencePresence(nextPresence)
@@ -191,13 +211,9 @@ fun BorrowedSafetyCard(
         if (newEvents > 0) {
             events = store.loadEvents()
             message = "检测到 $newEvents 条到达/离开事件，正在投递给群组成员…"
-            syncMailbox { delivered ->
-                message = if (delivered > 0) {
-                    "到达/离开事件已投递到群组信箱，成员联网后会收到提醒。"
-                } else {
-                    "到达/离开事件已记录在本机，暂未投递成功" +
-                        "（没加入群组或没网），联网后自动重试。"
-                }
+            syncMailbox { report ->
+                val firstId = newEventIds.firstOrNull().orEmpty()
+                message = report.userMessage(firstId, "到达/离开事件")
             }
         }
     }
@@ -237,9 +253,14 @@ fun BorrowedSafetyCard(
 
     fun sendSos() {
         val point = lastKnownPoint()
+        // sosId 与事件 id 相同：接收方按事件 id 拉轨迹
+        // （GET /group/sos/track?sosId=<事件id>），两边天然对齐，
+        // 不依赖服务器再做一层 sosId 映射。
+        val sosId = store.newEventId()
         val event = BorrowedEvent(
-            id = store.newEventId(),
+            id = sosId,
             kind = BorrowedEventKind.SOS,
+            sosId = sosId,
             lat = point?.lat,
             lng = point?.lng,
             accuracyMeters = point?.accuracyMeters?.takeIf { it > 0f },
@@ -250,24 +271,28 @@ fun BorrowedSafetyCard(
         )
         store.appendEvent(event)
         BorrowedNotifier.notifyEvent(context, event)
+        // 确认发出即自动开启实时轨迹记录并同步（同意文案在确认框
+        // 与下方 SOS 区明示）；点「结束 SOS」才停止。
+        SosTrackController.start(
+            context.applicationContext, sosId, groupId,
+        )
         events = store.loadEvents()
         message = if (point == null) {
-            "SOS 已记录在本机（没取到位置），正在投递给群组成员…" +
+            "SOS 已记录在本机（没取到位置），正在投递给群组成员；" +
+                "实时轨迹记录已开启，取到位置后自动同步。" +
                 "请同时用电话或微信联系家人，不要只等这个按钮。"
         } else {
-            "SOS 已记录在本机（含当前位置），正在投递给群组成员…" +
+            "SOS 已记录在本机（含当前位置），正在投递给群组成员；" +
+                "实时轨迹记录已开启并同步中，点下方「结束 SOS」停止。" +
                 "请同时用电话或微信联系家人，不要只等这个按钮。"
         }
-        syncMailbox {
-            val deliveredNow = store.loadEvents()
+        syncMailbox { report ->
+            val alreadyDelivered = store.loadEvents()
                 .firstOrNull { it.id == event.id }?.delivered == true
-            message = if (deliveredNow) {
-                "SOS 已投递到群组信箱，成员联网后会收到提醒；" +
-                    "紧急情况请同时打电话或发微信给家人。"
-            } else {
-                "SOS 已记录在本机，暂未投递成功（没加入群组或没网），" +
-                    "联网后自动重试；请同时打电话或发微信给家人。"
-            }
+            message = report.userMessage(
+                event.id, "SOS", alreadyDelivered,
+            ) + "实时轨迹同步中，点下方「结束 SOS」停止记录与同步。" +
+                "紧急情况请同时打电话或发微信给家人。"
         }
     }
 
@@ -306,6 +331,8 @@ fun BorrowedSafetyCard(
         // 同步一轮：投递发件箱、补收离线期间的家人事件。
         GroupEventReceiver.start(context.applicationContext)
         TrackRecorder.start(context.applicationContext)
+        // 未结束的 SOS（进程重启/重开页面）恢复记录与同步状态展示。
+        SosTrackController.resumeIfActive(context.applicationContext)
         autoTrack = store.autoTrackEnabled()
         sampleIntervalSec = store.trackSampleIntervalSec()
         refreshLocal()
@@ -347,7 +374,12 @@ fun BorrowedSafetyCard(
             title = { Text("发出 SOS 求助？") },
             text = {
                 Text(
-                    "会把你当前的位置和电量发到群组信箱，通知群组成员。" +
+                    "会把你当前的位置和电量发到你加入的全部群组的信箱，" +
+                        "通知全部群组成员（不用选群）。" +
+                        "确认发出即表示同意：从现在起自动记录你的实时轨迹" +
+                        "（位置、速度、海拔、电量）并同步给群组成员，" +
+                        "直到你点「结束 SOS」才停止记录和同步；" +
+                        "已同步出去的轨迹对方已经能看到，结束不会撤回。" +
                         "紧急情况请同时打电话或发微信给家人，不要只等这个按钮。",
                 )
             },
@@ -458,8 +490,9 @@ fun BorrowedSafetyCard(
                 "轨迹记录与回放、到达/离开提醒、设备状态和 SOS。" +
                     "只用你自己的位置：位置共享开启时自动记录轨迹" +
                     "（默认开，下面可关；记录时通知栏常驻明示），" +
-                    "轨迹只存本机。到达/SOS 事件经群组信箱通知成员，" +
-                    "还没投递成功的会如实显示「待投递」。",
+                    "轨迹只存本机，唯一例外是 SOS：确认发出后实时轨迹" +
+                    "同步给群组成员，点「结束 SOS」才停。到达/SOS 事件" +
+                    "经群组信箱通知成员，还没投递成功的会如实显示「待投递」。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -668,7 +701,9 @@ fun BorrowedSafetyCard(
             val manualRecording = recorderState.recording &&
                 recorderState.source ==
                 app.paralino.android.interop.borrowed.TrackSource.MANUAL
+            val sosRecording = sosTrack != null && !sosTrack.pendingEnd
             Button(
+                enabled = !sosRecording,
                 onClick = {
                     if (manualRecording) {
                         TrackRecorder.stopManual()
@@ -688,10 +723,10 @@ fun BorrowedSafetyCard(
                 ),
             ) {
                 Text(
-                    if (manualRecording) {
-                        "停止手动记录"
-                    } else {
-                        "开始手动记录我的轨迹"
+                    when {
+                        sosRecording -> "SOS 实时轨迹记录中（下方可结束）"
+                        manualRecording -> "停止手动记录"
+                        else -> "开始手动记录我的轨迹"
                     },
                 )
             }
@@ -742,36 +777,151 @@ fun BorrowedSafetyCard(
             // ---------------- SOS ----------------
             Spacer(Modifier.height(12.dp))
             SectionTitle("SOS 求助")
-            Text(
-                "遇到紧急情况点下面按钮并确认，会把当前位置和电量" +
-                    "发到群组信箱通知成员。紧急情况请同时打电话或发微信给家人。",
-                style = MaterialTheme.typography.body2,
-            )
-            Spacer(Modifier.height(8.dp))
-            Button(
-                onClick = {
-                    if (hasLocationPermission()) {
-                        showSosConfirm = true
-                    } else {
-                        requestPermissionsThen("sos")
-                    }
-                },
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 56.dp)
-                    .clip(RoundedCornerShape(14.dp))
-                    .background(AppColors.roseStrong),
-                shape = RoundedCornerShape(14.dp),
-                colors = ButtonDefaults.buttonColors(
-                    backgroundColor = AppColors.roseStrong,
-                    contentColor = Color.White,
-                ),
-            ) {
+            val activeSos = sosTrack
+            if (activeSos == null) {
                 Text(
-                    "SOS 求助",
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.Bold,
+                    "遇到紧急情况点下面按钮并确认，会把当前位置和电量" +
+                        "发到群组信箱通知成员，并自动开启实时轨迹记录、" +
+                        "同步给群组成员，直到你点「结束 SOS」才停止" +
+                        "记录和同步；已同步的轨迹结束不会撤回。" +
+                        "紧急情况请同时打电话或发微信给家人。",
+                    style = MaterialTheme.typography.body2,
                 )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        if (hasLocationPermission()) {
+                            showSosConfirm = true
+                        } else {
+                            requestPermissionsThen("sos")
+                        }
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppColors.roseStrong),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = AppColors.roseStrong,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text(
+                        "SOS 求助",
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else if (!activeSos.pendingEnd) {
+                // SOS 进行中：状态、已同步点数、结束按钮必须明示。
+                Text(
+                    "SOS 进行中 · 开始于 ${formatTime(activeSos.startedAtMs)}",
+                    style = MaterialTheme.typography.body1
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = AppColors.roseStrong,
+                )
+                val sosSegmentPoints = if (
+                    recorderState.source ==
+                    app.paralino.android.interop.borrowed.TrackSource.SOS
+                ) {
+                    recorderState.pointCount
+                } else {
+                    0
+                }
+                Text(
+                    "实时轨迹记录中：本段已记录 $sosSegmentPoints 个点，" +
+                        "已同步 ${activeSos.syncedPointCount} 个点给群组成员" +
+                        if (sosUiState?.syncing == true) "（正在同步…）" else "。",
+                    style = MaterialTheme.typography.body2,
+                )
+                if (!recorderState.recording ||
+                    recorderState.source !=
+                    app.paralino.android.interop.borrowed.TrackSource.SOS
+                ) {
+                    Text(
+                        "轨迹还没有开始记录：请确认定位权限与定位开关，" +
+                            "授权后会自动开始记录并同步。",
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.roseStrong,
+                    )
+                }
+                activeSos.lastError?.let { error ->
+                    Text(
+                        "同步暂未成功：$error。轨迹先存本机，联网后自动补传。",
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.roseStrong,
+                    )
+                }
+                Text(
+                    "停止规则：点下面「结束 SOS」立即停止记录；" +
+                        "剩余轨迹点同步完后通知群组结束。" +
+                        "已同步出去的轨迹对方已经能看到，结束不会撤回。",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface
+                        .copy(alpha = 0.72f),
+                )
+                Spacer(Modifier.height(8.dp))
+                Button(
+                    onClick = {
+                        SosTrackController.end(
+                            context.applicationContext,
+                        )
+                        message = "已停止 SOS 实时轨迹记录，正在把剩余" +
+                            "轨迹同步完并通知群组结束…"
+                        refreshLocal()
+                    },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 56.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppColors.roseStrong),
+                    shape = RoundedCornerShape(14.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = AppColors.roseStrong,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text(
+                        "结束 SOS（停止记录与同步）",
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            } else {
+                // 已点结束：记录已停，补传与结束通知确认前如实展示。
+                Text(
+                    "SOS 已停止记录，正在收尾同步",
+                    style = MaterialTheme.typography.body1
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = AppColors.accentDark,
+                )
+                Text(
+                    "已同步 ${activeSos.syncedPointCount} 个轨迹点" +
+                        "（共记录约 ${activeSos.recordedPointCount} 个点）；" +
+                        "剩余点补传完并通知群组结束后，这里自动恢复。" +
+                        if (sosUiState?.syncing == true) "正在同步…" else "",
+                    style = MaterialTheme.typography.body2,
+                )
+                activeSos.lastError?.let { error ->
+                    Text(
+                        "收尾暂未成功：$error。会自动重试，也可以点下面立即重试。",
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.roseStrong,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                OutlinedButton(
+                    onClick = {
+                        SosTrackController.retryNow(
+                            context.applicationContext,
+                        )
+                        message = "正在重试 SOS 收尾同步…"
+                    },
+                    modifier = Modifier.fillMaxWidth()
+                        .heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) { Text("立即重试结束同步") }
             }
 
             // ---------------- 家人动态 ----------------
@@ -812,7 +962,18 @@ fun BorrowedSafetyCard(
                 events.take(10).forEach { event ->
                     Text(
                         "· ${formatTime(event.createdAtMs)} ${event.titleText()}" +
-                            (if (event.delivered) "（已投递）" else "（待投递对方）"),
+                            when {
+                                event.recipientCount == 0 ->
+                                    "（已存入信箱，群里只有你，没人能收到）"
+                                event.delivered &&
+                                    event.deliveredGroupIds.isNotEmpty() ->
+                                    "（已投递到 ${event.deliveredGroupIds.size} 个群组" +
+                                        (event.recipientCount
+                                            ?.let { "，共 $it 位收件人" }
+                                            ?: "") + "）"
+                                event.delivered -> "（已投递）"
+                                else -> "（待投递，联网后自动重试）"
+                            },
                         style = MaterialTheme.typography.body2,
                     )
                 }
@@ -844,6 +1005,7 @@ private fun Location.toTrackPoint(): TrackPoint = TrackPoint(
     capturedAtMs = if (time > 0) time else System.currentTimeMillis(),
     accuracyMeters = if (hasAccuracy()) accuracy else 0f,
     speedMps = if (hasSpeed()) speed else null,
+    altitudeMeters = if (hasAltitude()) altitude else null,
 )
 
 private fun formatTime(ms: Long): String =
