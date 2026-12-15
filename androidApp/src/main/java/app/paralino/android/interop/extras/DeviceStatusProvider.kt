@@ -319,13 +319,16 @@ object DeviceStatusProvider {
     /** Wi-Fi 标准人话（API 30+，旧系统/未知回空不显示该行）。 */
     private fun wifiStandardText(info: WifiInfo): String {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return ""
+        // WIFI_STANDARD_* 常量在 ScanResult 上不在 WifiInfo 上，
+        // 这里直接用其数值（LEGACY=1、11N=4、11AC=5、11AX=6、
+        // 11AD=7、11BE=8），不依赖常量所在类。
         return when (info.wifiStandard) {
-            WifiInfo.WIFI_STANDARD_LEGACY -> "802.11 a/b/g"
-            WifiInfo.WIFI_STANDARD_11N -> "Wi-Fi 4（802.11n）"
-            WifiInfo.WIFI_STANDARD_11AC -> "Wi-Fi 5（802.11ac）"
-            WifiInfo.WIFI_STANDARD_11AX -> "Wi-Fi 6（802.11ax）"
-            WifiInfo.WIFI_STANDARD_11AD -> "802.11ad"
-            WifiInfo.WIFI_STANDARD_11BE -> "Wi-Fi 7（802.11be）"
+            1 -> "802.11 a/b/g"
+            4 -> "Wi-Fi 4（802.11n）"
+            5 -> "Wi-Fi 5（802.11ac）"
+            6 -> "Wi-Fi 6（802.11ax）"
+            7 -> "802.11ad"
+            8 -> "Wi-Fi 7（802.11be）"
             else -> ""
         }
     }

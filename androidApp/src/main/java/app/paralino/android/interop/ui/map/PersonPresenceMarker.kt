@@ -131,8 +131,8 @@ fun PersonPresenceMarker(
                 stale,
                 frameBucket,
                 marker.title,
-                avatarFile?.absolutePath,
-                avatarFile?.lastModified(),
+                avatarFile?.absolutePath ?: "",
+                avatarFile?.lastModified() ?: 0L,
             ) {
                 PersonPresenceContent(
                     gender = marker.gender,
