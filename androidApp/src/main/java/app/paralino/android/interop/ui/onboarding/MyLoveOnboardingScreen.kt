@@ -38,6 +38,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.paralino.android.R
 import app.paralino.android.interop.onboarding.OnboardingSeenStore
+import app.paralino.android.ui.settings.LanguageSelectorButton
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.components.BaseOnboardingHeaderContent
@@ -93,10 +94,26 @@ fun MyLoveOnboardingScreen(
         pageIndex -= 1
     }
 
-    BaseOnboardingScreen(
+    Column(
         modifier = modifier
             .fillMaxSize()
             .safeDrawingPadding(),
+    ) {
+        // 顶部语言选择：看不懂中文先在这里改语言，立即生效，
+        // 与法律页、设置页「语言」同一份状态。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.weight(1f))
+            LanguageSelectorButton()
+        }
+        BaseOnboardingScreen(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth(),
         order = pageIndex,
         title = page.title,
         info = page.info,
@@ -145,7 +162,8 @@ fun MyLoveOnboardingScreen(
                 },
             )
         },
-    )
+        )
+    }
 }
 
 /**

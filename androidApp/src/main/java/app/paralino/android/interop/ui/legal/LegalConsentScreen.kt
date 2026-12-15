@@ -36,6 +36,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.legal.LegalConsentStore
+import app.paralino.android.ui.settings.LanguageSelectorButton
 import app.paralino.core.ui.theme.AppColors
 
 /**
@@ -84,7 +85,17 @@ fun LegalConsentScreen(
             .safeDrawingPadding()
             .padding(horizontal = 20.dp),
     ) {
-        Spacer(Modifier.height(20.dp))
+        Spacer(Modifier.height(12.dp))
+        // 顶部语言选择：看不懂中文先在这里改语言，立即生效，
+        // 与设置页「语言」同一份状态；不必先进软件找设置。
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Spacer(Modifier.weight(1f))
+            LanguageSelectorButton()
+        }
+        Spacer(Modifier.height(10.dp))
         Text(
             text = "使用前请先看法律告知",
             style = MaterialTheme.typography.h5.copy(
