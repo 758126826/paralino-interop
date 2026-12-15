@@ -63,17 +63,17 @@ object AppColors {
     val pitchBlackSurface = Color(0xFF1F1219)
     val pitchBlackThemePrimary = Color(0xFFFF8FAB)
 
-    // 透明毛玻璃卡片（任务3定版）：所有项目框/卡片统一半透明磨砂，
-    // 透出其下背景层（默认白玉嫩粉渐变，或设置里选的相册背景图）。
-    // 主题 surface 直接取玻璃色，全仓卡片（MaterialTheme.colors.surface
-    // 共 210 处）一处改、全量生效，不逐个改调用点；alpha 约 0.62
-    // 保证墨色文字压在任意背景图上仍可读，背景图另加一层淡遮罩。
-    // 磨砂感靠半透明 + 细白描边 + 柔和阴影模拟，不依赖系统实时模糊
-    // （低版本安卓无背景模糊，各版本观感一致、不掉帧）。
+    // 深色毛玻璃（锁屏手电筒/相机按钮式）：深暖灰半透明磨砂 +
+    // 细白描边，透出背景图/默认渐变。卡片约 55% 深色，压在
+    // 白玉底或加了淡遮罩的背景图上成烟熏玻璃，墨色文字仍可读；
+    // 图标圆底更透（见 FeatureIconState），白图标 + 细白边。
+    // 主题 surface 直接取玻璃色，全仓项目框一处改、全量生效。
+    // 磨砂靠半透明多层渐变 + 高光 + 细白边模拟，不依赖系统实时模糊。
     // 例外：收款码卡 [qrCardBackground] 必须纯白不透明保扫码，不玻璃化。
-    val lightGlassSurface = Color(0x9EFFFFFF) // 纯白 62% 透明
-    val darkGlassSurface = Color(0x9E2A1822) // 粉调深底 62% 透明
-    val pitchBlackGlassSurface = Color(0x9E1F1219)
-    val glassBorderLight = Color(0x8CFFFFFF) // 细白描边（浅色主题）
-    val glassBorderDark = Color(0x59FFB3C6) // 嫩粉描边（深色主题）
+    val glassSmoked = Color(0xFF3A2B31) // 深暖灰磨砂基色
+    val lightGlassSurface = Color(0x8C3A2B31) // 深暖灰 55% 透明
+    val darkGlassSurface = Color(0xB82A1822) // 粉调深底 72% 透明
+    val pitchBlackGlassSurface = Color(0xB81F1219)
+    val glassBorderLight = Color(0x99FFFFFF) // 细白描边（浅色主题）
+    val glassBorderDark = Color(0x73FFFFFF) // 细白描边（深色主题）
 }

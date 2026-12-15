@@ -119,7 +119,7 @@ fun AppSettingsScreen(
                 Text(
                     text = "一次授权、长期有效、随时可撤销 · 命中后免频繁点确定",
                     style = MaterialTheme.typography.body2.copy(
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),
                 )
             }
@@ -142,7 +142,7 @@ fun AppSettingsScreen(
                 Text(
                     text = "查看已保存的相册 / 截屏 / 录制 · 加密保存在本机，应用锁保护",
                     style = MaterialTheme.typography.body2.copy(
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),
                 )
             }
@@ -244,7 +244,7 @@ private fun BackgroundImageSettingsCard() {
                         "默认白玉嫩粉背景 · 可换成相册里的图片"
                     },
                     style = MaterialTheme.typography.body2.copy(
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),
                 )
             }

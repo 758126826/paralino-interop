@@ -87,7 +87,7 @@ fun HomeFeatureGrid(
             .background(MaterialTheme.colors.surface)
             .border(
                 width = 1.dp,
-                color = AppColors.accent.copy(alpha = 0.35f),
+                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.60f),
                 shape = RoundedCornerShape(20.dp),
             )
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -110,7 +110,7 @@ fun HomeFeatureGrid(
                     "点功能选成员 · 对方同意后开始"
                 },
                 style = MaterialTheme.typography.caption,
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -180,8 +180,8 @@ private fun HomeGridCell(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 图标深浅与互通面板统一：未使用浅色（未授权浅灰粉、
-        // 已授权浅粉），使用中深红呼吸+角标+下方小字。
+        // 图标与互通面板统一深色毛玻璃（锁屏按钮式）：未使用较透
+        // 深磨砂白图标，使用中深玫红呼吸+角标+下方小字。
         // 宫格未选成员，按任一对方的授权/会话显示；
         // 点图标仍先选成员发起/进入查看。只改图标组件，不动宫格布局。
         val sessionState by InteropSessionManager.state.collectAsState()
@@ -236,7 +236,8 @@ private fun HomeGridCell(
             Text(
                 text = caption,
                 fontSize = 10.sp,
-                color = AppColors.accentDark,
+                color = AppColors.ink,
+                fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
                 maxLines = 2,
             )

@@ -2070,8 +2070,8 @@ private fun MoreSection.iconPainter(): Painter = when (this) {
 
 /**
  * 设置项目框：样式与主页功能宫格（HomeFeatureGrid）一致——
- * 白玉嫩粉圆角框、4 列毛玻璃圆形图标 + 图标下小字；
- * 点任一图标直达下方对应设置区段。刚点过的图标加深一层粉，
+ * 深色毛玻璃圆角框、4 列深磨砂圆形图标 + 图标下小字；
+ * 点任一图标直达下方对应设置区段。刚点过的图标变深玫红磨砂，
  * 回到顶部能看出上次去了哪项。
  */
 @Composable
@@ -2087,7 +2087,7 @@ private fun MoreSettingsGridBox(
             .background(MaterialTheme.colors.surface)
             .border(
                 width = 1.dp,
-                color = AppColors.accent.copy(alpha = 0.35f),
+                color = Color.White.copy(alpha = 0.60f),
                 shape = RoundedCornerShape(20.dp),
             )
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -2163,28 +2163,29 @@ private fun MoreSettingsGridCell(
 }
 
 /**
- * 毛玻璃圆形图标，与功能宫格 FeatureStateIcon 同一视觉：
- * 半透明渐变圆底 + 细白描边 + 柔和阴影 + 白色图标 + 顶部高光。
+ * 深色毛玻璃圆形图标（锁屏手电筒/相机按钮式），与功能宫格
+ * FeatureStateIcon 同一视觉：深暖灰半透明磨砂圆底 + 细白描边 +
+ * 柔和阴影 + 白色图标 + 顶部高光。
  * 不直接复用 FeatureStateIcon：它的深浅与无障碍文案是
  * 「未授权/已授权/使用中」的授权状态口径，套到设置导航会误报；
- * 这里只有未选中（浅粉灰）/已选中（嫩粉加深）两档。
+ * 这里只有未选中（较透深磨砂）/已选中（深玫红磨砂）两档。
  */
 @Composable
 private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
     val glassBrush = if (selected) {
         Brush.linearGradient(
             colors = listOf(
-                AppColors.accentLight.copy(alpha = 0.85f),
-                AppColors.accent.copy(alpha = 0.72f),
-                AppColors.rose.copy(alpha = 0.62f),
+                AppColors.accentDark.copy(alpha = 0.88f),
+                AppColors.accentDark.copy(alpha = 0.78f),
+                Color(0xFF7A0E2E).copy(alpha = 0.82f),
             ),
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                Color(0xFFCBB4BE).copy(alpha = 0.52f),
-                Color(0xFFB79AA6).copy(alpha = 0.42f),
-                AppColors.accentLight.copy(alpha = 0.30f),
+                AppColors.glassSmoked.copy(alpha = 0.52f),
+                AppColors.glassSmoked.copy(alpha = 0.44f),
+                AppColors.glassSmoked.copy(alpha = 0.38f),
             ),
         )
     }
@@ -2194,13 +2195,13 @@ private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
             .shadow(
                 elevation = 4.dp,
                 shape = CircleShape,
-                spotColor = Color(0xFF8A6D78).copy(alpha = 0.45f),
+                spotColor = Color.Black.copy(alpha = 0.35f),
             )
             .clip(CircleShape)
             .background(brush = glassBrush)
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = if (selected) 0.80f else 0.55f),
+                color = Color.White.copy(alpha = if (selected) 0.75f else 0.60f),
                 shape = CircleShape,
             ),
         contentAlignment = Alignment.Center,
@@ -2211,8 +2212,8 @@ private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
                 .background(
                     brush = Brush.verticalGradient(
                         colors = listOf(
-                            Color.White.copy(alpha = 0.42f),
-                            Color.White.copy(alpha = 0.10f),
+                            Color.White.copy(alpha = 0.30f),
+                            Color.White.copy(alpha = 0.08f),
                             Color.Transparent,
                         ),
                         startY = 0f,
@@ -2224,7 +2225,7 @@ private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
             painter = section.iconPainter(),
             contentDescription = null,
             modifier = Modifier.size(21.dp),
-            tint = Color.White.copy(alpha = if (selected) 1f else 0.88f),
+            tint = Color.White.copy(alpha = if (selected) 1f else 0.92f),
         )
     }
 }

@@ -707,7 +707,7 @@ private fun InteropEntryActionCard(
             .background(MaterialTheme.colors.surface)
             .border(
                 width = 1.dp,
-                color = AppColors.accent.copy(alpha = 0.35f),
+                color = Color.White.copy(alpha = 0.60f),
                 shape = RoundedCornerShape(20.dp),
             )
             .clickable(onClick = onClick)
@@ -774,8 +774,8 @@ private fun InteropFeatureCard(
         isProblem -> AppColors.redMain.copy(alpha = 0.06f)
         else -> MaterialTheme.colors.surface
     }
-    // 图标深浅即使用状态：未使用浅色（未授权浅灰粉、已授权
-    // 浅粉），使用中深红呼吸+角标+小字；授权后不再全排深红。
+    // 图标深色毛玻璃即使用状态：未使用较透深磨砂白图标，
+    // 使用中深玫红磨砂呼吸+角标+小字。
     val iconState = when {
         isActive || status.sharingCaption != null -> FeatureIconState.ACTIVE
         status.authorized -> FeatureIconState.AUTHORIZED
