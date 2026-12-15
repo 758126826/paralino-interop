@@ -18,7 +18,7 @@ import okhttp3.OkHttpClient
  * 好友客户端（账号级）：搜索指定账号（注册手机号/邮箱精确匹配）→
  * 申请添加 → 对方同意/拒绝 → 好友列表 → 点好友进原互通面板申请共享。
  *
- * 服务器契约（relay /friend/*，账号令牌 Bearer，字段以 server.js 为准）：
+ * 服务器契约（relay /friend/，账号令牌 Bearer，字段以 server.js 为准）：
  * - POST /friend/search {phone}|{email} →
  *   {results:[{accountId, kind, phoneTail, emailMasked, relationship,
  *   requestId}], message}。只回脱敏标识；查无此号与拉黑关系统一空
