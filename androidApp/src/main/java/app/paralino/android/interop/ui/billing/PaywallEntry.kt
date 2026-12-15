@@ -60,6 +60,8 @@ import app.paralino.android.interop.billing.RedeemFailureKind
 import app.paralino.android.interop.billing.RedeemResult
 import app.paralino.android.interop.billing.RestoreResult
 import app.paralino.android.interop.group.DeviceIdentityStore
+import app.paralino.android.interop.group.GroupClient
+import app.paralino.android.interop.group.GroupResult
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -225,7 +227,19 @@ fun PaywallRoute(
     val accountId = remember(context) {
         runCatching { sessionStore.load()?.accountId }.getOrNull()
     }
-    val authTokenProvider = remember(sessionStore) { sessionStore.authTokenProvider() }
+    // 任务 46-D：权益状态与邀请接口认设备令牌，账号令牌只在
+    // 设备已证明归属时作权益查询的备选。先取本机设备令牌，
+    // 取不到再退回账号令牌，不再匿名查权益被服务器拒绝。
+    var paywallDeviceToken by remember { mutableStateOf<String?>(null) }
+    LaunchedEffect(context) {
+        val result = GroupClient(context.applicationContext).deviceToken()
+        if (result is GroupResult.Success) {
+            paywallDeviceToken = result.data
+        }
+    }
+    val authTokenProvider: () -> String? = {
+        paywallDeviceToken ?: sessionStore.load()?.token
+    }
     val orderClient = remember(context) { ServerConfig.orderClient(authTokenProvider) }
     val claimClient = remember(context) {
         ServerConfig.claimClient(context.applicationContext, authTokenProvider)

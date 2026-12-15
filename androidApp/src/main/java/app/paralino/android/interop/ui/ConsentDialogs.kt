@@ -48,6 +48,10 @@ import app.paralino.core.ui.theme.AppTheme
  * 一次同意全功能（文案精简，不再大段说明）：
  * - 发起：请求一律申请保存；对方点一次「同意」即同意全部功能 + 保存，
  *   之后不再逐项弹窗（设置里可逐项关闭或撤销）；
+ * - 互惠（阶段46-C）：发起即视为同意对方查看自己，对方同意后
+ *   双方可互相查看全部已授权功能并保存，申请方手机自动签发
+ *   互惠授权；发起弹窗、同意弹窗与法律告知三处明示，双方都
+ *   可在共享设置逐项关闭或撤销，关后对方立即不能看该项；
  * - 接收：弹窗一句明示「一次同意全部功能+保存，设置可关」，同意/拒绝
  *   同等醒目，拒绝不藏；已有部分/限时/验签不过的旧授权，同意时
  *   一并补齐十二项全开（否则未开项每次弹窗）；未命中原因经
@@ -145,7 +149,12 @@ fun RequestConsentSheetContent(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "${memberName}点一次「同意」，即同意全部功能并允许保存，之后不再逐项弹窗。",
+            text = "互惠共享：${memberName}点一次「同意」，即同意全部功能" +
+                "并允许保存，之后不再逐项弹窗；同时你发起申请即视为" +
+                "同意${memberName}查看你，${memberName}同意后也有权查看" +
+                "你的全部已授权功能并保存，可直接查看你、不再弹同意窗" +
+                "（截屏与屏幕仍弹安卓系统确认）。双方都可在共享设置" +
+                "逐项关闭或撤销，关后对方立即不能看该项。",
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
                 lineHeight = 20.sp,
@@ -228,7 +237,7 @@ fun RequestConsentSheetContent(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "对方同意前不会看到任何内容",
+            text = "对方同意前不会看到任何内容；对方拒绝则互惠不生效",
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
             ),
@@ -304,6 +313,11 @@ fun IncomingConsentDialogContent(
     grantsAllStanding: Boolean = true,
     /** 常设授权未命中诊断小字（原因+本机授权摘要），空不显示。 */
     standingDiag: String = "",
+    /**
+     * 本次申请是否互惠（阶段46-C）：手动发起为 true，同意即
+     * 双方互看；后台自动监测请求为 false，不承诺互惠。
+     */
+    reciprocalConsent: Boolean = true,
 ) {
     Column(
         modifier = modifier
@@ -327,13 +341,30 @@ fun IncomingConsentDialogContent(
                 grantsAllStanding && saveRequestedByRequester ->
                     "这是首次同意：点「同意」即一次同意全部功能并允许" +
                         "对方保存，之后对方请求直接查看、永不弹窗。" +
-                        "不想授权哪项，在共享设置关闭即可，关后对方" +
-                        "请求直接拒绝、不弹窗打扰你。共享中常驻提示、" +
-                        "可随时停止。"
+                        (if (reciprocalConsent) {
+                            "互惠共享：对方发起申请即已同意你查看他，" +
+                                "你点同意后也有权查看对方全部已授权功能" +
+                                "并保存，可直接查看对方、不再弹同意窗" +
+                                "（截屏与屏幕仍弹对方手机的安卓系统确认）。" +
+                                "双方都可在共享设置逐项关闭或撤销，关后" +
+                                "对方立即不能看该项。"
+                        } else {
+                            "本次为自动监测请求，不产生互惠授权。" +
+                                "不想授权哪项，在共享设置关闭即可，关后" +
+                                "对方请求直接拒绝、不弹窗打扰你。"
+                        }) +
+                        "共享中常驻提示、可随时停止。"
                 grantsAllStanding ->
                     "这是首次同意：点「同意」即一次同意全部功能，" +
-                        "之后对方请求直接查看、永不弹窗。不想授权哪项，" +
-                        "在共享设置关闭即可，关后直接拒绝不弹窗。" +
+                        "之后对方请求直接查看、永不弹窗。" +
+                        (if (reciprocalConsent) {
+                            "互惠共享：对方发起即已同意你查看他，你同意" +
+                                "后也有权查看对方全部已授权功能。双方都可" +
+                                "在共享设置逐项关闭，关后对方不能看该项。"
+                        } else {
+                            "本次为自动监测请求，不产生互惠授权。" +
+                                "不想授权哪项，在共享设置关闭即可。"
+                        }) +
                         "本次对方未申请保存，只看不存。"
                 else ->
                     "点「同意」只同意本次${feature.title}。"
@@ -439,6 +470,7 @@ fun IncomingConsentDialog(
     onSaveAllowedChange: (Boolean) -> Unit = {},
     grantsAllStanding: Boolean = true,
     standingDiag: String = "",
+    reciprocalConsent: Boolean = true,
 ) {
     Dialog(onDismissRequest = onReject) {
         IncomingConsentDialogContent(
@@ -455,6 +487,7 @@ fun IncomingConsentDialog(
             onSaveAllowedChange = onSaveAllowedChange,
             grantsAllStanding = grantsAllStanding,
             standingDiag = standingDiag,
+            reciprocalConsent = reciprocalConsent,
         )
     }
 }
@@ -617,7 +650,9 @@ fun ConsentGrantedDialog(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (saveAllowed) {
-                    "全部功能已同意并允许保存，之后不再逐项弹窗"
+                    "全部功能已同意并允许保存，之后不再逐项弹窗。" +
+                        "互惠共享：对方也有权查看你的全部已授权功能，" +
+                        "可在共享设置逐项关闭，关后对方不能看该项"
                 } else {
                     "本次只能看、不能保存"
                 },

@@ -22,7 +22,6 @@ import androidx.compose.material.AlertDialog
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -41,9 +40,6 @@ import app.paralino.android.interop.extras.ClipboardGuard
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.PendingSystemAction
 import app.paralino.android.interop.session.SystemAction
-import androidx.lifecycle.Lifecycle
-import androidx.lifecycle.LifecycleEventObserver
-import androidx.lifecycle.compose.LocalLifecycleOwner
 import kotlinx.coroutines.delay
 
 /**
@@ -56,7 +52,7 @@ import kotlinx.coroutines.delay
  * - 承接系统动作：MediaProjection 系统弹窗（截屏/屏幕）、相机/麦克风/
  *   相册/定位运行时权限——系统授权不能绕过，结果回交管理器；
  * - 共享中常驻小指示：图标 ACTIVE 色 + 下方小字「正在向xxx共享」，
- *   点指示停止；申请方切后台自动停持续查看（省电）；
+ *   点指示停止；任一侧进后台满 2 分钟自动关闭共享（管理器）；
  * - 结果提示：拒绝/过期/失败/已同意等如实弹窗，不静默。
  *
  * 游客/未登录不启动（[loggedIn]=false 时管理器停用，不拉命令）。
@@ -158,20 +154,13 @@ fun InteropSessionHost(loggedIn: Boolean) {
     val state by InteropSessionManager.state.collectAsState()
     val pendingAction by InteropSessionManager.pendingSystemAction.collectAsState()
 
-    // 申请方切后台/锁屏即停持续查看（屏幕/摄像头/麦克风/位置/设备
-    // 状态），对方随即停采集+停前台服务，不后台持续耗电；文件/语音/
-    // 剪贴板等一次性功能不误杀（选文件会切后台）。共享方切后台不受
-    // 影响（屏幕共享本就要在后台进行），只认申请方退出。
-    val lifecycleOwner = LocalLifecycleOwner.current
-    DisposableEffect(lifecycleOwner) {
-        val observer = LifecycleEventObserver { _, event ->
-            if (event == Lifecycle.Event.ON_STOP) {
-                InteropSessionManager.stopAllOutgoingContinuous()
-            }
-        }
-        lifecycleOwner.lifecycle.addObserver(observer)
-        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
-    }
+    // 阶段46-B：切后台不再立即停查看。前台不改变共享状态；
+    // 任一侧应用进入后台满 2 分钟，由管理器统一自动关闭
+    // 双侧互通实时共享/查看会话并通知双方（2 分钟内回前台
+    // 取消计时，回前台不自动恢复）。见管理器
+    // installAppLifecycleObserver。屏幕共享切到其他软件
+    // 展示也算进入后台，满 2 分钟同样自动关闭，属防忘记
+    // 关闭的既定口径；2 分钟内切回本应用可续上计时清零。
 
     // ---- 系统弹窗 / 权限 launcher（Activity 创建期注册，收到请求后拉起）----
     var projectionSessionKey by remember { mutableStateOf<String?>(null) }
@@ -359,6 +348,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 saveRequestedByRequester = incoming.saveRequested,
                 grantsAllStanding = incoming.grantsAllStanding,
                 standingDiag = incoming.standingDiag,
+                reciprocalConsent = incoming.reciprocalConsent,
             )
         }
     }

@@ -6,6 +6,8 @@ import app.paralino.android.interop.billing.BillingApiException
 import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.group.DeviceIdentityStore
+import app.paralino.android.interop.group.GroupClient
+import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.model.ConsentScope
 import java.io.File
 import java.time.ZoneId
@@ -314,6 +316,20 @@ class StandingGrantRepository(context: Context) {
                 ),
             )
         }
+        // 任务 46-D：relay 只认授权主人本机设备令牌登记或撤销，
+        // 陌生人拿授权编号和自签签名也不能冒名登记或撤销。
+        val deviceToken = when (
+            val tokenResult = GroupClient(appContext).deviceToken()
+        ) {
+            is GroupResult.Success -> tokenResult.data
+            is GroupResult.Failed -> null
+        } ?: return recordSync(
+            grant,
+            StandingSyncResult.Failed(
+                "本机设备登录状态还没就绪，长期授权已保存在本机" +
+                    "并已生效，只是还没同步到服务器，稍后点重新同步",
+            ),
+        )
         val body = buildJsonObject {
             put("grant", grant.toWireJson())
             put("signature", grant.signatureBase64)
@@ -322,7 +338,11 @@ class StandingGrantRepository(context: Context) {
         val path = if (grant.revoked) "/standing/revoke" else "/standing/verify"
         val response = try {
             withTimeoutOrNull(SYNC_TIMEOUT_MS) {
-                BillingHttp(ServerConfig.serverConfig()).postJson(path, body)
+                BillingHttp(
+                    ServerConfig.serverConfig(
+                        authTokenProvider = { deviceToken },
+                    ),
+                ).postJson(path, body)
             } ?: return recordSync(
                 grant,
                 StandingSyncResult.Failed(
@@ -570,10 +590,23 @@ class StandingGrantRepository(context: Context) {
         }
         // 无生效授权：查状态接口连通性（只读，不写登记、不冒充已同步）。
         val probeId = grant?.grantId ?: "selfcheck-probe"
+        val deviceToken = when (
+            val tokenResult = GroupClient(appContext).deviceToken()
+        ) {
+            is GroupResult.Success -> tokenResult.data
+            is GroupResult.Failed -> null
+        }
         val response = try {
-            withTimeoutOrNull(SYNC_TIMEOUT_MS) {
-                BillingHttp(ServerConfig.serverConfig())
-                    .getJson("/standing/status?grantId=" + probeId)
+            if (deviceToken == null) {
+                null
+            } else {
+                withTimeoutOrNull(SYNC_TIMEOUT_MS) {
+                    BillingHttp(
+                        ServerConfig.serverConfig(
+                            authTokenProvider = { deviceToken },
+                        ),
+                    ).getJson("/standing/status?grantId=" + probeId)
+                }
             }
         } catch (error: Exception) {
             null

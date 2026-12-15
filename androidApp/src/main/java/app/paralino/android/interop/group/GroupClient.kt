@@ -55,6 +55,11 @@ data class OwnAccountDevice(
     val online: Boolean,
     val lastSeenAtMs: Long?,
     val isCurrent: Boolean,
+    /** 服务器状态：current、signed_out、stale、unproven 之一。 */
+    val status: String? = null,
+    val proven: Boolean = true,
+    val stale: Boolean = false,
+    val removable: Boolean = true,
 )
 
 /** 创建群组结果；[inviteCode] 只在创建时显示一次，服务器只存哈希。 */
@@ -326,13 +331,20 @@ class GroupClient(
                     val obj = element as? JsonObject ?: return@mapNotNull null
                     val deviceId = obj.stringOrNull("deviceId")
                         ?: return@mapNotNull null
+                    val serverCurrent = obj.booleanOrNull("isCurrentSession")
+                        ?: obj.booleanOrNull("isCurrent")
                     OwnAccountDevice(
                         deviceId = deviceId,
                         displayName = obj.stringOrNull("displayName"),
                         boundAtMs = obj.longOrNull("boundAt"),
                         online = obj.booleanOrNull("online") ?: false,
                         lastSeenAtMs = obj.longOrNull("lastSeenAt"),
-                        isCurrent = deviceId == myId,
+                        isCurrent = serverCurrent ?: (deviceId == myId),
+                        status = obj.stringOrNull("status"),
+                        proven = obj.booleanOrNull("proven") ?: true,
+                        stale = obj.booleanOrNull("stale") ?: false,
+                        removable = obj.booleanOrNull("removable")
+                            ?: (deviceId != myId),
                     )
                 } ?: emptyList()
             GroupResult.Success(

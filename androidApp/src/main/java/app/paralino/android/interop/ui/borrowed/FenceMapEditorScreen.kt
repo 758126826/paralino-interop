@@ -355,7 +355,8 @@ private fun FenceMapEditorScreen(
         pendingWatchLocateSinceMs = System.currentTimeMillis()
         watchMessage = "正在向「$memberName」请求位置：" +
             "对方有常设授权会直接回位置，没有的话对方手机会弹窗，" +
-            "他同意后地图自动移到他那里。"
+            "他同意后地图自动移到他那里。互惠共享：他同意后也有权" +
+            "查看你的全部已授权功能，可在共享设置逐项关闭。"
         InteropSessionManager.sendRequest(
             peerDeviceId = member.deviceId,
             peerName = memberName,

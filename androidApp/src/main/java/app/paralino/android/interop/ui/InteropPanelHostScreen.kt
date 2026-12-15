@@ -236,10 +236,12 @@ private fun UpstreamInteropPanelHostContent(
                 Text(
                     text = if (initialFeature != null) {
                         "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
-                            "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
+                            "对方点「同意」或长期授权命中后才会开始，没有静默查看；" +
+                            "互惠共享：对方同意后也有权查看你。"
                     } else {
                         "选择一位成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
-                            "没有静默查看；付费不等于对方同意，仍须对方同意。"
+                            "没有静默查看；互惠共享：你发起即同意对方查看你，" +
+                            "对方同意后双方互看。付费不等于对方同意，仍须对方同意。"
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -547,9 +549,11 @@ private fun OwnInteropPanelHostContent(
                 Text(
                     text = if (initialFeature != null) {
                         "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
-                            "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
+                            "对方点「同意」或长期授权命中后才会开始，没有静默查看；" +
+                            "互惠共享：对方同意后也有权查看你。"
                     } else {
-                        "选择一位好友或群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
+                        "选择一位好友或群组成员。互惠共享：你发起即同意对方查看你，" +
+                            "对方同意后双方互看。每一项都要对方点「同意」或长期授权命中后才会开始，" +
                             "没有静默查看；付费不等于对方同意，仍须对方同意。"
                     },
                     style = MaterialTheme.typography.body2.copy(
@@ -816,6 +820,11 @@ private fun InteropPanelWithNotices(
     var standingRefreshKey by remember { mutableStateOf(0) }
     var requestSave by remember { mutableStateOf(false) }
     var viewingFeature by remember { mutableStateOf<InteropFeature?>(null) }
+    // 互惠确认待发送的功能（阶段46-C）：互惠未建立时发起前先弹
+    // 确认明示，点同意互惠才真正发送；已建立或已逐项关闭不弹。
+    var pendingReciprocalFeature by remember {
+        mutableStateOf<InteropFeature?>(null)
+    }
     var showPaywall by remember { mutableStateOf(false) }
     var paywallRefreshKey by remember { mutableStateOf(0) }
     fun guestBlock(actionTitle: String) {
@@ -842,6 +851,44 @@ private fun InteropPanelWithNotices(
         return sessionState.outgoing["$deviceId|${scope.wireName}"]
     }
 
+    // 真正进入功能并发送申请（等待中或查看中不重复发）。
+    fun launchFeature(feature: InteropFeature) {
+        val deviceId = memberDeviceId ?: return
+        viewingFeature = feature
+        val ui = outgoing(feature)
+        if (ui?.phase != OutgoingPhase.ACTIVE &&
+            ui?.phase != OutgoingPhase.WAITING
+        ) {
+            ConsentScope.fromWireName(feature.scopeWireName)?.let { scope ->
+                InteropSessionManager.sendRequest(
+                    peerDeviceId = deviceId,
+                    peerName = memberName,
+                    scope = scope,
+                    reason = "查看一下",
+                    saveRequested = true,
+                )
+            }
+        }
+    }
+
+    // 互惠发起门（阶段46-C）：本次申请将新建或补齐互惠授权时，
+    // 先弹确认明示「对方同意后也有权查看你」，申请方点确认才
+    // 发送；互惠已建立、机主已逐项关闭或撤销、或会话已在
+    // 等待与查看中时直接进入，不重复打扰。
+    fun requestFeatureStart(feature: InteropFeature) {
+        val deviceId = memberDeviceId ?: return
+        val ui = outgoing(feature)
+        val needsSend = ui?.phase != OutgoingPhase.ACTIVE &&
+            ui?.phase != OutgoingPhase.WAITING
+        if (needsSend &&
+            InteropSessionManager.reciprocalConfirmNeeded(deviceId)
+        ) {
+            pendingReciprocalFeature = feature
+        } else {
+            launchFeature(feature)
+        }
+    }
+
     // 群组页功能宫格直达：选完成员直接发起请求（默认理由「查看一下」，
     // 不申请保存；仍须对方同意或长期授权命中）。已在共享中直接进
     // 查看，已在等待不重复发，截屏已有结果图直接看图。游客与
@@ -864,24 +911,11 @@ private fun InteropPanelWithNotices(
             openPaywallOrGuestBlock(feature.title)
             return@LaunchedEffect
         }
-        val ui = outgoing(feature)
         // 进入功能项即自动开始：长期授权命中免确认，未命中对方
         // 同意一次后开通长期授权；离开查看页自动停止，再进入
-        // 自动恢复，不再每次填理由重新申请。
-        viewingFeature = feature
-        if (ui?.phase != OutgoingPhase.ACTIVE &&
-            ui?.phase != OutgoingPhase.WAITING
-        ) {
-            ConsentScope.fromWireName(feature.scopeWireName)?.let { scope ->
-                InteropSessionManager.sendRequest(
-                    peerDeviceId = deviceId,
-                    peerName = memberName,
-                    scope = scope,
-                    reason = "查看一下",
-                    saveRequested = true,
-                )
-            }
-        }
+        // 自动恢复，不再每次填理由重新申请。互惠未建立时先弹
+        // 互惠确认（阶段46-C），确认后才发送。
+        requestFeatureStart(feature)
     }
 
     val statuses = InteropFeature.entries.map { feature ->
@@ -946,7 +980,7 @@ private fun InteropPanelWithNotices(
                         (if (grant.saveAllowed) " · 允许保存" else " · 不允许保存") +
                         " · 验签通过 · 点这里修改或撤销"
                 }
-            } ?: "对方同意一次即全开 · 这里可逐项关"
+            } ?: "互惠授权未建立 · 对方同意后双方互看，这里可逐项关"
         }
     }
 
@@ -1039,16 +1073,7 @@ private fun InteropPanelWithNotices(
                             ui.phase == OutgoingPhase.STOPPED
                         ) {
                             TextButton(onClick = {
-                                ConsentScope.fromWireName(viewing.scopeWireName)
-                                    ?.let { scope ->
-                                        InteropSessionManager.sendRequest(
-                                            peerDeviceId = memberDeviceId,
-                                            peerName = memberName,
-                                            scope = scope,
-                                            reason = "查看一下",
-                                            saveRequested = true,
-                                        )
-                                    }
+                                requestFeatureStart(viewing)
                             }) { Text("重新开始") }
                         }
                     }
@@ -1101,7 +1126,7 @@ private fun InteropPanelWithNotices(
             Box(modifier = Modifier.weight(1f)) {
         InteropPanelScreen(
             memberName = memberName,
-            memberSubtitle = "互通确认 · 对方同意后才能查看",
+            memberSubtitle = "互惠共享 · 对方同意后双方可互相查看",
             statuses = statuses,
             paidFeaturesUnlocked = paidUnlocked,
             onPaidFeatureLockedClick = { feature ->
@@ -1137,21 +1162,8 @@ private fun InteropPanelWithNotices(
                             // 进入功能项即自动开始共享：已授权免确认，
                             // 未授权对方同意一次后长期有效；等待中
                             // 也进查看页看状态，离开即停、再进恢复。
-                            else -> {
-                                viewingFeature = feature
-                                if (ui?.phase != OutgoingPhase.ACTIVE &&
-                                    ui?.phase != OutgoingPhase.WAITING &&
-                                    scope != null
-                                ) {
-                                    InteropSessionManager.sendRequest(
-                                        peerDeviceId = memberDeviceId,
-                                        peerName = memberName,
-                                        scope = scope,
-                                        reason = "查看一下",
-                                        saveRequested = true,
-                                    )
-                                }
-                            }
+                            // 互惠未建立时先弹互惠确认（阶段46-C）。
+                            else -> requestFeatureStart(feature)
                         }
                     }
                 }
@@ -1234,6 +1246,38 @@ private fun InteropPanelWithNotices(
             onCancel = { requestFeature = null },
             saveRequested = requestSave,
             onSaveRequestedChange = { requestSave = it },
+        )
+    }
+
+    // 互惠发起确认（阶段46-C）：申请方发起前明示，点确认才发送；
+    // 取消不发送、不产生任何授权。
+    pendingReciprocalFeature?.let { feature ->
+        AlertDialog(
+            onDismissRequest = { pendingReciprocalFeature = null },
+            title = { Text("互惠共享确认") },
+            text = {
+                Text(
+                    "你向${memberName}发起申请，即视为同意${memberName}" +
+                        "查看你。${memberName}点「同意」后，双方可互相" +
+                        "查看全部已授权功能并保存：你可直接查看" +
+                        "${memberName}，${memberName}也可直接查看你，" +
+                        "之后不再逐项弹同意窗（截屏与屏幕仍弹安卓系统" +
+                        "确认）。双方都可在共享设置逐项关闭或撤销，" +
+                        "关后对方立即不能看该项。${memberName}拒绝则" +
+                        "互惠不生效。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    pendingReciprocalFeature = null
+                    launchFeature(feature)
+                }) { Text("同意互惠并发送") }
+            },
+            dismissButton = {
+                TextButton(onClick = {
+                    pendingReciprocalFeature = null
+                }) { Text("取消") }
+            },
         )
     }
 

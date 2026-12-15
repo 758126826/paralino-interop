@@ -42,8 +42,12 @@ class LegalConsentStore(context: Context) {
          * 未成年人、权利、免责、变更、联系方式 JL39023）。
          * v3：明确不得在手机主人不知情下安装使用、非本人安装
          * 不能使用，私自未告知主人安装偷偷使用承担法律责任。
+         * v4：互惠强制同意——发起申请即视为同意对方查看自己，
+         * 对方同意后双方可互相查看全部已授权功能并保存，
+         * 申请方手机自动签发互惠授权；双方可逐项关闭或撤销，
+         * 关闭后对方不能看，系统弹窗仍保留。
          */
-        const val CURRENT_VERSION = 3
+        const val CURRENT_VERSION = 4
         private const val PREFS_NAME = "interop_legal_consent"
         private const val KEY_VERSION = "legal_consent_version"
         private const val KEY_TIME = "legal_consent_time"

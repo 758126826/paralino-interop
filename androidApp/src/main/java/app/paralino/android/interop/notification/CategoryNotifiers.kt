@@ -31,6 +31,7 @@ object CategoryNotifiers {
 
     private const val CHANNEL_GROUP_CHAT = "interop_group_chat"
     const val CHANNEL_INTEROP_REQUEST = "interop_request"
+    private const val CHANNEL_SHARING_STATUS = "interop_sharing_status"
 
     /**
      * 首次同意提醒实际以什么方式呈现（阶段44-1）。回执 detail 带
@@ -180,6 +181,33 @@ object CategoryNotifiers {
         } else {
             InteropRequestPresentation.HEADS_UP
         }
+    }
+
+    /**
+     * 后台满 2 分钟自动关闭共享的系统通知（阶段46-B）：
+     * 应用在后台时应用内提示看不到，靠系统通知告知已关闭、
+     * 不会自动恢复。尊重互通请求通知开关（关了不弹，应用内
+     * 提示回前台仍能看到）；正文只写功能名与对方显示名，
+     * 锁屏 VISIBILITY_PRIVATE 不露正文。点通知只打开应用。
+     */
+    fun notifySharingAutoClosed(context: Context, body: String) {
+        if (!NotificationChannelPrefs.isEnabled(
+                context, NotificationCategory.INTEROP_REQUEST,
+            )
+        ) {
+            return
+        }
+        show(
+            context = context,
+            channelId = CHANNEL_SHARING_STATUS,
+            channelName = "共享状态提醒",
+            channelDescription = "共享因进入后台超过2分钟被自动关闭时提醒，" +
+                "可在通知设置关互通请求提醒一并关闭",
+            notificationId = "sharing_auto_closed".hashCode(),
+            title = "共享已自动关闭",
+            body = body,
+            timeoutMs = null,
+        )
     }
 
     /** 请求已处理（同意/拒绝/超时）后撤掉对应通知。 */

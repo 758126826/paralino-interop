@@ -27,9 +27,9 @@ import okhttp3.OkHttpClient
  *   返回 {phoneTail?}（容忍 tail / maskedPhone）。服务器只存手机号
  *   哈希、不存完整号码（UI 据此说明，联调确认口径）。
  * - POST /device/lookup-by-phone {phone} →
- *   {devices:[{deviceId, deviceName, phoneTail}]}（容忍 items / results，
- *   设备字段容忍 id / name / tail；alreadyBound / pending / blocked
- *   布尔可选，缺失按 false）。
+ *   {devices:[{deviceId, phoneTail, isSelf}]}。任务 46-D 起服务器
+ *   不再回设备名与在线状态，陌生人只凭手机号查不到对方资料；
+ *   名称缺失时本机显示「对方设备」。
  * - POST /bind/request {targetDeviceId} → {requestId?, status?}
  * - POST /bind/respond {requestId, accept} → 同意 / 拒绝收到的请求
  * - GET /bind/list → {bound:[...], incoming:[...], outgoing:[...]}，

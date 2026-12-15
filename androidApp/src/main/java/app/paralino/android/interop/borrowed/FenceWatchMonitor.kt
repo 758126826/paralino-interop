@@ -178,6 +178,9 @@ object FenceWatchMonitor {
                     // 只看不存的本意；sendRequest 内部按「一次同意
                     // 全功能」口径恒申请保存，对方关保存则只看不存。
                     saveRequested = false,
+                    // 后台自动监测不是机主当场发起的申请，不产生
+                    // 互惠授权（阶段46-C），避免无确认扩大授权。
+                    reciprocalConsent = false,
                 )
             }
     }

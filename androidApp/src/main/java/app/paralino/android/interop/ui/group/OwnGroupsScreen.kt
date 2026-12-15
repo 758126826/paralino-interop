@@ -562,9 +562,10 @@ fun OwnGroupsScreen(
         // ---- 我的设备（旧设备清理，任务 B） ----
         SectionCard(title = "我的设备") {
             Text(
-                text = "同一账号的多台设备在群组里合并显示为一位成员。" +
-                    "重装/换机留下的旧设备在这里移除，重复成员随之消失；" +
-                    "移除的设备会被移出所有群组并吊销登录。",
+                text = "只有当前登录的这一台算登录中；被顶掉、长期不用" +
+                    "或未证明归属的都是历史设备，不计登录，可在这里" +
+                    "清理。移除的设备会被移出所有群组并吊销登录，" +
+                    "群组里的重复成员随之消失。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
             )
@@ -605,7 +606,17 @@ fun OwnGroupsScreen(
                             )
                             Text(
                                 text = when {
-                                    device.isCurrent -> "当前使用的设备"
+                                    device.isCurrent ||
+                                        device.status == "current" ->
+                                        "本机 · 当前登录设备"
+                                    device.status == "unproven" || !device.proven ->
+                                        "未证明归属 · 历史残留，可清理"
+                                    device.status == "stale" || device.stale ->
+                                        "长期未使用 · 已失效，可清理 · " +
+                                            lastSeenText(device.lastSeenAtMs)
+                                    device.status == "signed_out" ->
+                                        "已被顶掉或未登录 · 历史设备，可清理 · " +
+                                            lastSeenText(device.lastSeenAtMs)
                                     device.online -> "在线"
                                     else -> "离线 · " +
                                         lastSeenText(device.lastSeenAtMs)
@@ -615,7 +626,7 @@ fun OwnGroupsScreen(
                                     .copy(alpha = 0.65f),
                             )
                         }
-                        if (!device.isCurrent) {
+                        if (!device.isCurrent && device.removable) {
                             TextButton(
                                 onClick = { removeDeviceTarget = device },
                                 enabled = !busy,

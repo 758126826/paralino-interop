@@ -261,11 +261,30 @@ fun PersonalAccountScreen(
                     profile?.sessionStartedAtMs ?: currentSession.savedAtMs,
                 ),
             )
+            val currentCount = profile?.currentDeviceCount
             AccountInfoRow(
-                "已登记设备",
-                profile?.deviceCount?.let { "$it 台（登记不等于同时登录）" }
-                    ?: "加载中或暂未获取",
+                "当前登录设备",
+                when {
+                    currentCount == null ->
+                        profile?.deviceCount?.let { "已登记 $it 台" }
+                            ?: "加载中或暂未获取"
+                    currentCount > 0 -> "本机 1 台（单设备登录）"
+                    else -> "暂无（本机还没完成设备登记）"
+                },
             )
+            val historyCount = profile?.let {
+                val proven = it.deviceCount ?: 0
+                val current = it.currentDeviceCount ?: 0
+                val unproven = it.unprovenDeviceCount ?: 0
+                maxOf(proven - current, 0) + unproven
+            } ?: 0
+            if (historyCount > 0) {
+                AccountInfoRow(
+                    "历史设备",
+                    "$historyCount 台已失效或被顶掉，不计登录；" +
+                        "可在群组页「我的设备」清理",
+                )
+            }
             AccountInfoRow(
                 "登录有效期至",
                 formatAccountTime(currentSession.expiresAtMs),

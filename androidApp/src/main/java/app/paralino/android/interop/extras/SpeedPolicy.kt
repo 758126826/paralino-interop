@@ -33,6 +33,39 @@ object SpeedPolicy {
      */
     const val IDENTITY_CACHE_TTL_MS = 60_000L
 
+    /**
+     * 身份缓存过期后的陈旧可用窗口（阶段46-B）：60 秒新鲜期
+     * 过后、10 分钟内先用旧公钥验签/发起，同时后台刷新，
+     * 申请与弹窗不再等身份查询往返。安全口径：公钥本身不变，
+     * 风险只是对方刚被移出群组/删好友后本机多认一会旧关系；
+     * relay 发起门禁会拒绝非同群/非好友的新命令，同意与
+     * 长期授权判定仍在本机按现行授权执行，缓存不作授权依据。
+     * 超过窗口才同步重查（久未打开/久未预热时）。
+     */
+    const val IDENTITY_CACHE_STALE_MS = 10 * 60_000L
+
+    /** 身份预热节流：回前台/进面板触发预热时，距上次不足此值跳过。 */
+    const val IDENTITY_WARM_MIN_INTERVAL_MS = 45_000L
+
+    /**
+     * 忘记关闭共享的后台自动关闭时限（阶段46-B）：任一侧
+     * 应用进入后台满 2 分钟，自动停止正在进行的互通实时
+     * 共享/查看会话（双侧同口径）；2 分钟内回前台取消计时，
+     * 前台不改变状态。回前台不自动恢复，须重新发起。
+     * 只关互通实时会话，不关位置群共享（群位置是常设共享，
+     * 由群组开关控制，与本次会话无关）。
+     */
+    const val BACKGROUND_AUTO_STOP_MS = 120_000L
+
+    /** 身份缓存年龄是否落在陈旧可用窗口（先用后刷新）。 */
+    fun shouldUseStaleIdentity(ageMs: Long): Boolean =
+        ageMs >= IDENTITY_CACHE_TTL_MS && ageMs < IDENTITY_CACHE_STALE_MS
+
+    /** 后台自动关闭是否到期。[backgroundSinceMs] 为 0 表示不在后台。 */
+    fun backgroundAutoStopDue(backgroundSinceMs: Long, nowMs: Long): Boolean =
+        backgroundSinceMs > 0L &&
+            nowMs - backgroundSinceMs >= BACKGROUND_AUTO_STOP_MS
+
     /** 等 WS 套接字真正打开的最长等待；超时快速失败提示检查网络。 */
     const val WS_OPEN_WAIT_MS = 4_000L
 

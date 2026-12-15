@@ -203,8 +203,14 @@ data class AccountProfile(
     val passwordChangedAtMs: Long?,
     /** 本机（唯一）会话开始时间；单设备登录下即最近一次登录。 */
     val sessionStartedAtMs: Long?,
-    /** 已登记到账号名下的设备数（登记不等于同时登录）。 */
+    /** 已证明归属本账号的设备数（历史残留不计，任务 46-D）。 */
     val deviceCount: Int?,
+    /** 当前实际登录设备数，单设备登录下为 0 或 1。 */
+    val currentDeviceCount: Int? = null,
+    /** 已失效或未证明归属的历史设备数，可清理，不计登录。 */
+    val staleDeviceCount: Int? = null,
+    /** 未证明归属的历史残留数，不计入 deviceCount。 */
+    val unprovenDeviceCount: Int? = null,
     val singleSession: Boolean,
 )
 
@@ -439,6 +445,12 @@ class AccountClient(
                     response.longOrNull("sessionStartedAt"),
                 ),
                 deviceCount = response.longOrNull("deviceCount")
+                    ?.toInt()?.takeIf { it >= 0 },
+                currentDeviceCount = response.longOrNull("currentDeviceCount")
+                    ?.toInt()?.takeIf { it >= 0 },
+                staleDeviceCount = response.longOrNull("staleDeviceCount")
+                    ?.toInt()?.takeIf { it >= 0 },
+                unprovenDeviceCount = response.longOrNull("unprovenDeviceCount")
                     ?.toInt()?.takeIf { it >= 0 },
                 singleSession = response.booleanOrNull("singleSession") ?: true,
             ),
