@@ -33,7 +33,9 @@ import kotlinx.serialization.json.jsonPrimitive
  *   直接作标记坐标，渲染层转 GCJ-02 上图。
  *
  * 隐私：地名搜索只把用户输入的地名发给地理编码服务，不发送
- * 本机位置、不带账号信息；经纬度输入完全在本机解析。
+ * 本机位置、不带账号信息；经纬度定位本身在本机解析，粘贴
+ * 坐标搜索时还会把该坐标发给地理编码服务反查地址（界面
+ * 明示），不带账号信息。
  */
 
 /** 地名搜索一条结果。[latLngWgs] 为 WGS-84 原始坐标。 */
@@ -136,6 +138,14 @@ object HomeMapCoordinateParser {
         if (lat == 0.0 && lng == 0.0) return null
         return LatLng(lat = lat, lng = lng)
     }
+
+    /**
+     * 复制用坐标文本：`纬度,经度` 六位小数（地图坐标 GCJ-02，
+     * 与标记卡显示一致）。粘贴回搜索框可被 [parse] 原样识别，
+     * 往返不偏移。
+     */
+    fun formatForCopy(latLngMap: LatLng): String =
+        String.format(Locale.US, "%.6f,%.6f", latLngMap.lat, latLngMap.lng)
 
     private val LAT_LABELS = listOf("纬度", "latitude", "lat")
     private val LNG_LABELS = listOf("经度", "longitude", "lng", "lon")
@@ -332,4 +342,92 @@ internal fun parseNominatimResults(body: String): List<HomeMapSearchResult> {
             latLngWgs = LatLng(lat = lat, lng = lng),
         )
     }
+}
+
+/**
+ * 坐标反查地址（粘贴经纬度搜索时显示地址）：先系统 Geocoder
+ * `getFromLocation`（WGS-84 入参），无结果再 Nominatim
+ * `/reverse` 兜底。查不到/失败返回 null，调用方明示「没查到
+ * 地址」，标记与坐标照常显示，不编造地址。
+ *
+ * 隐私：会把用户搜索的这个坐标发给地理编码服务（界面在搜索
+ * 时明示），不发送本机位置、不带账号信息。
+ */
+suspend fun reverseHomeMapAddress(
+    context: Context,
+    latLngWgs: LatLng,
+): String? = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+    withContext(Dispatchers.IO) {
+        val fromSystem = runCatching {
+            reverseWithSystemGeocoder(context, latLngWgs)
+        }.getOrNull()
+        fromSystem ?: reverseWithNominatim(latLngWgs)
+    }
+}
+
+@Suppress("DEPRECATION")
+private fun reverseWithSystemGeocoder(
+    context: Context,
+    latLngWgs: LatLng,
+): String? {
+    if (!Geocoder.isPresent()) return null
+    val geocoder = Geocoder(context.applicationContext, Locale.CHINA)
+    val addresses: List<Address>? = try {
+        geocoder.getFromLocation(latLngWgs.lat, latLngWgs.lng, 1)
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+    val address = addresses?.firstOrNull() ?: return null
+    val line = (0..address.maxAddressLineIndex)
+        .mapNotNull { address.getAddressLine(it) }
+        .firstOrNull { it.isNotBlank() }
+    if (line != null) return line
+    return listOfNotNull(
+        address.adminArea,
+        address.locality,
+        address.subLocality,
+        address.thoroughfare,
+        address.featureName,
+    ).filter { it.isNotBlank() }.distinct()
+        .joinToString(" ").takeIf { it.isNotBlank() }
+}
+
+private fun reverseWithNominatim(latLngWgs: LatLng): String? {
+    val url = "https://nominatim.openstreetmap.org/reverse" +
+        "?format=jsonv2&accept-language=zh-CN" +
+        "&lat=${latLngWgs.lat}&lon=${latLngWgs.lng}"
+    val body = try {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 6_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("User-Agent", "MyLove Android")
+            connection.setRequestProperty("Accept-Language", "zh-CN")
+            if (connection.responseCode !in 200..299) return null
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use {
+                it.readText()
+            }
+        } finally {
+            connection.disconnect()
+        }
+    } catch (e: IOException) {
+        return null
+    }
+    return parseNominatimReverse(body)
+}
+
+/**
+ * Nominatim 反查 JSON 解析（纯函数，可单测）：display_name
+ * 逗号分隔拼成中文顿号地址；error/坏格式返回 null。
+ */
+internal fun parseNominatimReverse(body: String): String? {
+    val obj = runCatching { Json.parseToJsonElement(body) as? JsonObject }
+        .getOrNull() ?: return null
+    val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull
+        ?.takeIf { it.isNotBlank() } ?: return null
+    return displayName.split(",").map { it.trim() }
+        .filter { it.isNotEmpty() }
+        .joinToString("，").takeIf { it.isNotEmpty() }
 }

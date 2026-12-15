@@ -235,12 +235,30 @@ fun HomeScreenMapLibreMapComposable(
             searchJob?.cancel()
             searching = false
             searchResults = emptyList()
-            searchStatus = null
+            val latLngWgs = coordinate.fromMapLatLng()
             dropMarker(
-                latLngWgs = coordinate.fromMapLatLng(),
+                latLngWgs = latLngWgs,
                 title = "经纬度标记",
                 moveCamera = true,
             )
+            // 粘贴坐标直接显示地址：反查（坐标会发给地址查询
+            // 服务，状态行明示）；查不到标记照常显示。
+            markerStatus = "正在反查这个坐标的地址" +
+                "（坐标会发给地址查询服务）…"
+            searchJob = scope.launch {
+                val address = reverseHomeMapAddress(context, latLngWgs)
+                // 期间用户已换标记/清标记则不回填，避免串位。
+                if (homeMarker?.latLngWgs == latLngWgs) {
+                    if (address != null) {
+                        homeMarker = homeMarker?.copy(address = address)
+                        markerStatus = null
+                    } else {
+                        markerStatus = "没查到这个坐标的地址" +
+                            "（网络或该处无地址数据），坐标标记照常可用。"
+                    }
+                }
+            }
+            searchStatus = null
             return
         }
         searching = true

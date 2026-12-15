@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -28,6 +29,10 @@ import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -36,10 +41,12 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
@@ -69,6 +76,8 @@ import org.maplibre.compose.sources.VectorSource
 data class HomeMapMarker(
     val title: String,
     val latLngWgs: LatLng,
+    /** 反查到的地址（粘贴坐标搜索时填），null 表示还没查到。 */
+    val address: String? = null,
 )
 
 /**
@@ -348,6 +357,8 @@ fun HomeMapMarkerCard(
     modifier: Modifier = Modifier,
 ) {
     val display = marker.latLngWgs.toMapLatLng()
+    val clipboard = LocalClipboardManager.current
+    var copied by remember(marker.latLngWgs) { mutableStateOf(false) }
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -364,16 +375,30 @@ fun HomeMapMarkerCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    Text(
-                        text = String.format(
-                            Locale.US,
-                            "纬度 %.6f · 经度 %.6f（地图坐标）",
-                            display.lat,
-                            display.lng,
-                        ),
-                        style = MaterialTheme.typography.body2,
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
-                    )
+                    // 坐标可长按选中复制，也可点下方「复制经纬度」
+                    // 一键复制 纬度,经度，粘贴回搜索框直接定位。
+                    SelectionContainer {
+                        Text(
+                            text = String.format(
+                                Locale.US,
+                                "纬度 %.6f · 经度 %.6f（地图坐标）",
+                                display.lat,
+                                display.lng,
+                            ),
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.65f),
+                        )
+                    }
+                    if (!marker.address.isNullOrBlank()) {
+                        SelectionContainer {
+                            Text(
+                                text = "地址：" + marker.address,
+                                style = MaterialTheme.typography.body2,
+                                color = AppColors.accentDark,
+                            )
+                        }
+                    }
                 }
                 TextButton(onClick = onClose) {
                     Text("收起", fontSize = 15.sp)
@@ -419,8 +444,28 @@ fun HomeMapMarkerCard(
                         }
                     }
                 }
-                TextButton(onClick = onClear) {
-                    Text("清除标记", fontSize = 15.sp)
+                Row {
+                    TextButton(
+                        onClick = {
+                            clipboard.setText(
+                                AnnotatedString(
+                                    HomeMapCoordinateParser
+                                        .formatForCopy(display),
+                                ),
+                            )
+                            copied = true
+                        },
+                    ) {
+                        Text(
+                            text = if (copied) "已复制" else "复制经纬度",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = onClear) {
+                        Text("清除标记", fontSize = 15.sp)
+                    }
                 }
             }
         }
