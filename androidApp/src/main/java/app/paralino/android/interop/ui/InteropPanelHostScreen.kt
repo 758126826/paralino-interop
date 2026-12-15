@@ -1249,9 +1249,10 @@ private fun InteropViewerContent(
                                 )
                             }
                         }
-                        if (bitmap != null) {
+                        val bmp = bitmap
+                        if (bmp != null) {
                             Image(
-                                bitmap = bitmap.asImageBitmap(),
+                                bitmap = bmp.asImageBitmap(),
                                 contentDescription = item.label,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop,
