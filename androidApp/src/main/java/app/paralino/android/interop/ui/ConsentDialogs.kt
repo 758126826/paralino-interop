@@ -26,6 +26,10 @@ import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
@@ -68,6 +72,15 @@ import app.paralino.core.ui.theme.AppTheme
  *   软件外拍照录制无法阻止。文案在 strings_mylove.xml 中英双份，
  *   口径须与真实实现一致（相册存库默认打码、摄像头/屏幕录制无
  *   声音、麦克风暂无应用内录音保存入口），不夸大不缩小；
+ * - 高敏感二次确认：相册/前置摄像头/后置摄像头/实时屏幕/截屏
+ *   第一次申请（进首次同意弹窗）时，即便点「同意」也不立即
+ *   开始，先弹二次确认逐项明示对方会获得什么具体内容、可能
+ *   保存什么、风险与如何关闭/撤销（复用 [ConsentRiskNotice]
+ *   + [InteropOptOutNote]）；二次确认后才走原同意流程（开通/
+ *   补齐长期授权口径不变），取消/点外侧/返回只回上一步，
+ *   不开始、不开通授权、不回拒绝回执，申请方仍是「暂未同意，
+ *   请等待」，到期未处理只算过期。长期授权命中免弹的后续
+ *   申请不加二次确认，与首次同意一次开通口径一致；
  * - 拒绝 / 过期用独立结果弹窗明确告知，不静默消失；保存是否获准明示。
  *   禁止静默录制/保存：保存权限来自对方这次明示同意或其设置开关。
  *
@@ -445,6 +458,26 @@ fun RequestConsentBottomSheet(
 }
 
 /**
+ * 高敏感功能判定：相册/摄像头（前后）/实时屏幕/截屏第一次
+ * 申请时，点「同意」后必须再二次确认才开始（见
+ * [HighSensitivitySecondConfirmContent]）。其余功能（位置/
+ * 麦克风/应用情况/设备状态/剪贴板/文件/语音等）维持原口径，
+ * 点同意直接走原流程；长期授权命中免弹的后续申请不进同意
+ * 弹窗，也就不弹二次确认。
+ */
+internal fun requiresHighSensitivitySecondConfirm(
+    feature: InteropFeature,
+): Boolean = when (feature) {
+    InteropFeature.ALBUM,
+    InteropFeature.CAMERA_FRONT,
+    InteropFeature.CAMERA_BACK,
+    InteropFeature.SCREEN_LIVE,
+    InteropFeature.SCREEN_CAPTURE,
+    -> true
+    else -> false
+}
+
+/**
  * 首次同意弹窗内容（被请求方一侧，只在从未授权过时出现一次）：
  * 点同意一次开通全部十二项功能 + 保存，之后对方请求直接查看、
  * 永不弹窗；不想授权在共享设置逐项关闭，关后对方请求直接
@@ -607,6 +640,20 @@ fun IncomingConsentDialogContent(
                 textAlign = TextAlign.Center,
             )
         }
+        if (requiresHighSensitivitySecondConfirm(feature)) {
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = "${feature.title}是高敏感功能：点「同意」后还会" +
+                    "再弹一次确认，看清对方会获得什么、可能保存什么、" +
+                    "有什么风险、怎么关闭撤销，二次确认后才开始。",
+                style = MaterialTheme.typography.body2.copy(
+                    color = AppColors.redMain,
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 20.sp,
+                ),
+                textAlign = TextAlign.Center,
+            )
+        }
         Spacer(Modifier.height(22.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             InteropSecondaryButton(
@@ -626,7 +673,163 @@ fun IncomingConsentDialogContent(
     }
 }
 
-/** 收到请求的确认弹窗（Dialog 居中展示）。 */
+/**
+ * 高敏感二次确认弹窗内容（被请求方一侧）：相册/摄像头
+ * （前后）/实时屏幕/截屏第一次申请时，首次同意弹窗点
+ * 「同意」后先到这里，还没有开始、还没有开通任何授权。
+ * 逐项明示对方会获得什么具体内容、可能保存什么、风险
+ * （[ConsentRiskNotice] 逐功能文案：可看/可保存/互惠/
+ * 打码边界/已保存副本不自动删除/软件外拍照录制无法阻止）
+ * 与如何关闭撤销（[InteropOptOutNote]：设置→长期授权
+ * 管理或共享设置互通开关逐项关闭、全部关闭即撤销）。
+ *
+ * [onConfirm] 后才走原同意流程（首次同意一次开通全部
+ * 十二项 + 保存、之后免弹的口径不变，截屏/实时屏幕仍
+ * 弹安卓系统确认）；[onCancel] 只返回上一步同意弹窗，
+ * 不开始、不开通授权、不回拒绝回执——申请方仍显示
+ * 「暂未同意，请等待」，绝不误报已拒绝；回到上一步可
+ * 再点同意（仍会二次确认）或亲手点拒绝，请求到期未
+ * 处理只算过期、不算拒绝。
+ */
+@Composable
+fun HighSensitivitySecondConfirmContent(
+    feature: InteropFeature,
+    requesterName: String,
+    saveRequestedByRequester: Boolean,
+    grantsAllStanding: Boolean,
+    reciprocalConsent: Boolean,
+    requestExpiresText: String?,
+    onConfirm: () -> Unit,
+    onCancel: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(28.dp))
+            .background(MaterialTheme.colors.background)
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 24.dp, vertical = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        ConsentIconBadge(feature = feature)
+        Spacer(Modifier.height(16.dp))
+        Text(
+            text = "再次确认：允许${requesterName}查看你的${feature.title}？",
+            style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = "你刚才点了「同意」，但还没有开始，也还没有开通" +
+                "任何授权。${feature.title}是高敏感功能，请再看清" +
+                "下面对方会获得什么、可能保存什么、有什么风险、" +
+                "怎么关闭撤销，确认后才开始。" +
+                when {
+                    grantsAllStanding && saveRequestedByRequester ->
+                        "这是首次同意：确认后即一次同意全部功能并" +
+                            "允许对方保存，之后对方申请直接进入功能、" +
+                            "不再逐项弹应用同意窗，也不会再弹这个二次" +
+                            "确认（截屏/实时屏幕仍每次弹安卓系统确认，" +
+                            "通话每次亲手接听）。"
+                    grantsAllStanding ->
+                        "这是首次同意：确认后即一次同意全部功能，" +
+                            "之后对方申请直接进入功能、不再逐项弹应用" +
+                            "同意窗，也不会再弹这个二次确认（截屏/实时" +
+                            "屏幕仍每次弹安卓系统确认，通话每次亲手" +
+                            "接听）。本次对方未申请保存，只看不存。"
+                    else -> "确认后只同意本次${feature.title}。"
+                },
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
+                lineHeight = 20.sp,
+            ),
+            textAlign = TextAlign.Center,
+        )
+        ConsentRiskNotice(
+            feature = feature,
+            peerName = requesterName,
+            saveIncluded = saveRequestedByRequester,
+            grantsAllStanding = grantsAllStanding,
+            reciprocal = reciprocalConsent,
+        )
+        InteropOptOutNote()
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = when (feature) {
+                InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE ->
+                    "确认后还会弹安卓系统确认（系统规则，无法免除），" +
+                        "你在系统弹窗点允许才真正开始；系统弹窗取消" +
+                        "则本次不开始。开始后共享中常驻提示，可随时停止。"
+                InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK ->
+                    "确认后摄像头首次还会弹安卓系统权限，这是系统" +
+                        "规则；开始后共享中常驻提示，可随时停止。"
+                InteropFeature.ALBUM ->
+                    "确认后相册首次还会弹安卓系统权限，这是系统" +
+                        "规则；开始后共享中常驻提示，可随时停止。"
+                else -> "开始后共享中常驻提示，可随时停止。"
+            },
+            style = MaterialTheme.typography.caption.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+            ),
+            textAlign = TextAlign.Center,
+        )
+        if (requestExpiresText != null) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = requestExpiresText,
+                style = MaterialTheme.typography.caption.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+                ),
+                textAlign = TextAlign.Center,
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = "点「取消，返回上一步」不会开始、不会开通授权，" +
+                "也不会告诉对方你拒绝了——对方仍显示暂未同意、" +
+                "请等待；回到上一步你可以再点同意，或亲手点拒绝。" +
+                "请求到期未处理只算过期，不算拒绝。",
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+                fontWeight = FontWeight.SemiBold,
+                lineHeight = 20.sp,
+            ),
+            textAlign = TextAlign.Center,
+        )
+        Spacer(Modifier.height(22.dp))
+        Row(modifier = Modifier.fillMaxWidth()) {
+            InteropSecondaryButton(
+                text = "取消，返回上一步",
+                onClick = onCancel,
+                modifier = Modifier.weight(1f),
+            )
+            Spacer(Modifier.width(12.dp))
+            InteropPrimaryButton(
+                text = "确认同意",
+                onClick = onConfirm,
+                icon = CoreAppIcons.Check.asPainterResource(),
+                modifier = Modifier.weight(1.2f),
+            )
+        }
+    }
+}
+
+/**
+ * 收到请求的确认弹窗（Dialog 居中展示）。
+ *
+ * 高敏感功能（相册/摄像头前后/实时屏幕/截屏，见
+ * [requiresHighSensitivitySecondConfirm]）点「同意」先切到
+ * 二次确认（同一弹窗内换内容，不叠两层），二次确认后才
+ * 回调 [onApprove] 走原同意流程；二次确认里点取消/点
+ * 弹窗外/返回键只回上一步，绝不回调 [onReject]，不开始、
+ * 不开通授权、不误报拒绝。第一步点弹窗外/返回键仍按
+ * 原口径回调 [onReject]（亲手关掉同意窗）。
+ *
+ * [requestKey] 为本次请求唯一标识（宿主传 commandId）：
+ * 二次确认状态按它重置，排队下一个请求晋级时不会带着
+ * 上一个请求的二次确认状态直接出现，更不会误批下一个。
+ */
 @Composable
 fun IncomingConsentDialog(
     feature: InteropFeature,
@@ -643,24 +846,59 @@ fun IncomingConsentDialog(
     grantsAllStanding: Boolean = true,
     standingDiag: String = "",
     reciprocalConsent: Boolean = true,
+    requestKey: String = "",
 ) {
-    Dialog(onDismissRequest = onReject) {
-        IncomingConsentDialogContent(
-            feature = feature,
-            requesterName = requesterName,
-            reason = reason,
-            selectedDuration = selectedDuration,
-            onDurationChange = onDurationChange,
-            onApprove = onApprove,
-            onReject = onReject,
-            requestExpiresText = requestExpiresText,
-            saveRequestedByRequester = saveRequestedByRequester,
-            saveAllowed = saveAllowed,
-            onSaveAllowedChange = onSaveAllowedChange,
-            grantsAllStanding = grantsAllStanding,
-            standingDiag = standingDiag,
-            reciprocalConsent = reciprocalConsent,
-        )
+    var showSecondConfirm by remember(requestKey, feature, requesterName) {
+        mutableStateOf(false)
+    }
+    Dialog(
+        onDismissRequest = {
+            if (showSecondConfirm) {
+                // 二次确认取消：只回上一步，不拒绝、不开始。
+                showSecondConfirm = false
+            } else {
+                onReject()
+            }
+        },
+    ) {
+        if (showSecondConfirm) {
+            HighSensitivitySecondConfirmContent(
+                feature = feature,
+                requesterName = requesterName,
+                saveRequestedByRequester = saveRequestedByRequester,
+                grantsAllStanding = grantsAllStanding,
+                reciprocalConsent = reciprocalConsent,
+                requestExpiresText = requestExpiresText,
+                onConfirm = {
+                    showSecondConfirm = false
+                    onApprove()
+                },
+                onCancel = { showSecondConfirm = false },
+            )
+        } else {
+            IncomingConsentDialogContent(
+                feature = feature,
+                requesterName = requesterName,
+                reason = reason,
+                selectedDuration = selectedDuration,
+                onDurationChange = onDurationChange,
+                onApprove = {
+                    if (requiresHighSensitivitySecondConfirm(feature)) {
+                        showSecondConfirm = true
+                    } else {
+                        onApprove()
+                    }
+                },
+                onReject = onReject,
+                requestExpiresText = requestExpiresText,
+                saveRequestedByRequester = saveRequestedByRequester,
+                saveAllowed = saveAllowed,
+                onSaveAllowedChange = onSaveAllowedChange,
+                grantsAllStanding = grantsAllStanding,
+                standingDiag = standingDiag,
+                reciprocalConsent = reciprocalConsent,
+            )
+        }
     }
 }
 
@@ -894,6 +1132,27 @@ private fun IncomingConsentPreviewDark() {
                     requestExpiresText = "请求将在 4 分 32 秒后过期",
                     saveRequestedByRequester = true,
                     // 预览：一次同意全部功能+保存
+                )
+            }
+        }
+    }
+}
+
+@Preview(name = "高敏感二次确认 · 相册", showBackground = true)
+@Composable
+private fun HighSensitivitySecondConfirmPreview() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            Box(modifier = Modifier.padding(20.dp)) {
+                HighSensitivitySecondConfirmContent(
+                    feature = InteropFeature.ALBUM,
+                    requesterName = "小明",
+                    saveRequestedByRequester = true,
+                    grantsAllStanding = true,
+                    reciprocalConsent = true,
+                    requestExpiresText = "请求将在 4 分 32 秒后过期",
+                    onConfirm = {},
+                    onCancel = {},
                 )
             }
         }

@@ -49,7 +49,9 @@ import app.paralino.android.interop.account.AccountProfileResult
 import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.ChangePasswordResult
+import app.paralino.android.interop.account.DeleteAccountResult
 import app.paralino.android.interop.account.RememberedPasswordStore
+import app.paralino.android.interop.ui.billing.paywallEntitlementStore
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.glassCard
 import java.text.SimpleDateFormat
@@ -63,7 +65,10 @@ import kotlinx.coroutines.launch
  * 卡片显示当前账号（脱敏）或未登录状态，点进个人账户页：
  * 账号信息（登录账号/类型/邮箱验证/注册与登录时间/已登记
  * 设备数）、账号安全（单设备登录说明、修改密码、忘记密码
- * 路径）、退出登录。进页即向服务器拉一次账号资料校验会话：
+ * 路径）、危险区注销账号（后果说明 + 输入密码与确认词
+ * 二次确认，服务器真实删除账号及关联数据，成功清本机会话/
+ * 记住密码/本地权益并回登录页）、退出登录。进页即向服务器
+ * 拉一次账号资料校验会话：
  * 若已被其他设备登录顶掉，回调 [PersonalAccountScreen] 的
  * onSessionReplaced，由上层清本机会话、弹窗提示并回登录页；
  * 网络失败只提示加载失败，保留本机信息展示，不误踢下线。
@@ -158,6 +163,14 @@ fun PersonalAccountScreen(
     var changingPassword by remember { mutableStateOf(false) }
     var confirmLogout by remember { mutableStateOf(false) }
     var loggingOut by remember { mutableStateOf(false) }
+    // 注销账号：后果说明弹窗 → 密码+确认词弹窗 → 成功弹窗回登录页。
+    var showDeleteConsequences by remember { mutableStateOf(false) }
+    var showDeleteConfirm by remember { mutableStateOf(false) }
+    var deletePassword by remember { mutableStateOf("") }
+    var deleteConfirmText by remember { mutableStateOf("") }
+    var deleteError by remember { mutableStateOf<String?>(null) }
+    var deletingAccount by remember { mutableStateOf(false) }
+    var accountDeleted by remember { mutableStateOf(false) }
 
     fun showStatus(message: String, isError: Boolean) {
         statusMessage = message
@@ -459,11 +472,43 @@ fun PersonalAccountScreen(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             )
         }
+        Spacer(Modifier.height(12.dp))
+
+        AccountSectionCard(title = "危险区") {
+            Text(
+                text = "注销账号后，账号和关联数据会被服务器删除，" +
+                    "不能恢复：已登记设备、所在群组、好友、设备绑定、" +
+                    "长期授权、邀请码与邀请减免、已付费开通的完整功能" +
+                    "都会失效。订单和交易流水只保留匿名审计记录" +
+                    "（金额、交易号、时间，不关联你的账号）。" +
+                    "注销后自动退出登录；同一手机号/邮箱可以重新" +
+                    "注册，但那是全新账号，旧数据不会回来。",
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+            )
+            Spacer(Modifier.height(12.dp))
+            OutlinedButton(
+                onClick = { showDeleteConsequences = true },
+                enabled = !deletingAccount && !loggingOut,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.outlinedButtonColors(
+                    contentColor = MaterialTheme.colors.error,
+                ),
+            ) {
+                Text(
+                    text = if (deletingAccount) "正在注销…" else "注销账号",
+                    fontSize = 15.sp,
+                )
+            }
+        }
         Spacer(Modifier.height(16.dp))
 
         OutlinedButton(
             onClick = { confirmLogout = true },
-            enabled = !loggingOut,
+            enabled = !loggingOut && !deletingAccount,
             modifier = Modifier
                 .fillMaxWidth()
                 .heightIn(min = 48.dp),
@@ -508,6 +553,218 @@ fun PersonalAccountScreen(
                 TextButton(onClick = { confirmLogout = false }) {
                     Text("取消")
                 }
+            },
+        )
+    }
+
+    if (showDeleteConsequences) {
+        AlertDialog(
+            onDismissRequest = { showDeleteConsequences = false },
+            title = { Text("注销账号？") },
+            text = {
+                Text(
+                    "注销后以下内容会被服务器删除且不能恢复：\n" +
+                        "· 这个账号本身（手机号/邮箱登录、密码）\n" +
+                        "· 已登记设备和所在群组（你是群主的群会转给" +
+                        "其他成员，没人的群会解散）\n" +
+                        "· 好友、设备绑定、长期授权（对方会收到授权" +
+                        "已撤销）\n" +
+                        "· 邀请码、邀请减免和已付费的完整功能" +
+                        "（注销不退款）\n" +
+                        "· 位置记录、群聊和 SOS 记录中你发出的部分\n\n" +
+                        "只保留匿名审计：订单/交易流水的金额、交易号、" +
+                        "时间（不关联账号），以及防滥用的封禁与邀请" +
+                        "防刷记录。对方手机里已经保存的内容，服务器" +
+                        "无法收回。\n\n" +
+                        "注销成功后自动退出登录。同一手机号/邮箱可" +
+                        "重新注册为全新账号，旧数据不恢复。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        showDeleteConsequences = false
+                        deletePassword = ""
+                        deleteConfirmText = ""
+                        deleteError = null
+                        showDeleteConfirm = true
+                    },
+                ) {
+                    Text(
+                        text = "我已了解，继续注销",
+                        color = MaterialTheme.colors.error,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeleteConsequences = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    if (showDeleteConfirm) {
+        val confirmReady = deletePassword.isNotEmpty() &&
+            deleteConfirmText.trim() == AccountClient.DELETE_CONFIRM_TEXT
+        AlertDialog(
+            onDismissRequest = {
+                if (!deletingAccount) showDeleteConfirm = false
+            },
+            title = { Text("确认注销账号") },
+            text = {
+                Column {
+                    Text(
+                        text = "账号 ${session?.maskedIdentifier ?: ""} " +
+                            "注销后不能恢复。请输入当前密码，并输入" +
+                            "「${AccountClient.DELETE_CONFIRM_TEXT}」确认。",
+                        style = MaterialTheme.typography.body2,
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    AccountPasswordField(
+                        label = "当前密码",
+                        value = deletePassword,
+                        enabled = !deletingAccount,
+                        onValueChange = { deletePassword = it },
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = deleteConfirmText,
+                        onValueChange = { deleteConfirmText = it },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 56.dp),
+                        enabled = !deletingAccount,
+                        singleLine = true,
+                        label = {
+                            Text(
+                                "输入「${AccountClient.DELETE_CONFIRM_TEXT}」",
+                            )
+                        },
+                        shape = RoundedCornerShape(14.dp),
+                    )
+                    deleteError?.let { message ->
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = message,
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.error,
+                        )
+                    }
+                    if (deletingAccount) {
+                        Spacer(Modifier.height(12.dp))
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CircularProgressIndicator()
+                            Spacer(Modifier.width(12.dp))
+                            Text(
+                                text = "正在注销，请勿关闭应用…",
+                                style = MaterialTheme.typography.body2,
+                            )
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val current = session
+                        if (current != null) {
+                        deletingAccount = true
+                        deleteError = null
+                        scope.launch {
+                            when (
+                                val result = client.deleteAccount(
+                                    current,
+                                    deletePassword,
+                                )
+                            ) {
+                                is DeleteAccountResult.Success -> {
+                                    // 账号已删：清记住密码（仅本账号）、
+                                    // 本地付费权益令牌与本机会话，
+                                    // 成功弹窗确认后回登录页。
+                                    val rememberedStore =
+                                        RememberedPasswordStore(
+                                            context.applicationContext,
+                                        )
+                                    val remembered = rememberedStore.load()
+                                    val identifier = current.phone
+                                        ?: current.email
+                                    if (remembered != null &&
+                                        identifier != null &&
+                                        remembered.matches(
+                                            current.identifierType,
+                                            identifier,
+                                        )
+                                    ) {
+                                        rememberedStore.clear()
+                                    }
+                                    runCatching {
+                                        paywallEntitlementStore(context)
+                                            .clear()
+                                    }
+                                    sessionStore.clear()
+                                    session = null
+                                    deletePassword = ""
+                                    deleteConfirmText = ""
+                                    deletingAccount = false
+                                    showDeleteConfirm = false
+                                    accountDeleted = true
+                                }
+                                is DeleteAccountResult.SessionReplaced -> {
+                                    deletingAccount = false
+                                    showDeleteConfirm = false
+                                    onSessionReplaced(current.token)
+                                }
+                                is DeleteAccountResult.Failed -> {
+                                    deletingAccount = false
+                                    deleteError = result.message
+                                }
+                            }
+                        }
+                        }
+                    },
+                    enabled = confirmReady && !deletingAccount,
+                ) {
+                    Text(
+                        text = "确认注销",
+                        color = if (confirmReady && !deletingAccount) {
+                            MaterialTheme.colors.error
+                        } else {
+                            MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.38f)
+                        },
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = { showDeleteConfirm = false },
+                    enabled = !deletingAccount,
+                ) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
+    if (accountDeleted) {
+        AlertDialog(
+            onDismissRequest = { },
+            title = { Text("账号已注销") },
+            text = {
+                Text(
+                    "账号和关联数据已删除，本机已退出登录。" +
+                        "同一手机号/邮箱可以重新注册为全新账号，" +
+                        "旧数据不会恢复。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        accountDeleted = false
+                        onLogout()
+                    },
+                ) { Text("回登录页") }
             },
         )
     }

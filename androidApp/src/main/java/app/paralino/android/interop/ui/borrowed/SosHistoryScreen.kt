@@ -36,6 +36,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.paralino.android.interop.borrowed.BorrowedEvent
 import app.paralino.android.interop.borrowed.BorrowedEventKind
+import app.paralino.android.interop.borrowed.BorrowedNotifier
 import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.GroupEventResult
 import app.paralino.android.interop.borrowed.SosAlertStore
@@ -63,7 +64,8 @@ import app.paralino.core.ui.theme.AppColors
  *   旧版本已处理但未归档的从家人动态回填；点开复用主页
  *   SOS 详情（地图/轨迹/导航），历史模式无「已处理」按钮，
  *   关闭只关窗口，不改变已读/已处理状态、不会让红卡复活。
- * - 已读未处理 SOS：单列并明示仍在主页提醒，不冒充已处理。
+ * - 已读未处理 SOS：单列并明示仍在主页提醒；点开后亲手
+ *   点已处理/已确认关闭即持久化归档，下次登录不再提醒。
  * - 群聊只列已读与自己发的消息；未读消息不在这里展开
  *   正文（否则看过正文未读数还在，像提醒复活），只提示
  *   条数并引导去群聊查看，查看后徽标清零的口径不变。
@@ -163,6 +165,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
     var chatRows by remember { mutableStateOf<List<HistoryChatRow>>(emptyList()) }
     var unreadChatCount by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<SosHistoryRecord?>(null) }
+    var selectedUnhandled by remember { mutableStateOf(false) }
     var deleting by remember { mutableStateOf<BorrowedEvent?>(null) }
     var groupNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
@@ -196,7 +199,10 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                             message = message,
                             mine = mine,
                         )
-                    message.state == ChatSendState.SENT -> unread += 1
+                    // 未读与群聊徽标同一口径（seq>已读水位）：
+                    // seq=0 的旧消息不冒充未读，查看后不复活。
+                    message.state == ChatSendState.SENT &&
+                        message.seq > readSeq -> unread += 1
                 }
             }
         }
@@ -267,7 +273,10 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                         groupText = record.groupNames
                             .takeIf { it.isNotEmpty() }
                             ?.joinToString("、") { "「$it」" },
-                        onClick = { selected = record },
+                        onClick = {
+                            selected = record
+                            selectedUnhandled = false
+                        },
                         onDelete = { deleting = record.event },
                     )
                 }
@@ -277,8 +286,8 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                 Spacer(Modifier.height(16.dp))
                 HistorySectionTitle("已读但未处理 SOS（${readUnhandled.size} 条）")
                 Text(
-                    text = "这些求助你看过但还没点「已处理」，主页红卡仍在提醒；" +
-                        "处理后会移到上面的已处理记录。",
+                    text = "这些求助你看过但还没确认关闭/处理，主页红卡仍在提醒；" +
+                        "点开确认后移到已处理记录，下次登录不再提醒。",
                     style = MaterialTheme.typography.body2,
                     color = AppColors.roseStrong,
                 )
@@ -291,6 +300,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                             ?.let { "「$it」" },
                         onDelete = { deleting = event },
                         onClick = {
+                            selectedUnhandled = true
                             selected = SosHistoryRecord(
                                 event = event,
                                 handledAtMs = 0L,
@@ -378,6 +388,27 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
         SosHistoryDetail(
             record = record,
             onClose = { selected = null },
+            onDismissSos = if (selectedUnhandled) {
+                {
+                    val copies = borrowedStore.loadReceived()
+                        .filter { it.sosKey() == record.event.sosKey() }
+                    alertStore.archiveHandled(
+                        copies.ifEmpty { listOf(record.event) },
+                    )
+                    alertStore.markDismissed(
+                        copies.map { it.id } +
+                            record.event.sosKey() + record.event.id,
+                    )
+                    BorrowedNotifier.cancelReceivedSos(
+                        context.applicationContext, copies,
+                    )
+                    selected = null
+                    selectedUnhandled = false
+                    reload()
+                }
+            } else {
+                null
+            },
         )
     }
 }
@@ -429,8 +460,14 @@ private fun HistorySosRow(
                     ),
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = onClick) { Text("查看") }
-                TextButton(onClick = onDelete) {
+                TextButton(
+                    onClick = onClick,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) { Text("查看") }
+                TextButton(
+                    onClick = onDelete,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
                     Text("删除", color = MaterialTheme.colors.error)
                 }
             }
@@ -470,6 +507,7 @@ private fun HistorySosRow(
 internal fun SosHistoryDetail(
     record: SosHistoryRecord,
     onClose: () -> Unit,
+    onDismissSos: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val event = record.event
@@ -580,7 +618,8 @@ internal fun SosHistoryDetail(
             }
         },
         onRefreshTrack = { refreshNonce += 1 },
-        onDismissSos = null,
+        onDismissSos = onDismissSos,
         onClose = onClose,
+        onConfirmClose = onDismissSos,
     )
 }

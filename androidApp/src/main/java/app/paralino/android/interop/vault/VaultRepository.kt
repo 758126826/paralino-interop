@@ -1,6 +1,8 @@
 package app.paralino.android.interop.vault
 
 import app.paralino.android.interop.audit.AuditLog
+import app.paralino.android.interop.audit.AuditTrail
+import app.paralino.android.interop.audit.PeerAuditReporter
 import app.paralino.android.interop.model.AuditAction
 import app.paralino.android.interop.model.AuditEntry
 import java.util.UUID
@@ -121,22 +123,35 @@ internal fun AuditLog.appendVaultAudit(
     detailPrefix: String,
     extra: String = "",
 ) {
-    append(
-        AuditEntry(
-            id = UUID.randomUUID().toString(),
-            timestamp = System.currentTimeMillis(),
-            peerDeviceId = item.peerDeviceId,
-            scope = item.type.consentScope,
-            action = action,
-            detail = buildString {
-                append(detailPrefix)
-                append(" id=").append(item.id)
-                append(" type=").append(item.type.name)
-                append(" size=").append(item.sizeBytes)
-                if (extra.isNotEmpty()) append(' ').append(extra)
-            },
+    val detail = buildString {
+        append(detailPrefix)
+        append(" id=").append(item.id)
+        append(" type=").append(item.type.name)
+        append(" size=").append(item.sizeBytes)
+        if (extra.isNotEmpty()) append(' ').append(extra)
+    }
+    val entry = AuditEntry(
+        id = UUID.randomUUID().toString(),
+        timestamp = System.currentTimeMillis(),
+        peerDeviceId = item.peerDeviceId,
+        scope = item.type.consentScope,
+        action = action,
+        detail = detail,
+        result = AuditTrail.resultOf(action, detail),
+        // 保存内容标识：条目标题 + 编号尾号，只露文字标识。
+        contentRef = AuditTrail.sanitizeText(
+            item.title.ifBlank { item.type.labelZh } +
+                " · 编号尾号${item.id.takeLast(6)}",
+            maxLen = 120,
+            stripPath = true,
         ),
+        actor = AuditTrail.ACTOR_SELF,
     )
+    append(entry)
+    // 对方操作痕迹：保存/查看/导出/删除对方内容都上报中继，
+    // 内容主人事后在个人授权信息可查（会话结束也查得到）。
+    // 保存被拒（未同意保存）同样上报，结果明示失败。
+    PeerAuditReporter.report(entry)
 }
 
 /** 无具体条目的汇总审计（clear/cleanup 汇总行）。peer 为空表示跨设备操作。 */
@@ -147,16 +162,21 @@ internal fun AuditLog.appendVaultSummaryAudit(
     detailPrefix: String,
     extra: String,
 ) {
-    append(
-        AuditEntry(
-            id = UUID.randomUUID().toString(),
-            timestamp = System.currentTimeMillis(),
-            peerDeviceId = peerDeviceId ?: "",
-            // 无 type 时 scope 无确切映射，暂用 LOCATION_SHARE 占位，
-            // 以 action=VAULT_* 与 detail 前缀为准。
-            scope = type?.consentScope ?: VaultItemType.LOCATION.consentScope,
-            action = action,
-            detail = "$detailPrefix $extra",
-        ),
+    val entry = AuditEntry(
+        id = UUID.randomUUID().toString(),
+        timestamp = System.currentTimeMillis(),
+        peerDeviceId = peerDeviceId ?: "",
+        // 无 type 时 scope 无确切映射，暂用 LOCATION_SHARE 占位，
+        // 以 action=VAULT_* 与 detail 前缀为准。
+        scope = type?.consentScope ?: VaultItemType.LOCATION.consentScope,
+        action = action,
+        detail = "$detailPrefix $extra",
+        result = AuditTrail.resultOf(action, detailPrefix),
+        contentRef = type?.labelZh ?: "保险库全部内容",
+        actor = AuditTrail.ACTOR_SELF,
     )
+    append(entry)
+    // 汇总行只在明确针对某位对方时上报（跨设备清空不上报，
+    // 逐条删除记录已各自上报）。
+    if (!peerDeviceId.isNullOrBlank()) PeerAuditReporter.report(entry)
 }

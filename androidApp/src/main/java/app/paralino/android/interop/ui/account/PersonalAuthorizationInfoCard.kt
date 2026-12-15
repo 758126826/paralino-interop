@@ -1,6 +1,7 @@
 package app.paralino.android.interop.ui.account
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -27,10 +28,16 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import app.paralino.android.interop.audit.AuditDisplayEntry
+import app.paralino.android.interop.audit.AuditTrail
 import app.paralino.android.interop.audit.FileAuditLog
+import app.paralino.android.interop.audit.PeerAuditClient
+import app.paralino.android.interop.audit.PeerAuditReporter
+import app.paralino.android.interop.audit.mergeAuditDisplay
+import app.paralino.android.interop.audit.toDisplay
+import app.paralino.android.interop.contact.ContactDisplay
+import app.paralino.android.interop.contact.ContactProfileStore
 import app.paralino.android.interop.model.AuditAction
-import app.paralino.android.interop.model.AuditEntry
-import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.core.ui.theme.glassCard
 import java.io.File
 import java.text.SimpleDateFormat
@@ -41,16 +48,21 @@ import kotlinx.coroutines.withContext
 
 /**
  * 设置页「个人授权信息」板块（位于个人账户卡下方）：
- * 本机审计记录可查——对方何时申请/查看/保存了什么、
- * 本机何时同意/拒绝/停止，逐条明示时间、功能、动作与
- * 内容标识（保存类记录带文件名/截屏时间等标识）。
+ * 对方所有操作痕迹可查——谁（本机备注优先，其次对方昵称，
+ * 账号只露脱敏尾号、设备只露尾号）、何时、什么功能、什么
+ * 动作、什么结果、保存了什么内容标识，逐条明示；可按
+ * 查看/保存/停止/拒绝/申请筛选。
  *
- * 隐私口径：
- * - 只读本机 filesDir/interop-audit.jsonl（与会话管理器
- *   同一份 append-only 审计），不联网、不上传。
- * - 只展示文字标识，绝不展示/加载照片原图、缩略图、
- *   截屏图或剪贴板内容；detail 超长截断，设备只露尾号。
- * - 展开才加载（IO 线程读最近 100 条），收起不占设置页。
+ * 数据两路合并去重：
+ * - 本机审计 filesDir/interop-audit.jsonl（对方申请/查看/
+ *   保存回告/本机同意拒绝停止等，离线也在）；
+ * - 中继审计 GET /audit/mine（对方上报的查看/保存/停止/
+ *   拒绝/保险库查看导出删除 + 服务端记录的好友/绑定/群组/
+ *   长期授权动作，会话结束、当时离线也查得到）。
+ * 中继拉不到时明示并只显示本机记录，不冒充完整。
+ *
+ * 隐私口径：只展示文字标识，绝不展示/加载照片原图、缩略图、
+ * 截屏图或剪贴板内容；账号只露尾号/打码邮箱，备注只存本机。
  */
 @Composable
 fun PersonalAuthorizationInfoCard(
@@ -59,26 +71,43 @@ fun PersonalAuthorizationInfoCard(
     val context = LocalContext.current
     var expanded by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(false) }
-    var entries by remember { mutableStateOf<List<AuditEntry>?>(null) }
+    var entries by remember { mutableStateOf<List<AuditDisplayEntry>?>(null) }
+    var relayFailed by remember { mutableStateOf(false) }
     var loadFailed by remember { mutableStateOf(false) }
     var reloadKey by remember { mutableStateOf(0) }
+    var category by remember { mutableStateOf(AuditTrail.Category.ALL) }
 
     LaunchedEffect(expanded, reloadKey) {
         if (!expanded) return@LaunchedEffect
         loading = true
         loadFailed = false
+        relayFailed = false
+        PeerAuditReporter.init(context.applicationContext)
         val result = runCatching {
-            withContext(Dispatchers.IO) {
+            val local = withContext(Dispatchers.IO) {
                 FileAuditLog(
                     File(context.filesDir, "interop-audit.jsonl"),
-                ).query(limit = 100)
+                ).query(limit = 200).map { it.toDisplay() }
             }
+            val client = PeerAuditClient(context.applicationContext)
+            // 打开即补发本机待上报痕迹，再拉对方痕迹。
+            runCatching { client.flushQueue() }
+            val relay = client.fetchMine(limit = 200)
+            if (relay == null) relayFailed = true
+            mergeAuditDisplay(local, relay.orEmpty(), limit = 200)
         }
         loading = false
         result.fold(
             onSuccess = { entries = it },
             onFailure = { loadFailed = true },
         )
+    }
+
+    val all = entries.orEmpty()
+    val filtered = if (category == AuditTrail.Category.ALL) {
+        all
+    } else {
+        all.filter { AuditTrail.categoryOf(it.action) == category }
     }
 
     Column(
@@ -102,15 +131,14 @@ fun PersonalAuthorizationInfoCard(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "对方操作记录 · 本机审计" +
-                        "（谁何时查看/保存了什么，只存本机）",
+                    text = "对方操作记录 · 谁何时查看/保存/停止/拒绝了什么",
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.82f),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "保存记录明示文件名/时间/功能，不显示原图",
+                    text = "对方账号只露尾号，保存明示内容标识，不显示原图",
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.62f),
@@ -130,16 +158,18 @@ fun PersonalAuthorizationInfoCard(
                 modifier = Modifier.fillMaxWidth(),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                val list = entries
                 Text(
                     text = when {
-                        loading -> "正在读取本机记录…"
+                        loading -> "正在读取操作记录…"
                         loadFailed -> "读取失败，请点刷新重试"
-                        list == null -> ""
-                        list.isEmpty() ->
+                        entries == null -> ""
+                        all.isEmpty() ->
                             "暂无记录：对方查看/保存后这里会出现"
-                        else -> "最近 ${list.size} 条 · 其中保存 " +
-                            "${list.count { it.action == AuditAction.VAULT_SAVED }} 条"
+                        else -> "最近 ${all.size} 条 · 查看 " +
+                            "${all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.VIEW }} · 保存 " +
+                            "${all.count { it.action == AuditAction.VAULT_SAVED }} · 停止 " +
+                            "${all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.STOP }} · 拒绝 " +
+                            "${all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.REJECT }}"
                     },
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
@@ -150,22 +180,58 @@ fun PersonalAuthorizationInfoCard(
                     Text("刷新")
                 }
             }
+            if (relayFailed && !loading) {
+                Text(
+                    text = "服务器记录暂时拉不到（网络/未登录），" +
+                        "下面只有本机记录，可能不完整",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface
+                        .copy(alpha = 0.62f),
+                )
+                Spacer(Modifier.height(6.dp))
+            }
             if (loading) {
                 CircularProgressIndicator(
                     modifier = Modifier.padding(vertical = 8.dp),
                 )
             }
-            val list = entries
-            if (!list.isNullOrEmpty()) {
-                Column(
+            if (all.isNotEmpty()) {
+                Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .heightIn(max = 340.dp)
-                        .verticalScroll(rememberScrollState()),
+                        .horizontalScroll(rememberScrollState()),
                 ) {
-                    list.forEach { entry ->
-                        AuthorizationAuditRow(entry)
-                        Spacer(Modifier.height(10.dp))
+                    AuditTrail.Category.entries.forEach { item ->
+                        TextButton(onClick = { category = item }) {
+                            Text(
+                                text = item.title,
+                                fontWeight = if (item == category) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                            )
+                        }
+                    }
+                }
+                if (filtered.isEmpty()) {
+                    Text(
+                        text = "这类记录暂无",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.62f),
+                    )
+                } else {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(max = 420.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
+                        filtered.forEach { entry ->
+                            AuthorizationAuditRow(entry)
+                            Spacer(Modifier.height(12.dp))
+                        }
                     }
                 }
             }
@@ -174,52 +240,95 @@ fun PersonalAuthorizationInfoCard(
 }
 
 @Composable
-private fun AuthorizationAuditRow(entry: AuditEntry) {
+private fun AuthorizationAuditRow(entry: AuditDisplayEntry) {
+    val context = LocalContext.current
     val timeText = remember(entry.timestamp) {
         SimpleDateFormat(
             "yyyy-MM-dd HH:mm:ss", Locale.CHINA,
         ).format(Date(entry.timestamp))
     }
+    // 对方称呼：本机备注优先（设备键/账号键），其次对方昵称；
+    // 账号只露脱敏尾号，设备只露尾号。
+    val peerLabel = remember(
+        entry.peerDeviceId, entry.peerAccountId,
+        entry.peerDisplayName, entry.peerAccountMasked,
+    ) {
+        val keys = buildList {
+            if (entry.peerDeviceId.isNotBlank()) {
+                add(ContactDisplay.deviceKey(entry.peerDeviceId))
+            }
+            if (entry.peerAccountId.isNotBlank()) {
+                add(ContactDisplay.accountKey(entry.peerAccountId))
+            }
+        }
+        val remark = if (keys.isEmpty()) {
+            null
+        } else {
+            runCatching {
+                ContactProfileStore(context.applicationContext)
+                    .remark(keys)
+            }.getOrNull()
+        }
+        val name = remark?.takeIf { it.isNotBlank() }
+            ?: entry.peerDisplayName.takeIf { it.isNotBlank() }
+        buildString {
+            append("对方：")
+            if (name != null) append(name).append(" · ")
+            if (entry.peerAccountMasked.isNotBlank()) {
+                append("账号 ").append(entry.peerAccountMasked)
+                    .append(" · ")
+            }
+            append("设备尾号 ").append(entry.deviceTail)
+        }
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "$timeText · " +
-                InteropSessionManager.scopeTitle(entry.scope) +
-                " · " + auditActionTitle(entry.action),
+            text = "$timeText · ${entry.scopeTitle} · " +
+                "${entry.actionTitle} · 结果：${entry.result}",
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.Bold,
             ),
         )
-        if (entry.detail.isNotBlank()) {
+        Spacer(Modifier.height(2.dp))
+        Text(
+            text = peerLabel,
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+        )
+        if (entry.contentRef.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
             Text(
-                // 只露文字标识并截断，防异常长 detail 撑爆页面；
-                // 审计 detail 本身不含原图/剪贴板内容（写入侧口径）。
-                text = entry.detail.take(180),
+                text = "内容标识：${entry.contentRef.take(140)}",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface
                     .copy(alpha = 0.82f),
             )
         }
+        if (entry.detail.isNotBlank()) {
+            Spacer(Modifier.height(2.dp))
+            Text(
+                // 只露文字说明并截断；审计 detail 本身不含原图/
+                // 剪贴板内容（写入侧与中继侧双重清洗口径）。
+                text = entry.detail.take(180),
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface
+                    .copy(alpha = 0.72f),
+            )
+        }
         Spacer(Modifier.height(2.dp))
         Text(
-            text = "对方设备尾号 " +
-                entry.peerDeviceId.takeLast(6).ifBlank { "未知" },
+            text = when (entry.actor) {
+                AuditTrail.ACTOR_PEER -> "方向：对方对本机"
+                AuditTrail.ACTOR_SELF -> "方向：本机对对方"
+                AuditTrail.ACTOR_SYSTEM -> "方向：系统自动"
+                else -> "方向：未标注（旧记录）"
+            } + " · 来源：" + if (entry.source == "relay") {
+                "服务器记录"
+            } else {
+                "本机记录"
+            },
             style = MaterialTheme.typography.caption,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
         )
     }
-}
-
-private fun auditActionTitle(action: AuditAction): String = when (action) {
-    AuditAction.REQUESTED -> "发起申请"
-    AuditAction.GRANTED -> "已同意/已授权"
-    AuditAction.REJECTED -> "已拒绝"
-    AuditAction.STARTED -> "开始共享/查看"
-    AuditAction.STOPPED -> "已停止"
-    AuditAction.VIEWED -> "查看"
-    AuditAction.CAPTURED -> "截屏"
-    AuditAction.VAULT_SAVED -> "保存到保险库"
-    AuditAction.VAULT_VIEWED -> "查看保险库"
-    AuditAction.VAULT_DELETED -> "删除保险库内容"
-    AuditAction.VAULT_EXPORTED -> "导出保险库内容"
 }

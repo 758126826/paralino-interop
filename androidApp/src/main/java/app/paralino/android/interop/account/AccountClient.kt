@@ -59,6 +59,14 @@ import okhttp3.OkHttpClient
  *   会话延续、旧令牌全部失效
  * - POST /account/logout（Bearer 账号令牌）→ 服务器结束本机
  *   会话，令牌不可再用
+ * - POST /account/delete {password, confirmText:"注销账号"}
+ *   （Bearer 账号令牌）→ 不可恢复注销：服务器校验密码（与登录
+ *   共用锁定计数）+ 确认词后删除账号及关联数据（已登记设备、
+ *   群组席位、好友、绑定、长期授权撤销、邀请码与减免、已付费
+ *   权益），订单/交易流水只保留匿名审计（金额/交易号/时间，
+ *   不含账号与设备关联）；成功后上层清本机会话、记住密码与
+ *   本地权益令牌并回登录页。同一手机号/邮箱可重新注册为全新
+ *   账号，旧数据不恢复
  * - 单设备登录（任务 C）：同一账号后登录顶掉前面登录，旧令牌
  *   下次账号请求回 401 session_replaced，上层须提示「已在其他
  *   设备登录」并清本机会话回登录页；顶掉只失效账号会话，
@@ -237,6 +245,17 @@ sealed interface ChangePasswordResult {
     data class Success(val session: AccountSession) : ChangePasswordResult
     data class SessionReplaced(val message: String) : ChangePasswordResult
     data class Failed(val message: String) : ChangePasswordResult
+}
+
+/**
+ * 注销账号结果。Success 后账号与关联数据已在服务器删除，上层
+ * 须清本机会话/记住密码/本地权益并回登录页；Failed 时账号
+ * 未注销（网络失败且结果不确定时文案会明示重新登录确认）。
+ */
+sealed interface DeleteAccountResult {
+    data object Success : DeleteAccountResult
+    data class SessionReplaced(val message: String) : DeleteAccountResult
+    data class Failed(val message: String) : DeleteAccountResult
 }
 
 /**
@@ -562,6 +581,59 @@ class AccountClient(
     }
 
     /**
+     * 注销账号（设置页个人账户-危险区，不可恢复）：服务器校验
+     * 当前密码 + 确认词「注销账号」后删除账号及关联数据
+     * （群组/好友/绑定/授权/邀请/付费权益，订单只留匿名审计）。
+     * 密码只进 POST body，不落盘不记日志。成功后令牌与账号
+     * 一并失效，上层清本机并回登录页；失败账号未注销。
+     */
+    suspend fun deleteAccount(
+        session: AccountSession,
+        password: String,
+    ): DeleteAccountResult {
+        if (password.isEmpty()) {
+            return DeleteAccountResult.Failed("请输入当前密码确认注销")
+        }
+        val http = BillingHttp(
+            serverConfig.copy(authTokenProvider = { session.token }),
+            okHttpClientRef,
+        )
+        return try {
+            http.postJson(
+                "/account/delete",
+                buildJsonObject {
+                    put("password", password)
+                    put("confirmText", DELETE_CONFIRM_TEXT)
+                },
+            )
+            DeleteAccountResult.Success
+        } catch (error: BillingApiException) {
+            if (error.serverCode == SESSION_REPLACED_CODE) {
+                DeleteAccountResult.SessionReplaced(SESSION_REPLACED_MESSAGE)
+            } else {
+                DeleteAccountResult.Failed(mapDeleteAccountError(error))
+            }
+        }
+    }
+
+    private fun mapDeleteAccountError(error: BillingApiException): String =
+        when {
+            error.serverCode == "delete_not_confirmed" ->
+                "确认词不正确，账号未注销"
+            error.serverCode == "store_unavailable" || error.httpCode == 503 ->
+                "服务器存储暂时异常，账号未注销，请稍后再试"
+            error.isRateLimited || error.serverCode in LOCKED_CODES ->
+                "尝试次数过多，账号未注销，请稍后再试"
+            error.serverCode in BAD_CREDENTIAL_CODES ||
+                error.httpCode == 401 || error.httpCode == 403 ->
+                "密码不正确，账号未注销，请检查后重试"
+            error.serverCode == "network_error" ->
+                "网络连接失败，未能确认注销结果；请检查网络后" +
+                    "重新登录，确认账号是否还在"
+            else -> "注销失败，账号未注销，请稍后重试"
+        }
+
+    /**
      * 把本机登记到账号名下（设备注册）。用会话令牌鉴权，
      * 不用 serverConfig 里的 provider（登录刚完成时 provider 可能还没接上）。
      * 与「绑定对方设备」（/bind/＊，手机号查找 + 对方确认）无关。
@@ -812,6 +884,9 @@ class AccountClient(
     }
 
     companion object {
+        /** 注销确认词：界面让用户亲手输入，服务器同样校验。 */
+        const val DELETE_CONFIRM_TEXT: String = "注销账号"
+
         /** 单设备顶掉错误码（服务器 401，任务 C）。 */
         const val SESSION_REPLACED_CODE: String = "session_replaced"
 

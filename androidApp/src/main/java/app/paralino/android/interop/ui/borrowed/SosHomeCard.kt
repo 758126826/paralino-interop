@@ -99,12 +99,12 @@ import org.maplibre.spatialk.geojson.Position
  * - 详情：全屏地图标记（最新位置红点 + 精度圈 + SOS 轨迹线）、
  *   高德导航按钮（复用 navigateToPeerInAmap，WGS-84 入参）、
  *   多条 SOS 可切换。
- * - 关闭口径（定版）：未处理时点「关闭」/返回/收起，只收起
- *   弹窗或红卡，提醒不清除（收起后留一条「SOS 未处理」小条）；
- *   点开详情即已读：未读数清零并撤系统通知，但红卡保留；
- *   只有点「已处理，不再显示」才彻底清理——红卡/小条/详情
- *   全消失、全部群组副本一并记已处理、通知撤掉，且本体
- *   归档到「消息与 SOS 记录」可重新查看（SosHistoryScreen）。
+ * - 关闭口径：点开详情即已读（未读清零、撤通知，红卡保留）；
+ *   亲手点「已确认关闭，不再提醒」/「已处理，不再显示」/
+ *   红卡「确认关闭（不再提醒）」任一确认动作，都同步落盘
+ *   已处理（sosId+全部副本 id）+归档+撤通知，下次登录/
+ *   同步重投都不再出现。仅返回键/点弹窗外关闭详情不算
+ *   确认，红卡保留防误触把求助清掉。
  * - 轨迹实时更新：主页可见期间每 10 秒轮询 relay
  *   GET /group/sos/track?sosId=&after= 增量合并（契约与容错
  *   解析见 SosTrackClient）；拉不到如实明示并保留上次位置，
@@ -142,9 +142,6 @@ fun SosHomeSection(
     }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var detailOpen by remember { mutableStateOf(false) }
-    // 未处理收起集合（只收界面、不清提醒；不落盘，重启后红卡
-    // 重新展开提醒，直到点「已处理」才彻底清理）。
-    var collapsedSosKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showOwnTracks by remember { mutableStateOf(false) }
     var viewingSession by remember { mutableStateOf<TrackSession?>(null) }
     var deletingSession by remember { mutableStateOf<TrackSession?>(null) }
@@ -282,7 +279,14 @@ fun SosHomeSection(
         selectedId = event.sosKey()
         // 已读双口径同步落盘：确认后立刻更新版本也不丢，
         // 升级后未读数不复活、迟到副本不再弹通知。
-        alertStore.markRead(listOf(event.sosKey(), event.id))
+        // 全部群组副本 id 一并记已读：无 sosId 的旧事件各副本
+        // id 不同，只记当前副本会让迟到副本再弹通知/计未读。
+        alertStore.markRead(
+            store.loadReceived()
+                .filter { it.sosKey() == event.sosKey() }
+                .flatMap { listOf(it.sosKey(), it.id) } +
+                listOf(event.sosKey(), event.id),
+        )
         // 查看即撤系统通知（全部群组副本）：只清未读数字
         // 不撤通知，通知栏那条会一直挂着像没看过，点它
         // 回来还会以为是新求助。未处理红卡仍保留提醒，
@@ -327,20 +331,27 @@ fun SosHomeSection(
         }
     }
 
+    // 确认关闭/已处理同一持久化口径：先归档、再同步落盘
+    // 已处理（全部副本）、撤通知、刷新列表。落盘在关界面
+    // 之前完成，紧接着退出登录/杀进程/同步重投都不复活。
+    fun confirmDismiss(event: BorrowedEvent) {
+        val copies = store.loadReceived()
+            .filter { it.sosKey() == event.sosKey() }
+        alertStore.archiveHandled(copies.ifEmpty { listOf(event) })
+        alertStore.markDismissed(
+            copies.map { it.id } + event.sosKey() + event.id,
+        )
+        BorrowedNotifier.cancelReceivedSos(
+            context.applicationContext, copies,
+        )
+        detailOpen = false
+        selectedId = null
+        navMessage = null
+        refreshLocal()
+    }
+
     Column(modifier = modifier.fillMaxWidth()) {
-        if (effective != null && effective.sosKey() in collapsedSosKeys) {
-            // 未处理收起：只留小条提醒，点开重新展开红卡，
-            // 不标已处理、不撤通知。
-            SosCollapsedStrip(
-                event = effective,
-                unreadCount = unreadCount,
-                nowMs = nowMs,
-                onExpand = {
-                    collapsedSosKeys = collapsedSosKeys - effective.sosKey()
-                },
-            )
-            Spacer(Modifier.height(12.dp))
-        } else if (effective != null) {
+        if (effective != null) {
             SosAlertCard(
                 event = effective,
                 otherCount = sosList.size - 1,
@@ -357,9 +368,7 @@ fun SosHomeSection(
                 nowMs = nowMs,
                 onClick = { openDetail(effective) },
                 onNavigate = { navigateToSos() },
-                onCollapse = {
-                    collapsedSosKeys = collapsedSosKeys + effective.sosKey()
-                },
+                onCollapse = { confirmDismiss(effective) },
             )
             Spacer(Modifier.height(12.dp))
         }
@@ -452,29 +461,10 @@ fun SosHomeSection(
             onSelect = { openDetail(it) },
             onNavigate = { navigateToSos() },
             onRefreshTrack = { refreshNonce += 1 },
-            onDismissSos = {
-                // 只有「已处理」才彻底清理：sosId + 全部群组副本
-                // 事件 id 一并记已处理，撤掉各副本通知，关详情、
-                // 清选中与导航提示；其它未处理 SOS 照常显示。
-                val copies = store.loadReceived()
-                    .filter { it.sosKey() == effective.sosKey() }
-                // 先归档历史再记已处理：窗口消失后仍能在
-                // 「消息与 SOS 记录」里重新查看这条 SOS。
-                alertStore.archiveHandled(copies.ifEmpty { listOf(effective) })
-                alertStore.markDismissed(
-                    copies.map { it.id } + effective.sosKey(),
-                )
-                BorrowedNotifier.cancelReceivedSos(
-                    context.applicationContext, copies,
-                )
-                collapsedSosKeys = collapsedSosKeys - effective.sosKey()
-                detailOpen = false
-                selectedId = null
-                navMessage = null
-                refreshLocal()
-            },
-            // 未处理关闭：只收起详情弹窗，红卡/小条与通知保留，
-            // 不记已处理、不清除提醒。
+            onDismissSos = { confirmDismiss(effective) },
+            // 亲手点确认关闭：与已处理同口径持久化，下次登录
+            // 不再出现；返回键/点弹窗外走 onClose 只关详情。
+            onConfirmClose = { confirmDismiss(effective) },
             onClose = { detailOpen = false },
         )
     }
@@ -725,14 +715,16 @@ private fun SosAlertCard(
                     )
                 }
             }
-            // 未处理关闭只收起：红卡变小条提醒，不清除；
-            // 彻底清理只能在详情里点「已处理，不再显示」。
+            // 确认关闭即持久化已处理：下次登录不再挂红卡，
+            // 内容归档到消息与 SOS 记录可重看。
             TextButton(
                 onClick = onCollapse,
-                modifier = Modifier.fillMaxWidth(),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
             ) {
                 Text(
-                    "收起（未处理，保留提醒）",
+                    "确认关闭（不再提醒）",
                     color = AppColors.roseStrong,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -741,69 +733,12 @@ private fun SosAlertCard(
     }
 }
 
-/** 未处理收起后的小条：提醒不清，点开重新展开红卡。 */
-@Composable
-private fun SosCollapsedStrip(
-    event: BorrowedEvent,
-    unreadCount: Int,
-    nowMs: Long,
-    onExpand: () -> Unit,
-) {
-    Card(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(RoundedCornerShape(12.dp))
-            .border(2.dp, AppColors.roseStrong, RoundedCornerShape(12.dp))
-            .clickable(onClick = onExpand),
-        shape = RoundedCornerShape(12.dp),
-        elevation = 3.dp,
-        backgroundColor = Color(0xF2FFF1F2), // 白玉毛玻璃：嫩粉近不透明，不透地图
-    ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Box(
-                modifier = Modifier
-                    .clip(RoundedCornerShape(8.dp))
-                    .background(AppColors.roseStrong)
-                    .padding(horizontal = 8.dp, vertical = 3.dp),
-            ) {
-                Text(
-                    text = "SOS",
-                    color = Color.White,
-                    fontSize = 14.sp,
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                text = "${sosSenderName(event)} 求助未处理 · " +
-                    relativeSosTime(event.createdAtMs, nowMs) +
-                    if (unreadCount > 0) " · 未读 $unreadCount" else "",
-                style = MaterialTheme.typography.body1.copy(
-                    fontWeight = FontWeight.Bold,
-                ),
-                color = AppColors.ink,
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = "展开 ›",
-                style = MaterialTheme.typography.body2.copy(
-                    fontWeight = FontWeight.SemiBold,
-                ),
-                color = AppColors.roseStrong,
-            )
-        }
-    }
-}
-
 // ---------------------------------------------------------------- 详情
 
 /**
  * SOS 详情（主页与历史记录共用）：[onDismissSos] 为 null 时
- * 是历史重看模式——不显示「已处理」按钮，关闭只关窗口，
- * 不改变任何已读/已处理状态。
+ * 是已处理历史重看模式——不显示已处理/确认关闭按钮，关闭
+ * 只关窗口；未处理时两按钮都走持久化已处理口径。
  */
 @Composable
 internal fun SosDetailDialog(
@@ -823,6 +758,7 @@ internal fun SosDetailDialog(
     onRefreshTrack: () -> Unit,
     onDismissSos: (() -> Unit)?,
     onClose: () -> Unit,
+    onConfirmClose: (() -> Unit)? = null,
 ) {
     var followLatest by remember(event.sosKey()) { mutableStateOf(true) }
     val latestPoint = trackPoints.lastOrNull()
@@ -867,7 +803,10 @@ internal fun SosDetailDialog(
             ) {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = onClose) {
+                        TextButton(
+                            onClick = onClose,
+                            modifier = Modifier.heightIn(min = 48.dp),
+                        ) {
                             Text("← 返回", fontSize = 15.sp, color = AppColors.ink)
                         }
                         Column(modifier = Modifier.weight(1f)) {
@@ -1115,30 +1054,31 @@ internal fun SosDetailDialog(
                         ) { Text("立即刷新轨迹") }
                     }
                     Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        if (onDismissSos != null) {
-                            OutlinedButton(
-                                onClick = onDismissSos,
-                                modifier = Modifier
-                                    .weight(1f)
-                                    .heightIn(min = 48.dp),
-                                shape = RoundedCornerShape(12.dp),
-                            ) { Text("已处理，不再显示") }
-                        }
-                        TextButton(
-                            onClick = onClose,
+                    // 两确认动作纵排全宽：大字号下不挤压截断，
+                    // 文案明示点了就不再提醒（返回键才保留红卡）。
+                    if (onDismissSos != null) {
+                        OutlinedButton(
+                            onClick = onDismissSos,
                             modifier = Modifier
-                                .weight(1f)
+                                .fillMaxWidth()
                                 .heightIn(min = 48.dp),
-                        ) {
-                            Text(
-                                if (onDismissSos != null) {
-                                    "关闭（保留提醒）"
-                                } else {
-                                    "关闭"
-                                },
-                            )
-                        }
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("已处理，不再显示") }
+                        Spacer(Modifier.height(4.dp))
+                    }
+                    TextButton(
+                        onClick = onConfirmClose ?: onClose,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                    ) {
+                        Text(
+                            if (onConfirmClose != null) {
+                                "已确认关闭，不再提醒"
+                            } else {
+                                "关闭"
+                            },
+                        )
                     }
                 }
             }

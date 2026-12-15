@@ -28,7 +28,9 @@ import app.paralino.android.interop.album.AlbumSaveMasker
 import app.paralino.android.interop.album.AlbumPermissionState
 import app.paralino.android.interop.apps.AppUsageSnapshot
 import app.paralino.android.interop.apps.UsageStatsAppUsageProvider
+import app.paralino.android.interop.audit.AuditTrail
 import app.paralino.android.interop.audit.FileAuditLog
+import app.paralino.android.interop.audit.PeerAuditReporter
 import app.paralino.android.interop.billing.BillingApiException
 import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.billing.PaywallDecision
@@ -986,18 +988,39 @@ object InteropSessionManager {
             File(context().filesDir, "interop-audit.jsonl"),
         ).also { cachedAuditLog = it }
 
-    private fun audit(peerDeviceId: String, scope: ConsentScope, action: AuditAction, detail: String) {
+    /**
+     * 审计统一入口（对方操作痕迹）：每条带结果、内容标识与
+     * 方向；[reportToPeer]=true 表示这是本机对对方做的动作，
+     * 同步上报中继记到对方名下，对方在个人授权信息可查
+     * （查看/保存/停止/拒绝等，会话结束/对方离线也查得到）。
+     * 对方对本机的动作只记本机（对方客户端会自行上报）。
+     */
+    private fun audit(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        action: AuditAction,
+        detail: String,
+        result: String = "",
+        contentRef: String = "",
+        actor: String = "",
+        reportToPeer: Boolean = false,
+    ) {
         runCatching {
-            auditLog.append(
-                AuditEntry(
-                    id = UUID.randomUUID().toString(),
-                    timestamp = System.currentTimeMillis(),
-                    peerDeviceId = peerDeviceId,
-                    scope = scope,
-                    action = action,
-                    detail = detail,
+            val entry = AuditEntry(
+                id = UUID.randomUUID().toString(),
+                timestamp = System.currentTimeMillis(),
+                peerDeviceId = peerDeviceId,
+                scope = scope,
+                action = action,
+                detail = detail,
+                result = AuditTrail.sanitizeResult(result, action, detail),
+                contentRef = AuditTrail.sanitizeText(
+                    contentRef, maxLen = 120, stripPath = true,
                 ),
+                actor = actor,
             )
+            auditLog.append(entry)
+            if (reportToPeer) PeerAuditReporter.report(entry)
         }
     }
 
@@ -1198,6 +1221,8 @@ object InteropSessionManager {
     /** 宿主（主壳/任意界面）调用：登录后启用轮询拉取请求，游客/退出停用。 */
     fun start(context: Context, loggedIn: Boolean) {
         appContext = context.applicationContext
+        // 对方操作痕迹上报器（离线队列补发在上报/拉取时触发）。
+        PeerAuditReporter.init(context.applicationContext)
         // 崩溃日志兜底安装（AppClass 已装则幂等无副作用）。
         runCatching { CrashLog.install(context.applicationContext) }
         installClipboardForegroundObserver()
@@ -2205,6 +2230,8 @@ object InteropSessionManager {
                 } else {
                     "（自动监测请求，不产生互惠授权）"
                 },
+            actor = AuditTrail.ACTOR_SELF,
+            reportToPeer = true,
         )
         Log.i(
             "InteropTiming",
@@ -4605,7 +4632,13 @@ object InteropSessionManager {
         promoteNextIncoming(onlyIfNoCurrent = true)
         managerScope.launch {
             reportReceipt(incoming.commandId, "REJECTED", "user rejected")
-            audit(incoming.peerDeviceId, incoming.scope, AuditAction.REJECTED, "拒绝了${scopeTitle(incoming.scope)}请求")
+            audit(
+                incoming.peerDeviceId, incoming.scope,
+                AuditAction.REJECTED,
+                "拒绝了${scopeTitle(incoming.scope)}请求",
+                actor = AuditTrail.ACTOR_SELF,
+                reportToPeer = true,
+            )
             if (session != null) {
                 sendStop(
                     session,
@@ -5441,7 +5474,13 @@ object InteropSessionManager {
                 session, DiagStage.SENT,
                 detail = "相册索引 ${entries.size} 项已发出，正在发缩略图",
             )
-            audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册索引 ${entries.size} 项")
+            audit(
+                session.peerDeviceId, session.scope,
+                AuditAction.VIEWED,
+                "对方查看了你的相册索引（${entries.size} 项）",
+                contentRef = "相册索引 ${entries.size} 项",
+                actor = AuditTrail.ACTOR_PEER,
+            )
             sendAlbumThumbs(session, entries)
         } finally {
             session.sendingData.set(false)
@@ -5657,7 +5696,17 @@ object InteropSessionManager {
             )
             return false
         }
-        audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册照片一张")
+        audit(
+            session.peerDeviceId, session.scope, AuditAction.VIEWED,
+            "对方查看了你的相册照片「${entry.name}」",
+            contentRef = sanitizeContentIdentifier(entry.name) +
+                if (entry.takenAt > 0L) {
+                    "（拍摄 ${formatActionTime(entry.takenAt)}）"
+                } else {
+                    ""
+                },
+            actor = AuditTrail.ACTOR_PEER,
+        )
         val sent = sendBinary(session, kind = "album.photo", bytes = bytes, meta = photoId)
         diag(
             session,
@@ -6958,7 +7007,14 @@ object InteropSessionManager {
                     session.key, DiagStage.DISPLAYED,
                     detail = "相册索引 ${entries.size} 项已显示，缩略图陆续到达",
                 )
-                audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到相册索引 ${entries.size} 项")
+                audit(
+                    session.peerDeviceId, session.scope,
+                    AuditAction.VIEWED,
+                    "查看了对方相册索引（${entries.size} 项）",
+                    contentRef = "相册索引 ${entries.size} 项",
+                    actor = AuditTrail.ACTOR_SELF,
+                    reportToPeer = true,
+                )
                 sendAck(session, "album.index")
                 session.albumThumbRequestRounds = 0
                 startAlbumThumbWatchdog(session)
@@ -7040,7 +7096,16 @@ object InteropSessionManager {
                             session.key, DiagStage.DISPLAYED,
                             detail = "截屏已显示（${assembled.size / 1024} KB）",
                         )
-                        audit(session.peerDeviceId, session.scope, AuditAction.CAPTURED, "收到截屏")
+                        audit(
+                            session.peerDeviceId, session.scope,
+                            AuditAction.CAPTURED,
+                            "查看了对方截屏（${assembled.size / 1024} KB）",
+                            contentRef = "截屏 " + formatActionTime(
+                                System.currentTimeMillis(),
+                            ),
+                            actor = AuditTrail.ACTOR_SELF,
+                            reportToPeer = true,
+                        )
                         sendAck(session, "screenshot")
                     }
                     "screenshot.fullcipher" -> updateOutgoing(session.key) {
@@ -7095,6 +7160,24 @@ object InteropSessionManager {
                         setOutgoingDiag(
                             session.key, DiagStage.DISPLAYED,
                             detail = "相册原图已显示",
+                        )
+                        // 查看原图逐张留痕（文件名+拍摄时间），
+                        // 上报对方：主人能查哪张被看过。
+                        val viewedPhoto = _state.value
+                            .outgoing[session.key]?.albumPhotos
+                            ?.firstOrNull { it.id == message.text }
+                        audit(
+                            session.peerDeviceId, session.scope,
+                            AuditAction.VIEWED,
+                            "查看了对方相册照片" +
+                                (viewedPhoto?.label
+                                    ?.let { "「$it」" } ?: ""),
+                            contentRef = sanitizeContentIdentifier(
+                                viewedPhoto?.label ?: "相册照片",
+                            ) + (viewedPhoto?.takenAtText
+                                ?.let { "（拍摄 $it）" } ?: ""),
+                            actor = AuditTrail.ACTOR_SELF,
+                            reportToPeer = true,
                         )
                         albumPhotoChunkProgressMs.remove(
                             session.commandId + "|" + message.text,
@@ -7187,7 +7270,15 @@ object InteropSessionManager {
                     session.key, DiagStage.DISPLAYED,
                     detail = "应用情况已显示（${snapshot.recentApps.size} 个应用）",
                 )
-                audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到应用情况")
+                audit(
+                    session.peerDeviceId, session.scope,
+                    AuditAction.VIEWED,
+                    "查看了对方应用情况（最近 ${snapshot.recentApps.size} 个）",
+                    contentRef = "应用情况快照",
+                    actor = AuditTrail.ACTOR_SELF,
+                    // 周期回传只上报首帧，防痕迹刷屏；本机审计逐帧。
+                    reportToPeer = "apps.snapshot" !in session.ackedKinds,
+                )
                 sendAck(session, "apps.snapshot")
             }
             "apps.guide" -> {
@@ -7239,6 +7330,18 @@ object InteropSessionManager {
                         detail = "位置文本已显示（对方为旧版本，无地图标记）",
                     )
                 }
+                if ("location" !in session.ackedKinds) {
+                    // 位置持续回传只记首帧查看痕迹（不记坐标），
+                    // 后续更新以开始/停止痕迹界定查看时段。
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.VIEWED,
+                        "开始查看对方位置（会话内持续更新）",
+                        contentRef = "位置共享",
+                        actor = AuditTrail.ACTOR_SELF,
+                        reportToPeer = true,
+                    )
+                }
                 sendAck(session, "location")
             }
             "location.unavailable" -> {
@@ -7271,13 +7374,27 @@ object InteropSessionManager {
                     session.key, DiagStage.DISPLAYED,
                     detail = "设备状态已显示（电量 ${snapshot.batteryPercent}%）",
                 )
-                audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到设备状态")
+                audit(
+                    session.peerDeviceId, session.scope,
+                    AuditAction.VIEWED,
+                    "查看了对方设备状态（电量 ${snapshot.batteryPercent}%）",
+                    contentRef = "设备状态快照",
+                    actor = AuditTrail.ACTOR_SELF,
+                    reportToPeer = "device.status" !in session.ackedKinds,
+                )
                 sendAck(session, "device.status")
             }
             "device.request" -> {
                 if (!session.outgoing &&
                     session.scope == ConsentScope.DEVICE_STATUS
                 ) {
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.VIEWED,
+                        "对方刷新查看了你的设备状态",
+                        contentRef = "设备状态快照",
+                        actor = AuditTrail.ACTOR_PEER,
+                    )
                     managerScope.launch {
                         runCatching { sendDeviceStatusOnce(session) }
                     }
@@ -7289,6 +7406,13 @@ object InteropSessionManager {
                 if (!session.outgoing &&
                     session.scope == ConsentScope.CLIPBOARD_SHARE
                 ) {
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.VIEWED,
+                        "对方刷新查看了你的剪贴板",
+                        contentRef = "剪贴板",
+                        actor = AuditTrail.ACTOR_PEER,
+                    )
                     managerScope.launch {
                         runCatching { sendOwnClipboard(session, force = true) }
                     }
@@ -7322,6 +7446,15 @@ object InteropSessionManager {
                             "对方剪贴板含敏感内容，未自动发送"
                         else -> "对方${clipboardStateText(state)}"
                     },
+                    contentRef = "剪贴板",
+                    actor = if (session.outgoing) {
+                        AuditTrail.ACTOR_SELF
+                    } else {
+                        AuditTrail.ACTOR_PEER
+                    },
+                    // 查看方上报首帧；敏感拦截结果明示已拒绝。
+                    reportToPeer = session.outgoing &&
+                        "clipboard" !in session.ackedKinds,
                 )
                 if (session.outgoing) {
                     updateOutgoing(session.key) {
@@ -7418,6 +7551,9 @@ object InteropSessionManager {
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VAULT_SAVED, text,
+                        result = "已保存",
+                        contentRef = identifier,
+                        actor = AuditTrail.ACTOR_PEER,
                     )
                     recordPeerAction(
                         "${session.peerName}保存了「$identifier」" +
@@ -7451,7 +7587,14 @@ object InteropSessionManager {
                     diag(session, DiagStage.DISPLAYED, detail = text)
                     audit(
                         session.peerDeviceId, session.scope,
-                        AuditAction.VAULT_SAVED, text,
+                        when (message.text) {
+                            "start" -> AuditAction.STARTED
+                            "saved" -> AuditAction.VAULT_SAVED
+                            else -> AuditAction.STOPPED
+                        },
+                        text,
+                        contentRef = "${scopeTitle(session.scope)}录制 $nowText",
+                        actor = AuditTrail.ACTOR_PEER,
                     )
                     recordPeerAction(
                         "${session.peerName}$text（$nowText）",
@@ -7935,6 +8078,9 @@ object InteropSessionManager {
                         "截屏已存入保险库「$identifier」" +
                             "（功能：截屏；保存时间：" +
                             "${formatActionTime(savedAtMs)}）",
+                        result = "已保存",
+                        contentRef = identifier,
+                        actor = AuditTrail.ACTOR_SELF,
                     )
                     notice("截屏已保存到保险库")
                     notifyPeerContentSaved(
@@ -8000,6 +8146,9 @@ object InteropSessionManager {
                         "相册照片已存入保险库「$identifier」" +
                             "（功能：相册；保存时间：" +
                             "${formatActionTime(savedAtMs)}）",
+                        result = "已保存",
+                        contentRef = identifier,
+                        actor = AuditTrail.ACTOR_SELF,
                     )
                     notice("照片已保存到保险库")
                     notifyPeerContentSaved(
@@ -8865,6 +9014,10 @@ object InteropSessionManager {
                 audit(
                     peerDeviceId, session.scope, AuditAction.VIEWED,
                     "发送文件 ${meta.fileName}（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
+                    result = if (sent) "已发送" else "失败",
+                    contentRef = meta.fileName,
+                    actor = AuditTrail.ACTOR_SELF,
+                    reportToPeer = true,
                 )
                 setOutgoingDiag(
                     session.key,
@@ -8926,6 +9079,10 @@ object InteropSessionManager {
                 audit(
                     peerDeviceId, session.scope, AuditAction.VIEWED,
                     "发送语音消息 ${meta.durationSeconds} 秒",
+                    result = if (sent) "已发送" else "失败",
+                    contentRef = "语音消息 ${meta.durationSeconds} 秒",
+                    actor = AuditTrail.ACTOR_SELF,
+                    reportToPeer = true,
                 )
                 setOutgoingDiag(
                     session.key,
@@ -8962,6 +9119,9 @@ object InteropSessionManager {
         audit(
             session.peerDeviceId, session.scope, AuditAction.VIEWED,
             "收到文件 $name（${ExtrasLimits.humanBytes(assembled.size.toLong())}）",
+            result = "已接收",
+            contentRef = name,
+            actor = AuditTrail.ACTOR_PEER,
         )
         if (session.outgoing) {
             updateOutgoing(session.key) {
@@ -8999,6 +9159,9 @@ object InteropSessionManager {
         audit(
             session.peerDeviceId, session.scope, AuditAction.VIEWED,
             "收到语音消息 $seconds 秒",
+            result = "已接收",
+            contentRef = "语音消息 $seconds 秒",
+            actor = AuditTrail.ACTOR_PEER,
         )
         if (session.outgoing) {
             updateOutgoing(session.key) {
@@ -9153,6 +9316,8 @@ object InteropSessionManager {
                 session.peerDeviceId, session.scope,
                 AuditAction.STOPPED,
                 "本机停止${scopeTitle(session.scope)}：$localDetail",
+                actor = AuditTrail.ACTOR_SELF,
+                reportToPeer = true,
             )
         }
     }
@@ -9246,7 +9411,11 @@ object InteropSessionManager {
         ) {
             return
         }
-        audit(peerDeviceId, scope, AuditAction.STOPPED, "对方停止${scopeTitle(scope)}：${payload.reason}")
+        audit(
+            peerDeviceId, scope, AuditAction.STOPPED,
+            "对方停止${scopeTitle(scope)}：${payload.reason}",
+            actor = AuditTrail.ACTOR_PEER,
+        )
         // 申请方在对方点同意前就退出功能：同意弹窗/排队一并撤掉，
         // 不留一个点了也没会话的僵尸弹窗。撤掉的是当前弹窗时
         // 晋级排队请求并按最新授权重判定（已授权直接开始）。

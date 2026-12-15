@@ -285,4 +285,27 @@ data class AuditEntry(
     val scope: ConsentScope,
     val action: AuditAction,
     val detail: String = "",
+    /**
+     * 结果（成功/已同意/已拒绝/已停止/失败/等待对方/已保存/
+     * 已查看/已删除/已导出/已发送/已接收）。空串为旧记录，
+     * 展示时按 action 推导（见 AuditTrail.resultOf）。
+     */
+    val result: String = "",
+    /**
+     * 保存/查看内容标识：文件名（拍摄时间）/截屏时间·编号尾号/
+     * 录制时间/条目标题等文字标识，绝不含原图、缩略图、剪贴板
+     * 内容或完整路径。保存类记录必须带，个人授权信息逐条明示。
+     */
+    val contentRef: String = "",
+    /**
+     * 动作方向：peer=对方对本机做的，self=本机对对方做的，
+     * system=系统/自动（过期、后台关闭等），空串=旧记录未标注。
+     */
+    val actor: String = "",
+    /**
+     * 对方账号脱敏标识快照（手机号尾号1234 / a***@example.com），
+     * 只存脱敏形，绝不存完整手机号/邮箱。空串时展示层用中继
+     * 审计回填的脱敏账号或设备尾号。
+     */
+    val peerAccountMasked: String = "",
 )

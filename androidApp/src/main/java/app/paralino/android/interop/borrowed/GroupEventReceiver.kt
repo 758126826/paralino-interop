@@ -475,13 +475,31 @@ object GroupEventReceiver {
                     // 已读/已处理的 SOS 迟到副本（另一群组后到、
                     // 跨版本更新后重拉）只落盘记已见，不再
                     // 重复弹通知——确认消除后不再提醒。
-                    val alreadyHandled =
-                        event.kind == BorrowedEventKind.SOS &&
-                            (event.eventId in handledSosIds ||
-                                event.sosId in handledSosIds)
-                    if (!alreadyHandled) {
+                    // 通知前现查已读/已处理（不用本页开始时的
+                    // 快照）：拉取途中用户刚确认关闭/处理，
+                    // 迟到副本不得在关闭后补弹。弹后复查一次，
+                    // 极窄竞态下已确认的立刻撤掉。
+                    fun handledNow(): Boolean {
+                        if (event.kind != BorrowedEventKind.SOS) {
+                            return false
+                        }
+                        val now = alertStore.dismissedIds() +
+                            alertStore.readIds()
+                        return event.eventId in now ||
+                            event.sosId in now ||
+                            event.eventId in handledSosIds ||
+                            event.sosId in handledSosIds
+                    }
+                    if (!handledNow()) {
                         BorrowedNotifier.notifyReceived(context, event)
-                        received += 1
+                        if (handledNow()) {
+                            BorrowedNotifier.cancelReceivedSos(
+                                context,
+                                listOf(event.toBorrowedEvent()),
+                            )
+                        } else {
+                            received += 1
+                        }
                     }
                 }
             }

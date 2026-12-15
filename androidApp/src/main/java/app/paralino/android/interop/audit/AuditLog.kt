@@ -46,8 +46,20 @@ class FileAuditLog(private val file: File) : AuditLog {
     @Synchronized
     override fun append(entry: AuditEntry) {
         file.parentFile?.mkdirs()
+        // 统一补齐结果/清洗标识：摄像头/麦克风/应用情况等直写
+        // AuditEntry 的入口也保证个人授权信息里结果不为空、
+        // 内容标识不带路径与完整号码。
+        val enriched = entry.copy(
+            result = AuditTrail.sanitizeResult(
+                entry.result, entry.action, entry.detail,
+            ),
+            contentRef = AuditTrail.sanitizeText(
+                entry.contentRef, maxLen = 120, stripPath = true,
+            ),
+            detail = AuditTrail.sanitizeText(entry.detail, maxLen = 300),
+        )
         // append-only：只追加，永不覆写已有行。
-        file.appendText(json.encodeToString(entry) + "\n", Charsets.UTF_8)
+        file.appendText(json.encodeToString(enriched) + "\n", Charsets.UTF_8)
     }
 
     @Synchronized

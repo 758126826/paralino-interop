@@ -362,6 +362,10 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 .coerceAtLeast(0)
             // 首次同意一次全部功能+保存，之后永不弹窗；
             // 已授权直接开始、关闭项静默拒绝，都不进这里。
+            // 高敏感功能（相册/摄像头/实时屏幕/截屏）点同意
+            // 后弹窗内先二次确认，确认后才回调 approveIncoming
+            // 开始；取消只回上一步，incoming 不清空、不回拒绝
+            // 回执，申请方仍暂未同意请等待（见 ConsentDialogs）。
             IncomingConsentDialog(
                 feature = feature,
                 requesterName = incoming.peerName,
@@ -382,6 +386,8 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 grantsAllStanding = incoming.grantsAllStanding,
                 standingDiag = incoming.standingDiag,
                 reciprocalConsent = incoming.reciprocalConsent,
+                // 二次确认状态按请求重置，排队晋级不串请求。
+                requestKey = incoming.commandId,
             )
         }
     }

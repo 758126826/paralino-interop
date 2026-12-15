@@ -227,6 +227,28 @@ fun BorrowedSafetyCard(
         presence = store.loadFencePresence()
     }
 
+    // 家人动态点开 SOS 即已读（全部副本落盘+撤通知），与
+    // 主页红卡同一口径；旧实现只打开详情不记已读，看过后
+    // 未读/通知下次登录照样出现。
+    fun openReceivedSos(event: BorrowedEvent, sourceGroup: String) {
+        val copies = store.loadReceived()
+            .filter { it.sosKey() == event.sosKey() }
+        SosAlertStore(context.applicationContext).markRead(
+            copies.flatMap { listOf(it.sosKey(), it.id) } +
+                listOf(event.sosKey(), event.id),
+        )
+        BorrowedNotifier.cancelReceivedSos(
+            context.applicationContext, copies,
+        )
+        viewingReceivedSos = SosHistoryRecord(
+            event = event,
+            handledAtMs = 0L,
+            groupNames = listOf(sourceGroup),
+            copyEventIds = copies.map { it.id }
+                .ifEmpty { listOf(event.id) },
+        )
+    }
+
     // 把发件箱按每条事件的目标群组投递（指定群只投该群、
     // 没指定投全部）并拉一轮家人动态，完成后刷新列表。
     // onDone 收到逐群投递报告，供 SOS/到达文案如实汇报
@@ -772,9 +794,34 @@ fun BorrowedSafetyCard(
         )
     }
     viewingReceivedSos?.let { record ->
+        val alertStore = SosAlertStore(context.applicationContext)
+        val alreadyDismissed = alertStore.isDismissed(record.event.id) ||
+            (record.event.sosId?.let { alertStore.isDismissed(it) } == true)
         SosHistoryDetail(
             record = record,
             onClose = { viewingReceivedSos = null },
+            // 未处理时详情带已处理/已确认关闭：持久化归档，
+            // 下次登录主页不再挂红卡、同步不复活。
+            onDismissSos = if (alreadyDismissed) {
+                null
+            } else {
+                {
+                    val copies = store.loadReceived()
+                        .filter { it.sosKey() == record.event.sosKey() }
+                    alertStore.archiveHandled(
+                        copies.ifEmpty { listOf(record.event) },
+                    )
+                    alertStore.markDismissed(
+                        copies.map { it.id } +
+                            record.event.sosKey() + record.event.id,
+                    )
+                    BorrowedNotifier.cancelReceivedSos(
+                        context.applicationContext, copies,
+                    )
+                    viewingReceivedSos = null
+                    refreshLocal()
+                }
+            },
         )
     }
     deletingEvent?.let { event ->
@@ -1352,12 +1399,7 @@ fun BorrowedSafetyCard(
                             .fillMaxWidth()
                             .clickable {
                                 if (event.kind == BorrowedEventKind.SOS) {
-                                    viewingReceivedSos = SosHistoryRecord(
-                                        event = event,
-                                        handledAtMs = 0L,
-                                        groupNames = listOf(sourceGroup),
-                                        copyEventIds = listOf(event.id),
-                                    )
+                                    openReceivedSos(event, sourceGroup)
                                 } else {
                                     viewingEvent = event
                                 }
@@ -1373,12 +1415,7 @@ fun BorrowedSafetyCard(
                         )
                         TextButton(onClick = {
                             if (event.kind == BorrowedEventKind.SOS) {
-                                viewingReceivedSos = SosHistoryRecord(
-                                    event = event,
-                                    handledAtMs = 0L,
-                                    groupNames = listOf(sourceGroup),
-                                    copyEventIds = listOf(event.id),
-                                )
+                                openReceivedSos(event, sourceGroup)
                             } else {
                                 viewingEvent = event
                             }
@@ -1466,7 +1503,10 @@ fun BorrowedSafetyCard(
                         style = MaterialTheme.typography.body2,
                         modifier = Modifier.weight(1f),
                     )
-                    TextButton(onClick = { viewingEvent = event }) {
+                    TextButton(
+                        onClick = { viewingEvent = event },
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text("查看")
                     }
                     TextButton(onClick = {

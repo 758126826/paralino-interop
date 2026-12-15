@@ -415,7 +415,10 @@ fun GroupChatHost(
             val current = selected
             if (current == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onClose) {
+                    TextButton(
+                        onClick = onClose,
+                        modifier = Modifier.heightIn(min = 48.dp),
+                    ) {
                         Text("← 返回", fontSize = 15.sp)
                     }
                     Spacer(Modifier.width(4.dp))
@@ -504,6 +507,8 @@ fun GroupChatHost(
                                         pinnedGroups = pinStore
                                             .toggleGroup(group.groupId)
                                     },
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp),
                                 ) {
                                     Text(
                                         if (group.groupId in pinnedGroups) {
@@ -610,6 +615,12 @@ private fun GroupChatConversation(
     DisposableEffect(group.groupId) {
         GroupChatSync.viewingGroupId = group.groupId
         onDispose {
+            // 离开会话前最后一遍落盘已读：查看期间后台同步
+            // 合并进来的消息也算看过，下次登录/同步不复活。
+            store.markRead(group.groupId)
+            CategoryNotifiers.cancelGroupChat(
+                context.applicationContext, group.groupId,
+            )
             if (GroupChatSync.viewingGroupId == group.groupId) {
                 GroupChatSync.viewingGroupId = null
             }
@@ -726,7 +737,10 @@ private fun GroupChatConversation(
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
+            TextButton(
+                onClick = onBack,
+                modifier = Modifier.heightIn(min = 48.dp),
+            ) { Text("← 返回", fontSize = 15.sp) }
             Spacer(Modifier.width(4.dp))
             Column {
                 Text(

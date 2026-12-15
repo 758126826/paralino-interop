@@ -501,6 +501,7 @@ class GroupChatStore(context: Context) {
      * 已读记录，升级后不再重复提醒同一批消息。存储名与
      * 键名跨版本保持不变（见 companion），升级直接继承。
      */
+    @Synchronized
     fun markRead(groupId: String) {
         val maxSeq = loadMessages(groupId).maxOfOrNull { it.seq } ?: 0L
         if (maxSeq > readSeq(groupId)) {
@@ -650,21 +651,31 @@ object GroupChatSync {
         }
         // 群聊新消息通知：会话打开期间不弹（人就在看），
         // 首次拉取只建基线不弹；开关拦截在 CategoryNotifiers。
+        // 通知前按当前已读水位复筛（不用同步开始时快照）：
+        // 同步途中用户已进会话看过并离开，水位已推进，
+        // 这批消息不得在查看后补弹通知/复活未读提醒。
+        val stillUnread = if (effectiveAckRead) {
+            emptyList()
+        } else {
+            val currentReadSeq = store.readSeq(groupId)
+            freshFromOthers.filter { it.seq > currentReadSeq }
+        }
         if (!effectiveAckRead && !firstPull && failure == null &&
-            freshFromOthers.isNotEmpty()
+            stillUnread.isNotEmpty()
         ) {
-            val latest = freshFromOthers.maxWithOrNull(
+            val latest = stillUnread.maxWithOrNull(
                 compareBy({ it.seq }, { it.createdAtMs }),
             )
-            if (latest != null) {
+            val unreadNow = store.unreadCount(
+                groupId, client.myDeviceId(),
+            )
+            if (latest != null && unreadNow > 0) {
                 CategoryNotifiers.notifyGroupChat(
                     context = appContext,
                     groupId = groupId,
                     senderName = latest.senderName,
                     text = latest.text,
-                    unreadCount = store.unreadCount(
-                        groupId, client.myDeviceId(),
-                    ),
+                    unreadCount = unreadNow,
                 )
             }
         }
