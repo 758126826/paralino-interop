@@ -112,6 +112,27 @@ fun FriendsScreen(
     }
     val contactVersion by ContactProfileStore.versionFlow.collectAsState()
     var editTarget by remember { mutableStateOf<FriendPeer?>(null) }
+    fun friendKeys(friend: FriendPeer): List<String> =
+        ContactDisplay.friendKeys(
+            friend.accountId,
+            friend.devices.map { it.deviceId } +
+                listOfNotNull(friend.deviceId),
+        )
+
+    fun friendDisplayName(friend: FriendPeer): String {
+        // contactVersion 只作刷新触发，读它保证备注改完重组。
+        check(contactVersion >= 0) // 读版本号，备注改完触发重组
+        return ContactDisplay.resolveName(
+            contactStore.remark(friendKeys(friend)),
+            friend.displayTitle,
+        )
+    }
+
+    fun showMessage(text: String, isError: Boolean) {
+        message = text
+        messageIsError = isError
+    }
+
     // 好友通话拨打：先申请系统权限（语音=麦克风，视频另加
     // 摄像头），授予后才发出呼叫；对方亲手接听才接通，
     // 长期授权不自动接听。权限被拒明示，不发出请求。
@@ -171,27 +192,6 @@ fun FriendsScreen(
                 arrayOf(Manifest.permission.RECORD_AUDIO)
             },
         )
-    }
-
-    fun friendKeys(friend: FriendPeer): List<String> =
-        ContactDisplay.friendKeys(
-            friend.accountId,
-            friend.devices.map { it.deviceId } +
-                listOfNotNull(friend.deviceId),
-        )
-
-    fun friendDisplayName(friend: FriendPeer): String {
-        // contactVersion 只作刷新触发，读它保证备注改完重组。
-        check(contactVersion >= 0) // 读版本号，备注改完触发重组
-        return ContactDisplay.resolveName(
-            contactStore.remark(friendKeys(friend)),
-            friend.displayTitle,
-        )
-    }
-
-    fun showMessage(text: String, isError: Boolean) {
-        message = text
-        messageIsError = isError
     }
 
     suspend fun refresh(showLoading: Boolean) {
