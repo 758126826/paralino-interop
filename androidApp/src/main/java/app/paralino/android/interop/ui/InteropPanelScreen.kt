@@ -46,8 +46,6 @@ import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.account.AccountEntryUiState
-import app.paralino.android.interop.ui.billing.PaidLockBadge
-import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.isPaidFeature
 
 /**
@@ -89,13 +87,13 @@ enum class InteropFeature(
     ),
     ALBUM(
         title = "相册",
-        description = "解锁完整功能后显示全部照片",
+        description = "查看对方照片",
         consentDetail = "对方同意后，你只能看到对方授权范围内的照片。对方可随时收回授权。",
         scopeWireName = "album.read",
     ),
     SCREEN_LIVE(
         title = "屏幕",
-        description = "免费流畅档 · 付费自由选清晰度",
+        description = "实时查看对方屏幕",
         consentDetail = "对方同意后还要再点系统弹窗确认，你才能看到对方的实时屏幕。对方可随时停止。",
         scopeWireName = "screen.live",
     ),
@@ -107,19 +105,19 @@ enum class InteropFeature(
     ),
     CAMERA_FRONT(
         title = "前置摄像头",
-        description = "免费流畅档 · 付费自由选清晰度",
+        description = "实时前置画面",
         consentDetail = "对方同意后，你可以看到对方前置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
         scopeWireName = "camera.front",
     ),
     CAMERA_BACK(
         title = "后置摄像头",
-        description = "免费流畅档 · 付费自由选清晰度",
+        description = "实时后置画面",
         consentDetail = "对方同意后，你可以看到对方后置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
         scopeWireName = "camera.back",
     ),
     MIC(
         title = "麦克风",
-        description = "付费解锁 · 实时声音",
+        description = "实时声音",
         consentDetail = "对方同意后，你可以听到对方麦克风的实时声音。对方手机上会常驻提示，可随时停止。",
         scopeWireName = "mic.live",
     ),
@@ -436,8 +434,8 @@ internal fun InteropErrorBanner(
  * @param statuses 八个入口状态，缺失的入口按 IDLE 展示，顺序固定按 [InteropFeature] 枚举序。
  * @param activeSharingCount 正在共享的数量，>0 时顶部显示常驻提示条（详细状态条见 SharingStatusBar）。
  * @param paidFeaturesUnlocked 完整功能是否已开通（阶段44-2 分档）。
- *   默认 true（保持既有调用方与预览行为不变）；未购时传 false，麦克风卡右上角显示
- *   锁 + ¥50 角标。截屏不收费、完整显示，不标注。
+ *   默认 true（保持既有调用方与预览行为不变）；未购时传 false，
+ *   功能卡不预先显示价格/锁角标，点击付费服务时才进收费页。
  *   付费解锁的是功能使用权，不等于对方同意查看，授权流程不变。
  * @param onPaidFeatureLockedClick 未购时点击付费卡片的回调（跳付费墙）。
  *   为 null 时回落到 [onFeatureClick]，由调用方自行分流。
@@ -636,7 +634,7 @@ fun InteropPanelScreen(
                 icon = CoreAppIcons.PersonAdd.asPainterResource(),
                 title = "邀请好友减免（邀请码 ML 开头）",
                 subtitle = inviteDiscountText
-                    ?: "邀请码只用于减免：邀请一人减 ¥2 · 邀满 25 人免费开通",
+                    ?: "邀请好友可减免开通费用，点开查看详情",
                 onClick = onInviteClick,
             )
             Spacer(Modifier.height(12.dp))
@@ -678,16 +676,6 @@ fun InteropPanelScreen(
             }
         }
 
-        // 付费入口低调放页面最底部小字卡，不占顶部；点付费功能
-        // 未开通仍由 onPaidFeatureLockedClick 直接弹完整付费页。
-        if (onPaywallClick != null) {
-            Spacer(Modifier.height(12.dp))
-            PaywallEntryCard(
-                unlocked = paidFeaturesUnlocked,
-                onClick = onPaywallClick,
-                inviteDiscountText = inviteDiscountText,
-            )
-        }
     }
 }
 
@@ -759,7 +747,7 @@ private fun InteropFeatureCard(
     onClick: () -> Unit,
     onStop: () -> Unit,
     modifier: Modifier = Modifier,
-    /** 付费未购：右上角锁 + ¥50 角标替代箭头，点击跳付费墙（由面板分流）。 */
+    /** 付费未购：卡面不提示价格，点击时由面板分流到收费页。 */
     locked: Boolean = false,
 ) {
     val state = status.state
@@ -812,16 +800,12 @@ private fun InteropFeatureCard(
                 iconSize = 25.dp,
                 featureTitle = status.feature.title,
             )
-            if (locked) {
-                PaidLockBadge()
-            } else {
-                Icon(
-                    painter = CoreAppIcons.ChevronRight.asPainterResource(),
-                    contentDescription = null,
-                    modifier = Modifier.size(20.dp),
-                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
-                )
-            }
+            Icon(
+                painter = CoreAppIcons.ChevronRight.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(20.dp),
+                tint = MaterialTheme.colors.onSurface.copy(alpha = 0.35f),
+            )
         }
         Spacer(Modifier.height(12.dp))
         Text(

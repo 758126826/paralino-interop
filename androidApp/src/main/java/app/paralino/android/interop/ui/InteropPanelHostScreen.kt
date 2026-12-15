@@ -61,9 +61,7 @@ import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.map.toPeerMapMarker
 import app.paralino.android.interop.ui.account.AccountEntryUiState
-import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.PaywallRoute
-import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
 import app.paralino.android.interop.standing.StandingGrantRepository
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
 import app.paralino.android.interop.ui.extras.ExtrasInboxSection
@@ -302,17 +300,6 @@ private fun UpstreamInteropPanelHostContent(
                     else -> InteropHostHint("正在加载成员…")
                 }
 
-                // 付费入口低调放成员列表底部，不占顶部。
-                Spacer(Modifier.height(16.dp))
-                PaywallEntrySection(
-                    guestWithoutSession = guestWithoutSession,
-                    onGuestBlock = { guestBlock("付费开通") },
-                    onOpenInvite = {
-                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
-                    },
-                )
             }
         }
     }
@@ -695,17 +682,6 @@ private fun OwnInteropPanelHostContent(
                     }
                 }
 
-                // 付费入口低调放成员列表底部，不占顶部。
-                Spacer(Modifier.height(4.dp))
-                PaywallEntrySection(
-                    guestWithoutSession = guestWithoutSession,
-                    onGuestBlock = { guestNotice = guestBlockText("付费开通") },
-                    onOpenInvite = {
-                        notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                            "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                            "邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
-                    },
-                )
             }
         }
     }
@@ -750,42 +726,6 @@ private fun guestBlockText(actionTitle: String): String =
     "游客模式不能使用「$actionTitle」。绑定对方设备、" +
         "邀请好友、付费开通和互通请求都需要先注册/登录；" +
         "不会为游客创建账号，也不会发送任何注册信息。"
-
-/**
- * 成员选择页底部/截屏结果页的低调付费入口区：小字卡 + 完整付费页（内部切换）。
- * 游客点击先拦到注册/登录；已开通显示低调状态。
- */
-@Composable
-private fun PaywallEntrySection(
-    guestWithoutSession: Boolean,
-    onGuestBlock: () -> Unit,
-    onOpenInvite: () -> Unit,
-) {
-    // 阶段44-2 启用收费：入口恢复为页面下方低调小卡。
-    var showPaywall by remember { mutableStateOf(false) }
-    var refreshKey by remember { mutableStateOf(0) }
-    val unlocked by rememberPaidFeaturesUnlockedState(refreshKey)
-    if (showPaywall) {
-        PaywallRoute(
-            onClose = {
-                showPaywall = false
-                refreshKey += 1
-            },
-            onOpenInvite = {
-                showPaywall = false
-                onOpenInvite()
-            },
-            onUnlockedChanged = { refreshKey += 1 },
-        )
-    } else {
-        PaywallEntryCard(
-            unlocked = unlocked == true,
-            onClick = {
-                if (guestWithoutSession) onGuestBlock() else showPaywall = true
-            },
-        )
-    }
-}
 
 /**
  * 选成员后的互通面板（第 3 项真实接线）。
@@ -1132,7 +1072,6 @@ private fun InteropPanelWithNotices(
             onPaidFeatureLockedClick = { feature ->
                 openPaywallOrGuestBlock(feature.title)
             },
-            onPaywallClick = { openPaywallOrGuestBlock("付费开通") },
             onFeatureClick = { feature ->
                 when {
                     guestWithoutSession -> guestBlock(feature.title)
@@ -1388,13 +1327,6 @@ private fun InteropViewerContent(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                // 完整功能入口（底部低调小卡）：截屏本身不收费、完整显示。
-                PaywallEntrySection(
-                    guestWithoutSession = false,
-                    onGuestBlock = {},
-                    onOpenInvite = { onBack() },
-                )
-                Spacer(Modifier.height(16.dp))
                 TextButton(onClick = onBack) { Text("返回") }
             }
         }
@@ -1432,6 +1364,7 @@ private fun InteropViewerContent(
                 isLoading = ui?.albumLoading == true,
                 freeLimitReached = !paidFeaturesUnlocked &&
                     visiblePhotos.size >= 10,
+                onUnlockClick = onOpenPaywall,
                 onBack = onBack,
                 onRetryMissingThumbnails = {
                     InteropSessionManager
@@ -1466,18 +1399,6 @@ private fun InteropViewerContent(
                     }
                 },
             )
-            }
-            // 收费入口不显眼：相册页下方小卡（已开通显示低调状态），
-            // 点击走宿主全屏付费页，不在本页底部展开。
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 20.dp, vertical = 10.dp),
-            ) {
-                PaywallEntryCard(
-                    unlocked = paidFeaturesUnlocked,
-                    onClick = onOpenPaywall,
-                )
             }
             }
             // 点图全屏大图：左右滑动/双指缩放/保存到保险库，

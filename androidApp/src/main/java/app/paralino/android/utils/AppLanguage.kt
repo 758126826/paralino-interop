@@ -31,6 +31,30 @@ import androidx.core.os.LocaleListCompat
 enum class AppLanguage(val tag: String?, val label: String) {
     ZH_CN(tag = "zh-CN", label = "简体中文"),
     EN(tag = "en", label = "English"),
+    BS(tag = "bs", label = "Bosanski"),
+    CA(tag = "ca", label = "Català"),
+    CS(tag = "cs", label = "Čeština"),
+    DA(tag = "da", label = "Dansk"),
+    DE(tag = "de", label = "Deutsch"),
+    EL(tag = "el", label = "Ελληνικά"),
+    ES(tag = "es", label = "Español"),
+    FI(tag = "fi", label = "Suomi"),
+    FR(tag = "fr", label = "Français"),
+    HR(tag = "hr", label = "Hrvatski"),
+    HU(tag = "hu", label = "Magyar"),
+    IT(tag = "it", label = "Italiano"),
+    NB(tag = "nb", label = "Norsk bokmål"),
+    NL(tag = "nl", label = "Nederlands"),
+    PL(tag = "pl", label = "Polski"),
+    PT(tag = "pt", label = "Português"),
+    RO(tag = "ro", label = "Română"),
+    RU(tag = "ru", label = "Русский"),
+    SK(tag = "sk", label = "Slovenčina"),
+    SL(tag = "sl", label = "Slovenščina"),
+    SR(tag = "sr", label = "Српски"),
+    SV(tag = "sv", label = "Svenska"),
+    TR(tag = "tr", label = "Türkçe"),
+    UK(tag = "uk", label = "Українська"),
     SYSTEM(tag = null, label = "跟随系统"),
 }
 
@@ -76,12 +100,10 @@ object AppLanguageManager {
                 AppLanguage.ZH_CN
             }
         }
-        return when (locales[0]?.language) {
-            "zh" -> AppLanguage.ZH_CN
-            "en" -> AppLanguage.EN
-            // 系统设置里选了本页未提供的语言：按跟随系统展示，不擅自改写
-            else -> AppLanguage.SYSTEM
-        }
+        val language = locales[0]?.language
+        return AppLanguage.entries.firstOrNull {
+            it.tag?.substringBefore('-') == language
+        } ?: AppLanguage.SYSTEM
     }
 
     private fun prefs(context: Context) =

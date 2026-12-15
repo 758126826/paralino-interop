@@ -1,6 +1,9 @@
 package app.paralino.android.ui.settings
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,7 +28,7 @@ import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.components.SettingsActionItem
 
 /**
- * 设置页「语言」入口：简体中文 / English / 跟随系统。
+ * 设置页「语言」入口：默认简体中文，可改选全部已打包语言或跟随系统。
  * 文案写死中文（不走 moko）：语言选择本身必须在任何当前语言下都可读，
  * 且默认中文用户第一眼能找到。改选后持久化并立即生效
  * （AppCompat 重建 Activity，moko 资源随 Configuration locale 切换）。
@@ -48,7 +51,11 @@ fun LanguageSettingsItem() {
             onDismissRequest = { showDialog = false },
             title = { Text(text = "选择语言") },
             text = {
-                Column {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 440.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
                     AppLanguage.entries.forEach { language ->
                         Row(
                             modifier = Modifier

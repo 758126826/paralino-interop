@@ -102,8 +102,8 @@ fun MyLoveOnboardingScreen(
         info = page.info,
         buttonText = page.buttonText,
         skipButtonText = "跳过",
-        contentSizeRatio = 0.42f,
-        minHeaderSize = 390.dp,
+        contentSizeRatio = 0.30f,
+        minHeaderSize = 520.dp,
         onSkip = if (isLastPage) null else finish,
         onNext = {
             if (isLastPage) {
@@ -121,10 +121,10 @@ fun MyLoveOnboardingScreen(
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 20.dp),
+                            .padding(horizontal = 16.dp),
                         horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
-                        Spacer(Modifier.height(8.dp))
+                        Spacer(Modifier.height(4.dp))
                         Text(
                             text = page.tag,
                             style = MaterialTheme.typography.body2.copy(
@@ -132,11 +132,11 @@ fun MyLoveOnboardingScreen(
                             ),
                             color = AppColors.accentDark,
                         )
-                        Spacer(Modifier.height(10.dp))
+                        Spacer(Modifier.height(8.dp))
                         OnboardingPhoto(
                             page = MyLoveOnboardingPage.entries[index],
                         )
-                        Spacer(Modifier.height(14.dp))
+                        Spacer(Modifier.height(10.dp))
                         PageDots(
                             pageCount = MyLoveOnboardingPage.entries.size,
                             currentIndex = index,
@@ -267,7 +267,7 @@ private fun OnboardingPhoto(page: MyLoveOnboardingPage) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(248.dp)
+            .height(392.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(AppColors.lightGlassSurface)
             .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(28.dp)),

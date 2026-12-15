@@ -99,10 +99,12 @@ fun AlbumGridScreen(
     onRetryMissingThumbnails: (() -> Unit)? = null,
     /**
      * 未付费分档：true 时网格只含前10张，底部小字提示解锁
-     * 完整功能后显示全部照片（不写对方只授权了10张；入口
-     * 小卡由调用方放页面下方，本页不弹营销、不遮挡照片）。
+     * 后显示全部照片（不写对方只授权了10张）；点提示才进
+     * 收费页，未达上限不显示收费提示。
      */
     freeLimitReached: Boolean = false,
+    /** 点底部解锁提示时才进收费页；未达上限不显示收费提示。 */
+    onUnlockClick: (() -> Unit)? = null,
     thumbnailContent: (@Composable (AlbumPhotoItem) -> Unit)? = null,
 ) {
     Column(
@@ -158,7 +160,7 @@ fun AlbumGridScreen(
                         "$countText · 缩略图已加载 " +
                             "$loadedThumbs/${photos.size} · 仅授权范围内"
                     } else if (freeLimitReached) {
-                        "已显示 ${photos.size} 项 · 解锁后显示全部照片"
+                        "已显示 ${photos.size} 项"
                     } else {
                         "共 ${photos.size} 项 · 仅授权范围内"
                     },
@@ -334,7 +336,7 @@ fun AlbumGridScreen(
                     if (freeLimitReached) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text(
-                                text = "解锁完整功能后可显示全部照片",
+                                text = "解锁后可显示全部照片 · 点此查看",
                                 style = MaterialTheme.typography.caption.copy(
                                     color = MaterialTheme.colors.onSurface
                                         .copy(alpha = 0.62f),
@@ -342,7 +344,16 @@ fun AlbumGridScreen(
                                 textAlign = TextAlign.Center,
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(top = 8.dp),
+                                    .then(
+                                        if (onUnlockClick != null) {
+                                            Modifier.clickable(
+                                                onClick = onUnlockClick,
+                                            )
+                                        } else {
+                                            Modifier
+                                        },
+                                    )
+                                    .padding(top = 8.dp, bottom = 8.dp),
                             )
                         }
                     }

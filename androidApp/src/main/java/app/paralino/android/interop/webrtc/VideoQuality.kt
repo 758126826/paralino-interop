@@ -17,6 +17,8 @@ import android.content.Context
  *   不裁剪（与旧 downscaleForLive 宽 ≤720 同口径）；height 只是
  *   16:9 名义值，不拿来裁屏幕帧。摄像头档位 width/height 是
  *   请求采集格式（竖屏口径，横屏时采集器按传感器方向旋转）。
+ * - 流畅档摄像头 360x640、10fps、300kbps（阶段47再降：
+ *   未付费恒此档，付费后默认 720x1280 起自由选档）。
  * - 超清 1440 宽对采集端内存/发热/流量压力明显（屏幕逐帧
  *   Bitmap 打码 + I420 转换），只在查看端明确选了才用，默认不选。
  */
@@ -44,7 +46,7 @@ enum class VideoQualityTier(
         wireName = "smooth",
         label = "流畅",
         screenSpec = VideoQualitySpec(540, 960, fps = 10, maxBitrateBps = 600_000),
-        cameraSpec = VideoQualitySpec(540, 960, fps = 15, maxBitrateBps = 700_000),
+        cameraSpec = VideoQualitySpec(360, 640, fps = 10, maxBitrateBps = 300_000),
     ),
     DEFAULT(
         wireName = "default",

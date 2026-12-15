@@ -38,7 +38,6 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ui.InteropFeature
-import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.PaywallRoute
 import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
 import app.paralino.android.interop.ui.borrowed.SosHomeSection
@@ -259,8 +258,8 @@ fun OwnMainShellScreen(
             // 功能说明重看（第二十五阶段）：游客也可直接看，不拦截。
             ClickableShellCard(
                 title = "法律告知",
-                body = "6 页讲清位置共享、互通同意、免费半屏截屏、" +
-                    "¥50 解锁与邀请减免、隐私打码，随时可重看。",
+                body = "详细图文讲清注册、建群、位置、互通同意、" +
+                    "SOS、围栏、保险库与隐私打码，随时可重看。",
                 actionHint = "点这里查看",
                 onClick = onOnboardingClick,
             )
@@ -297,12 +296,6 @@ fun OwnMainShellScreen(
             ) {
                 Text(text = "退出游客模式", fontSize = 15.sp)
             }
-            // 付费入口低调放底部，不占顶部。
-            Spacer(Modifier.height(16.dp))
-            PaywallEntryCard(
-                unlocked = false,
-                onClick = { guestBlockedFeature = "付费开通" },
-            )
         } else {
             Text(
                 text = "已登录：$maskedIdentifier",
@@ -336,9 +329,8 @@ fun OwnMainShellScreen(
             Spacer(Modifier.height(12.dp))
             ClickableShellCard(
                 title = "互通",
-                body = "选一位群组成员，绑定对方设备后可在对方同意下查看" +
-                    "相册、屏幕、摄像头等。未付费相册前10张、画面流畅档、" +
-                    "截屏半屏；付费 ¥50 解锁完整功能（含麦克风）。",
+                body = "选一位群组成员或好友，在对方同意下查看" +
+                    "相册、屏幕、摄像头等；收费只在点开需要的付费服务时提示。",
                 actionHint = "点这里进入",
                 onClick = onInteropClick,
             )
@@ -346,8 +338,8 @@ fun OwnMainShellScreen(
             // 功能说明重看（第二十五阶段）：登录用户随时可重看。
             ClickableShellCard(
                 title = "法律告知",
-                body = "6 页讲清位置共享、互通同意、免费半屏截屏、" +
-                    "¥50 解锁与邀请减免、隐私打码，随时可重看。",
+                body = "详细图文讲清注册、建群、位置、互通同意、" +
+                    "SOS、围栏、保险库与隐私打码，随时可重看。",
                 actionHint = "点这里查看",
                 onClick = onOnboardingClick,
             )
@@ -370,12 +362,6 @@ fun OwnMainShellScreen(
             ) {
                 Text(text = "退出登录", fontSize = 15.sp)
             }
-            // 付费入口低调放底部，不占顶部；已开通显示低调状态。
-            Spacer(Modifier.height(16.dp))
-            PaywallEntryCard(
-                unlocked = paidUnlocked == true,
-                onClick = { showPaywall = true },
-            )
         }
     }
 

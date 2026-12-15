@@ -26,6 +26,14 @@ class VideoQualityTest {
         assertNull(camera.maxBitrateBps)
     }
 
+    @Test fun smoothCameraIsLowestFreeTier() {
+        val camera = VideoQualityTier.SMOOTH.cameraSpec
+        assertEquals(360, camera.width)
+        assertEquals(640, camera.height)
+        assertEquals(10, camera.fps)
+        assertEquals(300_000, camera.maxBitrateBps)
+    }
+
     @Test fun unknownWireNameFallsBackToDefault() {
         assertEquals(
             VideoQualityTier.DEFAULT,
