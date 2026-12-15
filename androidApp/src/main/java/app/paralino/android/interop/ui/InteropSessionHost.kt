@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleStartEffect
 import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.extras.ClipboardGuard
 import app.paralino.android.interop.session.InteropSessionManager
@@ -199,10 +200,31 @@ fun InteropSessionHost(loggedIn: Boolean) {
         }
     }
 
-    LaunchedEffect(pendingAction) {
-        val pending: PendingSystemAction = pendingAction ?: return@LaunchedEffect
-        // 系统弹窗/权限 launcher 拉起失败（Activity 已销毁等）不能闪退：
-        // 按「未授权」回交管理器，由其通知对方并结束会话、界面明示。
+    // 本宿主是否在前台（STARTED）：主界面与唤起页各有一份
+    // 宿主，后台那份的组合仍活着。旧实现两份都拉系统弹窗，
+    // 后台那份拉起失败/被取消后按主人拒绝停会话。现只有
+    // 前台宿主认领（管理器原子认领，只一个成功）才拉起；
+    // 回到前台时补跑挂起会话自动继续。
+    var hostStarted by remember { mutableStateOf(false) }
+    LifecycleStartEffect(Unit) {
+        hostStarted = true
+        InteropSessionManager.onForegroundHostVisible()
+        onStopOrDispose { hostStarted = false }
+    }
+
+    LaunchedEffect(pendingAction, hostStarted) {
+        val head: PendingSystemAction = pendingAction ?: return@LaunchedEffect
+        if (!hostStarted) return@LaunchedEffect
+        // 拉起失败释放重排后退避重试，防同一宿主快速循环
+        // 反复拉起失败；退避期间切后台 effect 取消不认领。
+        if (head.attempt > 0) {
+            delay((2_000L * head.attempt).coerceAtMost(10_000L))
+        }
+        val pending = InteropSessionManager.claimPendingSystemAction(head)
+            ?: return@LaunchedEffect
+        // 系统弹窗/权限 launcher 拉起失败（Activity 已销毁等）
+        // 不能闪退，也不能冒充主人拒绝：释放认领重新排队，
+        // 等下一个前台宿主承接（应用在后台则挂起发唤起通知）。
         runCatching {
         when (pending.action) {
             SystemAction.PROJECTION_CAPTURE, SystemAction.PROJECTION_LIVE -> {
@@ -243,36 +265,21 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 // 使用情况访问只能本人到系统设置手动开启，代码
                 // 只跳转引导；开启后管理器周期刷新自动回传，
                 // 不走权限结果回调（那会误停会话）。
-                runCatching {
-                    context.startActivity(
-                        android.content.Intent(
-                            android.provider.Settings
-                                .ACTION_USAGE_ACCESS_SETTINGS,
-                        ),
-                    )
-                }
+                context.startActivity(
+                    android.content.Intent(
+                        android.provider.Settings
+                            .ACTION_USAGE_ACCESS_SETTINGS,
+                    ),
+                )
                 InteropSessionManager.onUsageAccessGuideShown(
                     pending.sessionKey,
                 )
             }
         }
         }.onFailure {
-            when (pending.action) {
-                SystemAction.PROJECTION_CAPTURE, SystemAction.PROJECTION_LIVE ->
-                    InteropSessionManager.onProjectionResult(
-                        sessionKey = pending.sessionKey,
-                        resultCode = Activity.RESULT_CANCELED,
-                        data = null,
-                    )
-                SystemAction.USAGE_ACCESS_SETTINGS ->
-                    InteropSessionManager.onUsageAccessGuideShown(
-                        pending.sessionKey,
-                    )
-                else -> InteropSessionManager.onPermissionResult(
-                    sessionKey = pending.sessionKey,
-                    granted = false,
-                )
-            }
+            projectionSessionKey = null
+            permissionSessionKey = null
+            InteropSessionManager.onSystemActionLaunchFailed(pending)
         }
     }
 

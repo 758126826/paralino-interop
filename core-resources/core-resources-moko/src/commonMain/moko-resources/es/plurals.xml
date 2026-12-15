@@ -80,4 +80,14 @@
         <item quantity="many">los primeros %d años</item>
         <item quantity="other">los primeros %d años</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Cada %d mes</item>
+        <item quantity="many">Cada %d meses</item>
+        <item quantity="other">Cada %d meses</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Cada %d año</item>
+        <item quantity="many">Cada %d años</item>
+        <item quantity="other">Cada %d años</item>
+    </plurals>
 </resources>

@@ -64,4 +64,12 @@
         <item quantity="one">ilk %d yıl</item>
         <item quantity="other">ilk %d yıl</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Her %d ayda bir</item>
+        <item quantity="other">Her %d ayda bir</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Her %d yılda bir</item>
+        <item quantity="other">Her %d yılda bir</item>
+    </plurals>
 </resources>

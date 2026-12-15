@@ -80,4 +80,14 @@
         <item quantity="few">перші %d роки</item>
         <item quantity="other">перші %d років</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Кожні %d місяць</item>
+        <item quantity="few">Кожні %d місяці</item>
+        <item quantity="other">Кожні %d місяців</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Кожен %d рік</item>
+        <item quantity="few">Кожні %d роки</item>
+        <item quantity="other">Кожні %d років</item>
+    </plurals>
 </resources>

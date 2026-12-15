@@ -269,12 +269,12 @@ android {
                 "nb",  // Norwegian Bokmål
                 "nl",  // Dutch
                 "pl",  // Polish
-                "pt",  // Portuguese
+                "pt",  // Portuguese (Brazil, pt-BR tag; resources in values-pt)
                 "ro",  // Romanian
                 "ru",  // Russian
                 "sk",  // Slovak
                 "sl",  // Slovenian
-                "sr",  // Serbian
+                "sr",  // Serbian (Cyrillic)
                 "sv",  // Swedish
                 "tr",  // Turkish
                 "uk",  // Ukrainian

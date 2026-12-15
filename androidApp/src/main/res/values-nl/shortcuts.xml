@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">SOS-hulp</string>
+    <string name="shortcut_sos_long">Open de SOS-hulppagina (wordt pas na bevestiging verzonden)</string>
+    <string name="shortcut_friends_short">Vrienden openen</string>
+    <string name="shortcut_friends_long">Vriendenlijst openen</string>
+</resources>

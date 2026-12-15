@@ -31,9 +31,16 @@ import androidx.core.os.LocaleListCompat
  * 不会崩溃、也不会空白。注意：androidApp 的 localeFilters 必须包含
  * "zh"，否则 zh 资源会被打包过滤掉（已加入）。
  * My Love 自有界面（法律/引导/设置顶部卡片/互通关闭说明）文案在
- * androidApp 的 strings_mylove.xml（base 英文 + values-zh 中文），
- * 切换后随资源真切换；其余语言下这部分回退英文，原界面走 moko
- * 对应语言翻译。
+ * androidApp 的 strings_mylove.xml：base 英文 + values-zh 中文 +
+ * 其余 24 种已打包语言各一份 values-<语言>（bs/ca/cs/da/de/el/es/
+ * fi/fr/hr/hu/it/nb/nl/pl/pt/ro/ru/sk/sl/sr/sv/tr/uk），与 moko
+ * 上游翻译同语言集，切换后随资源真切换，不再回退英文。
+ * locale 映射口径：上游 pt 译文是巴西葡语（você/tela/usuário），
+ * 故 tag 用 pt-BR、资源放 values-pt（pt-BR locale 按语言匹配
+ * values-pt，与 zh-CN 匹配 values-zh 同理）；nb 是挪威书面语
+ * （不是泛称 no），资源 values-nb；sr 上游是西里尔字母，资源
+ * values-sr，标签明示 ћирилица。localeFilters 保留裸语言码
+ * （pt/nb/sr/zh…），保证上述 values 目录不被打包过滤。
  */
 enum class AppLanguage(val tag: String?, val label: String) {
     ZH_CN(tag = "zh-CN", label = "简体中文"),
@@ -53,12 +60,12 @@ enum class AppLanguage(val tag: String?, val label: String) {
     NB(tag = "nb", label = "Norsk bokmål"),
     NL(tag = "nl", label = "Nederlands"),
     PL(tag = "pl", label = "Polski"),
-    PT(tag = "pt", label = "Português"),
+    PT_BR(tag = "pt-BR", label = "Português (Brasil)"),
     RO(tag = "ro", label = "Română"),
     RU(tag = "ru", label = "Русский"),
     SK(tag = "sk", label = "Slovenčina"),
     SL(tag = "sl", label = "Slovenščina"),
-    SR(tag = "sr", label = "Српски"),
+    SR(tag = "sr", label = "Српски (ћирилица)"),
     SV(tag = "sv", label = "Svenska"),
     TR(tag = "tr", label = "Türkçe"),
     UK(tag = "uk", label = "Українська"),
@@ -162,11 +169,19 @@ object AppLanguageManager {
         }
     }
 
-    /** 落盘记录的选择；记录损坏/未知时回退中文默认。 */
+    /**
+     * 落盘记录的选择；记录损坏/未知时回退中文默认。
+     * 精确 tag 对不上时按语言码兜底匹配：旧版葡语记录是 "pt"，
+     * 现 tag 为 "pt-BR"，不兜底会误判损坏而跳回中文默认；
+     * 系统同步写入的地区变体（如 de-DE）同理归到对应语言。
+     */
     private fun savedLanguage(context: Context): AppLanguage {
         val tag = prefs(context).getString(KEY_LANGUAGE, null)
         if (tag == VALUE_SYSTEM) return AppLanguage.SYSTEM
         return AppLanguage.entries.firstOrNull { it.tag == tag }
+            ?: AppLanguage.entries.firstOrNull {
+                it.tag?.substringBefore('-') == tag?.substringBefore('-')
+            }
             ?: AppLanguage.ZH_CN
     }
 

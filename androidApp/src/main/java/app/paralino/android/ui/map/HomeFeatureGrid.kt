@@ -18,7 +18,6 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -34,6 +33,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.InteropUiState
@@ -97,8 +97,12 @@ fun HomeFeatureGrid(
     // 保险库入口（功能框与设置宫格之间）：全屏打开，先过应用锁。
     var showVault by remember { mutableStateOf(false) }
     // 会话状态父级订阅一次，宫格各格与状态卡共用（原每格
-    // 各 collectAsState 一份，状态变化时八格重复订阅）。
-    val sessionState by InteropSessionManager.state.collectAsState()
+    // 各订阅一份，状态变化时八格重复订阅）。带生命周期：
+    // 本宫格在群组选择弹层里常驻组合、弹层关着也在树上，
+    // 普通 collectAsState 会在后台一直收；带生命周期切后台
+    // 停收、回前台立即同步最新一份，状态卡计数不留旧值。
+    val sessionState by InteropSessionManager.state
+        .collectAsStateWithLifecycle()
     // 常用功能置顶：本机存储，长按切换；提示一句明示结果。
     val context = LocalContext.current
     val pinStore = remember(context) { PinnedFeatureStore(context) }

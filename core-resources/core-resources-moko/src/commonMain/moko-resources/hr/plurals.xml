@@ -80,4 +80,14 @@
         <item quantity="few">prve %d godine</item>
         <item quantity="other">prvih %d godina</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Svaki %d mjesec</item>
+        <item quantity="few">Svaka %d mjeseca</item>
+        <item quantity="other">Svakih %d mjeseci</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Svaku %d godinu</item>
+        <item quantity="few">Svake %d godine</item>
+        <item quantity="other">Svakih %d godina</item>
+    </plurals>
 </resources>

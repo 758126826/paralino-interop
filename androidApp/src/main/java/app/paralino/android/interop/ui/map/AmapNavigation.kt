@@ -107,14 +107,32 @@ fun navigateToPeerInAmap(
     context: Context,
     marker: PeerMapMarker,
     myLocationWgs: LatLng?,
+): AmapNavResult = navigateToLatLngInAmap(
+    context = context,
+    destWgs = LatLng(marker.lat, marker.lng),
+    destName = marker.title.ifBlank { "对方位置" },
+    originWgs = myLocationWgs,
+)
+
+/**
+ * 导航到任意标记位置（主页地图搜索/点选标记用，任务 4）：
+ * 与导航到对方同一回退链、同一坐标口径——[destWgs] 与
+ * [originWgs] 都是 WGS-84 原始坐标，在此统一转 GCJ-02，
+ * 调用方不要预先转换（防二次偏移）。[originWgs] 为本机位置，
+ * 没有也不阻塞导航（高德用当前定位作起点）。
+ */
+fun navigateToLatLngInAmap(
+    context: Context,
+    destWgs: LatLng,
+    destName: String,
+    originWgs: LatLng?,
 ): AmapNavResult {
-    val destWgs = LatLng(marker.lat, marker.lng)
     if (!destWgs.isValidCoordinate()) return AmapNavResult.FAILED
     val destGcj = destWgs.toMapLatLng()
-    val originGcj = myLocationWgs
+    val originGcj = originWgs
         ?.takeIf { it.isValidCoordinate() }
         ?.toMapLatLng()
-    val destName = marker.title.ifBlank { "对方位置" }
+    val safeDestName = destName.ifBlank { "标记位置" }
 
     fun tryStart(uri: String, chooserTitle: String? = null): Boolean =
         try {
@@ -133,16 +151,16 @@ fun navigateToPeerInAmap(
             false
         }
 
-    if (tryStart(AmapNavUris.naviUri(destGcj, destName))) {
+    if (tryStart(AmapNavUris.naviUri(destGcj, safeDestName))) {
         return AmapNavResult.AMAP_NAVI
     }
-    if (tryStart(AmapNavUris.routeUri(destGcj, destName, originGcj))) {
+    if (tryStart(AmapNavUris.routeUri(destGcj, safeDestName, originGcj))) {
         return AmapNavResult.AMAP_ROUTE
     }
-    if (tryStart(AmapNavUris.webUri(destGcj, destName))) {
+    if (tryStart(AmapNavUris.webUri(destGcj, safeDestName))) {
         return AmapNavResult.AMAP_WEB
     }
-    if (tryStart(AmapNavUris.geoUri(destGcj, destName), "选择地图导航")) {
+    if (tryStart(AmapNavUris.geoUri(destGcj, safeDestName), "选择地图导航")) {
         return AmapNavResult.SYSTEM_CHOOSER
     }
     return AmapNavResult.FAILED

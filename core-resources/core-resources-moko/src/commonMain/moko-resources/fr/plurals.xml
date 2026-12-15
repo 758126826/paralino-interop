@@ -80,4 +80,14 @@
         <item quantity="many">les %d premières années</item>
         <item quantity="other">les %d premières années</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Tous les %d mois</item>
+        <item quantity="many">Tous les %d mois</item>
+        <item quantity="other">Tous les %d mois</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Tous les %d an</item>
+        <item quantity="many">Tous les %d ans</item>
+        <item quantity="other">Tous les %d ans</item>
+    </plurals>
 </resources>

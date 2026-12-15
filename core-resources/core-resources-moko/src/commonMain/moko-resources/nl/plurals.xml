@@ -64,4 +64,12 @@
         <item quantity="one">het eerste %d jaar</item>
         <item quantity="other">de eerste %d jaar</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Elke %d maand</item>
+        <item quantity="other">Elke %d maanden</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Elk %d jaar</item>
+        <item quantity="other">Elke %d jaar</item>
+    </plurals>
 </resources>

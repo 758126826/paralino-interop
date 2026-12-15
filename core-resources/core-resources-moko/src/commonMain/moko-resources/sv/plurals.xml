@@ -64,4 +64,12 @@
         <item quantity="one">det första %d året</item>
         <item quantity="other">de första %d åren</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Var %d månad</item>
+        <item quantity="other">Var %d månader</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Var %d år</item>
+        <item quantity="other">Var %d år</item>
+    </plurals>
 </resources>

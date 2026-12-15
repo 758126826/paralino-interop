@@ -64,4 +64,12 @@
         <item quantity="one">das erste %d Jahr</item>
         <item quantity="other">die ersten %d Jahre</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Jeden %d Monat</item>
+        <item quantity="other">Alle %d Monate</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Jedes %d Jahr</item>
+        <item quantity="other">Alle %d Jahre</item>
+    </plurals>
 </resources>

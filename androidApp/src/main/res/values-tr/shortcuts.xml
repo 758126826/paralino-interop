@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">SOS yardımı</string>
+    <string name="shortcut_sos_long">SOS yardım sayfasını aç (yalnızca onaydan sonra gönderilir)</string>
+    <string name="shortcut_friends_short">Arkadaşları aç</string>
+    <string name="shortcut_friends_long">Arkadaş listesini aç</string>
+</resources>

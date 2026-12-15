@@ -64,4 +64,12 @@
         <item quantity="one">τον πρώτο %d χρόνο</item>
         <item quantity="other">τα πρώτα %d χρόνια</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Κάθε %d μήνα</item>
+        <item quantity="other">Κάθε %d μήνες</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Κάθε %d χρόνο</item>
+        <item quantity="other">Κάθε %d χρόνια</item>
+    </plurals>
 </resources>

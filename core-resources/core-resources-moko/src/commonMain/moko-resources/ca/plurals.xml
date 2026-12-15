@@ -64,4 +64,12 @@
         <item quantity="one">el primer %d any</item>
         <item quantity="other">els primers %d anys</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Cada %d mes</item>
+        <item quantity="other">Cada %d mesos</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Cada %d any</item>
+        <item quantity="other">Cada %d anys</item>
+    </plurals>
 </resources>

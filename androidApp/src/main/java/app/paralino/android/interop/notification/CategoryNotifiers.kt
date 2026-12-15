@@ -242,6 +242,19 @@ object CategoryNotifiers {
             timeoutMs = timeoutMs,
             fullScreenIntent = fullScreen,
             alertingChannel = true,
+            deleteIntent = foregroundDismissPendingIntent(
+                context, commandId,
+            ),
+            // 拉专用唤起页而非主界面：该页 showWhenLocked
+            // 锁屏可直接显示、自带系统动作宿主（屏幕确认/
+            // 权限弹窗在此承接），且不被主界面的法律告知/
+            // 引导页挡住宿主挂载。旧实现拉主界面：锁屏时
+            // 主界面不带 showWhenLocked 被钥匙串挡住，
+            // 全屏意图拉了个寂寞；法律告知待重读时宿主
+            // loggedIn=false，系统弹窗永远拉不起来。
+            openPendingIntent = consentPromptPendingIntent(
+                context, commandId,
+            ),
         )
         if (!shown) return InteropRequestPresentation.SHOW_FAILED
         val importance = interopRequestChannelImportance(context)
@@ -378,6 +391,8 @@ object CategoryNotifiers {
         "app.paralino.android.interop.notification.COMMAND_ID"
     const val ACTION_DISMISSED =
         "app.paralino.android.interop.notification.REQUEST_DISMISSED"
+    const val ACTION_FOREGROUND_DISMISSED =
+        "app.paralino.android.interop.notification.FOREGROUND_DISMISSED"
 
     /**
      * 首次同意专用页 PendingIntent（阶段52）：显式拉
@@ -404,6 +419,26 @@ object CategoryNotifiers {
         return PendingIntent.getActivity(
             context.applicationContext,
             ("consent_prompt_" + commandId).hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
+    /** 等待打开应用提醒被划掉的 deleteIntent（回告申请方）。 */
+    private fun foregroundDismissPendingIntent(
+        context: Context,
+        commandId: String,
+    ): PendingIntent {
+        val intent = Intent(
+            context.applicationContext,
+            InteropRequestDismissReceiver::class.java,
+        ).apply {
+            action = ACTION_FOREGROUND_DISMISSED
+            putExtra(EXTRA_COMMAND_ID, commandId)
+        }
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            ("sharing_foreground_dismiss_" + commandId).hashCode(),
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
@@ -538,11 +573,19 @@ object CategoryNotifiers {
  */
 class InteropRequestDismissReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
-        if (intent.action != CategoryNotifiers.ACTION_DISMISSED) return
         val commandId = intent.getStringExtra(
             CategoryNotifiers.EXTRA_COMMAND_ID,
         ) ?: return
-        app.paralino.android.interop.session.InteropSessionManager
-            .onInteropRequestNotificationDismissed(commandId)
+        when (intent.action) {
+            CategoryNotifiers.ACTION_DISMISSED ->
+                app.paralino.android.interop.session
+                    .InteropSessionManager
+                    .onInteropRequestNotificationDismissed(commandId)
+            CategoryNotifiers.ACTION_FOREGROUND_DISMISSED ->
+                app.paralino.android.interop.session
+                    .InteropSessionManager
+                    .onSharingNeedsForegroundDismissed(commandId)
+            else -> Unit
+        }
     }
 }

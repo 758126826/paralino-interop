@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <!-- My Love custom UI strings: base=English, values-zh=Simplified Chinese (default). Other locales fall back to English here; core UI uses moko translations. -->
+    <!-- My Love custom UI strings: base=English (authoritative with values-zh Simplified Chinese, the default). All 24 other packaged languages have values-<language> machine translations; core UI uses moko translations. Keep keys/placeholders aligned across every locale when editing. -->
     <string name="mylove_language_title">语言</string>
     <string name="mylove_language_desc">点击选择 · 立即生效 · 当前：%1$s</string>
     <string name="mylove_language_select">选择语言 / Select language</string>
@@ -12,11 +12,11 @@
     <string name="mylove_consent_risk_revoke">· 可关闭/撤销：在「设置 → 长期授权管理」或共享设置里逐项关闭，关后对方立即不能再看该项，不需要对方同意；但已经保存到对方手机里的内容不会因关闭/撤销自动删除，需对方在自己保险库里删除。</string>
     <string name="mylove_consent_risk_external">· 本软件管不住软件外：对方还可能用另一台手机对着屏幕拍照、录像或录音，这类副本本软件无法阻止或收回。只同意你真正信任的人。</string>
     <string name="mylove_consent_risk_no_save">· 本次对方未申请保存：本次只能看、不能用本软件保存；但上面说的软件外拍照/录制仍无法阻止。</string>
-    <string name="mylove_consent_risk_album">· 对方可看：%1$s能翻看你授权范围内相册的照片列表和大图，包括照片里拍到的证件、银行卡、聊天截图等——查看时不打码，原样显示。\n· 打码边界：相册查看不打码；只有保存进保险库这一步默认打码敏感数字，但识别不是100%。照片本身含敏感内容时，请先想清楚再同意。</string>
-    <string name="mylove_consent_risk_album_save">· 对方可保存：%1$s能把照片保存进他手机的保险库，以后随时翻看；保存时默认先打码敏感数字，但识别不是100%，你若在设置里关过打码，保存的就是原图。</string>
-    <string name="mylove_consent_risk_screen_capture">· 对方可看：%1$s能截取你当前手机屏幕的一帧画面并看清上面的文字，包括聊天内容、通知和正在打开的应用页面；每次截屏仍弹安卓系统确认，你点允许才截。\n· 打码边界：验证码、银行卡号、身份证号、手机号、存款金额等自动打码，短信/银行/支付等敏感页面整屏屏蔽；但识别不是100%，小字、图片里的文字、变形排版可能漏掉，不能把打码当保险，你若在设置里关过敏感屏蔽则不打码。截屏前请先离开不想被看到的页面。</string>
+    <string name="mylove_consent_risk_album">· 对方可看：%1$s能翻看你授权范围内相册的照片列表和大图，包括照片里拍到的证件、银行卡、聊天截图等——查看时不打码，原样显示。\n· 打码边界：相册查看不打码；只有保存进保险库这一步默认打码敏感数字，但识别不是100%%。照片本身含敏感内容时，请先想清楚再同意。</string>
+    <string name="mylove_consent_risk_album_save">· 对方可保存：%1$s能把照片保存进他手机的保险库，以后随时翻看；保存时默认先打码敏感数字，但识别不是100%%，你若在设置里关过打码，保存的就是原图。</string>
+    <string name="mylove_consent_risk_screen_capture">· 对方可看：%1$s能截取你当前手机屏幕的一帧画面并看清上面的文字，包括聊天内容、通知和正在打开的应用页面；每次截屏仍弹安卓系统确认，你点允许才截。\n· 打码边界：验证码、银行卡号、身份证号、手机号、存款金额等自动打码，短信/银行/支付等敏感页面整屏屏蔽；但识别不是100%%，小字、图片里的文字、变形排版可能漏掉，不能把打码当保险，你若在设置里关过敏感屏蔽则不打码。截屏前请先离开不想被看到的页面。</string>
     <string name="mylove_consent_risk_screen_capture_save">· 对方可保存：截到的图能保存进%1$s手机的保险库，以后随时翻看。</string>
-    <string name="mylove_consent_risk_screen_live">· 对方可看：%1$s能实时看到你手机屏幕的连续画面——你打开什么、输入什么、收到什么通知，对方都可能看到；每次开始仍弹安卓系统确认，你点允许才开始。\n· 打码边界：敏感数字自动打码、敏感页面整屏屏蔽，但实时画面识别有间隔，新弹出的验证码/通知可能短暂露出，识别也不是100%，你若在设置里关过敏感屏蔽则不打码。共享中不要打开银行、支付、密码等页面。</string>
+    <string name="mylove_consent_risk_screen_live">· 对方可看：%1$s能实时看到你手机屏幕的连续画面——你打开什么、输入什么、收到什么通知，对方都可能看到；每次开始仍弹安卓系统确认，你点允许才开始。\n· 打码边界：敏感数字自动打码、敏感页面整屏屏蔽，但实时画面识别有间隔，新弹出的验证码/通知可能短暂露出，识别也不是100%%，你若在设置里关过敏感屏蔽则不打码。共享中不要打开银行、支付、密码等页面。</string>
     <string name="mylove_consent_risk_screen_live_save">· 对方可保存：%1$s能录制屏幕画面（无声音）保存进他手机的保险库，以后随时回看。</string>
     <string name="mylove_consent_risk_camera_front">· 对方可看：%1$s能实时看到你前置摄像头拍到的人脸、表情、身后环境和同屋的人。\n· 打码边界：摄像头画面不自动打码——镜头扫到纸面证件、银行卡、另一块屏幕上的验证码/聊天，都会被对方看清。同意前先把敏感物品移出镜头，也提醒同屋的人。</string>
     <string name="mylove_consent_risk_camera_back">· 对方可看：%1$s能实时看到你后置摄像头拍到的房间、街道、桌面和文件等周围环境。\n· 打码边界：摄像头画面不自动打码——镜头扫到纸面证件、银行卡、另一块屏幕上的验证码/聊天，都会被对方看清。同意前先把敏感物品移出镜头，也提醒在场的人。</string>

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">Ajutor SOS</string>
+    <string name="shortcut_sos_long">Deschide pagina de ajutor SOS (se trimite doar după confirmare)</string>
+    <string name="shortcut_friends_short">Deschide prietenii</string>
+    <string name="shortcut_friends_long">Deschide lista de prieteni</string>
+</resources>

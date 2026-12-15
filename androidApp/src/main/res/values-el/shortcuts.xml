@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">Βοήθεια SOS</string>
+    <string name="shortcut_sos_long">Άνοιγμα σελίδας βοήθειας SOS (αποστέλλεται μόνο μετά από επιβεβαίωση)</string>
+    <string name="shortcut_friends_short">Άνοιγμα φίλων</string>
+    <string name="shortcut_friends_long">Άνοιγμα λίστας φίλων</string>
+</resources>

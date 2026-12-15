@@ -64,4 +64,12 @@
         <item quantity="one">det første %d året</item>
         <item quantity="other">de første %d årene</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Hver %d måned</item>
+        <item quantity="other">Hver %d måneder</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Hvert %d år</item>
+        <item quantity="other">Hvert %d år</item>
+    </plurals>
 </resources>

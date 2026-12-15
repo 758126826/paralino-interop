@@ -31,9 +31,13 @@ import app.paralino.core.ui.theme.AppTheme
 import kotlinx.coroutines.delay
 
 /**
- * 首次授权专用同意页（阶段52）：应用在后台/锁屏/息屏时，
- * 互通请求通知的 fullScreenIntent 与点通知都拉起本页，
- * 直接把同意/拒绝弹窗送到主人眼前，避免因应用在后台错过。
+ * 后台唤起专用页（阶段52 首次同意 + 常设授权后台唤起）：
+ * 应用在后台/锁屏/息屏时，互通请求通知与「请打开应用
+ * 开始共享」通知的 fullScreenIntent 与点通知都拉起本页，
+ * 直接把同意/拒绝弹窗或系统确认承接送到主人眼前，
+ * 避免因应用在后台错过。常设授权免弹后摄像头/麦克风/
+ * 屏幕/截屏仍须应用在前台才能开始（系统规则），主人
+ * 打开本页后挂起会话自动继续，系统弹窗在此承接。
  *
  * 合规边界（不绕过任何系统规则）：
  * - 拉起靠系统全屏意图通知：锁屏/息屏由系统拉起本页；
@@ -71,6 +75,13 @@ class ConsentPromptActivity : AppCompatActivity() {
         setIntent(intent)
     }
 
+    override fun onResume() {
+        super.onResume()
+        // 补跑挂起会话自动继续：冷启动/锁屏拉起时 ON_START
+        // 观察者时序可能错过，回到前台明确再触发一次。
+        InteropSessionManager.onForegroundHostVisible()
+    }
+
     companion object {
         // 与 CategoryNotifiers.EXTRA_COMMAND_ID 同值：
         // 通知意图带 commandId 进来，本页暂不按 ID 过滤
@@ -85,26 +96,32 @@ private fun ConsentPromptContent(onClose: () -> Unit) {
     val state by InteropSessionManager.state.collectAsState()
     val pendingAction by
         InteropSessionManager.pendingSystemAction.collectAsState()
-    var seenIncoming by remember { mutableStateOf(false) }
+    var seenAny by remember { mutableStateOf(false) }
     var waitedTooLong by remember { mutableStateOf(false) }
 
-    // 处理完自动关页：同意/拒绝/超时后 incoming 清空，等系统
-    // 授权动作（截屏/屏幕系统确认、权限弹窗）与结果提示也
-    // 处理完再 finish；宽限 2.5 秒防同意后系统动作异步到达
-    // 前误关（误关会丢 MediaProjection 系统弹窗）。
-    LaunchedEffect(state.incoming?.commandId, pendingAction, state.notice) {
-        if (state.incoming != null) {
-            seenIncoming = true
+    // 正在处理：待确认请求 / 同意在途 / 系统确认待承接 /
+    // 已同意共享中。任一存在都不自动关页——旧实现只看
+    // incoming，同意后授权投递稍慢就关页回后台，随后
+    // 摄像头/屏幕又挂起等再次打开，主人像被晾着。
+    val busy = state.incoming != null || pendingAction != null ||
+        state.consentProcessing || state.sharing.isNotEmpty()
+
+    // 处理完自动关页：全部清空且无结果提示后宽限 2.5 秒
+    // 再 finish，防系统动作异步到达前误关（误关会丢
+    // MediaProjection 系统弹窗）。
+    LaunchedEffect(busy, state.notice) {
+        if (busy) {
+            seenAny = true
             return@LaunchedEffect
         }
-        if (seenIncoming && pendingAction == null && state.notice == null) {
+        if (seenAny && state.notice == null) {
             delay(2_500)
             onClose()
         }
     }
-    // 冷启动点通知进来：管理器要先拉命令，incoming 可能晚到；
-    // 等满 10 秒仍没有待确认请求（已处理/已过期/旧通知），
-    // 明示并可手动关闭，不留空白页挂着。
+    // 冷启动点通知进来：管理器要先拉命令，请求/挂起会话
+    // 可能晚到；等满 10 秒仍什么都没有（已处理/已过期/
+    // 旧通知），明示并可手动关闭，不留空白页挂着。
     LaunchedEffect(Unit) {
         delay(10_000)
         waitedTooLong = true
@@ -116,22 +133,34 @@ private fun ConsentPromptContent(onClose: () -> Unit) {
             .background(Color(0xFFFAF7F2)),
         contentAlignment = Alignment.Center,
     ) {
-        if (state.incoming == null && pendingAction == null) {
+        if (state.incoming == null) {
             Column(
                 modifier = Modifier.padding(horizontal = 32.dp),
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = if (waitedTooLong && !seenIncoming) {
-                        "没有待确认的互通请求\n" +
-                            "（可能已处理或已过期，不处理按拒绝）"
-                    } else {
-                        "互通请求 · 正在打开确认…"
+                    text = when {
+                        pendingAction != null ->
+                            "请在系统弹窗中点允许\n" +
+                                "点允许后自动开始，不用重新请求"
+                        state.consentProcessing ->
+                            "已同意，正在开始…\n" +
+                                "请保持本页打开，系统弹窗出现时点允许"
+                        state.sharing.isNotEmpty() ->
+                            "共享处理中/已开始\n" +
+                                "可关闭本页，关闭不停止已开始的共享；" +
+                                "共享状态在通知栏和应用内常驻条明示"
+                        waitedTooLong && !seenAny ->
+                            "没有待确认的互通请求\n" +
+                                "（可能已处理或已过期，不处理按拒绝）"
+                        else -> "互通请求 · 正在打开确认…"
                     },
                     fontSize = 16.sp,
                     textAlign = TextAlign.Center,
                 )
-                if (waitedTooLong && !seenIncoming) {
+                if (state.sharing.isNotEmpty() ||
+                    (waitedTooLong && !seenAny)
+                ) {
                     Spacer(modifier = Modifier.height(16.dp))
                     TextButton(onClick = onClose) { Text("关闭") }
                 }

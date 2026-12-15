@@ -272,6 +272,14 @@ data class InteropUiState(
      * 小字旁显示「重试保存长期授权」按钮，点后重新走保存全链路。
      */
     val standingRetryPeerId: String? = null,
+    /**
+     * 主人已在同意页点「同意」、授权生成/投递还在途。唤起页
+     * 据此不提前 finish：旧实现同意后 incoming 立刻清空，
+     * 宽限 2.5 秒一到就关页回后台，grant/ready 随后到达时
+     * 应用已在后台，摄像头/屏幕又被挂起等再次打开应用，
+     * 主人明明刚同意却像没反应。
+     */
+    val consentProcessing: Boolean = false,
 )
 
 /** 需要宿主 Activity 承接的系统动作（系统弹窗/权限申请不能绕过）。 */
@@ -286,7 +294,20 @@ enum class SystemAction {
     USAGE_ACCESS_SETTINGS,
 }
 
-data class PendingSystemAction(val action: SystemAction, val sessionKey: String)
+/**
+ * 待宿主承接的系统动作。[id] 每次入队/释放重发都不同，
+ * 宿主 effect 据此重新触发；[attempt] 为拉起失败后释放
+ * 重发的轮次。同一时刻只允许一个前台宿主认领（claim），
+ * 主界面宿主与唤起页宿主同时存在时绝不双拉系统弹窗——
+ * 旧实现两边各拉一次，一边取消的结果回交后把已同意的
+ * 会话误判「未同意系统授权」直接停掉。
+ */
+data class PendingSystemAction(
+    val action: SystemAction,
+    val sessionKey: String,
+    val id: Long = 0L,
+    val attempt: Int = 0,
+)
 
 /** 请求载荷：经 relay 命令队列送达，EC 签名防冒充（理由只在签名载荷内）。 */
 @Serializable
@@ -404,9 +425,6 @@ object InteropSessionManager {
      */
     private const val FOREGROUND_WAIT_MS = 5 * 60 * 1000L
 
-    /** 同一对方同一功能等待提醒的最小间隔，防自动监测反复轰炸。 */
-    private const val FOREGROUND_NOTIFY_MIN_INTERVAL_MS = 10 * 60 * 1000L
-
     /** 对方授权镜像 prefs（peerDeviceId → wireName 逗号串），仅图标显示用。 */
     private const val PEER_STANDING_PREFS = "interop_peer_standing_mirror"
     // 阶段 F：WS 长连接优先，轮询兜底——有未决/进行中会话 1.5s，空闲 4s。
@@ -443,9 +461,21 @@ object InteropSessionManager {
         },
     )
 
+    /**
+     * 待承接系统动作队列（队头经 [pendingSystemAction] 发布）。
+     * 旧实现单槽：两个会话先后挂起回前台（或权限后接屏幕
+     * 确认）时后者覆盖前者，前者永远等不到系统弹窗、无超时
+     * 无提示，申请方只看到干等。现排队逐个承接；认领后进
+     * [inFlightSystemActions]，结果回来必须与认领记录对上
+     * 才生效，迟到/重复的取消结果不再误杀会话。
+     */
     private val _pendingSystemAction = MutableStateFlow<PendingSystemAction?>(null)
     val pendingSystemAction: StateFlow<PendingSystemAction?> =
         _pendingSystemAction.asStateFlow()
+    private val pendingSystemActionQueue = ArrayDeque<PendingSystemAction>()
+    private val inFlightSystemActions =
+        ConcurrentHashMap<String, PendingSystemAction>()
+    private val systemActionSeq = java.util.concurrent.atomic.AtomicLong(0L)
 
     @Volatile
     private var appContext: Context? = null
@@ -535,6 +565,13 @@ object InteropSessionManager {
         var appsJob: Job? = null,
         /** 使用情况访问引导页是否已为本会话拉起过（防反复跳转）。 */
         @Volatile var appsGuideShown: Boolean = false,
+        /**
+         * 使用情况访问设置页拉起时刻（0=未拉起/已开启）：
+         * 主人在系统设置里找开关期间应用在后台，后台满
+         * 2 分钟自动关闭不得误杀本会话（5 分钟内豁免，
+         * 开启后周期刷新自动回传并清零）。
+         */
+        @Volatile var usageGuideOpenedAtMs: Long = 0L,
         /** 对方已回 ready（发起方会话密钥就绪，可接收数据）。 */
         @Volatile var peerReady: Boolean = false,
         /** 共享方：对方已 ack 的 kind；发起方：本机已 ack 的 kind。 */
@@ -2239,6 +2276,11 @@ object InteropSessionManager {
             ) {
                 continue
             }
+            // 等待主人打开应用的挂起会话由自己的 5 分钟
+            // 等待上限治理：旧实现 sharingStarted 已置位，
+            // 申请方心跳一断 90 秒就被本看门狗误杀，与
+            // 「最长等约 5 分钟」明示矛盾。
+            if (session.waitingForForeground) continue
             val notEntered = !session.sharingStarted &&
                 session.approvedAtMs > 0L &&
                 now - session.approvedAtMs > 90_000L
@@ -2628,9 +2670,6 @@ object InteropSessionManager {
     /** 未处理再次提醒已发阶段（commandId+阶段），防轮询重复轰炸。 */
     private val remindedStages = mutableSetOf<String>()
 
-    /** 等待打开应用提醒上次发出时刻（peer|scope → ms），防轰炸。 */
-    private val foregroundNotifyAtMs = ConcurrentHashMap<String, Long>()
-
     private val peerEphemeralKeys = ConcurrentHashMap<String, String>()
     private val incomingQueue = mutableListOf<IncomingRequestUi>()
 
@@ -2716,7 +2755,13 @@ object InteropSessionManager {
             CategoryNotifiers.cancelInteropRequest(context(), incoming.commandId)
         }
         promoteNextIncoming()
+        // 唤起页据此不提前 finish（见 InteropUiState
+        // .consentProcessing）：授权生成/投递完成前保持
+        // 前台，grant/ready 到达直接开始，不再关页回
+        // 后台又挂起等再次打开。
+        _state.update { it.copy(consentProcessing = true) }
         managerScope.launch {
+            try {
             runCatching {
                 val existingGrant = rawStandingGrant(session.peerDeviceId)
                 if (SharingFeatureSwitches.hasExplicitClosures(existingGrant)) {
@@ -2766,6 +2811,9 @@ object InteropSessionManager {
             }.onFailure { error ->
                 notice("同意失败：${error.message ?: "请重试"}")
                 reportReceipt(session.commandId, "FAILED", "approve failed")
+            }
+            } finally {
+                _state.update { it.copy(consentProcessing = false) }
             }
         }
     }
@@ -3375,6 +3423,15 @@ object InteropSessionManager {
                     if (session.waitingForForeground) {
                         return@launch
                     }
+                    // 启动瞬间切后台被系统拒绝（前台服务/系统
+                    // 弹窗拉不起）：转挂起等主人打开应用自动
+                    // 继续，不回错误打死已授权会话。
+                    if (!isAppInForeground() &&
+                        needsForegroundToStart(session) &&
+                        parkForForeground(session)
+                    ) {
+                        return@launch
+                    }
                     val reason = "${scopeTitle(session.scope)}启动失败：" +
                         (error.message ?: "未知错误")
                     diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
@@ -3390,6 +3447,162 @@ object InteropSessionManager {
         ProcessLifecycleOwner.get().lifecycle.currentState
             .isAtLeast(Lifecycle.State.STARTED)
     }.getOrDefault(false)
+
+    // ------------------------------------------------ 系统动作队列
+
+    private fun publishPendingSystemActionLocked() {
+        _pendingSystemAction.value = pendingSystemActionQueue.firstOrNull()
+    }
+
+    /**
+     * 系统动作入队（MediaProjection 确认/运行时权限/使用
+     * 情况设置）。同会话同动作去重；入队即明示申请方
+     * 「对方正在处理系统确认」，不让申请方干等无状态。
+     * 看门狗：15 秒仍无人认领（主界面被法律告知/引导页
+     * 挡住、宿主未挂载、应用已被切后台等），发唤起通知
+     * 拉专用唤起页承接（该页自带宿主），并刷新申请方
+     * 等待文案；绝不把「弹窗没拉起来」冒充主人拒绝。
+     */
+    private fun enqueueSystemAction(session: Session, action: SystemAction) {
+        val pending = PendingSystemAction(
+            action = action,
+            sessionKey = session.key,
+            id = systemActionSeq.incrementAndGet(),
+        )
+        val added = synchronized(pendingSystemActionQueue) {
+            val duplicate = pendingSystemActionQueue.any {
+                it.sessionKey == session.key && it.action == action
+            } || inFlightSystemActions[session.key]?.action == action
+            if (!duplicate) {
+                pendingSystemActionQueue.addLast(pending)
+                publishPendingSystemActionLocked()
+            }
+            !duplicate
+        }
+        if (!added) return
+        managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "session.waiting-foreground",
+                        sessionKey = session.commandId,
+                        text = "对方已同意，正在等待对方在手机上完成" +
+                            "系统确认（${scopeTitle(session.scope)}），" +
+                            "点允许后自动开始，请稍候",
+                    ),
+                    quiet = true,
+                )
+            }
+            delay(15_000)
+            val stillQueued = synchronized(pendingSystemActionQueue) {
+                pendingSystemActionQueue.any { it.id == pending.id }
+            }
+            if (!stillQueued || sessions[session.key] !== session ||
+                session.stopped.get() ||
+                // 只是排在另一个系统弹窗后面：宿主正在承接，
+                // 轮到即拉起，不发唤起通知打扰主人。
+                inFlightSystemActions.isNotEmpty()
+            ) {
+                return@launch
+            }
+            // 无人认领：唤起页承接。通知呈现如实回告申请方。
+            val presentation = notifyNeedsForeground(
+                session, reminder = true,
+            )
+            sendWaitingForForeground(session, presentation)
+        }
+    }
+
+    /**
+     * 前台宿主认领队头系统动作：只有一个宿主能认领成功，
+     * 其余宿主（后台主界面/另一页）拿到 null 直接返回，
+     * 不双拉系统弹窗。宿主须先确认自己处于 STARTED
+     * 才调用（后台宿主拉弹窗会被系统拦下，旧实现把
+     * 拉起失败当主人拒绝停会话）。
+     */
+    fun claimPendingSystemAction(
+        pending: PendingSystemAction,
+    ): PendingSystemAction? = synchronized(pendingSystemActionQueue) {
+        val head = pendingSystemActionQueue.firstOrNull()
+        if (head == null || head.id != pending.id) {
+            null
+        } else {
+            pendingSystemActionQueue.removeFirst()
+            inFlightSystemActions[head.sessionKey] = head
+            publishPendingSystemActionLocked()
+            head
+        }
+    }
+
+    /**
+     * 宿主拉起系统弹窗失败（Activity 已销毁/被系统拦）：
+     * 释放认领重新排队等下一个前台宿主，绝不按主人拒绝
+     * 处理。重发带新 id，宿主 effect 重新触发；应用已在
+     * 后台时同时挂起会话发唤起通知，主人打开后自动继续
+     * （系统确认仍须主人亲手点）。
+     */
+    fun onSystemActionLaunchFailed(pending: PendingSystemAction) {
+        val session = sessions[pending.sessionKey]
+        synchronized(pendingSystemActionQueue) {
+            if (inFlightSystemActions[pending.sessionKey]?.id ==
+                pending.id
+            ) {
+                inFlightSystemActions.remove(pending.sessionKey)
+                if (session != null && !session.stopped.get()) {
+                    pendingSystemActionQueue.addFirst(
+                        pending.copy(
+                            id = systemActionSeq.incrementAndGet(),
+                            attempt = pending.attempt + 1,
+                        ),
+                    )
+                }
+                publishPendingSystemActionLocked()
+            }
+        }
+        if (session != null && !session.stopped.get() &&
+            !isAppInForeground()
+        ) {
+            parkForForeground(session)
+        }
+    }
+
+    /** 结果回来时摘除认领记录；对不上（迟到/重复）返回 null。 */
+    private fun takeInFlightSystemAction(
+        sessionKey: String,
+        actions: Set<SystemAction>,
+    ): PendingSystemAction? {
+        val inFlight = inFlightSystemActions[sessionKey]
+        if (inFlight == null || inFlight.action !in actions) return null
+        inFlightSystemActions.remove(sessionKey)
+        return inFlight
+    }
+
+    /** 会话结束时清掉其排队/认领中的系统动作，不留僵尸弹窗。 */
+    private fun clearSystemActionsFor(sessionKey: String) {
+        synchronized(pendingSystemActionQueue) {
+            pendingSystemActionQueue.removeAll {
+                it.sessionKey == sessionKey
+            }
+            inFlightSystemActions.remove(sessionKey)
+            publishPendingSystemActionLocked()
+        }
+    }
+
+    private fun hasPendingSystemAction(sessionKey: String): Boolean =
+        inFlightSystemActions.containsKey(sessionKey) ||
+            synchronized(pendingSystemActionQueue) {
+                pendingSystemActionQueue.any { it.sessionKey == sessionKey }
+            }
+
+    /**
+     * 前台宿主已可见（主界面/唤起页 onResume 或宿主进入
+     * STARTED）：补跑挂起会话自动继续，兜底 ON_START
+     * 观察者注册竞态/唤起页冷启动时序。
+     */
+    fun onForegroundHostVisible() {
+        resumeWaitingForForegroundSessions()
+    }
 
     /**
      * 本功能开始采集是否必须应用在前台（阶段50-4，系统规则，
@@ -3516,31 +3729,60 @@ object InteropSessionManager {
         return true
     }
 
-    /** 发等待提醒（同对方同功能节流，防自动请求轰炸主人）。 */
+    /**
+     * 发等待提醒。每次新请求挂起都提醒：旧实现同对方同
+     * 功能 10 分钟节流，第二次请求起不再弹通知、却回告
+     * 申请方「已提醒」，主人根本不知道要打开应用——
+     * 反复测试/重新请求时必现「后台无法调用」。同会话
+     * 内只在挂起时 + 60 秒提醒一次（parkForForeground
+     * 守卫），不会同一请求轰炸。
+     */
     private fun notifyNeedsForeground(
         session: Session,
         reminder: Boolean,
     ): CategoryNotifiers.InteropRequestPresentation {
-        val throttleKey = session.peerDeviceId + "|" + session.scope.wireName
         val now = System.currentTimeMillis()
-        val lastAt = foregroundNotifyAtMs[throttleKey] ?: 0L
-        if (!reminder &&
-            now - lastAt < FOREGROUND_NOTIFY_MIN_INTERVAL_MS
-        ) {
-            // 刚提醒过：不再弹，但如实告诉申请方已提醒过。
-            return CategoryNotifiers.InteropRequestPresentation.HEADS_UP
-        }
-        foregroundNotifyAtMs[throttleKey] = now
+        // 系统动作看门狗路径没有等待截止时刻：通知至少
+        // 保留一个等待窗口，不能 1 秒就过期消失。
+        val expiresAtMs = session.foregroundWaitDeadlineMs
+            .takeIf { it > now } ?: (now + FOREGROUND_WAIT_MS)
         return runCatching {
             CategoryNotifiers.notifySharingNeedsForeground(
                 context = context(),
                 commandId = session.commandId,
                 scopeTitle = scopeTitle(session.scope),
-                expiresAtMs = session.foregroundWaitDeadlineMs,
+                expiresAtMs = expiresAtMs,
                 reminder = reminder,
             )
         }.getOrElse {
             CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+        }
+    }
+
+    /**
+     * 等待提醒被主人划掉（deleteIntent）：回告申请方
+     * 「划掉未处理、不等于拒绝」，会话继续挂起等打开
+     * 应用，60 秒提醒照常重发。
+     */
+    fun onSharingNeedsForegroundDismissed(commandId: String) {
+        val session = sessions.values.firstOrNull {
+            !it.outgoing && it.commandId == commandId &&
+                it.waitingForForeground
+        } ?: return
+        managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "session.waiting-foreground",
+                        sessionKey = session.commandId,
+                        text = "对方划掉了打开应用的提醒（不等于拒绝）；" +
+                            "请提醒对方打开应用，打开后自动开始" +
+                            scopeTitle(session.scope),
+                    ),
+                    quiet = true,
+                )
+            }
         }
     }
 
@@ -3566,6 +3808,11 @@ object InteropSessionManager {
                 .NO_NOTIFICATION_PERMISSION ->
                 "对方应用在后台，且对方没给通知权限、提醒没能弹出；" +
                     "请提醒对方打开应用，打开后自动开始$title"
+            CategoryNotifiers.InteropRequestPresentation
+                .CHANNEL_LOW_IMPORTANCE ->
+                "对方应用在后台，且对方把互通提醒调低了、" +
+                    "提醒可能没弹出；请提醒对方打开应用，" +
+                    "打开后自动开始$title"
             else ->
                 "对方应用在后台，提醒可能没弹出；" +
                     "请提醒对方打开应用，打开后自动开始$title"
@@ -3592,47 +3839,59 @@ object InteropSessionManager {
         }
         if (waiting.isEmpty()) return
         managerScope.launch {
-            delay(350)
-            for (session in waiting) {
-                if (sessions[session.key] !== session ||
-                    !session.waitingForForeground || session.stopped.get()
-                ) {
-                    continue
-                }
+            // 多轮重试：旧实现只在 350ms 查一次前台，锁屏
+            // 全屏意图拉起/解锁动画/窗口未真正可见时查到
+            // 非前台就放弃，再无重试，主人打开了也不开始。
+            // 仍在后台则保持挂起等下一次 ON_START/宿主可见。
+            for (attemptDelayMs in listOf(350L, 1_200L, 2_500L)) {
+                delay(attemptDelayMs)
                 if (!isAppInForeground()) continue
-                session.waitingForForeground = false
-                session.foregroundWaitJob?.cancel()
-                session.foregroundWaitJob = null
-                runCatching {
-                    CategoryNotifiers.cancelSharingNeedsForeground(
-                        context(), session.commandId,
-                    )
-                }
-                session.lastViewerSeenMs = System.currentTimeMillis()
-                diag(
-                    session, DiagStage.COLLECTING,
-                    detail = "主人已打开应用，正在自动开始" +
-                        scopeTitle(session.scope),
-                )
-                audit(
-                    session.peerDeviceId, session.scope,
-                    AuditAction.STARTED,
-                    "主人打开应用，自动开始${scopeTitle(session.scope)}",
-                )
-                managerScope.launch {
-                    sendSessionData(
-                        session,
-                        SessionDataMessage(
-                            kind = "session.foreground-resumed",
-                            sessionKey = session.commandId,
-                            text = "对方已打开应用，正在自动开始" +
-                                scopeTitle(session.scope) + "…",
-                        ),
-                        quiet = true,
-                    )
-                }
-                startSharingSessionGuarded(session)
+                resumeWaitingSessionsNow(waiting)
+                break
             }
+        }
+    }
+
+    private fun resumeWaitingSessionsNow(waiting: List<Session>) {
+        for (session in waiting) {
+            if (sessions[session.key] !== session ||
+                !session.waitingForForeground || session.stopped.get()
+            ) {
+                continue
+            }
+            if (!isAppInForeground()) continue
+            session.waitingForForeground = false
+            session.foregroundWaitJob?.cancel()
+            session.foregroundWaitJob = null
+            runCatching {
+                CategoryNotifiers.cancelSharingNeedsForeground(
+                    context(), session.commandId,
+                )
+            }
+            session.lastViewerSeenMs = System.currentTimeMillis()
+            diag(
+                session, DiagStage.COLLECTING,
+                detail = "主人已打开应用，正在自动开始" +
+                    scopeTitle(session.scope),
+            )
+            audit(
+                session.peerDeviceId, session.scope,
+                AuditAction.STARTED,
+                "主人打开应用，自动开始${scopeTitle(session.scope)}",
+            )
+            managerScope.launch {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "session.foreground-resumed",
+                        sessionKey = session.commandId,
+                        text = "对方已打开应用，正在自动开始" +
+                            scopeTitle(session.scope) + "…",
+                    ),
+                    quiet = true,
+                )
+            }
+            startSharingSessionGuarded(session)
         }
     }
 
@@ -3762,8 +4021,7 @@ object InteropSessionManager {
                     DiagCode.PERMISSION_PENDING,
                     "等待本机在系统弹窗中点「立即开始」",
                 )
-                _pendingSystemAction.value =
-                    PendingSystemAction(SystemAction.PROJECTION_CAPTURE, session.key)
+                enqueueSystemAction(session, SystemAction.PROJECTION_CAPTURE)
                 // 不弹应用提示框：直接弹安卓系统截屏确认
                 // （系统规则保留），点「立即开始」才截。
             }
@@ -3773,8 +4031,7 @@ object InteropSessionManager {
                     DiagCode.PERMISSION_PENDING,
                     "等待本机在安卓系统弹窗中点「立即开始」",
                 )
-                _pendingSystemAction.value =
-                    PendingSystemAction(SystemAction.PROJECTION_LIVE, session.key)
+                enqueueSystemAction(session, SystemAction.PROJECTION_LIVE)
                 // 同截屏：只弹安卓系统确认，不弹应用提示框。
             }
             ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK -> {
@@ -3788,8 +4045,7 @@ object InteropSessionManager {
                         DiagCode.PERMISSION_PENDING,
                         "等待本机允许摄像头权限",
                     )
-                    _pendingSystemAction.value =
-                        PendingSystemAction(SystemAction.CAMERA_PERMISSION, session.key)
+                    enqueueSystemAction(session, SystemAction.CAMERA_PERMISSION)
                 }
             }
             ConsentScope.MIC_LIVE -> {
@@ -3801,8 +4057,7 @@ object InteropSessionManager {
                         DiagCode.PERMISSION_PENDING,
                         "等待本机允许麦克风权限",
                     )
-                    _pendingSystemAction.value =
-                        PendingSystemAction(SystemAction.MIC_PERMISSION, session.key)
+                    enqueueSystemAction(session, SystemAction.MIC_PERMISSION)
                 }
             }
             ConsentScope.ALBUM_READ -> {
@@ -3813,8 +4068,7 @@ object InteropSessionManager {
                         DiagCode.PERMISSION_PENDING,
                         "等待本机允许读取照片",
                     )
-                    _pendingSystemAction.value =
-                        PendingSystemAction(SystemAction.ALBUM_PERMISSION, session.key)
+                    enqueueSystemAction(session, SystemAction.ALBUM_PERMISSION)
                 } else {
                     sendAlbumIndex(session)
                 }
@@ -3831,8 +4085,7 @@ object InteropSessionManager {
                         DiagCode.PERMISSION_PENDING,
                         "等待本机允许定位权限",
                     )
-                    _pendingSystemAction.value =
-                        PendingSystemAction(SystemAction.LOCATION_PERMISSION, session.key)
+                    enqueueSystemAction(session, SystemAction.LOCATION_PERMISSION)
                 }
             }
             ConsentScope.DEVICE_STATUS -> startDeviceStatusSharing(session)
@@ -3850,7 +4103,15 @@ object InteropSessionManager {
     /** 宿主系统弹窗结果回调（MediaProjection）。 */
     fun onProjectionResult(sessionKey: String, resultCode: Int, data: Intent?) {
         val session = sessions[sessionKey] ?: return
-        _pendingSystemAction.value = null
+        // 只认认领记录对得上的结果：迟到/重复的取消（旧宿主
+        // 双拉、会话已重开）绝不误判主人未同意停掉会话。
+        takeInFlightSystemAction(
+            sessionKey,
+            setOf(
+                SystemAction.PROJECTION_CAPTURE,
+                SystemAction.PROJECTION_LIVE,
+            ),
+        ) ?: return
         if (data == null) {
             managerScope.launch {
                 diag(
@@ -3864,6 +4125,18 @@ object InteropSessionManager {
             return
         }
         managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "session.foreground-resumed",
+                        sessionKey = session.commandId,
+                        text = "对方已在系统弹窗点允许，正在开始" +
+                            scopeTitle(session.scope) + "…",
+                    ),
+                    quiet = true,
+                )
+            }
             runCatching {
                 prepareScreenRuntime(session)
                 // 准备期（拉权益等网络等待）会话可能已被停止：
@@ -3926,6 +4199,12 @@ object InteropSessionManager {
                         context(), resultCode, data, session.peerDeviceId,
                     )
                     if (!captureStarted) {
+                        // 点允许后切了后台被系统拒绝：挂起等打开
+                        // 应用后重新走系统确认（授权结果不可复用，
+                        // 必须重新弹），不打死已授权会话。
+                        if (parkForForeground(session)) {
+                            return@runCatching
+                        }
                         sendSessionError(
                             session,
                             "对方截屏启动被系统拒绝（请保持应用在前台后重新请求）",
@@ -3985,6 +4264,11 @@ object InteropSessionManager {
                     audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始屏幕共享")
                 }
             }.onFailure { error ->
+                // 已切后台被系统拒绝：挂起等打开应用后重新
+                // 走系统确认自动继续，不打死已授权会话。
+                if (!session.started && parkForForeground(session)) {
+                    return@launch
+                }
                 val reason = "屏幕共享启动失败：${error.message ?: "未知错误"}"
                 diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
                 notice("$reason（已通知对方）")
@@ -4046,8 +4330,16 @@ object InteropSessionManager {
     /** 宿主运行时权限结果回调。 */
     fun onPermissionResult(sessionKey: String, granted: Boolean) {
         val session = sessions[sessionKey] ?: return
-        val action = _pendingSystemAction.value?.action
-        _pendingSystemAction.value = null
+        // 只认认领记录对得上的结果（同 onProjectionResult）。
+        val action = takeInFlightSystemAction(
+            sessionKey,
+            setOf(
+                SystemAction.CAMERA_PERMISSION,
+                SystemAction.MIC_PERMISSION,
+                SystemAction.ALBUM_PERMISSION,
+                SystemAction.LOCATION_PERMISSION,
+            ),
+        )?.action ?: return
         managerScope.launch {
             // 旧实现此协程无任何兜底：权限刚授予后启动摄像头/麦克风
             // 任一异常（前台服务被拒、native 初始化失败）直接闪退被看方。
@@ -4059,6 +4351,15 @@ object InteropSessionManager {
                         hasPermission(Manifest.permission.CAMERA)
                     SystemAction.MIC_PERMISSION ->
                         hasPermission(Manifest.permission.RECORD_AUDIO)
+                    SystemAction.ALBUM_PERMISSION ->
+                        AlbumAccessManager(context()).permissionState() !=
+                            AlbumPermissionState.NONE
+                    SystemAction.LOCATION_PERMISSION ->
+                        hasPermission(
+                            Manifest.permission.ACCESS_FINE_LOCATION,
+                        ) || hasPermission(
+                            Manifest.permission.ACCESS_COARSE_LOCATION,
+                        )
                     else -> true
                 }
                 if (!reallyGranted) {
@@ -4086,6 +4387,11 @@ object InteropSessionManager {
                     else -> Unit
                 }
             }.onFailure { error ->
+                // 授权后切后台启动被拒：挂起等打开应用自动
+                // 继续，不打死已授权会话。
+                if (!session.started && parkForForeground(session)) {
+                    return@launch
+                }
                 val reason = "${scopeTitle(session.scope)}启动失败：" +
                     (error.message ?: "未知错误")
                 diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
@@ -4110,8 +4416,7 @@ object InteropSessionManager {
                 session, DiagStage.COLLECTING, DiagCode.PERMISSION_PENDING,
                 "等待本机允许摄像头权限",
             )
-            _pendingSystemAction.value =
-                PendingSystemAction(SystemAction.CAMERA_PERMISSION, session.key)
+            enqueueSystemAction(session, SystemAction.CAMERA_PERMISSION)
             notice("请允许摄像头权限后自动开始共享")
             return
         }
@@ -4212,8 +4517,7 @@ object InteropSessionManager {
                 session, DiagStage.COLLECTING, DiagCode.PERMISSION_PENDING,
                 "等待本机允许麦克风权限",
             )
-            _pendingSystemAction.value =
-                PendingSystemAction(SystemAction.MIC_PERMISSION, session.key)
+            enqueueSystemAction(session, SystemAction.MIC_PERMISSION)
             notice("请允许麦克风权限后自动开始共享")
             return
         }
@@ -4618,9 +4922,16 @@ object InteropSessionManager {
 
     /** 宿主已拉起/尝试拉起使用情况访问设置页，清待办防重复跳转。 */
     fun onUsageAccessGuideShown(sessionKey: String) {
-        if (_pendingSystemAction.value?.sessionKey == sessionKey) {
-            _pendingSystemAction.value = null
-        }
+        takeInFlightSystemAction(
+            sessionKey,
+            setOf(SystemAction.USAGE_ACCESS_SETTINGS),
+        ) ?: return
+        // 主人去系统设置找开关期间应用在后台：记时刻，
+        // 后台 2 分钟自动关闭 5 分钟内豁免本会话，
+        // 开启后周期刷新自动回传（sendAppsSnapshotInternal
+        // 查到权限即清零）。
+        sessions[sessionKey]?.usageGuideOpenedAtMs =
+            System.currentTimeMillis()
     }
 
     /** 发起方点「发送开启引导」：请对方手机拉起系统设置引导页。 */
@@ -4670,9 +4981,7 @@ object InteropSessionManager {
                     "查看应用情况需要先开启系统「使用情况访问」：" +
                         "在打开的设置页找到 My Love 并允许，开启后自动回传",
                 )
-                _pendingSystemAction.value = PendingSystemAction(
-                    SystemAction.USAGE_ACCESS_SETTINGS, session.key,
-                )
+                enqueueSystemAction(session, SystemAction.USAGE_ACCESS_SETTINGS)
             }
             sendSessionData(
                 session,
@@ -4685,6 +4994,7 @@ object InteropSessionManager {
             )
             return
         }
+        session.usageGuideOpenedAtMs = 0L
         val begin = provider.beginSession(session.peerDeviceId, ticket)
         if (begin.isFailure) {
             diag(
@@ -5793,9 +6103,7 @@ object InteropSessionManager {
                         "对方请你开启系统「使用情况访问」：" +
                             "在打开的设置页找到 My Love 并允许，开启后自动回传",
                     )
-                    _pendingSystemAction.value = PendingSystemAction(
-                        SystemAction.USAGE_ACCESS_SETTINGS, session.key,
-                    )
+                    enqueueSystemAction(session, SystemAction.USAGE_ACCESS_SETTINGS)
                 }
             }
             "apps.error" -> {
@@ -7029,8 +7337,15 @@ object InteropSessionManager {
                 // 等待主人打开应用的已授权会话同理：还没开始
                 // 采集，等待本身就是后台状态，由它自己的
                 // 5 分钟等待上限治理，不被 2 分钟误杀。
+                // 主人正在系统弹窗/权限/使用情况设置里处理
+                // 确认时应用同样在后台，也不得误杀（设置页
+                // 5 分钟内豁免，开启后自动回传）。
                 session.approvedAtMs > 0L &&
-                    !session.waitingForForeground
+                    !session.waitingForForeground &&
+                    !hasPendingSystemAction(session.key) &&
+                    !(session.usageGuideOpenedAtMs > 0L &&
+                        System.currentTimeMillis() -
+                        session.usageGuideOpenedAtMs < 5 * 60_000L)
             }
         }
         if (targets.isEmpty()) return
@@ -7594,6 +7909,9 @@ object InteropSessionManager {
         runCatching { session.viewerHeartbeatJob?.cancel() }
         runCatching { session.grantResendJob?.cancel() }
         runCatching { session.foregroundWaitJob?.cancel() }
+        // 清排队/认领中的系统动作：旧实现不清，会话停了
+        // 系统弹窗还会迟到弹出，主人点了也无会话承接。
+        clearSystemActionsFor(session.key)
         if (session.waitingForForeground) {
             session.waitingForForeground = false
             runCatching {

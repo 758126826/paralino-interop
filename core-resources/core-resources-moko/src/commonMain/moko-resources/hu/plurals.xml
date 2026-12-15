@@ -64,4 +64,12 @@
         <item quantity="one">az első %d évre</item>
         <item quantity="other">az első %d évre</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Minden %d hónapban</item>
+        <item quantity="other">Minden %d hónapban</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Minden %d évben</item>
+        <item quantity="other">Minden %d évben</item>
+    </plurals>
 </resources>

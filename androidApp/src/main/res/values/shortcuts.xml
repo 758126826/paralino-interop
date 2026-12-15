@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="shortcut_sos_short">SOS 求助</string>
-    <string name="shortcut_sos_long">打开 SOS 求助页（确认后才发送）</string>
-    <string name="shortcut_friends_short">打开好友</string>
-    <string name="shortcut_friends_long">打开好友列表</string>
+    <!-- Base = English; Simplified Chinese in values-zh, other packaged languages in values-<language>. -->
+    <string name="shortcut_sos_short">SOS help</string>
+    <string name="shortcut_sos_long">Open the SOS help page (sent only after confirmation)</string>
+    <string name="shortcut_friends_short">Open friends</string>
+    <string name="shortcut_friends_long">Open the friends list</string>
 </resources>

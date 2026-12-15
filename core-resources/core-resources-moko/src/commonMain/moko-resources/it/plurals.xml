@@ -80,4 +80,14 @@
         <item quantity="many">i primi %d anni</item>
         <item quantity="other">i primi %d anni</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Ogni %d mese</item>
+        <item quantity="many">Ogni %d mesi</item>
+        <item quantity="other">Ogni %d mesi</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Ogni %d anno</item>
+        <item quantity="many">Ogni %d anni</item>
+        <item quantity="other">Ogni %d anni</item>
+    </plurals>
 </resources>

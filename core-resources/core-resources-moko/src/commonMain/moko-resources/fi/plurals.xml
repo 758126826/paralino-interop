@@ -64,4 +64,12 @@
         <item quantity="one">ensimmäiseltä %d vuodelta</item>
         <item quantity="other">ensimmäiseltä %d vuodelta</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Joka %d kuukausi</item>
+        <item quantity="other">Joka %d kuukautta</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Joka %d vuosi</item>
+        <item quantity="other">Joka %d vuotta</item>
+    </plurals>
 </resources>

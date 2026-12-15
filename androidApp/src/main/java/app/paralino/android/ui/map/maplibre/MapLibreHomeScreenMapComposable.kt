@@ -55,6 +55,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.map.AmapNavResult
+import app.paralino.android.interop.ui.map.navigateToLatLngInAmap
 import app.paralino.android.ui.map.MyLocationResult
 import app.paralino.android.ui.map.OneShotMyLocationLocator
 import app.paralino.android.ui.map.hasMyLocationPermission
@@ -73,6 +75,8 @@ import app.paralino.core.presentation.history.LocationHistoryUiEvent
 import app.paralino.core.presentation.map.MapHomeScreenState
 import app.paralino.core.presentation.map.MapHomeScreenUiEvent
 import app.paralino.core.models.location.LatLng
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.launch
 
 @Composable
 fun HomeScreenMapLibreMapComposable(
@@ -87,12 +91,16 @@ fun HomeScreenMapLibreMapComposable(
     var isMapLoaded by remember { mutableStateOf(false) }
     val isDarkTheme = isSystemInDarkTheme()
     val context = LocalContext.current
-    // 主界面地图图层四选一（标准/卫星/谷歌/路况）：与共享位置、
-    // 围栏、轨迹地图共用同一持久化选择（MapLayerStore），没选过
-    // 默认高德卫星；点选立即生效并记住，切路况刷新时间戳拿最新
-    // 路况（已在路况再点一次同样刷新）。
+    // 主页地图图层四选一（标准/卫星/谷歌/路况，任务 4）：主页
+    // 单独持久化（MapLayerStore.loadHome），没选过默认谷歌地图；
+    // 功能里位置地图（位置共享/围栏/轨迹/SOS）仍用原来的选择
+    // 与高德卫星默认，互不影响。点选立即生效并记住，切路况刷新
+    // 时间戳拿最新路况（已在路况再点一次同样刷新）。谷歌源探活
+    // 失败时 tileFallback 自动切回高德卫星并中文明示，不空白。
     val mapLayerStore = remember(context) { MapLayerStore(context) }
-    var selectedLayer by remember { mutableStateOf(mapLayerStore.load()) }
+    var selectedLayer by remember { mutableStateOf(mapLayerStore.loadHome()) }
+    // 搜索框旁地图切换按钮展开的图层菜单。
+    var layerMenuExpanded by remember { mutableStateOf(false) }
     var trafficTimestampMs by remember {
         mutableLongStateOf(System.currentTimeMillis())
     }
@@ -112,15 +120,16 @@ fun HomeScreenMapLibreMapComposable(
             isMapLoaded = false
         }
         selectedLayer = layer
-        mapLayerStore.save(layer)
+        mapLayerStore.saveHome(layer)
         if (layer == MapLayer.TRAFFIC) {
             trafficTimestampMs = System.currentTimeMillis()
         }
     }
 
     // 原右上卫星缩略图钮仍是快捷开关：它翻转 isSatelliteModeActive
-    // 时同步切到卫星/标准图，与四选一不打架。只响应进入页面后的
-    // 翻转，初始值不覆盖用户上次选的图层（如谷歌/路况）。
+    // 时同步切到谷歌卫星/标准图（主页默认谷歌，与四选一不打架）。
+    // 只响应进入页面后的翻转，初始值不覆盖用户上次选的图层
+    // （如高德卫星/路况）。
     var lastSatelliteToggle by remember {
         mutableStateOf(uiState.isSatelliteModeActive)
     }
@@ -129,7 +138,7 @@ fun HomeScreenMapLibreMapComposable(
             lastSatelliteToggle = uiState.isSatelliteModeActive
             selectLayer(
                 if (uiState.isSatelliteModeActive) {
-                    MapLayer.SATELLITE
+                    MapLayer.GOOGLE_SATELLITE
                 } else {
                     MapLayer.STANDARD
                 },
@@ -184,8 +193,107 @@ fun HomeScreenMapLibreMapComposable(
         }
     }
 
+    // 主页地图搜索与标记（任务 4，只主页；位置历史模式不挂）：
+    // 搜索框输入地名走在线地理编码、输入经纬度本机解析定位
+    // （见 HomeMapSearch 坐标口径）；点选（「标记」模式下点地图）
+    // / 长按地图 / 搜到结果都放同一个标记，标记卡可直接高德
+    // 导航。标记只在本机显示，不上传、不保存。
+    var searchQuery by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var searchResults by remember {
+        mutableStateOf<List<HomeMapSearchResult>>(emptyList())
+    }
+    var searchStatus by remember { mutableStateOf<String?>(null) }
+    var searchJob by remember { mutableStateOf<Job?>(null) }
+    var homeMarker by remember { mutableStateOf<HomeMapMarker?>(null) }
+    var markerCardVisible by remember { mutableStateOf(false) }
+    var markerStatus by remember { mutableStateOf<String?>(null) }
+    var markMode by remember { mutableStateOf(false) }
+
+    fun dropMarker(latLngWgs: LatLng, title: String, moveCamera: Boolean) {
+        homeMarker = HomeMapMarker(title = title, latLngWgs = latLngWgs)
+        markerCardVisible = true
+        markerStatus = null
+        markMode = false
+        if (moveCamera) {
+            // 复用定位居中通道（缩放 15、避开顶部栏与底部抽屉）。
+            pendingCameraTarget = latLngWgs
+        }
+    }
+
+    fun submitSearch() {
+        val query = searchQuery.trim()
+        if (query.isEmpty()) {
+            searchStatus = "先输入地名，或直接输入经纬度（纬度,经度，如 39.90,116.40）。"
+            return
+        }
+        layerMenuExpanded = false
+        // 经纬度输入：本机解析（地图坐标 GCJ-02 转 WGS-84 存标记），
+        // 不联网；不是坐标形状才按地名在线搜索。
+        val coordinate = HomeMapCoordinateParser.parse(query)
+        if (coordinate != null) {
+            searchJob?.cancel()
+            searching = false
+            searchResults = emptyList()
+            searchStatus = null
+            dropMarker(
+                latLngWgs = coordinate.fromMapLatLng(),
+                title = "经纬度标记",
+                moveCamera = true,
+            )
+            return
+        }
+        searching = true
+        searchStatus = null
+        searchResults = emptyList()
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            when (val outcome = searchHomeMapPlace(context, query)) {
+                is HomeMapSearchOutcome.Results -> {
+                    searching = false
+                    searchResults = outcome.results
+                    searchStatus = if (outcome.results.isEmpty()) {
+                        "没找到「$query」：换个写法试试（如带上城市名），" +
+                            "或直接输入经纬度（纬度,经度）定位。"
+                    } else {
+                        null
+                    }
+                }
+
+                is HomeMapSearchOutcome.Failure -> {
+                    searching = false
+                    searchStatus = outcome.message
+                }
+            }
+        }
+    }
+
+    fun navigateToMarker() {
+        val marker = homeMarker ?: return
+        markerStatus = when (
+            navigateToLatLngInAmap(
+                context = context,
+                destWgs = marker.latLngWgs,
+                destName = marker.title,
+                originWgs = myLocation,
+            )
+        ) {
+            AmapNavResult.AMAP_NAVI ->
+                "已打开高德地图导航到${marker.title}。"
+            AmapNavResult.AMAP_ROUTE ->
+                "已打开高德地图路线规划到${marker.title}。"
+            AmapNavResult.AMAP_WEB ->
+                "没装高德地图，已打开高德网页导航到${marker.title}。"
+            AmapNavResult.SYSTEM_CHOOSER ->
+                "没装高德地图，请选择地图 App 导航到${marker.title}。"
+            AmapNavResult.FAILED ->
+                "打不开地图导航：请确认已装高德地图或浏览器可用，再点「高德导航」重试。"
+        }
+    }
+
     val myLocationForMarker = myLocation
     val myAccuracyForMarker = myAccuracy
+    val homeMarkerForMap = homeMarker
     val mapState = key(reloadNonce) {
         rememberMapLibreMapState(
             mapsSDKProvider = uiState.androidMapSDKProvider,
@@ -243,6 +351,23 @@ fun HomeScreenMapLibreMapComposable(
                             },
                         )
                     }
+                    // 搜索/点选/长按标记图钉：WGS-84 转 GCJ-02 上图，
+                    // 点图钉重新打开标记卡（导航/建地点/清除）。
+                    if (homeMarkerForMap != null) {
+                        val pinSource = rememberGeoJsonSource(
+                            data = remember(homeMarkerForMap) {
+                                GeoJsonData.Features(
+                                    homeMarkerForMap.latLngWgs.toMapLatLng().let {
+                                        Point(longitude = it.lng, latitude = it.lat)
+                                    },
+                                )
+                            },
+                        )
+                        HomeMapPinMarker(
+                            source = pinSource,
+                            onClick = { markerCardVisible = true },
+                        )
+                    }
                 }
             },
         )
@@ -291,11 +416,24 @@ fun HomeScreenMapLibreMapComposable(
         GenericMapLibreMapWrapper(
             modifier = Modifier.fillMaxSize(),
             mapData = mapController,
-            onMapClick = {
-                onMainEvent(MapHomeScreenUiEvent.OnMapClick(it))
+            onMapClick = { latLng ->
+                // 标记模式下点选放标记（坐标已是 WGS-84，见
+                // GenericMapLibreMapWrapper 点击转换）；其余情况
+                // 原样交给 VM（收起顶部栏/取消聚焦等不变）。
+                if (historyUiState == null && markMode) {
+                    dropMarker(latLng, "标记位置", moveCamera = false)
+                } else {
+                    onMainEvent(MapHomeScreenUiEvent.OnMapClick(latLng))
+                }
             },
-            onMapLongClick = {
-                onMainEvent(MapHomeScreenUiEvent.OnMapLongPress(it))
+            onMapLongClick = { latLng ->
+                // 主页长按直接放标记，标记卡带原长按气泡的建地点/
+                // 隐私区入口，不丢原功能；位置历史模式长按行为不变。
+                if (historyUiState == null) {
+                    dropMarker(latLng, "标记位置", moveCamera = false)
+                } else {
+                    onMainEvent(MapHomeScreenUiEvent.OnMapLongPress(latLng))
+                }
             },
             onMapLoaded = {
                 isMapLoaded = true
@@ -402,6 +540,31 @@ fun HomeScreenMapLibreMapComposable(
                         )
                     }
                 }
+                if (markMode) {
+                    Card(
+                        modifier = Modifier.widthIn(max = 280.dp),
+                        shape = RoundedCornerShape(14.dp),
+                        elevation = 4.dp,
+                    ) {
+                        Text(
+                            text = "点地图任意位置放标记，标记后可直接高德导航；" +
+                                "再点一次按钮取消。长按地图也可以直接标记。",
+                            style = MaterialTheme.typography.body2,
+                            modifier = Modifier.padding(
+                                horizontal = 12.dp,
+                                vertical = 8.dp,
+                            ),
+                        )
+                    }
+                }
+                // 标记卡打开时收起标记按钮，避免卡片盖住右下按钮；
+                // 收起/清除标记后恢复，长按地图随时可重新标记。
+                if (homeMarker == null || !markerCardVisible) {
+                    HomeMarkModeButton(
+                        active = markMode,
+                        onClick = { markMode = !markMode },
+                    )
+                }
                 HomeMyLocationButton(
                     locating = locating,
                     onClick = {
@@ -422,11 +585,12 @@ fun HomeScreenMapLibreMapComposable(
             }
         }
 
-        // 图层切换（标准/卫星/谷歌/路况）：顶部栏下方一排，右侧
-        // 留出原卫星缩略图钮的位置不遮挡；位置历史模式隐藏，
+        // 上方搜索框 + 地图切换按钮（任务 4）：顶部栏下方，右侧
+        // 留出原卫星缩略图钮的位置不遮挡；切换按钮点开选地图源，
+        // 地名结果/搜索状态在搜索行下方展开。位置历史模式隐藏，
         // 避免盖住历史查看的顶部控件。
         if (historyUiState == null) {
-            Row(
+            Column(
                 modifier = Modifier
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
@@ -435,46 +599,105 @@ fun HomeScreenMapLibreMapComposable(
                         start = 8.dp,
                         end = 56.dp,
                     ),
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                MapLayer.entries.forEach { layer ->
-                    val selected = layer == selectedLayer
-                    Button(
-                        onClick = { selectLayer(layer) },
+                HomeMapSearchRow(
+                    query = searchQuery,
+                    onQueryChange = { searchQuery = it },
+                    searching = searching,
+                    onSearch = { submitSearch() },
+                    selectedLayer = selectedLayer,
+                    layerMenuExpanded = layerMenuExpanded,
+                    onLayerButtonClick = {
+                        layerMenuExpanded = !layerMenuExpanded
+                    },
+                )
+                if (layerMenuExpanded) {
+                    HomeMapLayerMenu(
+                        selectedLayer = selectedLayer,
+                        onSelectLayer = { layer ->
+                            selectLayer(layer)
+                            layerMenuExpanded = false
+                        },
+                    )
+                }
+                if (searchResults.isNotEmpty()) {
+                    HomeMapSearchResults(
+                        results = searchResults,
+                        onResultClick = { result ->
+                            searchResults = emptyList()
+                            searchStatus = null
+                            dropMarker(
+                                latLngWgs = result.latLngWgs,
+                                title = result.title,
+                                moveCamera = true,
+                            )
+                        },
+                    )
+                }
+                val status = searchStatus
+                if (status != null) {
+                    Card(
                         modifier = Modifier
-                            .weight(1f)
-                            .heightIn(min = 40.dp),
-                        shape = RoundedCornerShape(10.dp),
-                        elevation = ButtonDefaults.elevation(
-                            defaultElevation = 4.dp,
-                            pressedElevation = 4.dp,
-                        ),
-                        colors = ButtonDefaults.buttonColors(
-                            backgroundColor = if (selected) {
-                                AppColors.accentDark
-                            } else {
-                                MaterialTheme.colors.surface
-                                    .copy(alpha = 0.92f)
-                            },
-                            contentColor = if (selected) {
-                                Color.White
-                            } else {
-                                MaterialTheme.colors.onSurface
-                            },
-                        ),
+                            .fillMaxWidth()
+                            .clickable { searchStatus = null },
+                        shape = RoundedCornerShape(14.dp),
+                        elevation = 4.dp,
                     ) {
                         Text(
-                            text = layer.label,
-                            fontSize = 15.sp,
-                            fontWeight = if (selected) {
-                                FontWeight.Bold
-                            } else {
-                                FontWeight.Normal
-                            },
+                            text = status,
+                            style = MaterialTheme.typography.body2,
+                            modifier = Modifier.padding(
+                                horizontal = 12.dp,
+                                vertical = 10.dp,
+                            ),
                         )
                     }
                 }
             }
+        }
+
+        // 标记卡：标记后出现在底部（抽屉与右下按钮之上），可直接
+        // 高德导航，也保留建地点/隐私区入口；收起后图钉保留，
+        // 点图钉重新打开。位置历史模式不显示。
+        val marker = homeMarker
+        if (historyUiState == null && marker != null && markerCardVisible) {
+            HomeMapMarkerCard(
+                marker = marker,
+                statusText = markerStatus,
+                showCreatePlace = readyState != null,
+                showCreatePrivacyZone = readyState != null &&
+                    !readyState.isPersonalSpace,
+                onNavigate = { navigateToMarker() },
+                onCreatePlace = {
+                    onMainEvent(
+                        MapHomeScreenUiEvent.OnOpenCreatePlaceScreen(
+                            location = marker.latLngWgs,
+                        ),
+                    )
+                },
+                onCreatePrivacyZone = {
+                    onMainEvent(
+                        MapHomeScreenUiEvent.OnOpenCreatePrivacyZoneScreen(
+                            location = marker.latLngWgs,
+                        ),
+                    )
+                },
+                onClear = {
+                    homeMarker = null
+                    markerCardVisible = false
+                    markerStatus = null
+                },
+                onClose = { markerCardVisible = false },
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(
+                        start = 16.dp,
+                        end = 16.dp,
+                        bottom = mapContentPadding.calculateBottomPadding() +
+                            120.dp,
+                    ),
+            )
         }
 
         // 瓦片状态中文提示：已切备用源、已落标准图或全部失败时显示，
@@ -485,7 +708,7 @@ fun HomeScreenMapLibreMapComposable(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(
-                        top = mapContentPadding.calculateTopPadding() + 56.dp,
+                        top = mapContentPadding.calculateTopPadding() + 72.dp,
                         start = 24.dp,
                         end = 24.dp,
                     )

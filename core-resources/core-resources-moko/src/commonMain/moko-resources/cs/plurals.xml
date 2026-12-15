@@ -80,4 +80,14 @@
         <item quantity="few">první %d roky</item>
         <item quantity="other">prvních %d let</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Každý %d měsíc</item>
+        <item quantity="few">Každé %d měsíce</item>
+        <item quantity="other">Každých %d měsíců</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Každý %d rok</item>
+        <item quantity="few">Každé %d roky</item>
+        <item quantity="other">Každých %d let</item>
+    </plurals>
 </resources>

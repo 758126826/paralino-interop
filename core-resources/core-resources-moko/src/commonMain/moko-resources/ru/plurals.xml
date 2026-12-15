@@ -80,4 +80,14 @@
         <item quantity="few">первые %d года</item>
         <item quantity="other">первые %d лет</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Каждые %d месяц</item>
+        <item quantity="few">Каждые %d месяца</item>
+        <item quantity="other">Каждые %d месяцев</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Каждый %d год</item>
+        <item quantity="few">Каждые %d года</item>
+        <item quantity="other">Каждые %d лет</item>
+    </plurals>
 </resources>

@@ -1,0 +1,335 @@
+package app.paralino.android.ui.map.maplibre
+
+import android.content.Context
+import android.location.Address
+import android.location.Geocoder
+import app.paralino.core.models.location.LatLng
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.net.URLEncoder
+import java.util.Locale
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.jsonPrimitive
+
+/**
+ * 主页地图搜索（任务 4）：上方搜索框两种输入——
+ * 1. 经纬度：本机解析（[HomeMapCoordinateParser]），不联网；
+ * 2. 地名：在线地理编码（[searchHomeMapPlace]），需要联网。
+ *
+ * 坐标口径（与全图一致，防二次偏移）：
+ * - 用户手输的经纬度按「地图坐标」理解，即国内 GCJ-02（从高德
+ *   复制的坐标、地图上看到的坐标都是这个口径）；解析结果是
+ *   GCJ-02，调用方经 [fromMapLatLng] 转 WGS-84 存标记，渲染再
+ *   转回 GCJ-02，标记正好落在输入的数字上；高德导航把 WGS-84
+ *   转回同一 GCJ-02，终点不偏。
+ * - 地名搜索结果（系统 Geocoder / Nominatim）本身是 WGS-84，
+ *   直接作标记坐标，渲染层转 GCJ-02 上图。
+ *
+ * 隐私：地名搜索只把用户输入的地名发给地理编码服务，不发送
+ * 本机位置、不带账号信息；经纬度输入完全在本机解析。
+ */
+
+/** 地名搜索一条结果。[latLngWgs] 为 WGS-84 原始坐标。 */
+data class HomeMapSearchResult(
+    val title: String,
+    val subtitle: String?,
+    val latLngWgs: LatLng,
+)
+
+/** 地名搜索结果：成功带列表（可为空由调用方明示），失败带中文原因。 */
+sealed interface HomeMapSearchOutcome {
+    data class Results(val results: List<HomeMapSearchResult>) : HomeMapSearchOutcome
+    data class Failure(val message: String) : HomeMapSearchOutcome
+}
+
+/**
+ * 经纬度输入解析（纯函数，可单测）。支持：
+ * - `39.9042,116.4074`（纬度,经度）、中文逗号/分号/空格分隔；
+ * - `116.4074,39.9042`（经度,纬度，高德复制口径）：第一个数
+ *   超出纬度范围（|值|>90）时自动按经纬顺序识别；
+ * - 带标签：`纬度39.9042 经度116.4074`、`经度116.4074,纬度39.9042`、
+ *   `lat 39.9042 lng 116.4074`；
+ * - 半球：北纬/南纬/东经/西经前缀，或数字后 N/S/E/W 后缀；
+ * - 全角数字与标点。
+ *
+ * 不是坐标形状（地名里带数字等）返回 null，调用方按地名搜索。
+ * 返回值为地图坐标（国内 GCJ-02），见文件头口径说明。
+ * 不支持度分秒（39°54'15"）写法，界面提示用小数格式。
+ */
+object HomeMapCoordinateParser {
+
+    private val numberRegex = Regex("""[+-]?\d+(?:\.\d+)?""")
+
+    // 去掉数字与标签后，坐标输入只允许剩这些字符；出现其它
+    // 汉字/字母说明是地名（如「建国路88号」），不当坐标。
+    private val allowedRestRegex =
+        Regex("""^[\s,;:/°'′"″北东南西NSEWnsew+\-]*$""")
+
+    fun parse(input: String): LatLng? {
+        val normalized = normalize(input).trim()
+        if (normalized.isEmpty()) return null
+
+        // 标签顺序决定两个数的含义（经度标签在前 = 经度在前）。
+        val latLabelIndex = labelIndex(normalized, LAT_LABELS)
+        val lngLabelIndex = labelIndex(normalized, LNG_LABELS)
+        val lngFirstByLabel = latLabelIndex >= 0 && lngLabelIndex >= 0 &&
+            lngLabelIndex < latLabelIndex
+
+        // 半球符号：南纬/西经为负（与数字本身的负号取或，不叠加）。
+        val south = normalized.contains("南纬")
+        val west = normalized.contains("西经")
+
+        var stripped = normalized
+        for (label in LAT_LABELS + LNG_LABELS + listOf("坐标")) {
+            stripped = stripped.replace(label, " ", ignoreCase = true)
+        }
+        // 北纬/南纬/东经/西经已在上面按标签去掉纬/经部分时处理：
+        // 「北纬」含「纬度」? 不含，需单独去掉方向词。
+        for (word in listOf("北纬", "南纬", "东经", "西经")) {
+            stripped = stripped.replace(word, " ")
+        }
+
+        val numbers = numberRegex.findAll(stripped).toList()
+        if (numbers.size != 2) return null
+        val rest = numberRegex.replace(stripped, " ")
+        if (!allowedRestRegex.matches(rest)) return null
+
+        val first = numbers[0].value.toDoubleOrNull() ?: return null
+        val second = numbers[1].value.toDoubleOrNull() ?: return null
+        // 数字后的半球字母后缀（39.9N 116.4E / 33.8S 151.2E）。
+        val firstHemi = hemisphereAfter(stripped, numbers[0].range.last + 1)
+        val secondHemi = hemisphereAfter(stripped, numbers[1].range.last + 1)
+
+        var lat: Double
+        var lng: Double
+        when {
+            lngFirstByLabel -> {
+                lng = first
+                lat = second
+            }
+            // 第一个数不可能是纬度、第二个数可以：按经度,纬度识别。
+            kotlin.math.abs(first) > 90.0 && kotlin.math.abs(second) <= 90.0 -> {
+                lng = first
+                lat = second
+            }
+            else -> {
+                lat = first
+                lng = second
+            }
+        }
+        // 后缀半球优先于方向词；S/W 取负，N/E 取正。
+        val hemis = listOfNotNull(firstHemi, secondHemi)
+        if (south || hemis.any { it == 'S' }) lat = -kotlin.math.abs(lat)
+        if (west || hemis.any { it == 'W' }) lng = -kotlin.math.abs(lng)
+        if (hemis.any { it == 'N' }) lat = kotlin.math.abs(lat)
+        if (hemis.any { it == 'E' }) lng = kotlin.math.abs(lng)
+
+        if (!lat.isFinite() || !lng.isFinite()) return null
+        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) return null
+        if (lat == 0.0 && lng == 0.0) return null
+        return LatLng(lat = lat, lng = lng)
+    }
+
+    private val LAT_LABELS = listOf("纬度", "latitude", "lat")
+    private val LNG_LABELS = listOf("经度", "longitude", "lng", "lon")
+
+    private fun labelIndex(text: String, labels: List<String>): Int =
+        labels.map { text.indexOf(it, ignoreCase = true) }
+            .filter { it >= 0 }
+            .minOrNull() ?: -1
+
+    private fun hemisphereAfter(text: String, fromIndex: Int): Char? {
+        var i = fromIndex
+        while (i < text.length && text[i] == ' ') i++
+        if (i >= text.length) return null
+        val c = text[i].uppercaseChar()
+        return if (c in "NSEW") c else null
+    }
+
+    /** 全角数字/标点转半角，方便中文输入法下粘贴的坐标。 */
+    private fun normalize(input: String): String {
+        val sb = StringBuilder(input.length)
+        for (ch in input) {
+            sb.append(
+                when (ch) {
+                    in '０'..'９' -> '0' + (ch - '０')
+                    '．' -> '.'
+                    '，', '、' -> ','
+                    '；' -> ';'
+                    '：' -> ':'
+                    '－', '−' -> '-'
+                    '　' -> ' '
+                    else -> ch
+                },
+            )
+        }
+        return sb.toString()
+    }
+}
+
+/**
+ * 地名地理编码（在线）：先用系统 [Geocoder]（手机自带后端，
+ * 无需 Key；国内很多机型后端缺失或返回空），无结果再用
+ * OpenStreetMap Nominatim 公共服务兜底（https，无需 Key，
+ * 只发地名文本）。两路都失败返回中文原因，不静默、不编造结果。
+ *
+ * 边界：离线/无网时地名搜索不可用（界面明示），经纬度输入
+ * 不受影响；Nominatim 在国内网络可能较慢或连不上，系统
+ * Geocoder 可用时优先走它。正式商用如需稳定中文地名搜索，
+ * 应申请高德/百度地图 Web 服务 Key 后替换兜底源。
+ */
+suspend fun searchHomeMapPlace(
+    context: Context,
+    query: String,
+): HomeMapSearchOutcome {
+    val trimmed = query.trim()
+    if (trimmed.isEmpty()) {
+        return HomeMapSearchOutcome.Failure("先输入地名，或直接输入经纬度（纬度,经度）。")
+    }
+    val outcome = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+        withContext(Dispatchers.IO) {
+            val fromSystem = runCatching { searchWithSystemGeocoder(context, trimmed) }
+                .getOrNull()
+            if (!fromSystem.isNullOrEmpty()) {
+                return@withContext HomeMapSearchOutcome.Results(fromSystem)
+            }
+            searchWithNominatim(trimmed)
+        }
+    }
+    return outcome ?: HomeMapSearchOutcome.Failure(
+        "地名搜索超时：网络慢或搜索服务连不上。检查网络后重试，" +
+            "或直接输入经纬度（纬度,经度）定位，经纬度不用联网。",
+    )
+}
+
+private const val SEARCH_TIMEOUT_MS = 15_000L
+private const val MAX_RESULTS = 5
+
+/**
+ * 系统 Geocoder：后端不存在（[Geocoder.isPresent] 为 false）、
+ * 无结果或抛错一律返回空，由调用方走兜底源。同步接口在 IO
+ * 线程调用（API 33+ 的异步接口与同步接口结果一致，这里统一
+ * 同步写法兼容 minSdk 29）。
+ */
+@Suppress("DEPRECATION")
+private fun searchWithSystemGeocoder(
+    context: Context,
+    query: String,
+): List<HomeMapSearchResult> {
+    if (!Geocoder.isPresent()) return emptyList()
+    val geocoder = Geocoder(context.applicationContext, Locale.CHINA)
+    val addresses: List<Address>? = try {
+        geocoder.getFromLocationName(query, MAX_RESULTS)
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+    return addresses.orEmpty().mapNotNull { address ->
+        if (!address.hasLatitude() || !address.hasLongitude()) {
+            return@mapNotNull null
+        }
+        val lat = address.latitude
+        val lng = address.longitude
+        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            return@mapNotNull null
+        }
+        val title = listOfNotNull(
+            address.featureName,
+            address.locality,
+            address.subAdminArea,
+            address.adminArea,
+        ).firstOrNull { it.isNotBlank() } ?: query
+        val subtitle = (0..address.maxAddressLineIndex)
+            .mapNotNull { address.getAddressLine(it) }
+            .firstOrNull { it.isNotBlank() && it != title }
+        HomeMapSearchResult(
+            title = title,
+            subtitle = subtitle,
+            latLngWgs = LatLng(lat = lat, lng = lng),
+        )
+    }
+}
+
+/**
+ * Nominatim 兜底：https 公共接口，viewbox 只做中国范围排序
+ * 偏好（bounded=0，不限制搜国外地名）。失败原因中文明示，
+ * 与「没找到」区分开，用户能判断是网络问题还是写法问题。
+ */
+private fun searchWithNominatim(query: String): HomeMapSearchOutcome {
+    val encoded = URLEncoder.encode(query, "UTF-8")
+    val url = "https://nominatim.openstreetmap.org/search" +
+        "?format=jsonv2&limit=$MAX_RESULTS&accept-language=zh-CN" +
+        "&viewbox=72.0,55.8,137.8,0.8&bounded=0&q=$encoded"
+    val body = try {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 6_000
+            connection.readTimeout = 10_000
+            // Nominatim 使用政策要求可识别的 User-Agent。
+            connection.setRequestProperty("User-Agent", "MyLove Android")
+            connection.setRequestProperty("Accept-Language", "zh-CN")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                return HomeMapSearchOutcome.Failure(
+                    "地名搜索服务返回 HTTP $code，稍后再试；" +
+                        "或直接输入经纬度（纬度,经度）定位。",
+                )
+            }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    } catch (e: IOException) {
+        return HomeMapSearchOutcome.Failure(
+            "地名搜索失败：网络连不上搜索服务（地名搜索需要联网）。" +
+                "检查网络后重试，或直接输入经纬度（纬度,经度）定位，" +
+                "经纬度不用联网。",
+        )
+    }
+    val results = parseNominatimResults(body)
+    return if (results.isEmpty()) {
+        HomeMapSearchOutcome.Failure(
+            "没找到「$query」：换个写法试试（如带上城市名），" +
+                "或直接输入经纬度（纬度,经度）定位。",
+        )
+    } else {
+        HomeMapSearchOutcome.Results(results)
+    }
+}
+
+/**
+ * Nominatim JSON 解析（纯函数，可单测）：lat/lon 是字符串，
+ * display_name 逗号分隔，第一段作标题、其余作副标题。
+ * 坐标为 WGS-84。格式不对返回空列表，不抛错。
+ */
+internal fun parseNominatimResults(body: String): List<HomeMapSearchResult> {
+    val array = runCatching { Json.parseToJsonElement(body) as? JsonArray }
+        .getOrNull() ?: return emptyList()
+    return array.mapNotNull { element ->
+        val obj = element as? JsonObject ?: return@mapNotNull null
+        val lat = obj["lat"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+            ?: return@mapNotNull null
+        val lng = obj["lon"]?.jsonPrimitive?.contentOrNull?.toDoubleOrNull()
+            ?: return@mapNotNull null
+        if (lat !in -90.0..90.0 || lng !in -180.0..180.0) {
+            return@mapNotNull null
+        }
+        val displayName = obj["display_name"]?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+        val parts = displayName.split(",").map { it.trim() }
+            .filter { it.isNotEmpty() }
+        HomeMapSearchResult(
+            title = parts.firstOrNull() ?: displayName,
+            subtitle = parts.drop(1).joinToString("，").takeIf { it.isNotEmpty() },
+            latLngWgs = LatLng(lat = lat, lng = lng),
+        )
+    }
+}

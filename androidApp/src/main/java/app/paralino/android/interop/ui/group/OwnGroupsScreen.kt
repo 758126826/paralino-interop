@@ -65,6 +65,7 @@ import app.paralino.android.interop.contact.ContactProfileStore
 import app.paralino.android.interop.ui.contact.ContactAvatar
 import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
+import app.paralino.android.ui.map.SharingStatusCard
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -248,6 +249,14 @@ fun OwnGroupsScreen(
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )
         Spacer(Modifier.height(16.dp))
+
+        // 当前状态入口（阶段51 补挂）：原先只在功能宫格里，
+        // 宫格只出现在主页无群组空状态与群组选择弹层，已有
+        // 群组的用户日常走本页根本找不到状态界面。本页是
+        // 已登录才进的真实群组页（导航层游客拦截），顶部挂
+        // 自订阅版：计数实时、点开明细、可一键全部停止。
+        SharingStatusCard()
+        Spacer(Modifier.height(14.dp))
 
         // 好友入口：不用先建群组，搜对方手机号/邮箱添加好友，
         // 对方同意后点好友直接申请共享（仍须对方同意/常设授权）。

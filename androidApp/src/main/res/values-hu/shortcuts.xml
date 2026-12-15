@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">SOS-segítség</string>
+    <string name="shortcut_sos_long">SOS-segítség oldal megnyitása (csak megerősítés után küldődik)</string>
+    <string name="shortcut_friends_short">Barátok megnyitása</string>
+    <string name="shortcut_friends_long">Barátlista megnyitása</string>
+</resources>

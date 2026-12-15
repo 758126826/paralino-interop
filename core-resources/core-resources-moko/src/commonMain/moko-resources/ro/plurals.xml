@@ -80,4 +80,14 @@
         <item quantity="few">primii %d ani</item>
         <item quantity="other">primii %d de ani</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">La fiecare %d lună</item>
+        <item quantity="few">La fiecare %d luni</item>
+        <item quantity="other">La fiecare %d de luni</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">La fiecare %d an</item>
+        <item quantity="few">La fiecare %d ani</item>
+        <item quantity="other">La fiecare %d de ani</item>
+    </plurals>
 </resources>

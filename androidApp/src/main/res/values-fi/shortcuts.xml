@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">SOS-apu</string>
+    <string name="shortcut_sos_long">Avaa SOS-apusivu (lähetetään vasta vahvistuksen jälkeen)</string>
+    <string name="shortcut_friends_short">Avaa ystävät</string>
+    <string name="shortcut_friends_long">Avaa ystävälista</string>
+</resources>

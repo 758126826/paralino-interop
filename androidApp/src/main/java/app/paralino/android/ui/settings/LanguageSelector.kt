@@ -44,9 +44,9 @@ import app.paralino.core.ui.theme.AppColors
  *
  * 按钮文案用多语种并列（语言 / Language），任何当前语言下
  * 都能认出这是改语言的地方；列表每种语言用其本名展示。
- * 法律告知与引导页正文已接 strings_mylove.xml（中文/英文），
- * 切换后这两页正文随资源真切换；选其他语言时这两页回退
- * 英文，原界面按所选语言的 moko 翻译显示。
+ * 法律告知与引导页正文已接 strings_mylove.xml（全部 26 种
+ * 已打包语言各一份），切换后这两页正文随资源真切换，
+ * 原界面按所选语言的 moko 翻译显示，不再回退英文。
  */
 @Composable
 fun LanguageSelectorButton(modifier: Modifier = Modifier) {

@@ -96,4 +96,16 @@
         <item quantity="few">prva %d leta</item>
         <item quantity="other">prvih %d let</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Vsak %d mesec</item>
+        <item quantity="two">Vsaka %d meseca</item>
+        <item quantity="few">Vsake %d mesece</item>
+        <item quantity="other">Vsakih %d mesecev</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Vsako %d leto</item>
+        <item quantity="two">Vsaki %d leti</item>
+        <item quantity="few">Vsaka %d leta</item>
+        <item quantity="other">Vsakih %d let</item>
+    </plurals>
 </resources>

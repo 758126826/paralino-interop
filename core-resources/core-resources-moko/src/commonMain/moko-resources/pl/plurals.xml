@@ -80,4 +80,14 @@
         <item quantity="few">pierwsze %d lata</item>
         <item quantity="other">pierwszych %d lat</item>
     </plurals>
+    <plurals name="plan_period_every_months">
+        <item quantity="one">Co %d miesiąc</item>
+        <item quantity="few">Co %d miesiące</item>
+        <item quantity="other">Co %d miesięcy</item>
+    </plurals>
+    <plurals name="plan_period_every_years">
+        <item quantity="one">Co %d rok</item>
+        <item quantity="few">Co %d lata</item>
+        <item quantity="other">Co %d lat</item>
+    </plurals>
 </resources>

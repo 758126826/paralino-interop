@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">Aide SOS</string>
+    <string name="shortcut_sos_long">Ouvrir la page d’aide SOS (envoyé seulement après confirmation)</string>
+    <string name="shortcut_friends_short">Ouvrir les amis</string>
+    <string name="shortcut_friends_long">Ouvrir la liste d’amis</string>
+</resources>

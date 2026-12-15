@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">SOS-hjälp</string>
+    <string name="shortcut_sos_long">Öppna SOS-hjälpsidan (skickas först efter bekräftelse)</string>
+    <string name="shortcut_friends_short">Öppna vänner</string>
+    <string name="shortcut_friends_long">Öppna vänlistan</string>
+</resources>
