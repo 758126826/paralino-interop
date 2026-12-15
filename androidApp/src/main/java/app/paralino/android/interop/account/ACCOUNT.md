@@ -136,9 +136,16 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 
 ## 5. 安全文案与过渡期风险（如实注明）
 
-- 密码与邮箱验证码只出现在对应 POST body，不进 URL、不写日志、
-  不落盘；本组代码不打任何日志。会话令牌与完整手机号 / 邮箱
-  Keystore 加密存储，UI 只展示脱敏（138****1234 / a***@example.com）。
+- 密码与邮箱验证码只出现在对应 POST body，不进 URL、不写日志；
+  本组代码不打任何日志。邮箱验证码不落盘；密码唯一落盘路径是
+  用户勾选「记住密码」（任务 A，默认勾选、取消后记拒绝标记
+  不再默认勾选）：登录/注册成功后经 RememberedPasswordStore
+  用 Android Keystore AES-256-GCM 加密保存（独立别名、不存
+  明文、无降级备用密钥，Keystore 失败放弃保存不清本次登录），
+  退出登录不清该记录，回登录页自动填账号+密码（掩码展示）；
+  取消勾选「记住密码」或「记住账号」立即清除已存密码。
+  会话令牌与完整手机号 / 邮箱 Keystore 加密存储，UI 只展示
+  脱敏（138****1234 / a***@example.com）。
 - 密码传输依赖 https：`BillingServerConfig` 默认拒绝 http，
   仅本地调试可显式 `allowInsecureHttpForDebug`。
 - 过渡期风险：ECS 当前若只有 http + IP、域名与证书未就绪，

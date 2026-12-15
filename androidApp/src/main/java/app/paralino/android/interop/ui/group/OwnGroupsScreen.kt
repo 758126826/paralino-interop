@@ -51,6 +51,7 @@ import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.group.CreatedOwnGroup
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnAccountDevice
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
@@ -94,11 +95,32 @@ fun OwnGroupsScreen(
         mutableStateOf<Map<String, String>>(emptyMap())
     }
     var leaveTarget by remember { mutableStateOf<OwnGroup?>(null) }
+    // 任务 B：我的设备（旧设备清理）状态。
+    var accountDevices by remember {
+        mutableStateOf<List<OwnAccountDevice>>(emptyList())
+    }
+    var devicesError by remember { mutableStateOf<String?>(null) }
+    var devicesLoading by remember { mutableStateOf(false) }
+    var removeDeviceTarget by remember { mutableStateOf<OwnAccountDevice?>(null) }
     var standingTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
 
     fun showMessage(text: String, isError: Boolean) {
         message = text
         messageIsError = isError
+    }
+
+    fun refreshDevices() {
+        scope.launch {
+            devicesLoading = true
+            when (val result = client.myAccountDevices()) {
+                is GroupResult.Success -> {
+                    accountDevices = result.data
+                    devicesError = null
+                }
+                is GroupResult.Failed -> devicesError = result.message
+            }
+            devicesLoading = false
+        }
     }
 
     fun refreshGroups(showLoading: Boolean = true) {
@@ -109,6 +131,11 @@ fun OwnGroupsScreen(
                     groups = result.data
                     loadError = null
                     loading = false
+                    // 任务 B：身份冲突自愈发生过就明示一次，不静默。
+                    client.consumeIdentityRecoveryMessage()?.let { recovery ->
+                        showMessage(recovery, isError = false)
+                        refreshDevices()
+                    }
                 }
                 is GroupResult.Failed -> {
                     loading = false
@@ -126,7 +153,10 @@ fun OwnGroupsScreen(
         }
     }
 
-    LaunchedEffect(client) { refreshGroups() }
+    LaunchedEffect(client) {
+        refreshGroups()
+        refreshDevices()
+    }
 
     val standing = standingTarget
     if (standing != null) {
@@ -448,7 +478,129 @@ fun OwnGroupsScreen(
                 Spacer(Modifier.height(12.dp))
             }
         }
+        Spacer(Modifier.height(14.dp))
+
+        // ---- 我的设备（旧设备清理，任务 B） ----
+        SectionCard(title = "我的设备") {
+            Text(
+                text = "同一账号的多台设备在群组里合并显示为一位成员。" +
+                    "重装/换机留下的旧设备在这里移除，重复成员随之消失；" +
+                    "移除的设备会被移出所有群组并吊销登录。",
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+            )
+            Spacer(Modifier.height(10.dp))
+            when {
+                devicesLoading && accountDevices.isEmpty() ->
+                    Text("正在加载设备…", style = MaterialTheme.typography.body2)
+                devicesError != null && accountDevices.isEmpty() -> Column {
+                    Text(
+                        text = devicesError ?: "设备列表加载失败",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(
+                        onClick = { refreshDevices() },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text("重新加载设备") }
+                }
+                accountDevices.isEmpty() -> Text(
+                    text = "暂无设备记录，刷新群组后重试。",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                )
+                else -> accountDevices.forEach { device ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                text = (device.displayName ?: "未命名设备") +
+                                    if (device.isCurrent) "（本机）" else "",
+                                style = MaterialTheme.typography.body1,
+                            )
+                            Text(
+                                text = when {
+                                    device.isCurrent -> "当前使用的设备"
+                                    device.online -> "在线"
+                                    else -> "离线 · " +
+                                        lastSeenText(device.lastSeenAtMs)
+                                },
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.65f),
+                            )
+                        }
+                        if (!device.isCurrent) {
+                            TextButton(
+                                onClick = { removeDeviceTarget = device },
+                                enabled = !busy,
+                            ) { Text("移除旧设备") }
+                        }
+                    }
+                }
+            }
+            Spacer(Modifier.height(6.dp))
+            TextButton(
+                onClick = { refreshDevices() },
+                enabled = !devicesLoading,
+            ) { Text(if (devicesLoading) "刷新中…" else "刷新设备列表") }
+        }
         Spacer(Modifier.height(24.dp))
+    }
+
+    removeDeviceTarget?.let { device ->
+        AlertDialog(
+            onDismissRequest = { removeDeviceTarget = null },
+            title = { Text("移除旧设备") },
+            text = {
+                Text(
+                    "确定移除「${device.displayName ?: "未命名设备"}」吗？" +
+                        "它会被移出所有群组并吊销登录，群组里的重复成员" +
+                        "随之消失。如果那台手机还在用，之后需要重新登录" +
+                        "账号才会恢复。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        removeDeviceTarget = null
+                        scope.launch {
+                            busy = true
+                            when (
+                                val result =
+                                    client.removeAccountDevice(device.deviceId)
+                            ) {
+                                is GroupResult.Success -> {
+                                    showMessage(
+                                        "旧设备已移除（移出 ${result.data} 个群组），" +
+                                            "重复成员已清理",
+                                        isError = false,
+                                    )
+                                    membersByGroup = emptyMap()
+                                    expandedGroupId = null
+                                    refreshDevices()
+                                    refreshGroups(showLoading = false)
+                                }
+                                is GroupResult.Failed ->
+                                    showMessage(result.message, isError = true)
+                            }
+                            busy = false
+                        }
+                    },
+                ) { Text("确定移除") }
+            },
+            dismissButton = {
+                TextButton(onClick = { removeDeviceTarget = null }) {
+                    Text("取消")
+                }
+            },
+        )
     }
 
     leaveTarget?.let { group ->
@@ -666,7 +818,31 @@ private fun GroupCard(
                                     style = MaterialTheme.typography.body1,
                                 )
                                 Text(
-                                    text = if (member.role == "owner") "群主" else "成员",
+                                    text = buildString {
+                                        append(
+                                            if (member.role == "owner") {
+                                                "群主"
+                                            } else {
+                                                "成员"
+                                            },
+                                        )
+                                        if (member.deviceCount > 1) {
+                                            append(
+                                                " · 同一账号 ${member.deviceCount} " +
+                                                    "台设备已合并",
+                                            )
+                                        }
+                                        append(
+                                            if (member.online) {
+                                                " · 在线"
+                                            } else {
+                                                " · 离线（" +
+                                                    lastSeenText(
+                                                        member.lastSeenAtMs,
+                                                    ) + "）"
+                                            },
+                                        )
+                                    },
                                     style = MaterialTheme.typography.body2,
                                     color = MaterialTheme.colors.onSurface
                                         .copy(alpha = 0.65f),
@@ -697,5 +873,18 @@ private fun GroupCard(
                 ) { Text("退出这个群组") }
             }
         }
+    }
+}
+
+
+/** 最后活跃时间的人话说法（成员/设备离线诊断用）。 */
+private fun lastSeenText(lastSeenMs: Long?): String {
+    if (lastSeenMs == null || lastSeenMs <= 0) return "最后活跃时间未知"
+    val diffMs = System.currentTimeMillis() - lastSeenMs
+    return when {
+        diffMs < 2 * 60 * 1000 -> "刚刚还活跃过"
+        diffMs < 60 * 60 * 1000 -> "最后活跃约 ${diffMs / 60_000} 分钟前"
+        diffMs < 24 * 60 * 60 * 1000 -> "最后活跃约 ${diffMs / 3_600_000} 小时前"
+        else -> "最后活跃约 ${diffMs / 86_400_000} 天前"
     }
 }

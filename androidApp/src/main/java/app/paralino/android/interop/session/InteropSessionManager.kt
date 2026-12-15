@@ -686,9 +686,16 @@ object InteropSessionManager {
         for (group in groups) {
             val members = (client.members(group.groupId) as? GroupResult.Success)?.data
                 ?: continue
-            val member = members.firstOrNull { it.deviceId == peerDeviceId }
+            // 任务 B：成员按账号合并，代表 deviceId 可能是对方另一台
+            // 设备；按 deviceIds 命中成员，验签用实际那台设备的公钥，
+            // 否则对方换设备后签名校验必失败、请求石沉大海没反应。
+            val member = members.firstOrNull {
+                it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
+            }
             if (member != null) {
-                return (member.displayName ?: "家人") to member.publicKeyBase64
+                val exactKey = member.devicePublicKeys[peerDeviceId]
+                    ?: member.publicKeyBase64
+                return (member.displayName ?: "家人") to exactKey
             }
         }
         return "家人" to null
@@ -883,13 +890,13 @@ object InteropSessionManager {
                 sendRequestInternal(peerDeviceId, peerName, scope, reason, saveRequested = true)
             } catch (error: Throwable) {
                 val key = sessionKey(peerDeviceId, scope)
+                // 任务 B 送达诊断：发送失败明示卡在哪一步，不再只剩
+                // 英文/笼统报错让用户以为对方手机没反应。
+                val detail = sendFailureDetail(error)
                 updateOutgoing(key) {
-                    it.copy(
-                        phase = OutgoingPhase.FAILED,
-                        detail = error.message ?: "请求发送失败，请检查网络后重试",
-                    )
+                    it.copy(phase = OutgoingPhase.FAILED, detail = detail)
                 }
-                audit(peerDeviceId, scope, AuditAction.REJECTED, "请求发送失败：${error.message}")
+                audit(peerDeviceId, scope, AuditAction.REJECTED, "请求发送失败：$detail")
             }
         }
     }
@@ -961,14 +968,14 @@ object InteropSessionManager {
                     peerName = peerName,
                     scope = scope,
                     phase = OutgoingPhase.WAITING,
-                    detail = "请求已发送，等待对方在手机上点「同意」",
+                    detail = "正在发送请求到服务器…",
                     expiresAtMs = request.expiresAt,
                 )),
             )
         }
         // 先连信令房间，对方同意后 grant 能直达；命令队列负责把请求送到对方。
         ensureSignaling(peerDeviceId)
-        relayPost(
+        val commandResponse = relayPost(
             "/command",
             buildJsonObject {
                 put("commandId", commandId)
@@ -987,6 +994,29 @@ object InteropSessionManager {
                 put("nonce", UUID.randomUUID().toString())
             },
         )
+        // 任务 B 送达诊断：按 relay 回执明示对方在线/离线排队，
+        // 不再一律「已发送等待同意」掩盖对方根本没收到的情况。
+        val deliveryHint = commandResponse.stringOrNull("deliveryHint")
+        val targetOnline = (commandResponse["targetOnline"]
+            as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toBooleanStrictOrNull() ?: false
+        val targetLastSeenMs = (commandResponse["targetLastSeenAt"]
+            as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toLongOrNull()
+        updateOutgoing(key) {
+            it.copy(
+                detail = when {
+                    deliveryHint == "ws" || targetOnline ->
+                        "对方手机在线，请求已送达，等待对方点「同意」"
+                    deliveryHint == "webhook" ->
+                        "请求已发出并已推送提醒对方，等待对方打开应用点「同意」"
+                    else ->
+                        "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
+                            "请求已在服务器排队，对方打开应用后会收到；" +
+                            "5 分钟内没打开将过期"
+                },
+            )
+        }
         audit(peerDeviceId, scope, AuditAction.REQUESTED, "发起${scopeTitle(scope)}请求")
     }
 
@@ -4218,11 +4248,29 @@ object InteropSessionManager {
                 continue
             }
             // 查命令回执：拒绝/超时/过期如实回传发起方。
-            val status = runCatching {
+            val statusResponse = runCatching {
                 relayGet("/command/${encode(session.commandId)}")
-                    .stringOrNull("status")
             }.getOrNull()
+            val status = statusResponse?.stringOrNull("status")
             when (status) {
+                // 任务 B：一直排队 = 对方离线/没打开应用，明示原因和
+                // 最后活跃时间，不再无限停在「等待对方同意」。
+                "QUEUED" -> {
+                    val ageMs = now - (session.requestExpiresAtMs - REQUEST_TTL_MS)
+                    if (ageMs > 15_000) {
+                        val lastSeenMs = (statusResponse?.get("targetLastSeenAt")
+                            as? kotlinx.serialization.json.JsonPrimitive)
+                            ?.content?.toLongOrNull()
+                        updateOutgoing(session.key) {
+                            it.copy(
+                                detail = "对方还没收到：对方离线或没打开应用" +
+                                    "（${lastSeenText(lastSeenMs)}），请求在服务器" +
+                                    "排队中，对方打开应用后会弹出；过期前" +
+                                    "请提醒对方打开应用",
+                            )
+                        }
+                    }
+                }
                 "REJECTED" -> {
                     closeOutgoing(session, OutgoingPhase.REJECTED, "对方已拒绝这次请求")
                     audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "对方拒绝")
@@ -4234,7 +4282,8 @@ object InteropSessionManager {
                     session, OutgoingPhase.EXPIRED, "请求已过期",
                 )
                 "FAILED" -> closeOutgoing(
-                    session, OutgoingPhase.FAILED, "请求处理失败（对方校验未通过）",
+                    session, OutgoingPhase.FAILED,
+                    receiptFailureDetail(statusResponse?.stringOrNull("detail")),
                 )
                 "WOKEN", "DELIVERED" -> updateOutgoing(session.key) {
                     it.copy(detail = "对方手机已收到，等待对方点「同意」")
@@ -4316,6 +4365,51 @@ object InteropSessionManager {
 
     private fun encode(value: String): String =
         java.net.URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    /** 任务 B：发送失败原因中文映射（明示卡在哪一步）。 */
+    private fun sendFailureDetail(error: Throwable): String {
+        val api = error as? BillingApiException
+        return when (api?.serverCode) {
+            "not_peers" ->
+                "请求没发出去：你们不在同一群组，或点的是对方的旧设备记录。" +
+                    "请刷新成员列表，点合并后的成员重新发起"
+            "device_mismatch" ->
+                "请求没发出去：本机设备身份与服务器不一致，请到群组页刷新后重试"
+            "network_error" -> "请求没发出去：网络连接失败，请检查网络后重试"
+            "rate_limited" -> "请求没发出去：操作太频繁，请稍后再试"
+            "unauthorized" -> "请求没发出去：设备登录状态失效，请重新登录后重试"
+            else -> error.message?.takeIf { it.isNotBlank() }
+                ?.let { "请求发送失败：$it" }
+                ?: "请求发送失败，请检查网络后重试"
+        }
+    }
+
+    /** 任务 B：对方回执 FAILED 的具体原因中文映射。 */
+    private fun receiptFailureDetail(detail: String?): String = when {
+        detail.isNullOrBlank() -> "请求处理失败（对方校验未通过），请重新请求"
+        detail.contains("signature", ignoreCase = true) ->
+            "对方收到但校验签名失败（对方可能是旧设备记录或刚恢复身份），" +
+                "请双方刷新群组列表后再重新请求"
+        detail.contains("mismatch", ignoreCase = true) ->
+            "对方收到但请求内容对不上，请重新请求"
+        detail.contains("decode", ignoreCase = true) ||
+            detail.contains("parse", ignoreCase = true) ->
+            "对方收到但解析请求失败（双方版本可能不一致），请更新应用后重试"
+        else -> "请求处理失败（$detail），请重新请求"
+    }
+
+    /** 最后活跃时间的人话说法（送达诊断用）。 */
+    private fun lastSeenText(lastSeenMs: Long?): String {
+        if (lastSeenMs == null || lastSeenMs <= 0) return "最后活跃时间未知"
+        val diffMs = System.currentTimeMillis() - lastSeenMs
+        return when {
+            diffMs < 2 * 60 * 1000 -> "刚刚还活跃过"
+            diffMs < 60 * 60 * 1000 -> "最后活跃约 ${diffMs / 60_000} 分钟前"
+            diffMs < 24 * 60 * 60 * 1000 ->
+                "最后活跃约 ${diffMs / 3_600_000} 小时前"
+            else -> "最后活跃约 ${diffMs / 86_400_000} 天前"
+        }
+    }
 
     fun scopeTitle(scope: ConsentScope): String = when (scope) {
         ConsentScope.LOCATION_SHARE -> "位置"

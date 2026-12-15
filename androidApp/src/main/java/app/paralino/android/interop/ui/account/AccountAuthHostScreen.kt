@@ -28,6 +28,8 @@ import app.paralino.android.interop.account.EmailCodeSendResult
 import app.paralino.android.interop.account.AccountIdentifierType
 import app.paralino.android.interop.account.GuestModeStore
 import app.paralino.android.interop.account.RememberedAccountStore
+import app.paralino.android.interop.account.RememberedPassword
+import app.paralino.android.interop.account.RememberedPasswordStore
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -56,6 +58,15 @@ import kotlinx.coroutines.launch
  * 游客进入（第二十二阶段）：「游客进入」只写本机游客标记
  * （[GuestModeStore]）并经 [onGuestEnter] 回调门控进主界面游客版，
  * 不创建账号、不发送任何注册信息；注册/登录成功清除游客标记。
+ *
+ * 记住账号+密码（任务 D/A）：勾选「记住账号」加密保存账号标识，
+ * 勾选「记住密码」另经 [RememberedPasswordStore] 用 Android
+ * Keystore 加密保存密码（不存明文、不写日志、无降级备用）；
+ * 退出登录只清会话不清这两份记录，回登录页自动填账号+密码。
+ * 联动：勾选记住密码自动勾选记住账号；取消记住账号连带取消
+ * 记住密码并立即清除已存密码；取消记住密码立即清除并记拒绝
+ * 标记，下次不再默认勾选。已存密码只回填给它绑定的账号标识，
+ * 标识被改成别的账号时自动清空密码框防串号。
  */
 @Composable
 fun AccountAuthHostScreen(
@@ -72,32 +83,57 @@ fun AccountAuthHostScreen(
     val guestModeStore = remember(context) {
         GuestModeStore(context.applicationContext)
     }
-    // 记住账号（任务 D）：加密存账号标识（不存密码），登录页
-    // 自动填入；勾选状态与会话 rememberMe 一起决定自动登录。
+    // 记住账号（任务 D）：加密存账号标识，登录页自动填入；
+    // 勾选状态与会话 rememberMe 一起决定自动登录。
     val rememberedStore = remember(context) {
         RememberedAccountStore(context.applicationContext)
+    }
+    // 记住密码（任务 A）：Keystore 加密存密码（独立存储/别名，
+    // 无降级备用），退出登录后与账号一起自动填入。
+    val passwordStore = remember(context) {
+        RememberedPasswordStore(context.applicationContext)
     }
     val client = remember(sessionStore) {
         ServerConfig.accountClient(sessionStore.authTokenProvider())
     }
     val serverConfigured = ServerConfig.isConfigured
 
-    var state by remember(sessionStore, rememberedStore) {
+    // 已存密码的内存副本（只供回填判定，不写日志）；取消勾选/
+    // 保存失败时同步置空，避免已清除的密码又被回填进输入框。
+    var savedPassword by remember(passwordStore) {
+        mutableStateOf<RememberedPassword?>(passwordStore.load())
+    }
+
+    var state by remember(sessionStore, rememberedStore, passwordStore) {
         val existing = sessionStore.load()
-        // 已记住账号自动填入（类型 + 标识），勾选保持选中，
-        // 用户只需输密码；没记住过默认勾选、邮箱页签。
+        // 已记住账号自动填入（类型 + 标识），勾选保持选中；
+        // 没记住过默认勾选、邮箱页签。账号记录缺失但密码记录
+        // 还在时（记录损坏等边缘情况）用密码绑定的标识预填，
+        // 保证账号+密码成对回填、不串号。
         val remembered = rememberedStore.load()
+        val saved = savedPassword
+        val prefillType = remembered?.type ?: saved?.type
+            ?: AccountIdentifierType.EMAIL
+        val prefillIdentifier = remembered?.identifier
+            ?: saved?.identifier.orEmpty()
         mutableStateOf(
             AccountAuthUiState(
-                identifierType = remembered?.type
-                    ?: AccountIdentifierType.EMAIL,
-                phoneInput = remembered
-                    ?.takeIf { it.type == AccountIdentifierType.PHONE }
-                    ?.identifier.orEmpty(),
-                emailInput = remembered
-                    ?.takeIf { it.type == AccountIdentifierType.EMAIL }
-                    ?.identifier.orEmpty(),
+                identifierType = prefillType,
+                phoneInput = prefillIdentifier
+                    .takeIf { prefillType == AccountIdentifierType.PHONE }
+                    .orEmpty(),
+                emailInput = prefillIdentifier
+                    .takeIf { prefillType == AccountIdentifierType.EMAIL }
+                    .orEmpty(),
+                // 已存密码且与预填账号一致才自动填入密码框
+                // （退出登录后密码项显示内容，掩码展示可点眼睛查看）。
+                passwordInput = saved
+                    ?.takeIf { it.matches(prefillType, prefillIdentifier) }
+                    ?.password.orEmpty(),
                 rememberAccount = true,
+                // 记住密码默认勾选（与记住账号一致）；用户取消过
+                // 勾选（拒绝标记）则默认不勾选，直到重新勾选。
+                rememberPassword = !passwordStore.isOptedOut(),
                 submitState = when {
                     !serverConfigured -> AccountSubmitUiState.Failed(
                         "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
@@ -122,7 +158,31 @@ fun AccountAuthHostScreen(
         }
     }
 
-    val actions = remember(client, sessionStore, guestModeStore, rememberedStore, serverConfigured, onGuestEnter) {
+    /**
+     * 已存密码回填判定（任务 A）：登录模式 + 勾选记住密码 +
+     * 当前标识正是密码绑定的账号时，密码框为空则自动填入；
+     * 标识已改成别的账号且密码框里还是已存密码时清空防串号。
+     * 用户手输的密码（与已存密码不同）永不被本函数改动。
+     */
+    fun withSavedPasswordRefill(next: AccountAuthUiState): AccountAuthUiState {
+        val saved = savedPassword ?: return next
+        if (next.mode != AccountAuthMode.LOGIN || !next.rememberPassword) {
+            return next
+        }
+        return if (saved.matches(next.identifierType, next.identifierInput)) {
+            if (next.passwordInput.isEmpty()) {
+                next.copy(passwordInput = saved.password)
+            } else {
+                next
+            }
+        } else if (next.passwordInput == saved.password) {
+            next.copy(passwordInput = "")
+        } else {
+            next
+        }
+    }
+
+    val actions = remember(client, sessionStore, guestModeStore, rememberedStore, passwordStore, serverConfigured, onGuestEnter) {
         object : AccountAuthActions {
             override fun onBack() = onBack()
 
@@ -132,46 +192,105 @@ fun AccountAuthHostScreen(
                 // 防登录失败文案（如「手机号或密码不正确」）残留到注册页；
                 // 邀请码若不是 ML 开头（系统自动填充/剪贴板误填的群组码等）
                 // 一并清掉，防注册按钮被无效邀请码禁用。账号标识保留。
-                state = state.copy(
-                    mode = mode,
-                    passwordInput = "",
-                    emailCodeInput = "",
-                    emailCodeNotice = null,
-                    inviteCodeInput = state.inviteCodeInput
-                        .takeIf { it.isBlank() || it.startsWith("ML") }
-                        .orEmpty(),
-                    submitState = AccountSubmitUiState.Idle,
+                // 切回登录模式时，已存密码与当前账号一致则重新
+                // 自动填入（误点注册再切回不用重输密码）；切到
+                // 注册模式密码框保持清空，注册密码由用户新设。
+                state = withSavedPasswordRefill(
+                    state.copy(
+                        mode = mode,
+                        passwordInput = "",
+                        emailCodeInput = "",
+                        emailCodeNotice = null,
+                        inviteCodeInput = state.inviteCodeInput
+                            .takeIf { it.isBlank() || it.startsWith("ML") }
+                            .orEmpty(),
+                        submitState = AccountSubmitUiState.Idle,
+                    ),
                 )
             }
 
             override fun onIdentifierTypeChange(
                 type: app.paralino.android.interop.account.AccountIdentifierType,
             ) {
-                state = state.copy(identifierType = type)
+                // 切页签后标识变了：已存密码不匹配则清密码框，
+                // 切回匹配页签且密码框为空则重新自动填入。
+                state = withSavedPasswordRefill(
+                    state.copy(identifierType = type),
+                )
             }
 
             override fun onPhoneInputChange(raw: String) {
-                state = state.copy(phoneInput = raw)
+                state = withSavedPasswordRefill(state.copy(phoneInput = raw))
             }
 
             override fun onEmailInputChange(raw: String) {
                 // 邮箱改动清旧验证码输入与提示，防把 A 邮箱的码填到 B 邮箱；
-                // 倒计时保留（防换邮箱绕过重发间隔）。
-                state = if (raw != state.emailInput) {
-                    state.copy(
-                        emailInput = raw,
-                        emailCodeInput = "",
-                        emailCodeNotice = null,
-                    )
-                } else {
-                    state.copy(emailInput = raw)
-                }
+                // 倒计时保留（防换邮箱绕过重发间隔）。标识改动同时
+                // 做已存密码回填判定，防 A 账号密码留在 B 账号框里。
+                state = withSavedPasswordRefill(
+                    if (raw != state.emailInput) {
+                        state.copy(
+                            emailInput = raw,
+                            emailCodeInput = "",
+                            emailCodeNotice = null,
+                        )
+                    } else {
+                        state.copy(emailInput = raw)
+                    },
+                )
             }
 
             override fun onRememberAccountChange(remember: Boolean) {
-                // 取消勾选立即清除已记住账号，不等提交（任务 D）。
-                if (!remember) rememberedStore.clear()
-                state = state.copy(rememberAccount = remember)
+                if (!remember) {
+                    // 取消勾选立即清除已记住账号，不等提交（任务 D）；
+                    // 连带取消记住密码：密码绑定账号标识回填，账号
+                    // 不记了已存密码也不能留，立即清除并记拒绝标记，
+                    // 密码框里已自动填入的密码一并清空。
+                    val saved = savedPassword
+                    rememberedStore.clear()
+                    passwordStore.clear()
+                    passwordStore.setOptedOut(true)
+                    savedPassword = null
+                    state = state.copy(
+                        rememberAccount = false,
+                        rememberPassword = false,
+                        passwordInput = state.passwordInput
+                            .takeIf { it != saved?.password }.orEmpty(),
+                    )
+                } else {
+                    // 重新勾选记住账号不自动恢复记住密码，
+                    // 密码须用户单独勾选（拒绝标记仍在）。
+                    state = state.copy(rememberAccount = true)
+                }
+            }
+
+            override fun onRememberPasswordChange(remember: Boolean) {
+                if (remember) {
+                    // 勾选记住密码自动勾选记住账号（密码必须绑定
+                    // 账号标识才回填），并清除此前的拒绝标记；
+                    // 密码在下次登录/注册成功时才加密保存。已有
+                    // 已存密码且与当前账号一致时立即回填密码框。
+                    passwordStore.setOptedOut(false)
+                    state = withSavedPasswordRefill(
+                        state.copy(
+                            rememberPassword = true,
+                            rememberAccount = true,
+                        ),
+                    )
+                } else {
+                    // 取消勾选立即清除已存密码并记拒绝标记，不等
+                    // 提交（任务 A）；密码框里已自动填入的密码
+                    // 一并清空，用户手输的密码保留。
+                    val saved = savedPassword
+                    passwordStore.clear()
+                    passwordStore.setOptedOut(true)
+                    savedPassword = null
+                    state = state.copy(
+                        rememberPassword = false,
+                        passwordInput = state.passwordInput
+                            .takeIf { it != saved?.password }.orEmpty(),
+                    )
+                }
             }
 
             override fun onPasswordInputChange(raw: String) {
@@ -284,9 +403,9 @@ fun AccountAuthHostScreen(
                             )
                             if (saveResult.saved) {
                                 // 记住账号（任务 D）：勾选才加密保存
-                                // 账号标识供下次自动填入（不存密码）；
-                                // 未勾选确保旧记录已清除。保存失败
-                                // 只影响下次预填，不卡本次登录。
+                                // 账号标识供下次自动填入；未勾选确保
+                                // 旧记录已清除。保存失败只影响下次
+                                // 预填，不卡本次登录。
                                 if (submitting.rememberAccount) {
                                     rememberedStore.save(
                                         submitting.identifierType,
@@ -294,6 +413,42 @@ fun AccountAuthHostScreen(
                                     )
                                 } else {
                                     rememberedStore.clear()
+                                }
+                                // 记住密码（任务 A）：勾选才用 Keystore
+                                // 加密保存本次已验证通过的密码（登录/
+                                // 注册都算），退出后自动填入；未勾选
+                                // 确保旧记录已清除。Keystore 保存失败
+                                // 只影响下次自动填入，不卡本次登录，
+                                // 且存储层已清旧记录防过期密码回填。
+                                // 密码不写日志、不进成功文案。
+                                if (submitting.rememberPassword &&
+                                    submitting.rememberAccount
+                                ) {
+                                    val passwordSaved = passwordStore.save(
+                                        submitting.identifierType,
+                                        submitting.identifierInput,
+                                        submitting.passwordInput,
+                                    )
+                                    savedPassword = if (passwordSaved) {
+                                        RememberedPassword(
+                                            type = submitting.identifierType,
+                                            identifier =
+                                                RememberedPasswordStore
+                                                    .normalizeIdentifier(
+                                                        submitting
+                                                            .identifierType,
+                                                        submitting
+                                                            .identifierInput,
+                                                    ),
+                                            password =
+                                                submitting.passwordInput,
+                                        )
+                                    } else {
+                                        null
+                                    }
+                                } else {
+                                    passwordStore.clear()
+                                    savedPassword = null
                                 }
                                 // 注册/登录成功清除游客标记（第二十二阶段）。
                                 guestModeStore.clear()

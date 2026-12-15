@@ -16,9 +16,12 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
  *
  * 无状态 Composable 约定（同 ui/bind、ui/invite）：上层用
  * account/AccountClient 调 relay，结果经本状态回流，动作经
- * [AccountAuthActions] 上报。密码与邮箱验证码只存在于输入框状态，
- * 提交后上层应清空 [AccountAuthUiState.passwordInput] 与
- * [AccountAuthUiState.emailCodeInput]，不落盘、不写日志。
+ * [AccountAuthActions] 上报。邮箱验证码只存在于输入框状态，
+ * 提交后上层应清空 [AccountAuthUiState.emailCodeInput]，
+ * 不落盘、不写日志。密码同理只在输入框状态流转、不写日志；
+ * 唯一落盘路径是用户勾选「记住密码」时上层经
+ * RememberedPasswordStore 用 Android Keystore 加密保存
+ * （见 [AccountAuthUiState.rememberPassword]），未勾选不保存。
  *
  * 邮箱验证码（服务器已配置发信）：邮箱注册必须填写
  * 6 位验证码（10 分钟有效、60 秒后可重发）；手机号注册不需要
@@ -60,11 +63,23 @@ data class AccountAuthUiState(
     val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
     /**
      * 「记住账号」勾选（任务 D，默认勾选）：勾选时登录/注册成功
-     * 后加密保存账号标识（不存密码）+ 会话令牌，下次冷启动/
-     * 覆盖安装自动登录，令牌过期/退出后登录页自动填入账号；
-     * 取消勾选立即清除已记住账号，且本次会话下次冷启动失效。
+     * 后加密保存账号标识 + 会话令牌，下次冷启动/覆盖安装自动
+     * 登录，令牌过期/退出后登录页自动填入账号；取消勾选立即
+     * 清除已记住账号（连带取消「记住密码」并清除已存密码），
+     * 且本次会话下次冷启动失效。
      */
     val rememberAccount: Boolean = true,
+    /**
+     * 「记住密码」勾选（任务 A）：勾选时登录/注册成功后密码经
+     * RememberedPasswordStore 用 Android Keystore 加密保存在
+     * 本机（不存明文、不写日志），退出登录后回登录页自动填入
+     * 账号+密码；取消勾选立即清除已存密码并记住拒绝，下次进
+     * 登录页不再默认勾选。联动：勾选记住密码自动勾选记住账号
+     * （密码必须绑定账号标识才回填），取消记住账号连带取消
+     * 记住密码。默认值 true 仅是状态缺省，宿主初始化时按
+     * 「已存密码 / 是否拒绝过」决定实际勾选。
+     */
+    val rememberPassword: Boolean = true,
 ) {
     val isRegister: Boolean get() = mode == AccountAuthMode.REGISTER
     val isSubmitting: Boolean get() = submitState is AccountSubmitUiState.Submitting
@@ -145,9 +160,20 @@ interface AccountAuthActions {
 
     /**
      * 「记住账号」勾选变化：取消勾选时上层须立即清除已记住的
-     * 账号标识（RememberedAccountStore.clear），不等提交。
+     * 账号标识（RememberedAccountStore.clear），不等提交；同时
+     * 连带取消「记住密码」并立即清除已存密码（密码绑定账号
+     * 标识回填，账号不记了密码也不能留）。
      */
     fun onRememberAccountChange(remember: Boolean)
+
+    /**
+     * 「记住密码」勾选变化：勾选时上层须连带勾选「记住账号」
+     * 并清除此前的拒绝标记（密码在下次登录/注册成功时才加密
+     * 保存）；取消勾选时立即清除已存密码
+     * （RememberedPasswordStore.clear）并记拒绝标记，不等提交，
+     * 且密码框里已自动填入的密码一并清空。
+     */
+    fun onRememberPasswordChange(remember: Boolean)
 
     /**
      * 获取邮箱验证码：上层调 AccountClient.sendEmailCode(email, REGISTER)，

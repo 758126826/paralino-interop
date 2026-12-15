@@ -967,9 +967,10 @@ class AccountSessionStore(
     /**
      * 退出登录：清本机加密会话与降级密钥。不清权益令牌
      * （EntitlementStore 独立，换账号流程另行决定）；也不清
-     * 「记住账号」的标识（[RememberedAccountStore] 独立，
-     * 退出后登录页仍自动填入账号、只输密码；要彻底清除在
-     * 登录页取消勾选「记住账号」）。
+     * 「记住账号」的标识与「记住密码」的密码
+     * （[RememberedAccountStore] / [RememberedPasswordStore]
+     * 独立，退出后登录页仍自动填入账号+密码；要彻底清除在
+     * 登录页取消勾选「记住账号」或「记住密码」）。
      */
     @Synchronized
     fun clear() {

@@ -79,8 +79,10 @@ import app.paralino.core.ui.theme.AppTheme
  *
  * 无状态 Composable：状态经 [AccountAuthUiState] 下发（上层用
  * account/AccountClient 对接 relay），动作经 [AccountAuthActions] 上报；
- * 只有密码可见切换是本页本地状态。密码不落盘、不写日志，
- * 提交后上层清空密码输入（见 AccountUiModels）。
+ * 只有密码可见切换是本页本地状态。密码不写日志，提交后上层
+ * 清空密码输入；只有勾选「记住密码」时上层才用 Android
+ * Keystore 加密保存密码供退出后自动填入，文案如实说明
+ * （见 AccountUiModels）。
  *
  * 原 Appwrite 登录保留代码、界面默认走自有账号，切换点见
  * account/ACCOUNT.md；本页不引用 Appwrite 任何类型。
@@ -263,44 +265,29 @@ fun AccountAuthScreen(
                 }
             }
 
-            // 记住账号（任务 D）：勾选加密保存账号标识（不存密码），
-            // 下次自动填入/自动登录；取消勾选立即清除已记住账号。
+            // 记住账号（任务 D）：勾选加密保存账号标识，下次自动
+            // 填入/自动登录；取消勾选立即清除（连带记住密码）。
             Spacer(Modifier.height(10.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .heightIn(min = 48.dp)
-                    .clickable(enabled = !state.isSubmitting) {
-                        actions.onRememberAccountChange(!state.rememberAccount)
-                    },
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Checkbox(
-                    checked = state.rememberAccount,
-                    onCheckedChange = actions::onRememberAccountChange,
-                    enabled = !state.isSubmitting,
-                    colors = CheckboxDefaults.colors(
-                        checkedColor = interopAccentContent(),
-                    ),
-                )
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "记住账号",
-                        style = MaterialTheme.typography.body1.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                    )
-                    Text(
-                        text = "只记住手机号/邮箱，不存密码；下次自动登录，" +
-                            "更新软件也不用重新登录。取消勾选立即清除。",
-                        style = MaterialTheme.typography.body2.copy(
-                            color = MaterialTheme.colors.onSurface
-                                .copy(alpha = 0.62f),
-                            lineHeight = 18.sp,
-                        ),
-                    )
-                }
-            }
+            RememberCheckboxRow(
+                title = "记住账号",
+                subtitle = "记住手机号/邮箱，下次自动登录，更新软件也" +
+                    "不用重新登录。取消勾选立即清除。",
+                checked = state.rememberAccount,
+                enabled = !state.isSubmitting,
+                onCheckedChange = actions::onRememberAccountChange,
+            )
+            // 记住密码（任务 A）：勾选才用 Android Keystore 加密
+            // 保存密码，退出后自动填入；取消勾选立即清除已存密码。
+            // 文案如实说明加密保存，不说「不存密码」。
+            RememberCheckboxRow(
+                title = "记住密码",
+                subtitle = "勾选后密码用系统密钥库加密保存在本机" +
+                    "（不存明文），退出登录后自动填入；取消勾选立即" +
+                    "清除。勾选记住密码会自动勾选记住账号。",
+                checked = state.rememberPassword,
+                enabled = !state.isSubmitting,
+                onCheckedChange = actions::onRememberPasswordChange,
+            )
 
             when (val submit = state.submitState) {
                 is AccountSubmitUiState.Failed -> {
@@ -475,12 +462,59 @@ fun AccountAuthScreen(
             Spacer(Modifier.width(12.dp))
             Text(
                 text = "密码只通过加密连接（https）发送，服务器只保存密码的" +
-                    "加密指纹、不保存明文，本机也不保存密码；登录令牌加密" +
-                    "保存在本机。登录只是确认身份，不自动开通任何互通授权，" +
-                    "查看对方内容仍要对方同意。",
+                    "加密指纹、不保存明文；本机只在勾选「记住密码」时用" +
+                    "系统密钥库加密保存密码，未勾选不保存，取消勾选立即" +
+                    "清除。登录令牌加密保存在本机。登录只是确认身份，不" +
+                    "自动开通任何互通授权，查看对方内容仍要对方同意。",
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * 「记住账号 / 记住密码」勾选行：整行可点（≥48dp），勾选框与
+ * 整行点击走同一回调；说明文案如实写清存什么、怎么存、取消
+ * 勾选立即清除。
+ */
+@Composable
+private fun RememberCheckboxRow(
+    title: String,
+    subtitle: String,
+    checked: Boolean,
+    enabled: Boolean,
+    onCheckedChange: (Boolean) -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp)
+            .clickable(enabled = enabled) { onCheckedChange(!checked) },
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Checkbox(
+            checked = checked,
+            onCheckedChange = onCheckedChange,
+            enabled = enabled,
+            colors = CheckboxDefaults.colors(
+                checkedColor = interopAccentContent(),
+            ),
+        )
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.body1.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    lineHeight = 18.sp,
                 ),
             )
         }
@@ -804,6 +838,7 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onInviteCodeInputChange(raw: String) = Unit
     override fun onEmailCodeInputChange(raw: String) = Unit
     override fun onRememberAccountChange(remember: Boolean) = Unit
+    override fun onRememberPasswordChange(remember: Boolean) = Unit
     override fun onSendEmailCode() = Unit
     override fun onSubmit() = Unit
     override fun onGuestEnter() = Unit

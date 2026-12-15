@@ -8,6 +8,8 @@ import android.location.Location
 import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
@@ -65,6 +67,7 @@ import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.presence.MotionClassifier
 import app.paralino.android.interop.presence.MotionState
 import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.session.OutgoingPhase
 import app.paralino.core.models.location.LatLng
 import app.paralino.core.presentation.map.MapPinType
 import app.paralino.core.ui.theme.AppColors
@@ -111,7 +114,11 @@ private fun peerStatusText(marker: PeerMapMarker, motionState: MotionState?): St
  *   为 null 时自动从 InteropSessionManager 取正在查看的位置
  *   会话，无数据不伪造。
  *
- * 每个按钮都有反馈：返回、我的位置（权限/定位中/失败提示）。
+ * - 「导航」按钮（任务 C）：每位家人状态行右侧一个，跳高德
+ *   地图导航到对方位置（GCJ-02，见 AmapNavigation 回退链）；
+ *   对方位置过期（>60 秒）先中文警告、再点一次才按最后位置走。
+ *
+ * 每个按钮都有反馈：返回、我的位置（权限/定位中/失败提示）、导航。
  */
 @Composable
 fun OwnMapScreen(
@@ -123,7 +130,11 @@ fun OwnMapScreen(
 ) {
     val interopState by InteropSessionManager.state.collectAsState()
     val effectivePeerMarkers = peerMarkers ?: interopState.outgoing.values
-        .filter { it.scope == ConsentScope.LOCATION_SHARE }
+        .filter {
+            it.scope == ConsentScope.LOCATION_SHARE &&
+                (it.phase == OutgoingPhase.WAITING ||
+                    it.phase == OutgoingPhase.ACTIVE)
+        }
         .mapNotNull { ui -> ui.peerLocation?.toPeerMapMarker() }
 
     // 小人物运动状态（第三十阶段 B）：每台设备一个 MotionClassifier
@@ -174,6 +185,8 @@ fun OwnMapScreen(
         )
     }
     var locating by remember { mutableStateOf(false) }
+    // 过期位置导航二次确认：记下已警告过的设备，再点一次才走。
+    var staleNavWarnedFor by remember { mutableStateOf<String?>(null) }
     // 图层四选一（标准/高德卫星/谷歌可选/路况）：恢复上次选择（没选过默认高德卫星），
     // 点选立即生效并持久化；切到路况时刷新时间戳绕过瓦片缓存拿最新路况，
     // 已在路况时再点一次「路况」同样刷新。
@@ -230,8 +243,16 @@ fun OwnMapScreen(
             }
         }
     }
+    // 「我的位置」一次性定位超时（15 秒）：无新定位时回退最近位置
+    // 并明示其年龄，不让「定位中…」无限挂着。
+    val locateTimeout = remember {
+        object { var runnable: Runnable? = null }
+    }
+    val mainHandler = remember { Handler(Looper.getMainLooper()) }
     DisposableEffect(context) {
         onDispose {
+            locateTimeout.runnable?.let { mainHandler.removeCallbacks(it) }
+            locateTimeout.runnable = null
             val manager = context.getSystemService(Context.LOCATION_SERVICE)
                 as? LocationManager
             runCatching { manager?.removeUpdates(locationListener) }
@@ -273,42 +294,84 @@ fun OwnMapScreen(
         ).mapNotNull { provider ->
             runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
         }.maxByOrNull { it.time }
-        if (lastKnown != null) {
+        val providers = listOf(
+            LocationManager.GPS_PROVIDER,
+            LocationManager.NETWORK_PROVIDER,
+        ).filter { provider ->
+            runCatching { manager.isProviderEnabled(provider) }
+                .getOrDefault(false)
+        }
+
+        fun applyLocation(location: Location, staleNote: String?) {
             locating = false
-            myLocation = LatLng(lastKnown.latitude, lastKnown.longitude)
-            myAccuracy = if (lastKnown.hasAccuracy()) lastKnown.accuracy else 0f
+            myLocation = LatLng(location.latitude, location.longitude)
+            myAccuracy = if (location.hasAccuracy()) location.accuracy else 0f
             pendingCameraTarget = myLocation
-            statusText = "" // 定位成功不弹提示，只有失败才提示
+            // 定位成功默认不弹提示；只有用的是旧位置才明示年龄。
+            statusText = staleNote ?: ""
+        }
+
+        fun staleNote(location: Location): String {
+            val ageMin = ((System.currentTimeMillis() - location.time) / 60_000)
+                .coerceAtLeast(0)
+            return "这是约 $ageMin 分钟前的位置，暂时定不到新位置；" +
+                "到窗边或打开定位开关后再点「我的位置」刷新。"
+        }
+
+        // 2 分钟内的最近位置够新，直接居中，不等新定位。
+        if (lastKnown != null &&
+            System.currentTimeMillis() - lastKnown.time <= 120_000
+        ) {
+            applyLocation(lastKnown, staleNote = null)
             return
         }
-        locationListener.onResult = { location ->
-            runCatching { manager.removeUpdates(locationListener) }
-            locating = false
-            if (location != null) {
-                myLocation = LatLng(location.latitude, location.longitude)
-                myAccuracy = if (location.hasAccuracy()) location.accuracy else 0f
-                pendingCameraTarget = myLocation
-                statusText = "" // 定位成功不弹提示，只有失败才提示
+        if (providers.isEmpty()) {
+            if (lastKnown != null) {
+                applyLocation(lastKnown, staleNote(lastKnown))
             } else {
+                locating = false
+                statusText = "手机定位开关没打开，打开后再点「我的位置」。地图仍可浏览。"
+            }
+            return
+        }
+        // 请求新定位（GPS+网络谁先到用谁），15 秒超时回退旧位置/明示失败。
+        locationListener.onResult = { location ->
+            locateTimeout.runnable?.let { mainHandler.removeCallbacks(it) }
+            locateTimeout.runnable = null
+            runCatching { manager.removeUpdates(locationListener) }
+            if (location != null) {
+                applyLocation(location, staleNote = null)
+            } else if (lastKnown != null) {
+                applyLocation(lastKnown, staleNote(lastKnown))
+            } else {
+                locating = false
                 statusText = "暂时定不到位：请确认手机定位开关已打开，到窗边再试。" +
                     "地图仍可浏览。"
             }
         }
-        val provider = when {
-            manager.isProviderEnabled(LocationManager.GPS_PROVIDER) ->
-                LocationManager.GPS_PROVIDER
-            manager.isProviderEnabled(LocationManager.NETWORK_PROVIDER) ->
-                LocationManager.NETWORK_PROVIDER
-            else -> null
+        val timeout = Runnable {
+            locateTimeout.runnable = null
+            runCatching { manager.removeUpdates(locationListener) }
+            if (lastKnown != null) {
+                applyLocation(lastKnown, staleNote(lastKnown))
+            } else {
+                locating = false
+                statusText = "定位超时：请确认手机定位开关已打开，到窗边再点" +
+                    "「我的位置」重试。地图仍可浏览。"
+            }
         }
-        if (provider == null) {
-            locating = false
-            statusText = "手机定位开关没打开，打开后再点「我的位置」。地图仍可浏览。"
-            return
+        locateTimeout.runnable = timeout
+        mainHandler.postDelayed(timeout, 15_000)
+        var started = false
+        for (provider in providers) {
+            runCatching {
+                manager.requestLocationUpdates(provider, 0L, 0f, locationListener)
+                started = true
+            }
         }
-        runCatching {
-            manager.requestLocationUpdates(provider, 0L, 0f, locationListener)
-        }.onFailure {
+        if (!started) {
+            mainHandler.removeCallbacks(timeout)
+            locateTimeout.runnable = null
             locating = false
             statusText = "定位启动失败，请稍后再试。地图仍可浏览。"
         }
@@ -583,13 +646,64 @@ fun OwnMapScreen(
                 // 底部状态卡：每位家人一行「名字 · 状态 · 速度 · x 秒前」，
                 // 与小人物下方小字互为备份（小字看不清时看这里）。
                 effectivePeerMarkers.forEach { marker ->
-                    Text(
-                        text = peerStatusText(marker, motionStates[marker.deviceId]),
-                        style = MaterialTheme.typography.body2.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                        color = AppColors.accentDark,
-                    )
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = peerStatusText(
+                                marker,
+                                motionStates[marker.deviceId],
+                            ),
+                            style = MaterialTheme.typography.body2.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            color = AppColors.accentDark,
+                            modifier = Modifier.weight(1f),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Button(
+                            onClick = {
+                                if (marker.isStale() &&
+                                    staleNavWarnedFor != marker.deviceId
+                                ) {
+                                    staleNavWarnedFor = marker.deviceId
+                                    statusText = "${marker.title}的位置已过期" +
+                                        "（${marker.ageSeconds()} 秒前），" +
+                                        "再点一次「导航」按最后位置走；" +
+                                        "或等对方位置刷新后再导航。"
+                                } else {
+                                    staleNavWarnedFor = null
+                                    statusText = when (
+                                        navigateToPeerInAmap(
+                                            context,
+                                            marker,
+                                            myLocation,
+                                        )
+                                    ) {
+                                        AmapNavResult.AMAP_NAVI ->
+                                            "已打开高德地图导航到${marker.title}的位置。"
+                                        AmapNavResult.AMAP_ROUTE ->
+                                            "已打开高德地图路线规划到${marker.title}的位置。"
+                                        AmapNavResult.AMAP_WEB ->
+                                            "没装高德地图，已打开高德网页导航到" +
+                                                "${marker.title}的位置。"
+                                        AmapNavResult.SYSTEM_CHOOSER ->
+                                            "没装高德地图，请选择地图 App 导航到" +
+                                                "${marker.title}的位置。"
+                                        AmapNavResult.FAILED ->
+                                            "打不开地图导航：请确认已装高德地图" +
+                                                "或浏览器可用，再点「导航」重试。"
+                                    }
+                                }
+                            },
+                            modifier = Modifier.heightIn(min = 44.dp),
+                            shape = RoundedCornerShape(10.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                backgroundColor = AppColors.accentDark,
+                                contentColor = Color.White,
+                            ),
+                        ) {
+                            Text("导航", fontSize = 15.sp)
+                        }
+                    }
                     Spacer(Modifier.height(6.dp))
                 }
                 // 点击小人物时 statusText 与上面状态行相同，不重复显示。

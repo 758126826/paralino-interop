@@ -78,6 +78,23 @@
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE" tools:node="remove"/>
 
 
+    <!-- 任务 C：导航跳转高德地图（androidamap://navi|route）与
+         系统地图选择器（geo:）。Android 11+ 包可见性：声明后
+         resolve/query 才能看见高德；实际拉起走 startActivity +
+         ActivityNotFound 回退链（见 AmapNavigation），不装高德
+         时回退高德网页/系统地图选择。 -->
+    <queries>
+        <package android:name="com.autonavi.minimap" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="androidamap" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:scheme="geo" />
+        </intent>
+    </queries>
+
     <application
         android:name=".AppClass"
         android:allowBackup="false"

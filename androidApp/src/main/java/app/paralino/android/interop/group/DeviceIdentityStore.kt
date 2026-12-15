@@ -53,6 +53,23 @@ class DeviceIdentityStore(context: Context) {
         return created
     }
 
+    /**
+     * 冲突自愈（任务 B）：服务器上旧 deviceId 记录与本机公钥对不上、
+     * 且账号恢复也走不通（旧设备属于其他账号/未登录/旧服务器）时，
+     * 换一个新 deviceId 重新登记，绝不再死循环提示重启。公钥沿用
+     * 本机现行密钥；已登录时新设备登记绑回账号，群组按账号恢复；
+     * 未登录时旧群组需登录后恢复或重新输邀请码（上层明示）。
+     */
+    @Synchronized
+    fun rotateDeviceId(): String {
+        val created = "dev-" + UUID.randomUUID().toString().replace("-", "")
+        prefs.edit()
+            .putString(KEY_DEVICE_ID, created)
+            .remove(KEY_BOUND_ACCOUNT_ID)
+            .commit()
+        return created
+    }
+
     /** 本机设备上次成功绑定的账号 id；未绑定过为 null。 */
     fun boundAccountId(): String? =
         prefs.getString(KEY_BOUND_ACCOUNT_ID, null)?.takeIf { it.isNotBlank() }
@@ -67,6 +84,24 @@ class DeviceIdentityStore(context: Context) {
             editor.putString(KEY_BOUND_ACCOUNT_ID, accountId)
         }
         editor.commit()
+    }
+
+    /**
+     * 待展示的身份恢复说明（任务 B）：自愈可能发生在任意
+     * GroupClient 实例（会话管理器/群组页各一份），落盘后由
+     * 群组页读一次展示，不静默、也不重复弹。
+     */
+    @Synchronized
+    fun rememberRecoveryMessage(message: String) {
+        prefs.edit().putString(KEY_RECOVERY_MESSAGE, message).commit()
+    }
+
+    @Synchronized
+    fun consumeRecoveryMessage(): String? {
+        val message = prefs.getString(KEY_RECOVERY_MESSAGE, null)
+            ?.takeIf { it.isNotBlank() } ?: return null
+        prefs.edit().remove(KEY_RECOVERY_MESSAGE).commit()
+        return message
     }
 
     /** 本机公钥（SPKI DER，base64 标准编码）；无密钥时在 Keystore 生成。 */
@@ -129,6 +164,7 @@ class DeviceIdentityStore(context: Context) {
         const val PREFS_NAME = "interop_device_identity"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_BOUND_ACCOUNT_ID = "bound_account_id"
+        const val KEY_RECOVERY_MESSAGE = "recovery_message"
         const val KEY_ALIAS = "mylove_device_identity_ec"
         const val ANDROID_KEYSTORE = "AndroidKeyStore"
     }

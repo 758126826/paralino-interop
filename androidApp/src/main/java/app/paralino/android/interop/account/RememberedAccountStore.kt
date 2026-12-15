@@ -13,7 +13,11 @@ import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 
-/** 已记住的账号标识（只有类型 + 手机号/邮箱，永远没有密码）。 */
+/**
+ * 已记住的账号标识（只有类型 + 手机号/邮箱，本存储永远不存
+ * 密码；密码在独立的 [RememberedPasswordStore]，勾选「记住
+ * 密码」才 Keystore 加密保存）。
+ */
 data class RememberedAccount(
     val type: AccountIdentifierType,
     val identifier: String,
@@ -22,11 +26,12 @@ data class RememberedAccount(
 /**
  * 「记住账号」加密存储（任务 D）。
  *
- * 只存账号标识（手机号或邮箱 + 类型），不存密码、不存验证码；
+ * 只存账号标识（手机号或邮箱 + 类型），不存密码、不存验证码
+ * （密码另见 [RememberedPasswordStore]：勾选「记住密码」才
+ * Keystore 加密保存，退出后与本存储的账号一起自动填入）；
  * 登录令牌的加密存储与自动登录在 [AccountSessionStore]（勾选时
  * 会话 rememberMe=true，冷启动/覆盖安装后门控直接进主界面；
- * 令牌过期或退出登录后回登录页，本存储负责自动填入账号标识，
- * 用户只需输密码）。
+ * 令牌过期或退出登录后回登录页，本存储负责自动填入账号标识）。
  *
  * 存储位置是应用私有 SharedPreferences：覆盖安装（同包名同签名
  * 更新）不清除应用数据，记住的账号与会话都不丢；卸载重装会清

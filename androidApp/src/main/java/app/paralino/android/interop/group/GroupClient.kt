@@ -35,6 +35,26 @@ data class OwnGroupMember(
     val publicKeyBase64: String? = null,
     /** 对方性别 wire（male/female/unspecified），未设置/旧服务器为 null。 */
     val gender: String? = null,
+    /** 同账号合并的全部设备 id（任务 B）；旧服务器只有 [deviceId] 本身。 */
+    val deviceIds: List<String> = listOf(deviceId),
+    /** 同账号设备台数（>1 表示多台旧设备已合并显示为一位成员）。 */
+    val deviceCount: Int = 1,
+    /** 任一设备信令在线（旧服务器未知为 false）。 */
+    val online: Boolean = false,
+    /** 最近一次活跃时间（epoch 毫秒），未知为 null。 */
+    val lastSeenAtMs: Long? = null,
+    /** 各设备自己的公钥：验签必须用实际发送设备的那把，不能用代表设备代替。 */
+    val devicePublicKeys: Map<String, String> = emptyMap(),
+)
+
+/** 我的账号下的一台设备（/account/devices，旧设备清理用）。 */
+data class OwnAccountDevice(
+    val deviceId: String,
+    val displayName: String?,
+    val boundAtMs: Long?,
+    val online: Boolean,
+    val lastSeenAtMs: Long?,
+    val isCurrent: Boolean,
 )
 
 /** 创建群组结果；[inviteCode] 只在创建时显示一次，服务器只存哈希。 */
@@ -85,7 +105,7 @@ sealed interface GroupResult<out T> {
  */
 class GroupClient(
     context: Context,
-    okHttpClient: OkHttpClient = BillingHttp.defaultClient(),
+    private val okHttpClient: OkHttpClient = BillingHttp.defaultClient(),
 ) {
     private val appContext = context.applicationContext
     private val identityStore = DeviceIdentityStore(appContext)
@@ -110,6 +130,22 @@ class GroupClient(
     @Volatile
     var lastRestoredGroupCount: Int = 0
         private set
+
+    /**
+     * 最近一次设备身份冲突自愈的中文说明（任务 B），UI 展示一次后
+     * 调 [consumeIdentityRecoveryMessage] 清除。null = 没发生过。
+     */
+    @Volatile
+    var lastIdentityRecoveryMessage: String? = null
+        private set
+
+    fun consumeIdentityRecoveryMessage(): String? {
+        val persisted = runCatching {
+            identityStore.consumeRecoveryMessage()
+        }.getOrNull()
+        return lastIdentityRecoveryMessage
+            .also { lastIdentityRecoveryMessage = null } ?: persisted
+    }
 
     private val http = BillingHttp(
         ServerConfig.serverConfig(authTokenProvider = { deviceToken }),
@@ -215,14 +251,38 @@ class GroupClient(
                     val obj = element as? JsonObject ?: return@mapNotNull null
                     val deviceId = obj.stringOrNull("deviceId")
                         ?: return@mapNotNull null
+                    // 任务 B：同账号多设备已由 relay 合并为一位成员，
+                    // deviceIds 含全部旧设备；「我」按任一设备命中判定，
+                    // 代表 deviceId 是最近活跃的那台（请求发给它）。
+                    val deviceIds = (obj["deviceIds"] as? JsonArray)
+                        ?.mapNotNull { (it as? JsonPrimitive)?.content }
+                        ?.filter { it.isNotBlank() }
+                        ?.takeIf { it.isNotEmpty() }
+                        ?: listOf(deviceId)
+                    val devicePublicKeys = (obj["devices"] as? JsonArray)
+                        ?.mapNotNull { devElement ->
+                            val dev = devElement as? JsonObject
+                                ?: return@mapNotNull null
+                            val devId = dev.stringOrNull("deviceId")
+                                ?: return@mapNotNull null
+                            val devKey = dev.stringOrNull("publicKey")
+                                ?: return@mapNotNull null
+                            devId to devKey
+                        }?.toMap() ?: emptyMap()
                     OwnGroupMember(
                         deviceId = deviceId,
                         displayName = obj.stringOrNull("displayName"),
                         role = obj.stringOrNull("role"),
                         joinedAtMs = obj.longOrNull("joinedAt"),
-                        isMe = deviceId == myId,
+                        isMe = myId != null && myId in deviceIds,
                         publicKeyBase64 = obj.stringOrNull("publicKey"),
                         gender = obj.stringOrNull("gender"),
+                        deviceIds = deviceIds,
+                        deviceCount = obj.longOrNull("deviceCount")?.toInt()
+                            ?: deviceIds.size,
+                        online = obj.booleanOrNull("online") ?: false,
+                        lastSeenAtMs = obj.longOrNull("lastSeenAt"),
+                        devicePublicKeys = devicePublicKeys,
                     )
                 }
                 ?: emptyList()
@@ -230,6 +290,88 @@ class GroupClient(
         },
         fallback = "成员列表加载失败，请稍后重试",
     )
+
+    /** 账号令牌 HTTP（/account/devices 等只认账号令牌，不认设备令牌）。 */
+    private fun accountHttp(): BillingHttp = BillingHttp(
+        ServerConfig.serverConfig(
+            authTokenProvider = { sessionStore.load()?.token },
+        ),
+        okHttpClient,
+    )
+
+    /**
+     * 我的账号下全部设备（旧设备清理入口，任务 B）。未登录返回
+     * 中文 Failed 说明先登录，不假装空列表。
+     */
+    suspend fun myAccountDevices(): GroupResult<List<OwnAccountDevice>> {
+        if (sessionStore.load()?.token.isNullOrBlank()) {
+            return GroupResult.Failed("登录账号后才能查看和清理旧设备")
+        }
+        // 先确保本机设备已登记绑回账号，列表里才有本机且标「本机」准。
+        ensureDeviceToken(forceRefresh = false)?.let {
+            return GroupResult.Failed(it)
+        }
+        val myId = runCatching { identityStore.deviceId() }.getOrNull()
+        return try {
+            val response = accountHttp().getJson("/account/devices")
+            val devices = (response["devices"] as? JsonArray)
+                ?.mapNotNull { element ->
+                    val obj = element as? JsonObject ?: return@mapNotNull null
+                    val deviceId = obj.stringOrNull("deviceId")
+                        ?: return@mapNotNull null
+                    OwnAccountDevice(
+                        deviceId = deviceId,
+                        displayName = obj.stringOrNull("displayName"),
+                        boundAtMs = obj.longOrNull("boundAt"),
+                        online = obj.booleanOrNull("online") ?: false,
+                        lastSeenAtMs = obj.longOrNull("lastSeenAt"),
+                        isCurrent = deviceId == myId,
+                    )
+                } ?: emptyList()
+            GroupResult.Success(
+                devices.sortedWith(
+                    compareByDescending<OwnAccountDevice> { it.isCurrent }
+                        .thenByDescending { it.lastSeenAtMs ?: 0L },
+                ),
+            )
+        } catch (error: BillingApiException) {
+            GroupResult.Failed(mapError(error, "设备列表加载失败，请稍后重试"))
+        } catch (error: Exception) {
+            GroupResult.Failed("设备列表加载失败，请检查网络后重试")
+        }
+    }
+
+    /**
+     * 移除账号下的一台旧设备（任务 B）：relay 同时把它移出所有
+     * 群组并吊销其令牌，重复成员随之消失。本机设备不许在这里移除
+     * （要退出账号请用退出登录），防误操作把自己踢出群组。
+     */
+    suspend fun removeAccountDevice(deviceId: String): GroupResult<Int> {
+        if (deviceId == runCatching { identityStore.deviceId() }.getOrNull()) {
+            return GroupResult.Failed("这是本机设备，不能在这里移除")
+        }
+        if (sessionStore.load()?.token.isNullOrBlank()) {
+            return GroupResult.Failed("登录账号后才能清理旧设备")
+        }
+        return try {
+            val response = accountHttp().postJson(
+                "/account/device/remove",
+                buildJsonObject { put("deviceId", deviceId) },
+            )
+            GroupResult.Success(
+                response.longOrNull("removedFromGroups")?.toInt() ?: 0,
+            )
+        } catch (error: BillingApiException) {
+            GroupResult.Failed(
+                when (error.serverCode) {
+                    "device_not_bound" -> "这台设备不在你的账号下，可能已被移除，请刷新"
+                    else -> mapError(error, "移除旧设备失败，请稍后重试")
+                },
+            )
+        } catch (error: Exception) {
+            GroupResult.Failed("移除旧设备失败，请检查网络后重试")
+        }
+    }
 
     /** 退出群组；返回是否已解散（最后一人退出时 true）。 */
     suspend fun leaveGroup(groupId: String): GroupResult<Boolean> = request(
@@ -314,7 +456,18 @@ class GroupClient(
             )
             null
         } catch (error: BillingApiException) {
-            if (bindAccount != null &&
+            if (error.serverCode == "device_public_key_conflict") {
+                // 任务 B 自愈：新 relay 已先按账号在原 deviceId 上换钥
+                // 恢复；走到这里说明旧设备属于其他账号、未登录或
+                // 服务器还是旧版。换新 deviceId 重新登记（只换一次），
+                // 已登录则绑回账号按账号恢复群组，绝不死循环提示重启。
+                recoverFromIdentityConflict(
+                    identity.second,
+                    bindAccount,
+                    session?.token,
+                    session?.maskedIdentifier,
+                )
+            } else if (bindAccount != null &&
                 error.serverCode == "account_binding_requires_account_token"
             ) {
                 // 账号绑定被拒不卡群组：不带账号信息重试一次。
@@ -328,13 +481,73 @@ class GroupClient(
                     )
                     null
                 } catch (retryError: BillingApiException) {
-                    mapError(retryError, "设备注册失败，请稍后重试")
+                    if (retryError.serverCode ==
+                        "device_public_key_conflict"
+                    ) {
+                        // 账号令牌已失效走不了账号恢复：同样换新
+                        // deviceId 自愈，重新登录后绑回账号恢复群组。
+                        recoverFromIdentityConflict(
+                            identity.second,
+                            null,
+                            null,
+                            session?.maskedIdentifier,
+                        )
+                    } else {
+                        mapError(retryError, "设备注册失败，请稍后重试")
+                    }
                 }
             } else {
                 mapError(error, "设备注册失败，请稍后重试")
             }
         } catch (error: Exception) {
             "设备注册失败，请检查网络后重试"
+        }
+    }
+
+    /**
+     * 身份冲突自愈（任务 B）：换新 deviceId 重新登记一次。成功返回
+     * null 并写 [lastIdentityRecoveryMessage] 供 UI 明示；再失败返回
+     * 中文原因（不再提示重启——重启解决不了服务器记录冲突）。
+     */
+    private suspend fun recoverFromIdentityConflict(
+        publicKeyBase64: String,
+        accountId: String?,
+        accountToken: String?,
+        displayName: String?,
+    ): String? {
+        val newDeviceId = try {
+            identityStore.rotateDeviceId()
+        } catch (error: Exception) {
+            return "本机设备身份恢复失败，请到群组页清理旧设备后重新加入"
+        }
+        return try {
+            registerDevice(
+                newDeviceId,
+                publicKeyBase64,
+                accountId,
+                accountToken,
+                displayName,
+            )
+            lastIdentityRecoveryMessage = if (accountId != null) {
+                "本机设备身份已自动恢复并合并到你的账号，群组已按账号找回" +
+                    if (lastRestoredGroupCount > 0) {
+                        "（恢复 $lastRestoredGroupCount 个群组）"
+                    } else {
+                        ""
+                    } +
+                    "。旧设备记录可在下方「我的设备」里移除。"
+            } else {
+                "本机设备身份已自动恢复为新设备。未登录时旧群组找不回，" +
+                    "请登录原账号自动恢复，或重新输入邀请码加入。"
+            }
+            lastIdentityRecoveryMessage?.let { message ->
+                runCatching { identityStore.rememberRecoveryMessage(message) }
+            }
+            null
+        } catch (error: BillingApiException) {
+            mapError(error, "设备身份恢复失败，请登录账号后重试")
+        } catch (error: Exception) {
+            "设备身份恢复失败，请检查网络后重试"
         }
     }
 
@@ -374,6 +587,15 @@ class GroupClient(
         if (accountId != null) {
             runCatching { identityStore.rememberBoundAccount(accountId) }
         }
+        // relay 按账号在原 deviceId 上换钥恢复（任务 B）：明示一次。
+        if (response.booleanOrNull("recoveredViaAccount") == true) {
+            lastIdentityRecoveryMessage =
+                "本机设备身份与服务器记录冲突，已按你的账号自动恢复并合并" +
+                    "旧设备记录，群组和成员都不受影响，无需重启应用。"
+            lastIdentityRecoveryMessage?.let { message ->
+                runCatching { identityStore.rememberRecoveryMessage(message) }
+            }
+        }
     }
 
     private fun parseGroup(obj: JsonObject): OwnGroup? {
@@ -397,7 +619,8 @@ class GroupClient(
             "not_group_member" -> "你不在这个群组里了，请刷新列表"
             "group_not_found" -> "这个群组不存在了，请刷新列表"
             "device_public_key_conflict" ->
-                "本机设备身份与服务器记录冲突，请重启应用后再试"
+                "本机设备身份与服务器记录冲突：请登录原账号自动恢复，" +
+                    "或到群组页清理旧设备后重新加入（重启应用解决不了）"
             "account_device_limit" -> "这个账号绑定的设备太多了"
             "network_error" -> "网络连接失败，请检查网络后重试"
             else -> when {
