@@ -1,15 +1,28 @@
 package app.paralino.android.ui.settings
 
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -18,7 +31,13 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import app.paralino.android.interop.ui.standing.StandingManageHostScreen
 import app.paralino.android.interop.ui.vault.VaultHostScreen
-import app.paralino.core.ui.theme.AppColors
+import app.paralino.android.ui.theme.AppBackgroundStore
+import app.paralino.core.ui.theme.glassCard
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
@@ -86,13 +105,7 @@ fun AppSettingsScreen(
                     .padding(horizontal = 20.dp)
                     .padding(top = 16.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = AppColors.accent.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(16.dp),
-                    )
+                    .glassCard(RoundedCornerShape(16.dp))
                     .clickable { showStandingManage = true }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
@@ -115,13 +128,7 @@ fun AppSettingsScreen(
                     .padding(horizontal = 20.dp)
                     .padding(top = 16.dp)
                     .fillMaxWidth()
-                    .clip(RoundedCornerShape(16.dp))
-                    .background(MaterialTheme.colors.surface)
-                    .border(
-                        width = 1.dp,
-                        color = AppColors.accent.copy(alpha = 0.35f),
-                        shape = RoundedCornerShape(16.dp),
-                    )
+                    .glassCard(RoundedCornerShape(16.dp))
                     .clickable { showVault = true }
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
@@ -139,6 +146,9 @@ fun AppSettingsScreen(
                     ),
                 )
             }
+            // 背景图片（任务3）：从相册选图作全应用背景，毛玻璃卡片透出；
+            // 复制进应用私有目录持久化，重启不丢；可恢复默认渐变。
+            BackgroundImageSettingsCard()
             Box(modifier = Modifier.weight(1f)) {
                 AppSettingsScreenCore(
                     vm = vm,
@@ -170,6 +180,112 @@ fun AppSettingsScreen(
                         appState.navController.navigate(AppScreen.Settings.MapsProvider)
                     }
                 )
+            }
+        }
+    }
+}
+@Composable
+private fun BackgroundImageSettingsCard() {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    AppBackgroundStore.init(context)
+    val version by AppBackgroundStore.versionFlow.collectAsState()
+    val hasCustom = version > 0L
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    val picker = rememberLauncherForActivityResult(
+        ActivityResultContracts.PickVisualMedia(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val ok = AppBackgroundStore.setFromUri(context, uri)
+                errorText = if (ok) null else "这张图片读取失败，换一张试试"
+            }
+        }
+    }
+
+    val preview by produceState<Bitmap?>(initialValue = null, version) {
+        value = if (version > 0L) {
+            withContext(Dispatchers.IO) {
+                try {
+                    BitmapFactory.decodeFile(
+                        AppBackgroundStore.backgroundFile(context).absolutePath,
+                    )
+                } catch (e: Exception) {
+                    null
+                }
+            }
+        } else {
+            null
+        }
+    }
+
+    Column(
+        modifier = Modifier
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp)
+            .fillMaxWidth()
+            .glassCard(RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "背景图片",
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = if (hasCustom) {
+                        "正在使用相册图片作背景 · 卡片毛玻璃透出"
+                    } else {
+                        "默认白玉嫩粉背景 · 可换成相册里的图片"
+                    },
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+            val currentPreview = preview
+            if (hasCustom && currentPreview != null) {
+                Spacer(modifier = Modifier.width(12.dp))
+                Image(
+                    bitmap = currentPreview.asImageBitmap(),
+                    contentDescription = "当前背景图片预览",
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp)),
+                    contentScale = ContentScale.Crop,
+                )
+            }
+        }
+        errorText?.let { message ->
+            Spacer(modifier = Modifier.height(6.dp))
+            Text(
+                text = message,
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.error,
+                ),
+            )
+        }
+        Row {
+            TextButton(
+                onClick = {
+                    picker.launch(
+                        PickVisualMediaRequest(
+                            ActivityResultContracts.PickVisualMedia.ImageOnly,
+                        ),
+                    )
+                },
+            ) {
+                Text(text = if (hasCustom) "换一张" else "从相册选择")
+            }
+            if (hasCustom) {
+                TextButton(onClick = { AppBackgroundStore.clear(context) }) {
+                    Text(text = "恢复默认")
+                }
             }
         }
     }

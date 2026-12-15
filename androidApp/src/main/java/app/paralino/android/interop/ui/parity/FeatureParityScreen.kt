@@ -7,6 +7,8 @@ import android.os.BatteryManager
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -15,8 +17,10 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
@@ -24,6 +28,7 @@ import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
 import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
@@ -35,6 +40,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -42,9 +48,17 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.group.OwnGroup
@@ -77,6 +91,8 @@ import app.paralino.android.interop.standing.StandingSyncResult
 import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.borrowed.BorrowedSafetyCard
 import app.paralino.android.interop.ui.borrowed.FenceMapEditorDialog
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -107,6 +123,12 @@ fun FeatureParityScreen(
     val context = LocalContext.current
     val client = remember(context) { ParityClient(context.applicationContext) }
     val scope = rememberCoroutineScope()
+    // 顶部「设置项目」图标框的滚动定位：scrollState 供点击图标时
+    // animateScrollTo 到对应区段；sectionOffsets 记录各区段顶部
+    // 坐标（见 sectionAnchor），selectedSection 高亮刚点过的图标。
+    val scrollState = rememberScrollState()
+    val sectionOffsets = remember { mutableStateMapOf<MoreSection, Int>() }
+    var selectedSection by remember { mutableStateOf<MoreSection?>(null) }
 
     var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
@@ -220,11 +242,57 @@ fun FeatureParityScreen(
         }
     }
 
+    val gid = selectedGroupId
+    val selectedGroup = groups.firstOrNull { it.groupId == gid }
+    val isOwner = selectedGroup?.role == "owner"
+
+    // 区段锚点：记录区段顶部在整页中的坐标。positionInParent 含
+    // 当前滚动偏移，加回 scrollState.value 后与滚动位置无关；
+    // 页面顶部 24dp 内边距让滚到的区段标题不贴屏幕顶。
+    // 只写不读（点击时才读），不触发重组；值没变不重复写。
+    fun Modifier.sectionAnchor(section: MoreSection): Modifier =
+        onGloballyPositioned { coordinates ->
+            val top = coordinates.positionInParent().y.toInt() +
+                scrollState.value
+            if (sectionOffsets[section] != top) {
+                sectionOffsets[section] = top
+            }
+        }
+
+    // 点顶部图标直达对应设置区段（同一页滚动定位，不跳路由，
+    // 区段内容与原有设置完全一致）。群管理区没群组时不存在，
+    // 不做死点击：提示并定位到「选择群组」。
+    fun scrollToSection(section: MoreSection) {
+        if (section == MoreSection.GROUP_MANAGE &&
+            (gid == null || selectedGroup == null)
+        ) {
+            show(
+                "群管理要先加入群组：先在「选择群组」创建或用邀请码加入，" +
+                    "再回来管理成员。",
+                isError = true,
+            )
+            selectedSection = MoreSection.GROUP_SELECT
+            sectionOffsets[MoreSection.GROUP_SELECT]?.let { target ->
+                scope.launch {
+                    scrollState.animateScrollTo(target.coerceAtLeast(0))
+                }
+            }
+            return
+        }
+        val target = sectionOffsets[section]
+        if (target == null) {
+            show("「${section.label}」还在加载，稍等一下再点。", isError = true)
+            return
+        }
+        selectedSection = section
+        scope.launch { scrollState.animateScrollTo(target.coerceAtLeast(0)) }
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
-            .verticalScroll(rememberScrollState())
+            .verticalScroll(scrollState)
             .padding(horizontal = 20.dp, vertical = 24.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -266,8 +334,19 @@ fun FeatureParityScreen(
             )
         }
 
+        // 设置项目框：与主页功能宫格同样的毛玻璃图标网格，
+        // 点图标滚动直达下方对应设置区段，不用一路下滑找。
         Spacer(Modifier.height(16.dp))
-        SectionCard(title = "选择群组") {
+        MoreSettingsGridBox(
+            selectedSection = selectedSection,
+            onSectionClick = { section -> scrollToSection(section) },
+        )
+
+        Spacer(Modifier.height(12.dp))
+        SectionCard(
+            title = "选择群组",
+            modifier = Modifier.sectionAnchor(MoreSection.GROUP_SELECT),
+        ) {
             if (groups.isEmpty()) {
                 Text(
                     "还没有群组：先到「群组」页创建或用邀请码加入；" +
@@ -285,13 +364,12 @@ fun FeatureParityScreen(
             }
         }
 
-        val gid = selectedGroupId
-        val selectedGroup = groups.firstOrNull { it.groupId == gid }
-        val isOwner = selectedGroup?.role == "owner"
-
         // ---------------- 位置历史 ----------------
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "位置历史") {
+        SectionCard(
+            title = "位置历史",
+            modifier = Modifier.sectionAnchor(MoreSection.HISTORY),
+        ) {
             if (gid == null) {
                 Text("加入群组后，这里显示群内位置上报历史。", style = MaterialTheme.typography.body2)
             } else if (history.isEmpty()) {
@@ -335,6 +413,7 @@ fun FeatureParityScreen(
         // ---------------- 地点围栏 ----------------
         Spacer(Modifier.height(12.dp))
         PlaceSection(
+            modifier = Modifier.sectionAnchor(MoreSection.FENCE),
             places = places,
             pendingFences = localFences.filter { local ->
                 local.pendingSync &&
@@ -443,11 +522,15 @@ fun FeatureParityScreen(
 
         // ---------------- 安全与轨迹（阶段 G 借鉴开源） ----------------
         Spacer(Modifier.height(12.dp))
-        BorrowedSafetyCard(groupId = gid)
+        BorrowedSafetyCard(
+            groupId = gid,
+            modifier = Modifier.sectionAnchor(MoreSection.SAFETY),
+        )
 
         // ---------------- 隐私区 ----------------
         Spacer(Modifier.height(12.dp))
         PrivacyZoneSection(
+            modifier = Modifier.sectionAnchor(MoreSection.PRIVACY_ZONE),
             zones = zones,
             busy = busy,
             onCreate = { name, lat, lng, radius, notifyOthers, zoneMessage, days ->
@@ -483,6 +566,7 @@ fun FeatureParityScreen(
         // ---------------- 假位置修正 ----------------
         Spacer(Modifier.height(12.dp))
         FalseLocationSection(
+            modifier = Modifier.sectionAnchor(MoreSection.FALSE_LOCATION),
             records = falseLocations,
             busy = busy,
             onCreate = { label, lat, lng ->
@@ -511,7 +595,10 @@ fun FeatureParityScreen(
 
         // ---------------- 电量提醒 + 设备状态 ----------------
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "电量提醒与设备状态") {
+        SectionCard(
+            title = "电量提醒与设备状态",
+            modifier = Modifier.sectionAnchor(MoreSection.BATTERY),
+        ) {
             var alertEnabled by remember(batteryAlert?.recordId) {
                 mutableStateOf(batteryAlert?.payload.parityBoolean("enabled", true) ?: true)
             }
@@ -604,7 +691,10 @@ fun FeatureParityScreen(
 
         // ---------------- 个人空间 + 头像昵称 ----------------
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "个人空间与头像昵称") {
+        SectionCard(
+            title = "个人空间与头像昵称",
+            modifier = Modifier.sectionAnchor(MoreSection.PROFILE),
+        ) {
             val s = summary
             if (s == null) {
                 Text("正在加载个人空间…", style = MaterialTheme.typography.body2)
@@ -700,7 +790,10 @@ fun FeatureParityScreen(
         // NotificationChannelPrefs 立刻生效（关后该类不弹），
         // 「保存」再把同一份开关同步到自己的服务器作备份/换机种子。
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "通知设置") {
+        SectionCard(
+            title = "通知设置",
+            modifier = Modifier.sectionAnchor(MoreSection.NOTIFICATIONS),
+        ) {
             val p = notificationSettings?.payload
             var noticeStates by remember(notificationSettings?.recordId) {
                 mutableStateOf(
@@ -843,6 +936,7 @@ fun FeatureParityScreen(
         // ---------------- 共享时长 / 精度 ----------------
         Spacer(Modifier.height(12.dp))
         SharingSection(
+            modifier = Modifier.sectionAnchor(MoreSection.SHARING),
             contract = sharingContract,
             hasGroup = gid != null,
             busy = busy,
@@ -869,6 +963,7 @@ fun FeatureParityScreen(
         // 不再自动共享，直接静默拒绝不弹窗（见 SharingFeatureSwitches）。
         Spacer(Modifier.height(12.dp))
         FeatureSharingSection(
+            modifier = Modifier.sectionAnchor(MoreSection.FEATURE_SHARING),
             members = members,
             onMessage = { text, isError -> show(text, isError) },
         )
@@ -877,6 +972,7 @@ fun FeatureParityScreen(
         if (gid != null && selectedGroup != null) {
             Spacer(Modifier.height(12.dp))
             GroupManageSection(
+                modifier = Modifier.sectionAnchor(MoreSection.GROUP_MANAGE),
                 group = selectedGroup,
                 members = members,
                 isOwner = isOwner,
@@ -947,6 +1043,7 @@ fun FeatureParityScreen(
 
 @Composable
 private fun PlaceSection(
+    modifier: Modifier = Modifier,
     places: List<ParityRecord>,
     pendingFences: List<PlaceFence>,
     hasGroup: Boolean,
@@ -1064,7 +1161,7 @@ private fun PlaceSection(
         )
     }
 
-    SectionCard(title = "地点围栏（到达 / 离开提醒）") {
+    SectionCard(title = "地点围栏（到达 / 离开提醒）", modifier = modifier) {
         Text(
             "直接在地图上标记：点地图放标记点、调半径，或手指描出" +
                 "多边形范围。围栏存自己的服务器和本机，位置共享时" +
@@ -1358,12 +1455,13 @@ private fun PlaceSection(
 
 @Composable
 private fun PrivacyZoneSection(
+    modifier: Modifier = Modifier,
     zones: List<ParityRecord>,
     busy: Boolean,
     onCreate: (String, Double, Double, Int, Boolean, String, Int) -> Unit,
     onDelete: (ParityRecord) -> Unit,
 ) {
-    SectionCard(title = "隐私区") {
+    SectionCard(title = "隐私区", modifier = modifier) {
         Text(
             "进入隐私区后，家人只会看到你预设的提示语，看不到你的准确位置。" +
                 "隐私区位置只有你自己能看到。",
@@ -1437,12 +1535,13 @@ private fun PrivacyZoneSection(
 
 @Composable
 private fun FalseLocationSection(
+    modifier: Modifier = Modifier,
     records: List<ParityRecord>,
     busy: Boolean,
     onCreate: (String, Double, Double) -> Unit,
     onDelete: (ParityRecord) -> Unit,
 ) {
-    SectionCard(title = "假位置修正（错误定位点）") {
+    SectionCard(title = "假位置修正（错误定位点）", modifier = modifier) {
         Text(
             "原软件的「假位置」指的是 Wi-Fi 等造成的错误定位点：" +
                 "把误定位点记下来，之后判定到达/离开地点时会忽略它，" +
@@ -1501,12 +1600,13 @@ private fun FalseLocationSection(
 
 @Composable
 private fun SharingSection(
+    modifier: Modifier = Modifier,
     contract: ParityRecord?,
     hasGroup: Boolean,
     busy: Boolean,
     onSave: (kotlinx.serialization.json.JsonObject) -> Unit,
 ) {
-    SectionCard(title = "位置共享开关 / 时长 / 精度") {
+    SectionCard(title = "位置共享开关 / 时长 / 精度", modifier = modifier) {
         if (!hasGroup) {
             Text("加入群组后，按群设置共享开关、时长和精度。",
                 style = MaterialTheme.typography.body2)
@@ -1619,6 +1719,7 @@ private fun SharingSection(
  */
 @Composable
 private fun FeatureSharingSection(
+    modifier: Modifier = Modifier,
     members: List<OwnGroupMember>,
     onMessage: (String, Boolean) -> Unit,
 ) {
@@ -1743,7 +1844,7 @@ private fun FeatureSharingSection(
         }
     }
 
-    SectionCard(title = "互通功能共享开关（与长期授权同步）") {
+    SectionCard(title = "互通功能共享开关（与长期授权同步）", modifier = modifier) {
         Text(
             "首次同意一次后永不弹窗：已开的项对方请求直接查看。" +
                 "不想授权哪项就在这里关闭，关后对方请求直接静默" +
@@ -1825,6 +1926,7 @@ private fun FeatureSharingSection(
 
 @Composable
 private fun GroupManageSection(
+    modifier: Modifier = Modifier,
     group: OwnGroup,
     members: List<OwnGroupMember>,
     isOwner: Boolean,
@@ -1836,7 +1938,7 @@ private fun GroupManageSection(
     onDeleteGroup: () -> Unit,
     onToggleBlock: (OwnGroupMember, Boolean) -> Unit,
 ) {
-    SectionCard(title = "群管理与成员") {
+    SectionCard(title = "群管理与成员", modifier = modifier) {
         Text(
             "「${group.name}」共 ${members.size} 人" +
                 if (isOwner) "，你是群主" else "，群主才能改名/换邀请码/移人/删群",
@@ -1926,12 +2028,217 @@ private fun GroupManageSection(
     }
 }
 
+// ------------------------------------------------------------ 设置项目框
+
+/**
+ * 「更多功能」页的设置区段，与下方区段一一对应、顺序一致。
+ * 顶部项目框点图标滚动定位到对应区段（见 scrollToSection），
+ * 区段本身仍是原有设置界面，不另建路由、不复制设置逻辑。
+ */
+private enum class MoreSection(val label: String) {
+    GROUP_SELECT("选择群组"),
+    HISTORY("位置历史"),
+    FENCE("地点围栏"),
+    SAFETY("安全与轨迹"),
+    PRIVACY_ZONE("隐私区"),
+    FALSE_LOCATION("假位置修正"),
+    BATTERY("电量提醒"),
+    PROFILE("个人空间"),
+    NOTIFICATIONS("通知设置"),
+    SHARING("共享设置"),
+    FEATURE_SHARING("互通开关"),
+    GROUP_MANAGE("群管理"),
+}
+
+@Composable
+private fun MoreSection.iconPainter(): Painter = when (this) {
+    MoreSection.GROUP_SELECT -> CoreAppIcons.Groups.asPainterResource()
+    MoreSection.HISTORY -> CoreAppIcons.TimelinePathWithPins.asPainterResource()
+    MoreSection.FENCE -> CoreAppIcons.TargetCircles.asPainterResource()
+    MoreSection.SAFETY -> CoreAppIcons.Security.asPainterResource()
+    MoreSection.PRIVACY_ZONE -> CoreAppIcons.PrivacyZone.asPainterResource()
+    MoreSection.FALSE_LOCATION ->
+        CoreAppIcons.NotListedLocation.asPainterResource()
+    MoreSection.BATTERY -> CoreAppIcons.BatteryFull.asPainterResource()
+    MoreSection.PROFILE -> CoreAppIcons.AccountCircle.asPainterResource()
+    MoreSection.NOTIFICATIONS ->
+        CoreAppIcons.NotificationsActive.asPainterResource()
+    MoreSection.SHARING -> CoreAppIcons.ShareLocation.asPainterResource()
+    MoreSection.FEATURE_SHARING -> CoreAppIcons.FilterTune.asPainterResource()
+    MoreSection.GROUP_MANAGE -> CoreAppIcons.Group.asPainterResource()
+}
+
+/**
+ * 设置项目框：样式与主页功能宫格（HomeFeatureGrid）一致——
+ * 白玉嫩粉圆角框、4 列毛玻璃圆形图标 + 图标下小字；
+ * 点任一图标直达下方对应设置区段。刚点过的图标加深一层粉，
+ * 回到顶部能看出上次去了哪项。
+ */
+@Composable
+private fun MoreSettingsGridBox(
+    selectedSection: MoreSection?,
+    onSectionClick: (MoreSection) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .border(
+                width = 1.dp,
+                color = AppColors.accent.copy(alpha = 0.35f),
+                shape = RoundedCornerShape(20.dp),
+            )
+            .padding(horizontal = 10.dp, vertical = 10.dp),
+    ) {
+        Row(
+            modifier = Modifier.fillMaxWidth(),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = "设置项目",
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "点图标直达对应设置",
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            )
+        }
+        Spacer(Modifier.height(6.dp))
+        MoreSection.entries.chunked(4).forEach { rowSections ->
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+            ) {
+                rowSections.forEach { section ->
+                    MoreSettingsGridCell(
+                        section = section,
+                        selected = section == selectedSection,
+                        modifier = Modifier.weight(1f),
+                        onClick = { onSectionClick(section) },
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun MoreSettingsGridCell(
+    section: MoreSection,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .clip(RoundedCornerShape(14.dp))
+            .clickable(onClick = onClick)
+            .semantics {
+                contentDescription = "打开${section.label}设置"
+            }
+            .padding(vertical = 6.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+    ) {
+        MoreSectionGlassIcon(section = section, selected = selected)
+        Spacer(Modifier.height(4.dp))
+        Text(
+            text = section.label,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.SemiBold,
+            color = if (selected) {
+                AppColors.accentDark
+            } else {
+                MaterialTheme.colors.onSurface
+            },
+            textAlign = TextAlign.Center,
+            maxLines = 1,
+        )
+    }
+}
+
+/**
+ * 毛玻璃圆形图标，与功能宫格 FeatureStateIcon 同一视觉：
+ * 半透明渐变圆底 + 细白描边 + 柔和阴影 + 白色图标 + 顶部高光。
+ * 不直接复用 FeatureStateIcon：它的深浅与无障碍文案是
+ * 「未授权/已授权/使用中」的授权状态口径，套到设置导航会误报；
+ * 这里只有未选中（浅粉灰）/已选中（嫩粉加深）两档。
+ */
+@Composable
+private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
+    val glassBrush = if (selected) {
+        Brush.linearGradient(
+            colors = listOf(
+                AppColors.accentLight.copy(alpha = 0.85f),
+                AppColors.accent.copy(alpha = 0.72f),
+                AppColors.rose.copy(alpha = 0.62f),
+            ),
+        )
+    } else {
+        Brush.linearGradient(
+            colors = listOf(
+                Color(0xFFCBB4BE).copy(alpha = 0.52f),
+                Color(0xFFB79AA6).copy(alpha = 0.42f),
+                AppColors.accentLight.copy(alpha = 0.30f),
+            ),
+        )
+    }
+    Box(
+        modifier = Modifier
+            .size(38.dp)
+            .shadow(
+                elevation = 4.dp,
+                shape = CircleShape,
+                spotColor = Color(0xFF8A6D78).copy(alpha = 0.45f),
+            )
+            .clip(CircleShape)
+            .background(brush = glassBrush)
+            .border(
+                width = 1.dp,
+                color = Color.White.copy(alpha = if (selected) 0.80f else 0.55f),
+                shape = CircleShape,
+            ),
+        contentAlignment = Alignment.Center,
+    ) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(
+                    brush = Brush.verticalGradient(
+                        colors = listOf(
+                            Color.White.copy(alpha = 0.42f),
+                            Color.White.copy(alpha = 0.10f),
+                            Color.Transparent,
+                        ),
+                        startY = 0f,
+                        endY = Float.POSITIVE_INFINITY,
+                    ),
+                ),
+        )
+        Icon(
+            painter = section.iconPainter(),
+            contentDescription = null,
+            modifier = Modifier.size(21.dp),
+            tint = Color.White.copy(alpha = if (selected) 1f else 0.88f),
+        )
+    }
+}
+
 // ------------------------------------------------------------ small pieces
 
 @Composable
-private fun SectionCard(title: String, content: @Composable () -> Unit) {
+private fun SectionCard(
+    title: String,
+    modifier: Modifier = Modifier,
+    content: @Composable () -> Unit,
+) {
     Card(
-        modifier = Modifier.fillMaxWidth(),
+        modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         elevation = 1.dp,
     ) {

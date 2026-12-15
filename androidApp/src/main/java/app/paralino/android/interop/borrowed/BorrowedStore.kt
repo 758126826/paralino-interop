@@ -413,7 +413,10 @@ class BorrowedStore(context: Context) {
         val current = loadReceived()
         if (current.any { it.id == event.id && it.groupId == event.groupId }) return
         val next = (listOf(event) + current).take(MAX_EVENTS)
-        prefs.edit().putString(KEY_RECEIVED, json.encodeToString(next)).apply()
+        // 同步落盘：收到即落盘再记已见/弹通知，确认处理后
+        // 立刻更新版本也不丢事件本体与已处理过滤的依据。
+        prefs.edit().putString(KEY_RECEIVED, json.encodeToString(next))
+            .commit()
     }
 
     // ------------------------------------------------------------ 信箱游标与防重
@@ -423,32 +426,48 @@ class BorrowedStore(context: Context) {
         prefs.getLong(KEY_CURSOR_PREFIX + groupId, 0L)
 
     fun saveGroupCursor(groupId: String, cursor: Long) {
-        if (cursor > groupCursor(groupId)) {
-            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor).apply()
-        } else if (cursor < groupCursor(groupId)) {
-            // 服务器游标自愈（存储重置等）时允许回退，避免卡死漏收。
-            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor).apply()
+        if (cursor != groupCursor(groupId)) {
+            // 服务器游标自愈（存储重置等）时允许回退，避免
+            // 卡死漏收。同步落盘：游标丢失会让升级后整段
+            // 重拉，已确认的事件有机会被误判为新事件。
+            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor)
+                .commit()
         }
     }
 
     /**
      * 标记一条家人事件已见；返回 true 表示第一次见（应弹通知），
      * false 表示已见过（重复拉取/回执失败重试时不重复弹）。
+     *
+     * 跨版本不丢：同步落盘（commit），确认后立刻更新版本/
+     * 进程被杀也不丢已见记录，升级后不重复提醒；有序清单
+     * （JSON 数组）与旧 StringSet 双写、读取取并集——
+     * StringSet 无序，封顶裁剪会随机丢记录（可能正好丢掉
+     * 刚确认的那条），有序清单只淘汰最旧的，旧版本写的
+     * 记录升级后照样认。
      */
     @Synchronized
     fun markSeen(groupId: String, eventId: String): Boolean {
         val key = groupId + "\n" + eventId
-        val seen = prefs.getStringSet(KEY_SEEN, emptySet())?.toMutableSet()
-            ?: mutableSetOf()
+        val seen = seenOrdered()
         if (key in seen) return false
-        seen += key
-        val trimmed = if (seen.size > MAX_SEEN) {
-            seen.drop(seen.size - MAX_SEEN).toSet()
-        } else {
-            seen
-        }
-        prefs.edit().putStringSet(KEY_SEEN, trimmed).apply()
+        val next = (seen + key).takeLast(MAX_SEEN)
+        prefs.edit()
+            .putString(KEY_SEEN_ORDERED, json.encodeToString(next))
+            .putStringSet(KEY_SEEN, next.toSet())
+            .commit()
         return true
+    }
+
+    /** 已见有序清单 ∪ 旧 StringSet（旧版本记录），保序去重。 */
+    private fun seenOrdered(): List<String> {
+        val ordered = prefs.getString(KEY_SEEN_ORDERED, null)
+            ?.let { raw ->
+                runCatching { json.decodeFromString<List<String>>(raw) }
+                    .getOrDefault(emptyList())
+            }.orEmpty()
+        val legacy = prefs.getStringSet(KEY_SEEN, emptySet()).orEmpty()
+        return (ordered + legacy.filter { it !in ordered }).distinct()
     }
 
     fun newEventId(): String =
@@ -488,7 +507,10 @@ class BorrowedStore(context: Context) {
         const val KEY_EVENTS = "events_v1"
         const val KEY_RECEIVED = "received_events_v1"
         const val KEY_CURSOR_PREFIX = "group_event_cursor_"
+        // 已见键名跨版本冻结：改名等于丢弃已见记录，升级后
+        // 已确认消除的事件提醒会全部复活。
         const val KEY_SEEN = "group_event_seen_v1"
+        const val KEY_SEEN_ORDERED = "group_event_seen_ordered_v1"
         const val KEY_SOS_TRACK = "sos_track_state_v1"
         const val KEY_UPLOAD_TARGET_GROUP_ID = "safety_upload_target_group_id_v1"
         const val KEY_UPLOAD_TARGET_GROUP_NAME = "safety_upload_target_group_name_v1"

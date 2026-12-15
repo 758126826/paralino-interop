@@ -429,16 +429,42 @@ object GroupEventReceiver {
                 is GroupEventResult.Success -> r.data
                 is GroupEventResult.Failed -> return received
             }
+            // 发送方排除口径：发送设备是本机，或事件 id/sosId
+            // 在本机发件箱里（设备 id 变更/重装恢复后发送方
+            // id 对不上时靠发件箱认），自己发出的 SOS/到达
+            // 永不在本机当接收提醒弹数量/挂未读；只有接收端
+            // 提醒。跳过的自有事件仍随本页 ack，服务器停重投。
+            val ownIds = store.loadEvents()
+                .filter { !it.isReceived }
+                .flatMap { listOfNotNull(it.id, it.sosId) }
+                .toSet()
+            val alertStore = SosAlertStore(context)
+            val handledSosIds =
+                alertStore.dismissedIds() + alertStore.readIds()
             for (event in page.events) {
-                if (event.senderDeviceId == client.myDeviceId()) continue
+                if (event.senderDeviceId == client.myDeviceId() ||
+                    event.eventId in ownIds ||
+                    event.sosId in ownIds
+                ) {
+                    continue
+                }
                 // 先落盘再记已见：进程在两步之间被杀时，下一轮
                 // 重拉靠 appendReceived 去重、markSeen 仍为首次，
                 // 通知照弹、主页卡照挂；反序会把事件吞掉
                 // （已见+已回执，主页永远找不到）。
                 store.appendReceived(event.toBorrowedEvent())
                 if (store.markSeen(groupId, event.eventId)) {
-                    BorrowedNotifier.notifyReceived(context, event)
-                    received += 1
+                    // 已读/已处理的 SOS 迟到副本（另一群组后到、
+                    // 跨版本更新后重拉）只落盘记已见，不再
+                    // 重复弹通知——确认消除后不再提醒。
+                    val alreadyHandled =
+                        event.kind == BorrowedEventKind.SOS &&
+                            (event.eventId in handledSosIds ||
+                                event.sosId in handledSosIds)
+                    if (!alreadyHandled) {
+                        BorrowedNotifier.notifyReceived(context, event)
+                        received += 1
+                    }
                 }
             }
             // 先回执再推进游标：回执失败就不推进，下一轮重拉重试

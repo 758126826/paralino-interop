@@ -71,6 +71,36 @@ data class GroupChatMessage(
 ) {
     val senderName: String
         get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
+
+    /**
+     * 是否本机发出的消息（发送方口径）：本机 clientId 标记
+     * 或发送设备就是本机，任一命中即算自己发的。只认
+     * senderDeviceId 时，身份未就绪（myDeviceId 为空）/
+     * 设备 id 变更（重装恢复、身份自愈）后自己发的消息会
+     * 被当成他人新消息计未读、弹提醒——发送方不提示消息
+     * 数量，只有接收端提醒收到了几条，未读/通知一律先
+     * 过这一关。clientId 随消息落盘，跨版本更新不丢。
+     */
+    fun isMine(myDeviceId: String?): Boolean =
+        !clientId.isNullOrBlank() ||
+            (!myDeviceId.isNullOrBlank() &&
+                senderDeviceId == myDeviceId)
+}
+
+/**
+ * 未读数纯口径（可单测）：seq 超过已读水位、已确认送达、
+ * 且不是自己发的，才算接收端未读。发送方自己发的消息
+ * 永不计入；已读水位以内的消息确认消除后永不复活。
+ */
+object GroupChatUnread {
+    fun count(
+        messages: List<GroupChatMessage>,
+        readSeq: Long,
+        myDeviceId: String?,
+    ): Int = messages.count {
+        it.seq > readSeq && it.state == ChatSendState.SENT &&
+            !it.isMine(myDeviceId)
+    }
 }
 
 data class GroupChatPage(
@@ -359,12 +389,16 @@ class GroupChatStore(context: Context) {
         val trimmed = messages
             .sortedWith(compareBy({ it.createdAtMs }, { it.seq }))
             .takeLast(MAX_MESSAGES_PER_GROUP)
+        // 同步落盘（commit 而非 apply）：消息本体（含自己发的
+        // clientId 标记）是通知去重与发送方排除的依据，
+        // apply 的异步写在确认后立刻更新版本/进程被杀时
+        // 可能没落盘，升级后旧消息会被当新消息重复提醒。
         prefs.edit()
             .putString(
                 KEY_MESSAGES_PREFIX + groupId,
                 json.encodeToString(trimmed),
             )
-            .apply()
+            .commit()
     }
 
     /**
@@ -429,31 +463,39 @@ class GroupChatStore(context: Context) {
 
     fun saveCursor(groupId: String, cursor: Long) {
         if (cursor != cursor(groupId)) {
-            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor).apply()
+            // 同步落盘：游标丢失会让升级后整段重拉、旧消息
+            // 有机会被误判为新消息重复提醒。
+            prefs.edit().putLong(KEY_CURSOR_PREFIX + groupId, cursor)
+                .commit()
         }
     }
 
     fun readSeq(groupId: String): Long =
         prefs.getLong(KEY_READ_PREFIX + groupId, 0L)
 
-    /** 打开会话即已读：水位推进到当前最大 seq。 */
+    /**
+     * 打开会话即已读：水位推进到当前最大 seq。同步落盘
+     * （commit）：确认消除后立刻更新版本/进程被杀也不丢
+     * 已读记录，升级后不再重复提醒同一批消息。存储名与
+     * 键名跨版本保持不变（见 companion），升级直接继承。
+     */
     fun markRead(groupId: String) {
         val maxSeq = loadMessages(groupId).maxOfOrNull { it.seq } ?: 0L
         if (maxSeq > readSeq(groupId)) {
-            prefs.edit().putLong(KEY_READ_PREFIX + groupId, maxSeq).apply()
+            prefs.edit().putLong(KEY_READ_PREFIX + groupId, maxSeq)
+                .commit()
         }
     }
 
-    /** 未读数：seq 超过已读水位、且不是自己发的。 */
-    fun unreadCount(groupId: String, myDeviceId: String?): Int {
-        val read = readSeq(groupId)
-        return loadMessages(groupId).count {
-            it.seq > read && it.state == ChatSendState.SENT &&
-                it.senderDeviceId != myDeviceId
-        }
-    }
+    /** 未读数：只算接收端收到的他人消息，自己发的不计。 */
+    fun unreadCount(groupId: String, myDeviceId: String?): Int =
+        GroupChatUnread.count(
+            loadMessages(groupId), readSeq(groupId), myDeviceId,
+        )
 
     private companion object {
+        // 存储名/键名跨版本冻结：改名等于丢弃已读水位与
+        // 消息记录，升级后已确认消除的提醒会全部复活。
         const val PREFS_NAME = "interop_group_chat"
         const val KEY_MESSAGES_PREFIX = "chat_messages_"
         const val KEY_CURSOR_PREFIX = "chat_cursor_"
@@ -501,8 +543,16 @@ object GroupChatSync {
         val client = GroupChatClient(appContext)
         val store = GroupChatStore(appContext)
         var since = store.cursor(groupId)
-        // 通知去重基线：合并前已存 id + 首次拉取标记。
-        val knownIds = store.loadMessages(groupId).map { it.id }.toSet()
+        // 通知去重基线：合并前已存 id/clientId + 已读水位 +
+        // 首次拉取标记。水位以内的消息是已确认消除的，
+        // 哪怕本机消息列表被裁剪/升级后重拉，也不再提醒；
+        // 自己发的（clientId/发送设备命中）永不提醒发送方，
+        // 只有接收端提醒收到了几条。
+        val known = store.loadMessages(groupId)
+        val knownIds = known.flatMap {
+            listOfNotNull(it.id, it.clientId)
+        }.toSet()
+        val readSeqAtStart = store.readSeq(groupId)
         val firstPull = since <= 0L
         val freshFromOthers = mutableListOf<GroupChatMessage>()
         var failure: String? = null
@@ -515,7 +565,9 @@ object GroupChatSync {
                     val myId = client.myDeviceId()
                     freshFromOthers += page.messages.filter {
                         it.id !in knownIds &&
-                            it.senderDeviceId != myId &&
+                            it.clientId !in knownIds &&
+                            it.seq > readSeqAtStart &&
+                            !it.isMine(myId) &&
                             it.state == ChatSendState.SENT
                     }
                     store.mergeIncoming(

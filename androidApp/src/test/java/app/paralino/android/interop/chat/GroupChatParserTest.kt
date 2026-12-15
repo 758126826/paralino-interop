@@ -116,6 +116,53 @@ class GroupChatParserTest {
         )
     }
 
+    private fun msg(
+        seq: Long,
+        sender: String?,
+        clientId: String? = null,
+        state: ChatSendState = ChatSendState.SENT,
+    ) = GroupChatMessage(
+        id = "m$seq",
+        seq = seq,
+        groupId = "g1",
+        text = "t$seq",
+        senderDeviceId = sender,
+        createdAtMs = 1760000000000L + seq,
+        clientId = clientId,
+        state = state,
+    )
+
+    @Test fun senderNeverCountsOwnMessagesAsUnread() {
+        // 发送方不提示消息数量：自己发的（设备 id 命中或
+        // 本机 clientId 标记）永不计未读，只有接收端计
+        // 收到的他人消息条数。
+        val messages = listOf(
+            msg(1, "dev-a", clientId = "chat-1"),
+            msg(2, "dev-b"),
+            msg(3, "dev-b"),
+            msg(4, "dev-a"),
+        )
+        assertEquals(2, GroupChatUnread.count(messages, 0L, "dev-a"))
+        // 身份未就绪（myDeviceId 为空）时 clientId 标记仍
+        // 排除自己发的那条，不误报未读。
+        assertEquals(3, GroupChatUnread.count(messages, 0L, null))
+        // 设备 id 变更后旧 id 发的消息靠 clientId 认回。
+        assertTrue(msg(5, "dev-old", clientId = "chat-5").isMine("dev-a"))
+        assertFalse(msg(6, "dev-b").isMine("dev-a"))
+    }
+
+    @Test fun readWatermarkNeverRevivesUnread() {
+        // 确认消除（已读水位推进）后，水位以内永不复活；
+        // pending/failed 不计未读。
+        val messages = listOf(
+            msg(1, "dev-b"),
+            msg(2, "dev-b"),
+            msg(3, "dev-b", state = ChatSendState.PENDING),
+        )
+        assertEquals(0, GroupChatUnread.count(messages, 2L, "dev-a"))
+        assertEquals(1, GroupChatUnread.count(messages, 1L, "dev-a"))
+    }
+
     @Test fun blankTextAndIdlessDropped() {
         val page = GroupChatParser.parsePage(
             json.parseToJsonElement(

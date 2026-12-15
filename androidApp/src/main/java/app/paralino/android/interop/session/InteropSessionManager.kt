@@ -498,6 +498,17 @@ object InteropSessionManager {
          * 对方点「立即刷新」时强制重发并更新同步时间。
          */
         @Volatile var lastClipboardSentKey: String? = null,
+        /**
+         * 会话已停止闩：stopSharing/closeOutgoing 只执行一次，
+         * 启动在途协程（等前台闩/拉 TURN/系统授权回来）据此
+         * 在每个挂起点后复查并放弃启动。旧实现停止与启动
+         * 并发时，停止先清完、启动随后把服务/Peer 又拉起来，
+         * 形成无人能停的僵尸共享（VirtualDisplay 一直跑、
+         * 帧往已关闭 Peer 推），下次退出双份释放崩溃。
+         */
+        val stopped: AtomicBoolean = AtomicBoolean(false),
+        /** 观看端 ICE 重启已尝试轮数（连上后清零，上限 2）。 */
+        @Volatile var iceRestartAttempts: Int = 0,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -1306,15 +1317,22 @@ object InteropSessionManager {
         // 共享方超时自动停采集，不再无限共享计时。
         session.viewerHeartbeatJob?.cancel()
         session.viewerHeartbeatJob = managerScope.launch {
-            while (sessions[session.key] === session) {
-                sendSessionData(
-                    session,
-                    SessionDataMessage(
-                        kind = "viewer.heartbeat",
-                        sessionKey = session.commandId,
-                    ),
-                    quiet = true,
-                )
+            while (sessions[session.key] === session &&
+                !session.stopped.get()
+            ) {
+                // 单次发送抛错（信令重连/令牌刷新）绝不能杀掉
+                // 心跳循环：旧实现异常直接结束 Job，共享方
+                // 45 秒看不到心跳就误杀正在观看的共享。
+                runCatching {
+                    sendSessionData(
+                        session,
+                        SessionDataMessage(
+                            kind = "viewer.heartbeat",
+                            sessionKey = session.commandId,
+                        ),
+                        quiet = true,
+                    )
+                }
                 delay(10_000)
             }
         }
@@ -1326,15 +1344,21 @@ object InteropSessionManager {
                 // 共享），随后 offer 接通画面。
                 managerScope.launch {
                     repeat(6) {
-                        if (sessions[session.key] !== session) return@launch
-                        sendSessionData(
-                            session,
-                            SessionDataMessage(
-                                kind = "ready",
-                                sessionKey = session.commandId,
-                            ),
-                            quiet = true,
-                        )
+                        if (sessions[session.key] !== session ||
+                            session.stopped.get()
+                        ) {
+                            return@launch
+                        }
+                        runCatching {
+                            sendSessionData(
+                                session,
+                                SessionDataMessage(
+                                    kind = "ready",
+                                    sessionKey = session.commandId,
+                                ),
+                                quiet = true,
+                            )
+                        }
                         delay(SpeedPolicy.READY_RETRY_MS)
                     }
                 }
@@ -1440,8 +1464,13 @@ object InteropSessionManager {
 
     /**
      * 共享在场判定：同意后申请方 90 秒没进入查看，或进入后心跳
-     * 45 秒没到（离开/被杀/断网且 stop 没送达），自动停采集+
+     * 90 秒没到（离开/被杀/断网且 stop 没送达），自动停采集+
      * 停前台服务并回 stop，不无限共享。文件/语音接收不适用。
+     * 心跳每 10 秒一发，旧阈值 45 秒只容 4 次丢失：信令重连
+     * 退避/令牌刷新/系统弹窗期间心跳延迟就误杀正在观看的
+     * 共享（VirtualDisplay 建好约 55 秒被看门狗停掉即此路），
+     * 且误杀走的正是释放竞态路径。90 秒仍有界，离开查看的
+     * 正常停止走 stop 双路投递，不靠看门狗兜底速度。
      */
     private fun checkViewerPresence() {
         val now = System.currentTimeMillis()
@@ -1457,7 +1486,7 @@ object InteropSessionManager {
                 now - session.approvedAtMs > 90_000L
             val heartbeatLost = session.sharingStarted &&
                 session.lastViewerSeenMs > 0L &&
-                now - session.lastViewerSeenMs > 45_000L
+                now - session.lastViewerSeenMs > 90_000L
             if (notEntered || heartbeatLost) {
                 managerScope.launch {
                     if (sessions[session.key] !== session) return@launch
@@ -2225,7 +2254,11 @@ object InteropSessionManager {
      * 幂等：重复 ready 只更新在场时间，不重复开采集。
      */
     private fun maybeStartSharing(session: Session) {
-        if (session.outgoing || sessions[session.key] !== session) return
+        if (session.outgoing || sessions[session.key] !== session ||
+            session.stopped.get()
+        ) {
+            return
+        }
         session.lastViewerSeenMs = System.currentTimeMillis()
         if (session.sharingStarted) return
         session.sharingStarted = true
@@ -2429,6 +2462,13 @@ object InteropSessionManager {
         managerScope.launch {
             runCatching {
                 prepareScreenRuntime(session)
+                // 准备期（拉权益等网络等待）会话可能已被停止：
+                // 放弃启动，不拉起服务/Peer 形成僵尸共享。
+                if (sessions[session.key] !== session ||
+                    session.stopped.get()
+                ) {
+                    return@runCatching
+                }
                 if (session.scope == ConsentScope.SCREEN_CAPTURE) {
                     ScreenShareRuntime.singleShotCallback = { result ->
                         managerScope.launch {
@@ -2491,6 +2531,15 @@ object InteropSessionManager {
                     }
                 } else {
                     val peer = ensureWebRtcPeer(session)
+                    if (sessions[session.key] !== session ||
+                        session.stopped.get()
+                    ) {
+                        runCatching { peer.close() }
+                        if (session.webRtcPeer === peer) {
+                            session.webRtcPeer = null
+                        }
+                        return@runCatching
+                    }
                     peer.addScreenVideoTrack(720, 1280, 15)
                     ScreenShareRuntime.frameSink = peer
                     ScreenShareRuntime.onSharingStateChanged = { sharing, _, reason ->
@@ -2509,7 +2558,25 @@ object InteropSessionManager {
                                 "（请保持应用在前台后重新请求）",
                         )
                     }
+                    if (sessions[session.key] !== session ||
+                        session.stopped.get()
+                    ) {
+                        // 服务拉起瞬间被停止：立刻停服务+关 Peer，
+                        // 不留 VirtualDisplay 僵尸采集。
+                        if (ScreenShareRuntime.frameSink === peer) {
+                            ScreenShareRuntime.frameSink = null
+                        }
+                        runCatching { ScreenShareService.stop(context()) }
+                        runCatching { peer.close() }
+                        if (session.webRtcPeer === peer) {
+                            session.webRtcPeer = null
+                        }
+                        return@runCatching
+                    }
                     session.started = true
+                    // 采集真正开始才刷新在场计时：系统授权弹窗
+                    // 等待时间不计入心跳失联判定。
+                    session.lastViewerSeenMs = System.currentTimeMillis()
                     flushPendingOffer(session)
                     audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始屏幕共享")
                 }
@@ -2523,11 +2590,27 @@ object InteropSessionManager {
         }
     }
 
+    /**
+     * 全进程共用一个 ML Kit 识别器：旧实现每次截屏/共享都
+     * new MlKitOcrEngine 且从不 close，native 识别器逐会话
+     * 累积泄漏，回收线程释放时与在途识别竞态可崩进程。
+     * 共用后不随会话关闭（进程级单例，与 WebRTC 工厂同规矩）。
+     */
+    @Volatile
+    private var sharedOcrEngine: MlKitOcrEngine? = null
+
+    private fun obtainSharedOcrEngine(): MlKitOcrEngine =
+        sharedOcrEngine ?: synchronized(this) {
+            sharedOcrEngine ?: MlKitOcrEngine().also {
+                sharedOcrEngine = it
+            }
+        }
+
     private suspend fun prepareScreenRuntime(session: Session) {
         val settingsStore = SharedPreferencesMaskingSettingsStore(context())
         ScreenShareRuntime.maskingGate = DefaultMaskingGate(
             settingsStore = settingsStore,
-            ocrEngine = MlKitOcrEngine(),
+            ocrEngine = obtainSharedOcrEngine(),
             ownPackageName = context().packageName,
         )
         ScreenShareRuntime.maskingSettingsProvider = { settingsStore.load() }
@@ -2662,6 +2745,13 @@ object InteropSessionManager {
         val cameraForegroundReady = withTimeoutOrNull(5_000) {
             cameraLatch?.await()
         } ?: false
+        if (sessions[session.key] !== session || session.stopped.get()) {
+            // 等前台服务期间已被停止：停控制器，不再开相机。
+            runCatching {
+                cameraControllers.remove(session.key)?.stop("会话已停止")
+            }
+            return
+        }
         if (!cameraForegroundReady) {
             val reason = "摄像头共享启动被系统拒绝" +
                 "（请保持应用在前台、确认摄像头权限已允许后重新请求）"
@@ -2676,6 +2766,7 @@ object InteropSessionManager {
             val peer = ensureWebRtcPeer(session)
             peer.addCameraVideoTrack(facing, 720, 1280, 24)
             session.started = true
+            session.lastViewerSeenMs = System.currentTimeMillis()
             diag(
                 session, DiagStage.COLLECTING,
                 detail = "本机${facing.displayName}已打开，正在与对方建立画面连接",
@@ -2743,6 +2834,12 @@ object InteropSessionManager {
         val foregroundReady = withTimeoutOrNull(5_000) {
             micLatch?.await()
         } ?: false
+        if (sessions[session.key] !== session || session.stopped.get()) {
+            runCatching {
+                micControllers.remove(session.key)?.stop("会话已停止")
+            }
+            return
+        }
         if (!foregroundReady) {
             val reason = "麦克风共享启动被系统拒绝" +
                 "（请保持应用在前台、确认麦克风权限已允许后重新请求）"
@@ -2756,6 +2853,7 @@ object InteropSessionManager {
             val peer = ensureWebRtcPeer(session)
             peer.addMicrophoneTrack()
             session.started = true
+            session.lastViewerSeenMs = System.currentTimeMillis()
             diag(
                 session, DiagStage.COLLECTING,
                 detail = "本机麦克风已打开，正在与对方建立声音连接",
@@ -3374,6 +3472,11 @@ object InteropSessionManager {
         // 另一个上，画面永远不通且 native 对象重复释放风险上升。
         return synchronized(session) {
             session.webRtcPeer?.let { return@synchronized it }
+            // 拉 TURN 期间会话已被停止：不再建 Peer（建了也
+            // 无人关闭，native 对象泄漏+迟到帧推已停会话）。
+            if (session.stopped.get()) {
+                throw IllegalStateException("会话已结束")
+            }
             val peer = factory.createPeer(
             iceServers = iceServers,
             listener = object : app.paralino.android.interop.webrtc.ScreenPeer.Listener {
@@ -3427,17 +3530,41 @@ object InteropSessionManager {
                 }
 
                 override fun onConnectionStateChanged(state: String) {
-                    if (session.outgoing) {
-                        updateOutgoing(session.key) {
-                            it.copy(
-                                viewerState = state,
-                                detail = when (state) {
-                                    "connected" -> "正在观看（对方同步可见，可随时停止）"
-                                    "failed", "disconnected", "closed" ->
-                                        "连接已断开（$state），可停止后重新请求"
-                                    else -> "正在建立连接（$state）…"
-                                },
-                            )
+                    if (!session.outgoing) return
+                    if (state == "connected") {
+                        session.iceRestartAttempts = 0
+                    }
+                    updateOutgoing(session.key) {
+                        it.copy(
+                            viewerState = state,
+                            detail = when (state) {
+                                "connected" -> "正在观看（对方同步可见，可随时停止）"
+                                "failed", "disconnected" ->
+                                    "连接中断（$state），正在自动重连…"
+                                "closed" ->
+                                    "连接已断开（$state），可停止后重新请求"
+                                else -> "正在建立连接（$state）…"
+                            },
+                        )
+                    }
+                    // ICE 断开/失败自动重启（最多 2 轮，3s/8s
+                    // 退避）：旧实现只显示已断开，画面声音永不
+                    // 恢复。重启 offer 经同一信令发对方再 answer。
+                    if ((state == "disconnected" || state == "failed") &&
+                        session.iceRestartAttempts < 2 &&
+                        !session.stopped.get()
+                    ) {
+                        session.iceRestartAttempts += 1
+                        val attempt = session.iceRestartAttempts
+                        managerScope.launch {
+                            delay(if (attempt == 1) 3_000L else 8_000L)
+                            if (sessions[session.key] === session &&
+                                !session.stopped.get()
+                            ) {
+                                runCatching {
+                                    session.webRtcPeer?.restartIceOffer()
+                                }
+                            }
                         }
                     }
                 }
@@ -5365,7 +5492,11 @@ object InteropSessionManager {
     }
 
     private fun closeOutgoing(session: Session, phase: OutgoingPhase, detail: String) {
+        // 只收尾一次：退出页/返回键/对方 stop/看门狗多路并发
+        // 时，重复 close Peer 与重复改界面状态都杜绝。
+        if (!session.stopped.compareAndSet(false, true)) return
         // 停止/失败收尾每步兜底：任一释放抛错都不能阻断会话清理或闪退。
+        session.pendingRemoteSink = null
         runCatching { session.webRtcPeer?.close() }
         session.webRtcPeer = null
         session.pendingOffer = null
@@ -5408,6 +5539,9 @@ object InteropSessionManager {
     }
 
     private fun stopSharing(session: Session, reason: String) {
+        // 只停一次（同 closeOutgoing）：看门狗/对方 stop/
+        // 服务死亡回调/过期并发时不重复停服务、不重复关 Peer。
+        if (!session.stopped.compareAndSet(false, true)) return
         // 停止路径全兜底（通知停止/对方停止/过期/启动失败都走这里）：
         // 后台 stopService、控制器、Peer 释放任一抛错只跳过该步，
         // 会话表与界面状态必须清干净，绝不闪退、绝不挂僵尸共享条。

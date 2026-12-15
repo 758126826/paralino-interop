@@ -39,6 +39,7 @@ import app.paralino.android.interop.legal.LegalConsentStore
 import app.paralino.android.interop.ui.InteropSessionHost
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
 import app.paralino.android.ui.navigation.AppScreen
+import app.paralino.android.ui.theme.AppBackgroundLayer
 import app.paralino.android.ui.navigation.MainNavHost
 import app.paralino.android.ui.navigation.loggedOutEntries
 import app.paralino.android.ui.navigation.rememberAppEntryDecorators
@@ -105,6 +106,10 @@ fun RootApp(
     onAppClose: () -> Unit
 ) {
     AppTheme {
+        // 背景层（任务3）：默认白玉嫩粉渐变，或设置里选的相册图；
+        // 页面底透明、卡片毛玻璃半透明，背景由此透出。垫在最下层，
+        // 后续所有界面/弹窗都叠在其上。
+        AppBackgroundLayer()
         val scaffoldState = rememberScaffoldState()
         val uiScope = rememberCoroutineScope()
 

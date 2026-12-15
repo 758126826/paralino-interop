@@ -85,7 +85,6 @@ fun MyLoveOnboardingScreen(
         modifier = modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .background(AppColors.lightBackground),
         order = pageIndex,
         title = page.title,
         info = page.info,
@@ -212,7 +211,7 @@ private fun OnboardingIllustration(page: MyLoveOnboardingPage) {
             .fillMaxWidth()
             .height(308.dp)
             .clip(RoundedCornerShape(28.dp))
-            .background(AppColors.lightSurface)
+            .background(AppColors.lightGlassSurface)
             .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(28.dp)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {

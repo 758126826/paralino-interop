@@ -82,7 +82,6 @@ fun LegalConsentScreen(
         modifier = modifier
             .fillMaxSize()
             .safeDrawingPadding()
-            .background(AppColors.lightBackground)
             .padding(horizontal = 20.dp),
     ) {
         Spacer(Modifier.height(20.dp))
@@ -107,7 +106,7 @@ fun LegalConsentScreen(
                 .weight(1f)
                 .fillMaxWidth()
                 .clip(RoundedCornerShape(16.dp))
-                .background(AppColors.lightSurface)
+                .background(AppColors.lightGlassSurface)
                 .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp),

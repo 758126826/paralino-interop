@@ -70,6 +70,16 @@ class ScreenShareService : Service() {
     @Volatile
     private var stopping = false
 
+    /**
+     * 采集串行锁：帧回调（采集线程）与 releaseCapture（主线程
+     * 停止/销毁、投影回调）必须串行。旧实现停止时直接
+     * virtualDisplay.release()+imageReader.close()，采集线程
+     * 可能正读 Image 平面缓冲往 WebRTC 推帧，缓冲被关后
+     * native 读已释放内存直接崩。锁可重入：单帧路径在帧
+     * 回调内调 releaseCapture 不自锁死。
+     */
+    private val captureLock = Any()
+
     /** 单帧已取走待打码，防止打码期间后续帧重复触发。 */
     @Volatile
     private var singleShotHandled = false
@@ -139,6 +149,15 @@ class ScreenShareService : Service() {
     }
 
     private fun startSharing(resultCode: Int, data: Intent) {
+        // 重复 ACTION_START（旧会话没停干净就新授权）：先把旧
+        // VirtualDisplay/ImageReader/投影/采集线程全释放，
+        // 旧实现直接覆盖字段，旧采集线程继续往新会话推帧且
+        // 永不释放，退出时双份释放竞态崩溃。
+        if (mediaProjection != null || virtualDisplay != null ||
+            imageReader != null || captureThread != null
+        ) {
+            releaseCapture()
+        }
         stopping = false
         singleShotHandled = false
         maskingUnavailableNotified = false
@@ -204,6 +223,10 @@ class ScreenShareService : Service() {
             projection.registerCallback(
                 object : MediaProjection.Callback() {
                     override fun onStop() {
+                        // 身份守卫：旧投影被我们主动 stop（重复
+                        // 启动先释放旧的/单帧取完）时迟到的
+                        // onStop 不能误杀已接管的新共享。
+                        if (mediaProjection !== projection) return
                         // 用户在系统界面停止共享、或授权被收回时走到这里。
                         runCatching {
                             stopSharing(
@@ -243,13 +266,20 @@ class ScreenShareService : Service() {
         }
         imageReader = reader
         reader.setOnImageAvailableListener({ r ->
-            // 采集线程全兜底：acquire/处理/close 任一抛错都不能崩进程。
-            val image = runCatching { r.acquireLatestImage() }.getOrNull()
-                ?: return@setOnImageAvailableListener
-            try {
-                runCatching { onCapturedFrame(image) }
-            } finally {
-                runCatching { image.close() }
+            // 与 releaseCapture 串行：停止释放期间不再取帧，
+            // 在途帧处理完（Image 已拷贝/已 close）才放行释放。
+            synchronized(captureLock) {
+                if (stopping || imageReader !== r) {
+                    return@setOnImageAvailableListener
+                }
+                val image = runCatching { r.acquireLatestImage() }
+                    .getOrNull()
+                    ?: return@setOnImageAvailableListener
+                try {
+                    runCatching { onCapturedFrame(image) }
+                } finally {
+                    runCatching { image.close() }
+                }
             }
         }, handler)
 
@@ -513,18 +543,38 @@ class ScreenShareService : Service() {
     }
 
     private fun releaseCapture() {
-        runCatching { virtualDisplay?.release() }
-        virtualDisplay = null
-        runCatching { imageReader?.close() }
-        imageReader = null
-        // stop() 会触发 Callback.onStop；stopping 标记保证不递归。
-        runCatching { mediaProjection?.stop() }
-        mediaProjection = null
-        runCatching { captureThread?.quitSafely() }
-        captureThread = null
+        // 幂等 + 串行：stopSharing/onDestroy/投影 onStop/
+        // 启动失败多路可并发进来，只释放一次；顺序为先摘
+        // 帧监听、再放 VirtualDisplay、关 ImageReader、停
+        // 投影、退采集线程。字段先摘空挡住新帧（监听守卫
+        // imageReader 身份），stopping 由调用方置位。
+        synchronized(captureLock) {
+            val display = virtualDisplay
+            val reader = imageReader
+            val projection = mediaProjection
+            val thread = captureThread
+            virtualDisplay = null
+            imageReader = null
+            mediaProjection = null
+            captureThread = null
+            if (display == null && reader == null &&
+                projection == null && thread == null
+            ) {
+                return
+            }
+            runCatching { reader?.setOnImageAvailableListener(null, null) }
+            runCatching { display?.release() }
+            runCatching { reader?.close() }
+            // stop() 会触发 Callback.onStop；stopping 标记保证不递归。
+            runCatching { projection?.stop() }
+            runCatching { thread?.quitSafely() }
+        }
     }
 
     override fun onDestroy() {
+        // 先挡新帧再释放（wasSharing 判定在置位前取，见下）。
+        val wasSharingBeforeStop = mediaProjection != null && !singleShot
+        stopping = true
         runCatching { maskingScope.cancel() }
         // 经 stopService 直接销毁时也要给截屏一个失败结果、给上层停状态，
         // 不能让对方一直等、界面一直挂着共享中。
@@ -533,10 +583,8 @@ class ScreenShareService : Service() {
                 failSingleShot(IllegalStateException("屏幕截取已停止，未发送任何画面"))
             }
         }
-        val wasSharing = mediaProjection != null && !singleShot
         runCatching { releaseCapture() }
-        if (wasSharing && !stopping) {
-            stopping = true
+        if (wasSharingBeforeStop) {
             runCatching { ScreenShareRuntime.frameSink?.onStopped("屏幕共享已停止") }
             runCatching {
                 ScreenShareRuntime.onSharingStateChanged?.invoke(

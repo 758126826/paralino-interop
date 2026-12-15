@@ -652,9 +652,9 @@ private fun GroupChatConversation(
                 items(messages, key = { it.id + it.clientId.orEmpty() }) { message ->
                     ChatBubble(
                         message = message,
-                        mine = message.clientId != null ||
-                            (myDeviceId != null &&
-                                message.senderDeviceId == myDeviceId),
+                        // 与未读/通知同一发送方口径：自己发的
+                        // 永不算接收提醒（见 GroupChatMessage.isMine）。
+                        mine = message.isMine(myDeviceId),
                         onRetry = {
                             if (message.state == ChatSendState.FAILED) {
                                 sendMessage(message.text, message)

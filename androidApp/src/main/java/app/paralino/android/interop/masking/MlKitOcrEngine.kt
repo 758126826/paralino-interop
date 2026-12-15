@@ -34,7 +34,13 @@ class MlKitOcrEngine : OcrEngine, Closeable {
         ChineseTextRecognizerOptions.Builder().build(),
     )
 
+    @Volatile
+    private var closed = false
+
     override suspend fun recognize(bitmap: Bitmap): List<OcrTextBlock> {
+        if (closed) {
+            throw OcrUnavailableException("OCR 引擎已关闭")
+        }
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
             throw OcrUnavailableException("OCR 输入帧无效")
         }
@@ -90,7 +96,12 @@ class MlKitOcrEngine : OcrEngine, Closeable {
     }
 
     override fun close() {
-        recognizer.close()
+        // 幂等：重复 close ML Kit native 识别器可崩，只关一次。
+        synchronized(this) {
+            if (closed) return
+            closed = true
+        }
+        runCatching { recognizer.close() }
     }
 
     private fun looksSensitive(text: String): Boolean {

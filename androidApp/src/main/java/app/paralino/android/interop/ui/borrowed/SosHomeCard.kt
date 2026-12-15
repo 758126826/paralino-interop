@@ -150,11 +150,21 @@ fun SosHomeSection(
 
     fun refreshLocal() {
         val dismissed = alertStore.dismissedIds()
+        // 自己发出的 SOS 永不在本机挂接收红卡/未读数量：
+        // 本机发件箱里的事件 id/sosId 命中即排除（设备 id
+        // 变更后旧副本被拉回本机时也认得出），只有接收端
+        // 提醒收到了几条。
+        val ownIds = store.loadEvents()
+            .filter { !it.isReceived }
+            .flatMap { listOfNotNull(it.id, it.sosId) }
+            .toSet()
         val cutoff = System.currentTimeMillis() - SOS_ACTIVE_WINDOW_MS
         sosList = store.loadReceived()
             .filter {
                 it.kind == BorrowedEventKind.SOS &&
                     it.createdAtMs >= cutoff &&
+                    it.sosKey() !in ownIds &&
+                    it.id !in ownIds &&
                     // 已处理按 sosId 与事件 id 双口径过滤：同一条
                     // SOS 多群副本 / relay 生成 sosId 时 id 与
                     // sosId 不相等，只查 id 会让红卡清不掉。
@@ -191,7 +201,11 @@ fun SosHomeSection(
 
     val effective = sosList.firstOrNull { it.sosKey() == selectedId }
         ?: sosList.firstOrNull()
-    val unreadCount = sosList.count { it.sosKey() !in readIds }
+    // 未读按 sosId 与事件 id 双口径：任一口径记过已读/
+    // 已处理都不再计未读，跨版本更新后不复活。
+    val unreadCount = sosList.count {
+        it.sosKey() !in readIds && it.id !in readIds
+    }
 
     // ---- 当前 SOS 的轨迹状态（切换 SOS 自动重置，增量游标保留在本状态）----
     var trackPoints by remember(effective?.sosKey()) {
@@ -260,7 +274,9 @@ fun SosHomeSection(
 
     fun openDetail(event: BorrowedEvent) {
         selectedId = event.sosKey()
-        alertStore.markRead(event.sosKey())
+        // 已读双口径同步落盘：确认后立刻更新版本也不丢，
+        // 升级后未读数不复活、迟到副本不再弹通知。
+        alertStore.markRead(listOf(event.sosKey(), event.id))
         readIds = alertStore.readIds()
         navMessage = null
         detailOpen = true
@@ -568,7 +584,7 @@ private fun SosAlertCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         elevation = 4.dp,
-        backgroundColor = Color(0xFFFFF1F2),
+        backgroundColor = Color(0x9EFFF1F2), // 毛玻璃：嫩粉半透明透出背景
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -716,7 +732,7 @@ private fun SosCollapsedStrip(
             .clickable(onClick = onExpand),
         shape = RoundedCornerShape(12.dp),
         elevation = 3.dp,
-        backgroundColor = Color(0xFFFFF1F2),
+        backgroundColor = Color(0x9EFFF1F2), // 毛玻璃：嫩粉半透明透出背景
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -817,7 +833,7 @@ private fun SosDetailDialog(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 shape = RoundedCornerShape(16.dp),
                 elevation = 3.dp,
-                backgroundColor = Color(0xFFFFF1F2),
+                backgroundColor = Color(0x9EFFF1F2), // 毛玻璃：嫩粉半透明透出背景
             ) {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

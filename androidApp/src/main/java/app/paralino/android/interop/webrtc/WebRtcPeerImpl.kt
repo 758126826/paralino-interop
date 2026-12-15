@@ -791,6 +791,7 @@ class WebRtcScreenPeer internal constructor(
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("屏幕视频轨加入会话失败")
                 hasLocalTrack = true
+                startStaticFrameKeepalive()
                 CrashLog.stageDone("添加屏幕视频轨")
             } catch (error: Throwable) {
                 cleanupVideoTrackLocked()
@@ -962,15 +963,21 @@ class WebRtcScreenPeer internal constructor(
     }
 
     private fun cleanupVideoTrackLocked() {
+        // 顺序铁律（开轨失败清理，PeerConnection 还活着）：
+        // 先 removeTrack 把 sender/编码器从轨上摘掉，再停采集、
+        // 释放 capturer/helper，最后 dispose 轨与源。旧顺序先
+        // dispose capturer/helper、轨还挂在 PeerConnection 上，
+        // 编码线程仍在用已释放的纹理/源，native 直接 abort
+        // （pthread_mutex_lock on destroyed mutex）。
+        videoSender?.let { sender ->
+            runCatching { peerConnection.removeTrack(sender) }
+        }
+        videoSender = null
         runCatching { cameraCapturer?.stopCapture() }
         runCatching { cameraCapturer?.dispose() }
         cameraCapturer = null
         runCatching { surfaceTextureHelper?.dispose() }
         surfaceTextureHelper = null
-        videoSender?.let { sender ->
-            runCatching { peerConnection.removeTrack(sender) }
-        }
-        videoSender = null
         runCatching { videoTrack?.dispose() }
         videoTrack = null
         runCatching { videoSource?.dispose() }
@@ -1017,6 +1024,7 @@ class WebRtcScreenPeer internal constructor(
             try {
                 val masked = hook.maskFrame(bitmap, foregroundPackage)
                 if (masked != null && !closed.get()) {
+                    retainLastFrame(masked)
                     pushBitmap(source, masked, timestampNs)
                 }
                 if (masked != null && masked !== bitmap) masked.recycle()
@@ -1039,6 +1047,82 @@ class WebRtcScreenPeer internal constructor(
         // 避免停止回调与信令 session.stop 竞态时重复释放。
     }
 
+    // 静止画面保活：VirtualDisplay 只在画面变化时出帧，共享方
+    // 停在静态页时只有首帧；首帧若在连接/关键帧就绪前被丢，
+    // 观看端永远黑屏（「卡最后一步」）。保留最近一帧打码图，
+    // 无新帧超过 1 秒时以新时间戳重推，直到新帧到达或关闭。
+    // 保留图是打码后的副本（原文不保留），关闭时回收。
+    @Volatile
+    private var lastMaskedFrame: Bitmap? = null
+
+    @Volatile
+    private var lastFramePushedAtMs: Long = 0L
+
+    @Volatile
+    private var lastFrameRetainedAtMs: Long = 0L
+
+    private fun retainLastFrame(masked: Bitmap) {
+        val now = System.currentTimeMillis()
+        lastFramePushedAtMs = now
+        // 保留副本至多每秒拷一次，避免逐帧大图拷贝拖垮采集。
+        if (now - lastFrameRetainedAtMs < 1_000L &&
+            lastMaskedFrame != null
+        ) {
+            return
+        }
+        lastFrameRetainedAtMs = now
+        val copy = runCatching {
+            masked.copy(Bitmap.Config.ARGB_8888, false)
+        }.getOrNull() ?: return
+        synchronized(lock) {
+            if (closed.get()) {
+                copy.recycle()
+                return
+            }
+            // 旧保留图只摘引用不 recycle：保活协程可能正读
+            // 它转 I420，recycle 后读像素抛错/读已释放内存。
+            // 摘引用后由 GC 回收，一帧 720 宽图可接受。
+            lastMaskedFrame = copy
+        }
+    }
+
+    /** addScreenVideoTrack 后启动；close 时随 scope 一并取消。 */
+    private fun startStaticFrameKeepalive() {
+        scope.launch {
+            while (!closed.get()) {
+                kotlinx.coroutines.delay(500L)
+                if (closed.get()) break
+                val retained = lastMaskedFrame ?: continue
+                if (System.currentTimeMillis() - lastFramePushedAtMs <
+                    1_000L
+                ) {
+                    continue
+                }
+                if (!frameBusy.compareAndSet(false, true)) continue
+                try {
+                    val source = synchronized(lock) { videoSource }
+                    if (source != null && !closed.get() &&
+                        !retained.isRecycled
+                    ) {
+                        pushBitmap(source, retained, System.nanoTime())
+                        lastFramePushedAtMs = System.currentTimeMillis()
+                    }
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Throwable) {
+                    if (!closed.get()) {
+                        reportFrameError(
+                            "屏幕画面发送失败：" +
+                                (error.message ?: "帧发送失败"),
+                        )
+                    }
+                } finally {
+                    frameBusy.set(false)
+                }
+            }
+        }
+    }
+
     private fun pushBitmap(source: VideoSource, bitmap: Bitmap, timestampNs: Long) {
         val width = bitmap.width - (bitmap.width % 2)
         val height = bitmap.height - (bitmap.height % 2)
@@ -1048,7 +1132,16 @@ class WebRtcScreenPeer internal constructor(
         try {
             bitmapToI420(bitmap, buffer)
             frame = VideoFrame(buffer, 0, timestampNs)
-            source.capturerObserver.onFrameCaptured(frame)
+            // 交付必须与 close()/清理的 dispose 串行：旧实现只在
+            // 打码前查 closed，打码（OCR 最长约 1 秒）期间退出
+            // 把 videoSource dispose 后，这里仍往已释放的源推帧，
+            // native use-after-free 直接 SIGABRT。锁内复查
+            // closed 且源仍是当前源，才交付；否则丢帧。
+            synchronized(lock) {
+                if (!closed.get() && videoSource === source) {
+                    source.capturerObserver.onFrameCaptured(frame)
+                }
+            }
         } catch (error: Throwable) {
             // frame 已建时由 frame.release() 释放 buffer；未建时才直接释放。
             // 旧实现两边都 release，重复释放 native buffer 可直接崩进程。
@@ -1067,16 +1160,46 @@ class WebRtcScreenPeer internal constructor(
     private var receiveTransceiversAdded = false
 
     override fun createOffer() {
-        if (closed.get() || offerCreated) return
-        offerCreated = true
+        createOffer(iceRestart = false)
+    }
+
+    /**
+     * ICE 断开/失败后的重协商入口（观看端发起）：带 IceRestart
+     * 约束重新 createOffer，对方 handleOffer 再 answer。
+     * 旧实现 offerCreated 一次性闩 + handleAnswer 见
+     * remoteDescriptionSet 直接忽略，ICE 一断就永远停在
+     * 「正在建立连接」，只能退出重进。
+     */
+    fun restartIceOffer() {
+        createOffer(iceRestart = true)
+    }
+
+    private fun createOffer(iceRestart: Boolean) {
+        if (closed.get()) return
+        synchronized(lock) {
+            if (!iceRestart && offerCreated) return
+            if (localOfferPending) return
+            offerCreated = true
+            localOfferPending = true
+        }
         runCatching {
             ensureReceiveTransceivers()
-            peerConnection.createOffer(sdpObserver(isLocal = true), offerConstraints())
+            peerConnection.createOffer(
+                sdpObserver(isLocal = true),
+                offerConstraints(iceRestart),
+            )
         }.onFailure { error ->
-            offerCreated = false
+            synchronized(lock) {
+                offerCreated = false
+                localOfferPending = false
+            }
             reportError("建立连接失败：${error.message ?: "创建连接请求失败"}")
         }
     }
+
+    /** 本端 offer 已发出、等 answer 中（ICE 重启 answer 也认它）。 */
+    @Volatile
+    private var localOfferPending = false
 
     /**
      * 观看端 offer 必须先建 recvonly 音/视频 transceiver：
@@ -1141,7 +1264,11 @@ class WebRtcScreenPeer internal constructor(
             reportError("对方连接回应损坏（内容为空），请停止后重新请求")
             return
         }
-        if (remoteDescriptionSet) return // 重复 answer 忽略，不重复 set 报错
+        // 重复 answer 忽略；但 ICE 重启的新 answer 必须收：
+        // 以 localOfferPending 区分（旧实现只看
+        // remoteDescriptionSet，重启 answer 被吞、永不恢复）。
+        if (remoteDescriptionSet && !localOfferPending) return
+        localOfferPending = false
         runCatching {
             peerConnection.setRemoteDescription(
                 sdpObserver(isLocal = false, afterSet = { onRemoteDescriptionSet() }),
@@ -1190,9 +1317,14 @@ class WebRtcScreenPeer internal constructor(
         // 单个候选失败不报错刷屏：其余候选仍可建连，全失败会走 ICE failed 状态。
     }
 
-    private fun offerConstraints(): MediaConstraints = MediaConstraints().apply {
+    private fun offerConstraints(
+        iceRestart: Boolean = false,
+    ): MediaConstraints = MediaConstraints().apply {
         mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveAudio", "true"))
         mandatory.add(MediaConstraints.KeyValuePair("OfferToReceiveVideo", "true"))
+        if (iceRestart) {
+            mandatory.add(MediaConstraints.KeyValuePair("IceRestart", "true"))
+        }
     }
 
     private fun sdpObserver(
@@ -1228,10 +1360,13 @@ class WebRtcScreenPeer internal constructor(
         }
 
         override fun onCreateFailure(error: String) {
+            // 创建失败清 pending，否则 ICE 重启被闩死永不重试。
+            if (isLocal) localOfferPending = false
             if (!closed.get()) reportError("建立连接失败（SDP 创建失败）：$error")
         }
 
         override fun onSetFailure(error: String) {
+            if (isLocal) localOfferPending = false
             if (!closed.get()) {
                 reportError(
                     if (isLocal) {
@@ -1281,40 +1416,69 @@ class WebRtcScreenPeer internal constructor(
         if (!closed.compareAndSet(false, true)) return
         restoreAudioRoute()
         runCatching { scope.cancel() }
+        // 释放顺序铁律（退出不崩，SM-S918B/Android 16 实测
+        // SIGABRT destroyed mutex 的根因区）：
+        // 1) 先解绑渲染器、摘字段（锁内，与推帧/换绑串行）；
+        // 2) stopCapture 停采集（等相机线程停，锁外防互等）；
+        // 3) peerConnection.close() 停编码/解码/ICE 线程；
+        // 4) DataChannel close/dispose、peerConnection.dispose()；
+        // 5) 最后才 dispose capturer/helper/轨/源——它们被
+        //    PeerConnection 的 sender/编码器引用着，旧实现在
+        //    pc.close() 之前就 dispose 轨与源，编码线程还在用
+        //    已销毁对象，pthread_mutex_lock 直接 abort。
+        // 工厂/EGL/ADM 是全进程共享单例（管理器缓存），会话
+        // 关闭绝不释放它们，否则其他会话/渲染器脚下抽梯。
+        var capturer: CameraVideoCapturer? = null
+        var helper: SurfaceTextureHelper? = null
+        var channel: DataChannel? = null
+        var localVideoTrack: VideoTrack? = null
+        var localAudioTrack: AudioTrack? = null
+        var localVideoSource: VideoSource? = null
+        var localAudioSource: AudioSource? = null
         synchronized(lock) {
-            // 先解绑渲染器再释放轨，避免释放途中帧喂给已销毁页面。
             val sink = remoteVideoSink
             val remoteTrack = remoteVideoTrack
             if (sink != null && remoteTrack != null) {
                 runCatching { remoteTrack.removeSink(sink) }
             }
+            // 直接写 backing field 语义：此处已手动 removeSink，
+            // 再走 setter 会重复解绑；setter 锁内复查 closed
+            // 已跳过 native 调用，故安全且只解绑一次。
             remoteVideoSink = null
             remoteVideoTrack = null
             pendingIceCandidates.clear()
-            // 每一步单独兜底：任一 native dispose 抛错都不能阻断其余释放，
-            // 更不能抛回停止按钮/信令线程把进程带崩。
-            runCatching { cameraCapturer?.stopCapture() }
-            runCatching { cameraCapturer?.dispose() }
+            capturer = cameraCapturer
             cameraCapturer = null
-            runCatching { surfaceTextureHelper?.dispose() }
+            helper = surfaceTextureHelper
             surfaceTextureHelper = null
-            runCatching { dataChannel?.close() }
-            runCatching { dataChannel?.dispose() }
+            channel = dataChannel
             dataChannel = null
-            runCatching { videoTrack?.dispose() }
+            localVideoTrack = videoTrack
             videoTrack = null
             videoSender = null
-            runCatching { audioTrack?.dispose() }
+            localAudioTrack = audioTrack
             audioTrack = null
             audioSender = null
-            runCatching { videoSource?.dispose() }
+            localVideoSource = videoSource
             videoSource = null
-            runCatching { audioSource?.dispose() }
+            localAudioSource = audioSource
             audioSource = null
             hasLocalTrack = false
+            localOfferPending = false
+            // 保留图只摘引用（保活协程可能正读，见 retainLastFrame）。
+            lastMaskedFrame = null
         }
+        runCatching { capturer?.stopCapture() }
         runCatching { peerConnection.close() }
+        runCatching { channel?.close() }
+        runCatching { channel?.dispose() }
         runCatching { peerConnection.dispose() }
+        runCatching { capturer?.dispose() }
+        runCatching { helper?.dispose() }
+        runCatching { localVideoTrack?.dispose() }
+        runCatching { localAudioTrack?.dispose() }
+        runCatching { localVideoSource?.dispose() }
+        runCatching { localAudioSource?.dispose() }
     }
 
     private companion object {
