@@ -17,6 +17,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import app.paralino.android.interop.ui.standing.StandingManageHostScreen
+import app.paralino.android.interop.ui.vault.VaultHostScreen
 import app.paralino.core.ui.theme.AppColors
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -43,6 +44,14 @@ fun AppSettingsScreen(
     vm: AppSettingsViewModel = koinViewModel()
 ) {
     var showStandingManage by remember { mutableStateOf(false) }
+    var showVault by remember { mutableStateOf(false) }
+    if (showVault) {
+        VaultHostScreen(
+            onBack = { showVault = false },
+            modifier = Modifier.safeDrawingPadding().fillMaxSize(),
+        )
+        return
+    }
     if (showStandingManage) {
         StandingManageHostScreen(
             onBack = { showStandingManage = false },
@@ -96,6 +105,35 @@ fun AppSettingsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "一次授权、长期有效、随时可撤销 · 命中后免频繁点确定",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+            Column(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp)
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(16.dp))
+                    .background(MaterialTheme.colors.surface)
+                    .border(
+                        width = 1.dp,
+                        color = AppColors.accent.copy(alpha = 0.35f),
+                        shape = RoundedCornerShape(16.dp),
+                    )
+                    .clickable { showVault = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+            ) {
+                Text(
+                    text = "保险库",
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(modifier = Modifier.height(4.dp))
+                Text(
+                    text = "查看已保存的相册 / 截屏 / 录制 · 加密保存在本机，应用锁保护",
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
