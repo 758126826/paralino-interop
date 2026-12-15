@@ -195,6 +195,11 @@ private fun MapHomeContent(
                         )
                     )
                 },
+                onPeerStatusClick = {
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnInteropFeature("peer.status")
+                    )
+                },
                 onMoreClick = {
                     appState.navController.navigate(
                         AppScreen.MainHome.OwnMoreFeatures()
@@ -271,6 +276,12 @@ private fun MapHomeContent(
                             AppScreen.MainHome.OwnInteropFeature(
                                 it.feature.scopeWireName
                             )
+                        )
+                    }
+
+                    GroupPickerAction.PeerStatusPicked -> {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnInteropFeature("peer.status")
                         )
                     }
 

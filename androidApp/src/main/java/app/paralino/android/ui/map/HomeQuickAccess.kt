@@ -631,10 +631,17 @@ internal fun peerCurrentStatuses(
  * 立即拿到最新一份，不显示旧计数。
  */
 @Composable
-internal fun SharingStatusCard(modifier: Modifier = Modifier) {
+internal fun SharingStatusCard(
+    onSelectMember: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val sessionState by InteropSessionManager.state
         .collectAsStateWithLifecycle()
-    SharingStatusCard(sessionState = sessionState, modifier = modifier)
+    SharingStatusCard(
+        sessionState = sessionState,
+        onSelectMember = onSelectMember,
+        modifier = modifier,
+    )
 }
 
 /**
@@ -650,14 +657,9 @@ internal fun SharingStatusCard(modifier: Modifier = Modifier) {
 @Composable
 internal fun SharingStatusCard(
     sessionState: InteropUiState,
+    onSelectMember: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
-    // 弹窗开关用 rememberSaveable：本卡在群组选择弹层的
-    // LazyColumn 条目里，条目被回收/弹层重组/旋转时普通
-    // remember 会丢，点开的明细会自己消失像点击无反应；
-    // saveable 随条目键保存，回来仍是打开状态。
-    var showDetail by rememberSaveable { mutableStateOf(false) }
-    var confirmStopAll by rememberSaveable { mutableStateOf(false) }
 
     // 时钟每 15 秒走一格：计数滤过期、明细时长都靠它刷新。
     // 旧实现只在会话状态变化时重组，状态不变时时长定格、
@@ -671,11 +673,6 @@ internal fun SharingStatusCard(
     }
 
     val snapshot = sharingStatusSnapshot(sessionState, nowMs)
-    // 会话在二次确认打开期间已全部结束/过期：自动收起确认框，
-    // 不留一个 saveable 的 true 在下次有会话时自己弹出来。
-    LaunchedEffect(snapshot.stoppableTotal) {
-        if (snapshot.stoppableTotal == 0) confirmStopAll = false
-    }
     val sharing = snapshot.sharing
     val viewing = snapshot.viewing
     val waiting = snapshot.waiting
@@ -713,11 +710,12 @@ internal fun SharingStatusCard(
             .semantics(mergeDescendants = true) {
                 contentDescription = "对方当前状态，$summary" +
                     (peerBrief?.let { "，$it" } ?: "") +
-                    "，点开查看明细"
+                    "，点开选择成员查看"
             }
             .clickable(role = Role.Button) {
-                nowMs = System.currentTimeMillis()
-                showDetail = true
+                // 点卡直接进选择成员，不弹提示；选好成员后
+                // 自动查看该成员具体状态（仍须对方同意）。
+                onSelectMember()
             }
             .padding(horizontal = 16.dp, vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -756,7 +754,7 @@ internal fun SharingStatusCard(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "查看 ›",
+            text = "选成员 ›",
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.SemiBold,
             ),
@@ -764,136 +762,6 @@ internal fun SharingStatusCard(
         )
     }
 
-    if (showDetail) {
-        AlertDialog(
-            onDismissRequest = { showDetail = false },
-            title = { Text("对方当前状态") },
-            text = {
-                Column(
-                    modifier = Modifier
-                        .heightIn(max = 480.dp)
-                        .verticalScroll(rememberScrollState()),
-                ) {
-                    if (peerStatuses.isEmpty()) {
-                        // 无授权不显示推测：明示要先经对方同意，
-                        // 不拿等待/共享/授权镜像凑对方状态。
-                        Text(
-                            "暂无对方当前状态可显示。点「位置」或" +
-                                "「设备状态」选一位成员，对方同意" +
-                                "（或长期授权命中）后，这里才会显示" +
-                                "对方海拔高度、移动/静止、品牌标识" +
-                                "和行为推测；没有授权时不显示推测。",
-                        )
-                        Spacer(Modifier.height(10.dp))
-                    } else {
-                        peerStatuses.forEach { peer ->
-                            PeerCurrentStatusDetail(peer)
-                            Spacer(Modifier.height(12.dp))
-                        }
-                    }
-                    if (total == 0) {
-                        Text(
-                            "现在没有正在共享、查看、等待确认或待你确认的功能。",
-                        )
-                    } else {
-                        Text(
-                            "共享/查看会话",
-                            fontWeight = FontWeight.Bold,
-                        )
-                        Spacer(Modifier.height(6.dp))
-                        sharing.forEach { item ->
-                            Text(
-                                "正在向${item.peerName}共享" +
-                                    quickScopeLabel(item.scope) +
-                                    elapsedText(item.startedAtMs, nowMs),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        viewing.forEach { item ->
-                            Text(
-                                "正在查看${item.peerName}的" +
-                                    quickScopeLabel(item.scope) +
-                                    elapsedText(item.startedAtMs, nowMs),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        waiting.forEach { item ->
-                            Text(
-                                "等待${item.peerName}确认" +
-                                    quickScopeLabel(item.scope) +
-                                    elapsedText(item.startedAtMs, nowMs),
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                        incoming?.let { item ->
-                            Text(
-                                "${item.peerName}请求查看你的" +
-                                    quickScopeLabel(item.scope) +
-                                    "，待你确认（在同意弹窗里处理，" +
-                                    "全部停止不含这一项）",
-                            )
-                            Spacer(Modifier.height(6.dp))
-                        }
-                    }
-                }
-            },
-            confirmButton = {
-                if (snapshot.stoppableTotal > 0) {
-                    TextButton(onClick = { confirmStopAll = true }) {
-                        Text("全部停止")
-                    }
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { showDetail = false }) {
-                    Text("知道了")
-                }
-            },
-        )
-    }
-
-    if (confirmStopAll) {
-        AlertDialog(
-            onDismissRequest = { confirmStopAll = false },
-            title = { Text("全部停止？") },
-            text = {
-                Text(
-                    "将停止全部 ${snapshot.stoppableTotal} 项共享/查看/等待，" +
-                        "对方会收到已停止。之后要再看，重新点功能申请即可。" +
-                        if (incoming != null) {
-                            "待你确认的请求不在全部停止内。"
-                        } else {
-                            ""
-                        },
-                )
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = {
-                        // 与逐项停止同一路径：共享/查看/等待逐条停，
-                        // 重复调用无副作用；停完状态卡自动归零。
-                        sharing.forEach {
-                            InteropSessionManager.stopSession(
-                                it.peerDeviceId, it.scope,
-                            )
-                        }
-                        (viewing + waiting).forEach {
-                            InteropSessionManager.stopSession(
-                                it.peerDeviceId, it.scope,
-                            )
-                        }
-                        confirmStopAll = false
-                        showDetail = false
-                    },
-                ) { Text("全部停止") }
-            },
-            dismissButton = {
-                TextButton(onClick = { confirmStopAll = false }) {
-                    Text("先不停止")
-                }
-            },
-        )
-    }
 }
 
 /**

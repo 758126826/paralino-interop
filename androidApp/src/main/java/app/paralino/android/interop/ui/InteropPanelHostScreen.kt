@@ -136,6 +136,7 @@ fun InteropPanelHostScreen(
     initialFriendAccountId: String? = null,
     // 选人页「搜索添加好友/好友申请」入口；null 时不展示按钮。
     onFriendsClick: (() -> Unit)? = null,
+    peerStatusMode: Boolean = false,
 ) {
     if (groupId.isNullOrBlank()) {
         OwnInteropPanelHostContent(
@@ -144,6 +145,7 @@ fun InteropPanelHostScreen(
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
             initialFeature = initialFeature,
+            peerStatusMode = peerStatusMode,
             initialMemberDeviceId = initialMemberDeviceId,
             initialMemberName = initialMemberName,
             initialFriendAccountId = initialFriendAccountId,
@@ -158,6 +160,7 @@ fun InteropPanelHostScreen(
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
             initialFeature = initialFeature,
+            peerStatusMode = peerStatusMode,
         )
     } else {
         UpstreamInteropPanelHostContent(
@@ -167,6 +170,7 @@ fun InteropPanelHostScreen(
             onAccountClick = onAccountClick,
             onAccountLogoutClick = onAccountLogoutClick,
             initialFeature = initialFeature,
+            peerStatusMode = peerStatusMode,
         )
     }
 }
@@ -218,6 +222,7 @@ private fun UpstreamInteropPanelHostContent(
                 onAccountLogoutClick = onAccountLogoutClick,
                 modifier = Modifier.padding(padding),
                 initialFeature = initialFeature,
+            peerStatusMode = peerStatusMode,
             )
         } else {
             Column(
@@ -229,7 +234,9 @@ private fun UpstreamInteropPanelHostContent(
                     .padding(top = 16.dp, bottom = 32.dp),
             ) {
                 Text(
-                    text = if (initialFeature != null) {
+                    text = if (peerStatusMode) {
+                        "选择成员 · 对方当前状态"
+                    } else if (initialFeature != null) {
                         "选择成员 · ${initialFeature.title}"
                     } else {
                         "互通"
@@ -238,7 +245,12 @@ private fun UpstreamInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (initialFeature != null) {
+                    text = if (peerStatusMode) {
+                        "点一位成员，选完直接查看对方具体状态" +
+                            "（设备、电量、Wi-Fi、海拔高度、移动/静止）。" +
+                            "对方点「同意」或长期授权命中后才会开始，没有静默查看；" +
+                            "互惠共享：对方同意后也有权查看你。"
+                    } else if (initialFeature != null) {
                         "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
                             "对方点「同意」或长期授权命中后才会开始，没有静默查看；" +
                             "互惠共享：对方同意后也有权查看你。"
@@ -369,6 +381,7 @@ private fun OwnInteropPanelHostContent(
     initialMemberName: String? = null,
     initialFriendAccountId: String? = null,
     onFriendsClick: (() -> Unit)? = null,
+    peerStatusMode: Boolean = false,
 ) {
     val context = LocalContext.current
     val client = remember(context) {
@@ -525,6 +538,7 @@ private fun OwnInteropPanelHostContent(
                 onAccountLogoutClick = onAccountLogoutClick,
                 modifier = Modifier.padding(padding),
                 initialFeature = initialFeature,
+            peerStatusMode = peerStatusMode,
             )
         } else {
             Column(
@@ -536,7 +550,9 @@ private fun OwnInteropPanelHostContent(
                     .padding(top = 16.dp, bottom = 32.dp),
             ) {
                 Text(
-                    text = if (initialFeature != null) {
+                    text = if (peerStatusMode) {
+                        "选择成员 · 对方当前状态"
+                    } else if (initialFeature != null) {
                         "选择成员 · ${initialFeature.title}"
                     } else {
                         "互通"
@@ -545,7 +561,12 @@ private fun OwnInteropPanelHostContent(
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = if (initialFeature != null) {
+                    text = if (peerStatusMode) {
+                        "点一位成员，选完直接查看对方具体状态" +
+                            "（设备、电量、Wi-Fi、海拔高度、移动/静止）。" +
+                            "对方点「同意」或长期授权命中后才会开始，没有静默查看；" +
+                            "互惠共享：对方同意后也有权查看你。"
+                    } else if (initialFeature != null) {
                         "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
                             "对方点「同意」或长期授权命中后才会开始，没有静默查看；" +
                             "互惠共享：对方同意后也有权查看你。"
@@ -769,6 +790,7 @@ private fun InteropPanelWithNotices(
     onAccountLogoutClick: (() -> Unit)?,
     modifier: Modifier = Modifier,
     initialFeature: InteropFeature? = null,
+    peerStatusMode: Boolean = false,
 ) {
     val context = LocalContext.current
     // 本地备注/头像（任务 2）：memberName 是原名，面板标题与
@@ -832,6 +854,23 @@ private fun InteropPanelWithNotices(
     fun launchFeature(feature: InteropFeature) {
         val deviceId = memberDeviceId ?: return
         viewingFeature = feature
+        // 对方当前状态：设备状态页看具体内容，同时带位置
+        // 会话供海拔/移动判断；互惠确认后才走到这里，
+        // 两项都仍须对方同意/长期授权命中。
+        if (peerStatusMode && feature == InteropFeature.DEVICE_STATUS) {
+            val locUi = outgoing(InteropFeature.LOCATION)
+            if (locUi?.phase != OutgoingPhase.ACTIVE &&
+                locUi?.phase != OutgoingPhase.WAITING
+            ) {
+                InteropSessionManager.sendRequest(
+                    peerDeviceId = deviceId,
+                    peerName = displayName,
+                    scope = ConsentScope.LOCATION_SHARE,
+                    reason = "查看一下",
+                    saveRequested = true,
+                )
+            }
+        }
         val ui = outgoing(feature)
         if (ui?.phase != OutgoingPhase.ACTIVE &&
             ui?.phase != OutgoingPhase.WAITING

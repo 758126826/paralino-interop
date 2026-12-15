@@ -212,6 +212,11 @@ fun EntryProviderScope<NavKey>.homeEntries(
                 onFriendsClick = {
                     appState.navController.navigate(AppScreen.MainHome.OwnFriends)
                 },
+                onPeerStatusClick = {
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnInteropFeature("peer.status")
+                    )
+                },
             )
         }
     }
@@ -315,7 +320,14 @@ fun EntryProviderScope<NavKey>.homeEntries(
                 appState.navController.navigate(AppScreen.MainHome.OwnAccount)
             },
             onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
-            initialFeature = InteropFeature.fromWireName(it.featureWireName),
+            // 对方当前状态：选成员后看设备状态具体内容，
+            // 并带位置（海拔/移动）；仍须对方同意。
+            initialFeature = if (it.featureWireName == "peer.status") {
+                InteropFeature.DEVICE_STATUS
+            } else {
+                InteropFeature.fromWireName(it.featureWireName)
+            },
+            peerStatusMode = it.featureWireName == "peer.status",
             onFriendsClick = {
                 appState.navController.navigate(AppScreen.MainHome.OwnFriends)
             },
@@ -860,6 +872,11 @@ fun OwnShellNavHost(
                     onFriendsClick = {
                         appState.navController.navigate(
                             AppScreen.MainHome.OwnFriends
+                        )
+                    },
+                    onPeerStatusClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnInteropFeature("peer.status")
                         )
                     },
                 )

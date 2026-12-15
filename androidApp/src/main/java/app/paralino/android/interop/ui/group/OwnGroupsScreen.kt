@@ -87,6 +87,8 @@ fun OwnGroupsScreen(
     onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
     // 好友入口（搜索添加/申请/好友列表）；null 时不展示好友卡。
     onFriendsClick: (() -> Unit)? = null,
+    // 对方当前状态卡：直接进选择成员；null 时卡点击无动作兜底。
+    onPeerStatusClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) { ServerConfig.groupClient(context.applicationContext) }
@@ -258,7 +260,7 @@ fun OwnGroupsScreen(
         // 自订阅版：已授权对方海拔/移动/行为推测/品牌标识
         // 与会话计数实时、点开明细、可一键全部停止；无授权
         // 不显示推测。
-        SharingStatusCard()
+        SharingStatusCard(onSelectMember = { onPeerStatusClick?.invoke() })
         Spacer(Modifier.height(14.dp))
 
         // 好友入口：不用先建群组，搜对方手机号/邮箱添加好友，

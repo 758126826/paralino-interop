@@ -325,6 +325,9 @@ private fun GroupPickerScreen(
                         onFeatureClick = { feature ->
                             onClick(GroupPickerAction.FeaturePicked(feature))
                         },
+                        onPeerStatusClick = {
+                            onClick(GroupPickerAction.PeerStatusPicked)
+                        },
                         onMoreClick = {
                             onClick(GroupPickerAction.MoreFeatures)
                         },
@@ -527,6 +530,8 @@ sealed interface GroupPickerAction {
     data class FeaturePicked(val feature: InteropFeature) : GroupPickerAction
     /** 群组页功能宫格「更多功能」。 */
     object MoreFeatures : GroupPickerAction
+    /** 对方当前状态卡：直接进选择成员，选好查看具体状态。 */
+    object PeerStatusPicked : GroupPickerAction
     /** 群组页功能框下方设置项目宫格：直接进该项独立设置页。 */
     data class MoreSectionPicked(val section: MoreSection) : GroupPickerAction
     data class GroupPicked(val group: GroupItemState) : GroupPickerAction

@@ -88,6 +88,7 @@ private val homeGridItems = listOf(
 fun HomeFeatureGrid(
     isGuest: Boolean,
     onFeatureClick: (InteropFeature) -> Unit,
+    onPeerStatusClick: () -> Unit,
     onMoreClick: () -> Unit,
     onSettingsSectionClick: (MoreSection) -> Unit,
     onGuestRegisterLogin: () -> Unit,
@@ -238,7 +239,10 @@ fun HomeFeatureGrid(
         // 品牌标识与共享/查看/等待一目了然，点开明细可一键
         // 全部停止；无授权不显示推测，游客无会话不挂，避免误导。
         if (!isGuest) {
-            SharingStatusCard(sessionState = sessionState)
+            SharingStatusCard(
+                sessionState = sessionState,
+                onSelectMember = onPeerStatusClick,
+            )
         }
         // 保险库明显入口：功能框与设置宫格之间整行卡，存完
         // 录制/截屏/相册不用再去设置里翻；游客先拦截注册/登录。
