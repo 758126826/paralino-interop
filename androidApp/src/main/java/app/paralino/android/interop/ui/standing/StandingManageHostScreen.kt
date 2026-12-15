@@ -193,7 +193,7 @@ fun StandingManageHostScreen(
                                 revoked == null -> "当前没有生效中的长期授权。"
                                 sync is StandingSyncResult.Failed ->
                                     "已在本机撤销并立即生效。" + sync.message
-                                else -> "已撤销并同步，正在共享的已停止，以后对方请求直接静默拒绝、不弹窗，申请方明示已关闭。"
+                                else -> "已撤销并同步，正在共享的已停止，以后对方请求直接不开始、不弹窗，申请方明示已关闭。"
                             }
                         },
                         onFailure = { it.message ?: "撤销失败，授权仍生效，请重试" },

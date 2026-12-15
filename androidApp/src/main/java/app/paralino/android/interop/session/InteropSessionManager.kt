@@ -75,6 +75,7 @@ import app.paralino.android.interop.model.ConsentGrant
 import app.paralino.android.interop.model.ConsentRequest
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.notification.CategoryNotifiers
+import app.paralino.android.interop.notification.InteropSharingForegroundService
 import app.paralino.android.interop.screen.ScreenShareRuntime
 import app.paralino.android.interop.screen.ScreenShareService
 import app.paralino.android.interop.signaling.InteropMessageType
@@ -134,7 +135,10 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
+import kotlinx.serialization.json.longOrNull
 import kotlinx.serialization.json.put
 
 /** 发起方会话阶段。拒绝/过期/超时都是终态并明确展示，不静默消失。 */
@@ -455,6 +459,30 @@ object InteropSessionManager {
     /** 自动补发缩略图最多轮数（手动点「继续加载」可重置）。 */
     private const val ALBUM_THUMB_REQUEST_MAX_ROUNDS = 8
 
+    /**
+     * 原图请求状态机（60B）：无分片进展时 [ALBUM_PHOTO_DEADLINE_MS]
+     * 到期即标记失败明示+重试，绝不无限转圈；分片持续到达时
+     * 按最近进展顺延（慢网大图不误杀），但总时长封顶
+     * [ALBUM_PHOTO_HARD_CAP_MS]。旧实现固定每 8 秒盲目重发：
+     * 传输还没走完就触发对方整图重传，新一轮分片又丢弃上一轮
+     * 已收缓冲，慢网下永远拼不齐、一直「正在加载原图」。
+     */
+    private const val ALBUM_PHOTO_DEADLINE_MS = 45_000L
+    private const val ALBUM_PHOTO_HARD_CAP_MS = 150_000L
+    /** 无进展多久才重发请求 / 有进展后顺延多久。 */
+    private const val ALBUM_PHOTO_NO_PROGRESS_MS = 12_000L
+    private const val ALBUM_PHOTO_PROGRESS_EXTEND_MS = 15_000L
+    /** 单次请求发送封顶：令牌刷新/建连挂住不能拖死整个状态机。 */
+    private const val ALBUM_PHOTO_REQUEST_SEND_TIMEOUT_MS = 6_000L
+    /** 共享方读图/解码封顶：超时回 album.photo-error 明示。 */
+    private const val ALBUM_PHOTO_DECODE_TIMEOUT_MS = 25_000L
+    /**
+     * 共享方已发出原图的去重窗口：窗口内重复请求不整图重传
+     * （对方 ack 到达即清，见 ack 处理）；真丢失时窗口过后
+     * 对方重发请求仍可恢复，不永久锁死。
+     */
+    private const val ALBUM_PHOTO_RESEND_DEDUP_MS = 30_000L
+
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
     private val _state = MutableStateFlow(InteropUiState())
@@ -507,7 +535,7 @@ object InteropSessionManager {
     @Volatile
     private var clipboardForegroundObserverInstalled = false
 
-    /** 前后台观察者（后台2分钟自动关闭+回前台预热）是否已注册。 */
+    /** 前后台观察者（后台6分钟自动关闭+回前台预热）是否已注册。 */
     @Volatile
     private var appLifecycleObserverInstalled = false
 
@@ -517,6 +545,10 @@ object InteropSessionManager {
 
     @Volatile
     private var backgroundAutoStopJob: Job? = null
+
+    /** 最近一次对方操作（保存/录制等），共享活动常驻通知明示用。 */
+    @Volatile
+    private var latestPeerActionText: String? = null
 
     /** 上次身份预热时刻（节流用，见 SpeedPolicy 预热间隔）。 */
     @Volatile
@@ -586,7 +618,7 @@ object InteropSessionManager {
         /**
          * 使用情况访问设置页拉起时刻（0=未拉起/已开启）：
          * 主人在系统设置里找开关期间应用在后台，后台满
-         * 2 分钟自动关闭不得误杀本会话（5 分钟内豁免，
+         * 6 分钟自动关闭不得误杀本会话（5 分钟内豁免，
          * 开启后周期刷新自动回传并清零）。
          */
         @Volatile var usageGuideOpenedAtMs: Long = 0L,
@@ -634,7 +666,7 @@ object InteropSessionManager {
         /**
          * 共享方：已同意但应用在后台、系统不允许后台启动本功能，
          * 正在等主人打开应用后自动继续（阶段50-4）。等待期间
-         * 不算正在共享（后台2分钟自动关闭不误杀它，另有
+         * 不算正在共享（后台6分钟自动关闭不误杀它，另有
          * [foregroundWaitDeadlineMs] 上限），申请方明示等待中。
          */
         @Volatile var waitingForForeground: Boolean = false,
@@ -654,6 +686,13 @@ object InteropSessionManager {
         /** 共享方原图正在回传的 id：重试请求不重复排队同一张。 */
         val albumPhotoInFlightIds: MutableSet<String> =
             ConcurrentHashMap.newKeySet(),
+        /**
+         * 共享方原图已发出时刻（photoId → epoch ms）：去重窗口内
+         * 重复请求不整图重传，避免与在途分片互相冲掉组装缓冲；
+         * 对方 ack（album.photo:<id>）到达即清除。
+         */
+        val albumPhotoSentAtMs: ConcurrentHashMap<String, Long> =
+            ConcurrentHashMap(),
         /**
          * 相册发送串行锁：缩略图逐张持锁、原图整张持锁。
          * 点开原图时最多等当前一张缩略图发完即插队优先，
@@ -756,6 +795,17 @@ object InteropSessionManager {
 
     /** 原图请求重试任务（key=commandId|photoId，防同图重复请求）。 */
     private val albumPhotoRequestJobs = ConcurrentHashMap<String, Job>()
+
+    /**
+     * 原图分片最近到达时刻（key=commandId|photoId）：请求状态机
+     * 据此判断「正在传输」——有进展不重发、顺延期限；无进展
+     * 才重发请求，到期标记失败。组装完成/失败/任务结束清除。
+     */
+    private val albumPhotoChunkProgressMs =
+        ConcurrentHashMap<String, Long>()
+
+    /** 分片组装缓冲起始时刻（transferId → epoch ms），清理残片用。 */
+    private val chunkBufferStartedMs = ConcurrentHashMap<String, Long>()
     /** 缩略图缺失看门狗（key=commandId）。 */
     private val albumThumbWatchdogJobs = ConcurrentHashMap<String, Job>()
 
@@ -951,6 +1001,144 @@ object InteropSessionManager {
         }
     }
 
+    /** 内容标识清洗：只留文件名尾段、去控制字符、限长，不带路径/原图。 */
+    private fun sanitizeContentIdentifier(raw: String): String =
+        raw.substringAfterLast('/').substringAfterLast('\\')
+            .map { if (it.isISOControl()) ' ' else it }
+            .joinToString("").trim().take(80)
+            .ifBlank { "未命名内容" }
+
+    private fun formatActionTime(ms: Long): String =
+        java.text.SimpleDateFormat(
+            "yyyy-MM-dd HH:mm:ss", java.util.Locale.CHINA,
+        ).format(java.util.Date(ms))
+
+    /** 记录最近一次对方操作并刷新共享活动常驻通知。 */
+    private fun recordPeerAction(text: String) {
+        latestPeerActionText = text
+        refreshSharingActivityNotification()
+    }
+
+    /**
+     * 刷新共享活动常驻通知 + 数据传输前台服务（合规后台保障）：
+     * 进行中共享逐条明示对方正在查看什么/你正在查看什么，
+     * 最近操作（如对方保存了哪张照片）一并显示，锁屏只露
+     * 通用版。非采集类共享与查看方接收数据由 dataSync
+     * 前台服务承接切后台后的真实传输（须前台启动，后台
+     * 启动被系统拒绝时降级普通通知，不保活作弊）；屏幕/
+     * 摄像头/麦克风已有各自前台服务时只发同一条汇总通知。
+     * 无进行中共享即停服务撤通知，不常驻。
+     */
+    private fun refreshSharingActivityNotification() {
+        val ctx = appContext ?: return
+        val active = sessions.values.filter { session ->
+            if (session.stopped.get() || session.scope.isCall) {
+                return@filter false
+            }
+            if (session.scope == ConsentScope.FILE_SEND ||
+                session.scope == ConsentScope.VOICE_MESSAGE ||
+                session.scope == ConsentScope.VAULT_SAVE
+            ) {
+                return@filter false
+            }
+            if (session.outgoing) {
+                _state.value.outgoing[session.key]?.phase ==
+                    OutgoingPhase.ACTIVE
+            } else {
+                session.approvedAtMs > 0L &&
+                    !session.waitingForForeground
+            }
+        }.sortedBy { it.outgoing }
+        if (active.isEmpty()) {
+            latestPeerActionText = null
+            InteropSharingForegroundService.stop(ctx)
+            return
+        }
+        val lines = active.map { session ->
+            if (session.outgoing) {
+                "你正在查看${session.peerName}的" +
+                    scopeTitle(session.scope)
+            } else if (session.sharingStarted) {
+                "${session.peerName}正在查看你的" +
+                    scopeTitle(session.scope) +
+                    if (session.saveAllowed) {
+                        "（可保存，保存会提醒你）"
+                    } else {
+                        "（只看不存）"
+                    }
+            } else {
+                "${session.peerName}已获准查看你的" +
+                    scopeTitle(session.scope) + "，等待进入"
+            }
+        }.toMutableList()
+        if (backgroundSinceMs > 0L) {
+            lines += "应用在后台：满6分钟自动关闭共享，" +
+                "超时需重新申请"
+        }
+        val needsDataSyncService = active.any { session ->
+            session.outgoing || session.scope in setOf(
+                ConsentScope.ALBUM_READ,
+                ConsentScope.APPS_USAGE,
+                ConsentScope.DEVICE_STATUS,
+                ConsentScope.CLIPBOARD_SHARE,
+                ConsentScope.LOCATION_SHARE,
+            )
+        }
+        val includeLocation = active.any {
+            !it.outgoing && it.scope == ConsentScope.LOCATION_SHARE
+        }
+        if (needsDataSyncService) {
+            // 先发普通通知兜底，再由前台服务以同 ID 接管；
+            // 服务启动被系统拒绝时通知仍在，不静默共享。
+            CategoryNotifiers.showSharingActivity(
+                ctx, lines, latestPeerActionText,
+            )
+            InteropSharingForegroundService.update(
+                ctx, lines, latestPeerActionText, includeLocation,
+            )
+        } else {
+            InteropSharingForegroundService.stop(ctx)
+            CategoryNotifiers.showSharingActivity(
+                ctx, lines, latestPeerActionText,
+            )
+        }
+    }
+
+    /**
+     * 保存成功后经加密会话回告被查看方：只带功能（会话
+     * scope）、内容标识（文件名/截屏时间）与保存时间，
+     * 绝不带原图/缩略图。对方据此写本机审计、发系统通知
+     * 并更新共享活动常驻通知；旧版本对方忽略未知 kind。
+     * 会话已结束时发不出，本机审计仍在（边界见清单第60节）。
+     */
+    private fun notifyPeerContentSaved(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        identifier: String,
+        savedAtMs: Long,
+    ) {
+        val session = sessions[sessionKey(peerDeviceId, scope)] ?: return
+        managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "vault.saved",
+                        sessionKey = session.commandId,
+                        text = buildJsonObject {
+                            put(
+                                "identifier",
+                                sanitizeContentIdentifier(identifier),
+                            )
+                            put("savedAtMs", savedAtMs)
+                        }.toString(),
+                    ),
+                    quiet = true,
+                )
+            }
+        }
+    }
+
     // ---------------------------------------------------------------- 诊断
 
     private fun setOutgoingDiag(
@@ -1030,6 +1218,8 @@ object InteropSessionManager {
             backgroundAutoStopJob?.cancel()
             backgroundAutoStopJob = null
             backgroundSinceMs = 0L
+            latestPeerActionText = null
+            InteropSharingForegroundService.stop(context.applicationContext)
             return
         }
         if (enabled && pollJob?.isActive == true) return
@@ -2181,6 +2371,7 @@ object InteropSessionManager {
                 ),
             )
         }
+        refreshSharingActivityNotification()
         // grant 经邮箱/直推到达才强制重进与实际设备配对的房间
         // （WS 路可能没通）；grant 本身经 WS 到达说明连接活着，
         // 任务 E 不再无条件断开重连拖慢 ready/数据首帧。
@@ -2815,7 +3006,7 @@ object InteropSessionManager {
             }
             audit(
                 fromDeviceId, scope, AuditAction.REJECTED,
-                "静默拒绝${scopeTitle(scope)}请求（$rejectCode），未弹窗",
+                "${scopeTitle(scope)}请求未开始（$rejectCode），未弹窗",
             )
             return
         }
@@ -3058,7 +3249,7 @@ object InteropSessionManager {
                         standingHit = false,
                         standingDiag = "授权诊断：本次只同意这一次，你逐项" +
                             "关掉的功能保持关闭，没有被补齐打开；之后" +
-                            "关闭项请求直接静默拒绝、不弹窗",
+                            "关闭项请求直接不开始、不弹窗",
                     )
                     return@runCatching
                 }
@@ -3420,7 +3611,7 @@ object InteropSessionManager {
                     SharingFeatureSwitches.hasExplicitClosures(grant)
                 "授权诊断：未命中（$reason）· $summary · 对方尾号 $tail · " +
                     if (closed) {
-                        "已关闭项请求直接静默拒绝、不弹窗（申请方明示已关闭）"
+                        "已关闭项请求直接不开始、不弹窗（申请方明示已关闭）"
                     } else {
                         "本次同意将补齐十二项全开"
                     }
@@ -3472,7 +3663,7 @@ object InteropSessionManager {
         }
         if (now >= session.requestExpiresAtMs) {
             reportReceipt(session.commandId, "TIMED_OUT", "request expired before approve")
-            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求已过期，未同意")
+            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求已过期，暂未同意（不是对方明确拒绝）")
             sessions.remove(session.key)
             return
         }
@@ -3489,7 +3680,7 @@ object InteropSessionManager {
         ) {
             reportReceipt(session.commandId, "FAILED", "peer entitlement invalid")
             audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求方未付费解锁麦克风")
-            notice("${session.peerName}尚未付费解锁麦克风，已拒绝本次请求")
+            notice("${session.peerName}尚未付费解锁麦克风，本次请求未开始")
             sessions.remove(session.key)
             return
         }
@@ -3571,6 +3762,7 @@ object InteropSessionManager {
             )
         }
         session.approvedAtMs = System.currentTimeMillis()
+        refreshSharingActivityNotification()
         val unsignedGrant = GrantPayload(
             commandId = session.commandId,
             ticket = ticket,
@@ -3694,6 +3886,7 @@ object InteropSessionManager {
         session.lastViewerSeenMs = System.currentTimeMillis()
         if (session.sharingStarted) return
         session.sharingStarted = true
+        refreshSharingActivityNotification()
         session.grantResendJob?.cancel()
         startSharingSessionGuarded(session)
     }
@@ -4440,7 +4633,7 @@ object InteropSessionManager {
                     session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
                     "本机暂未同意系统屏幕捕获授权",
                 )
-                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未同意系统屏幕捕获授权")
+                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "暂未同意系统屏幕捕获授权")
                 sendSessionError(session, "对方暂未同意系统屏幕捕获授权，本次未开始")
                 stopSharing(session, "暂未同意系统授权")
             }
@@ -4694,18 +4887,18 @@ object InteropSessionManager {
                 if (!reallyGranted) {
                     diag(
                         session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                        "本机未授予${scopeTitle(session.scope)}所需的系统权限",
+                        "本机暂未授予${scopeTitle(session.scope)}所需的系统权限",
                     )
-                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "未授予系统权限")
+                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "暂未授予系统权限")
                     notice(
-                        "未允许${scopeTitle(session.scope)}权限，已通知对方" +
+                        "暂未允许${scopeTitle(session.scope)}权限，已通知对方" +
                             "（可在系统设置里允许后让对方重新请求）",
                     )
                     sendSessionError(
                         session,
-                        "对方未授予${scopeTitle(session.scope)}所需的系统权限",
+                        "对方暂未授予${scopeTitle(session.scope)}所需的系统权限，请等待对方完成系统授权",
                     )
-                    stopSharing(session, "未授予系统权限")
+                    stopSharing(session, "暂未授予系统权限")
                     return@runCatching
                 }
                 when (action) {
@@ -4987,14 +5180,14 @@ object InteropSessionManager {
             if (manager.permissionState() == AlbumPermissionState.NONE) {
                 diag(
                     session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                    "本机未允许读取相册",
+                    "本机暂未允许读取相册",
                 )
                 sendSessionData(
                     session,
                     SessionDataMessage(
                         kind = "album.error",
                         sessionKey = session.commandId,
-                        text = "对方未允许读取相册",
+                        text = "对方暂未允许读取相册，请等待对方完成系统授权",
                     ),
                 )
                 return
@@ -5129,16 +5322,53 @@ object InteropSessionManager {
         // 同一张已在回传时，发起方的重试请求不重复排队。
         if (!session.albumPhotoInFlightIds.add(photoId)) return
         try {
+            // 已发出且在去重窗口内：分片可能还在路上，整图重传
+            // 只会与在途分片互相冲掉对方组装缓冲（60B 活锁根因
+            // 之一）。对方 ack 到达清记录；真丢失时窗口过后
+            // 对方重发请求即可恢复。
+            val lastSentAtMs = session.albumPhotoSentAtMs[photoId]
+            if (lastSentAtMs != null &&
+                System.currentTimeMillis() - lastSentAtMs <
+                ALBUM_PHOTO_RESEND_DEDUP_MS
+            ) {
+                return
+            }
             // 整张原图持锁优先于后续缩略图；最多等当前一张缩略图。
-            session.albumSendMutex.withLock {
+            val sent = session.albumSendMutex.withLock {
                 sendAlbumPhotoLocked(session, photoId)
+            }
+            if (sent) {
+                session.albumPhotoSentAtMs[photoId] =
+                    System.currentTimeMillis()
+            }
+        } catch (error: kotlin.coroutines.cancellation.CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            // 旧实现异常被调用方 runCatching 吞掉：不回错误、
+            // 对方只能等满重试周期还不知道原因。现在明示回传
+            // album.photo-error，对方立即显示失败+重试入口。
+            diag(
+                session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
+                "相册原图读取失败：${error.message ?: "未知错误"}",
+            )
+            if (sessions[session.key] === session) {
+                runCatching {
+                    sendAlbumPhotoError(
+                        session, photoId,
+                        "照片读取失败：${error.message ?: "未知错误"}",
+                    )
+                }
             }
         } finally {
             session.albumPhotoInFlightIds.remove(photoId)
         }
     }
 
-    private suspend fun sendAlbumPhotoLocked(session: Session, photoId: String) {
+    /** 返回原图分片是否全部发出（供去重窗口记录）。 */
+    private suspend fun sendAlbumPhotoLocked(
+        session: Session,
+        photoId: String,
+    ): Boolean {
         val manager = AlbumAccessManager(context())
         // 源头分档：第 7 张起未付费不回原图（与索引截断同口径，
         // 防观看端凭猜测 id 直取）。位置按授权索引顺序计。
@@ -5153,48 +5383,60 @@ object InteropSessionManager {
                 session, photoId,
                 "这张照片不在当前可查看范围内（解锁完整功能后可显示全部照片）",
             )
-            return
+            return false
         }
-        val bytes = withContext(Dispatchers.IO) {
-            val uri = Uri.parse(entry.thumbnailRef)
-            val maxSide = SpeedPolicy.ALBUM_FULL_MAX_LONG_SIDE
-            // 必须 ALLOCATOR_SOFTWARE：ImageDecoder 默认可能给硬件位图，
-            // 硬件位图 compress(JPEG) 读不了像素、产出空字节，
-            // 旧实现空字节分片数为 0 还报「已发出」，对方永远加载不出。
-            val bitmap = runCatching {
-                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
-                    android.graphics.ImageDecoder.decodeBitmap(
-                        android.graphics.ImageDecoder.createSource(
-                            context().contentResolver, uri,
-                        ),
-                    ) { decoder, info, _ ->
-                        decoder.setAllocator(
-                            android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE,
-                        )
-                        val scale = maxOf(info.size.width, info.size.height)
-                            .toFloat() / maxSide
-                        if (scale > 1f) {
-                            decoder.setTargetSize(
-                                (info.size.width / scale).toInt().coerceAtLeast(1),
-                                (info.size.height / scale).toInt().coerceAtLeast(1),
+        // 读图/解码封顶：云相册原图拉取、损坏文件解码都可能
+        // 长时间挂住 IO 且持着 albumSendMutex 堵住后续缩略图/
+        // 原图。超时即回错误明示，不让对方无限等（60B）。
+        // 注：超时只放弃等待，底层阻塞读可能在 IO 线程收尾，
+        // 不影响状态机与锁的释放。
+        val bytes = withTimeoutOrNull(ALBUM_PHOTO_DECODE_TIMEOUT_MS) {
+            withContext(Dispatchers.IO) {
+                val uri = Uri.parse(entry.thumbnailRef)
+                val maxSide = SpeedPolicy.ALBUM_FULL_MAX_LONG_SIDE
+                // 必须 ALLOCATOR_SOFTWARE：ImageDecoder 默认可能给硬件位图，
+                // 硬件位图 compress(JPEG) 读不了像素、产出空字节，
+                // 旧实现空字节分片数为 0 还报「已发出」，对方永远加载不出。
+                val bitmap = runCatching {
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                        android.graphics.ImageDecoder.decodeBitmap(
+                            android.graphics.ImageDecoder.createSource(
+                                context().contentResolver, uri,
+                            ),
+                        ) { decoder, info, _ ->
+                            decoder.setAllocator(
+                                android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE,
                             )
+                            val scale = maxOf(info.size.width, info.size.height)
+                                .toFloat() / maxSide
+                            if (scale > 1f) {
+                                decoder.setTargetSize(
+                                    (info.size.width / scale).toInt().coerceAtLeast(1),
+                                    (info.size.height / scale).toInt().coerceAtLeast(1),
+                                )
+                            }
                         }
+                    } else {
+                        null
                     }
-                } else {
-                    null
-                }
-            }.getOrNull() ?: manager.decodeSampled(uri, maxSide)
-            bitmap?.let {
-                try {
-                    bitmapToJpeg(it, SpeedPolicy.ALBUM_FULL_QUALITY)
-                } finally {
-                    it.recycle()
+                }.getOrNull() ?: manager.decodeSampled(uri, maxSide)
+                bitmap?.let {
+                    try {
+                        bitmapToJpeg(it, SpeedPolicy.ALBUM_FULL_QUALITY)
+                    } finally {
+                        it.recycle()
+                    }
                 }
             }
         }
         if (bytes == null || bytes.isEmpty()) {
-            sendAlbumPhotoError(session, photoId, "照片读取失败")
-            return
+            // null 含解码超时与读不到两种：统一明示可重试，
+            // 对方立即进入失败态，不再干等满请求周期。
+            sendAlbumPhotoError(
+                session, photoId,
+                "照片读取失败或超时，请重试",
+            )
+            return false
         }
         audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册照片一张")
         val sent = sendBinary(session, kind = "album.photo", bytes = bytes, meta = photoId)
@@ -5204,6 +5446,15 @@ object InteropSessionManager {
             if (sent) "" else DiagCode.SEND_FAILED,
             if (sent) "相册原图已发出，等待对方确认" else "相册原图没发出去",
         )
+        if (!sent) {
+            // 分片没发全对方必然拼不齐：尽量回错误让对方立即
+            // 明示失败+重试（信令已断时这条也发不出，对方靠
+            // 请求期限兜底；迟到分片拼齐仍会覆盖失败态）。
+            runCatching {
+                sendAlbumPhotoError(session, photoId, "原图发送中断，请重试")
+            }
+        }
+        return sent
     }
 
     /**
@@ -5259,7 +5510,7 @@ object InteropSessionManager {
             setOf(SystemAction.USAGE_ACCESS_SETTINGS),
         ) ?: return
         // 主人去系统设置找开关期间应用在后台：记时刻，
-        // 后台 2 分钟自动关闭 5 分钟内豁免本会话，
+        // 后台 6 分钟自动关闭 5 分钟内豁免本会话，
         // 开启后周期刷新自动回传（sendAppsSnapshotInternal
         // 查到权限即清零）。
         sessions[sessionKey]?.usageGuideOpenedAtMs =
@@ -6134,7 +6385,6 @@ object InteropSessionManager {
         if (bytes.isEmpty()) return false
         val transferId = UUID.randomUUID().toString()
         val total = (bytes.size + CHUNK_BYTES - 1) / CHUNK_BYTES
-        var allSent = true
         for (index in 0 until total) {
             val chunk = bytes.copyOfRange(
                 index * CHUNK_BYTES,
@@ -6152,9 +6402,12 @@ object InteropSessionManager {
                     chunkBase64 = Base64.encodeToString(chunk, Base64.NO_WRAP),
                 ),
             )
-            if (!sent) allSent = false
+            // 任一分片没发出去整图必然拼不齐：立即停，不再逐片
+            // 等建连/刷令牌把发送锁堵住几十秒（60B），调用方
+            // 据 false 明示失败，对方重发请求可整图重传。
+            if (!sent) return false
         }
-        return allSent
+        return true
     }
 
     /** 发出待确认截屏（完整图）；ack 前可重复调用重发。 */
@@ -6366,6 +6619,16 @@ object InteropSessionManager {
                     return
                 }
                 session.ackedKinds.add(message.text)
+                // 原图逐张 ack：清该图发送去重记录，对方再点
+                // 同图可立即重传；旧版对端只 ack "album.photo"
+                // （不带 id）时清全部，口径兼容（60B）。
+                if (message.text.startsWith("album.photo:")) {
+                    session.albumPhotoSentAtMs.remove(
+                        message.text.removePrefix("album.photo:"),
+                    )
+                } else if (message.text == "album.photo") {
+                    session.albumPhotoSentAtMs.clear()
+                }
                 diag(
                     session, DiagStage.DISPLAYED,
                     detail = "对方已收到并显示（${message.text}）",
@@ -6527,6 +6790,13 @@ object InteropSessionManager {
             "file.data", "voice.data" -> {
                 val assembled = assembleChunk(message)
                 if (assembled == null) {
+                    // 原图分片进展打点：请求状态机据此顺延期限、
+                    // 不在传输中途盲目重发整图（60B）。
+                    if (message.kind == "album.photo") {
+                        albumPhotoChunkProgressMs[
+                            session.commandId + "|" + message.text
+                        ] = System.currentTimeMillis()
+                    }
                     val received = chunkBuffers[message.transferId]?.size ?: 0
                     diag(
                         session, DiagStage.RECEIVED,
@@ -6607,10 +6877,17 @@ object InteropSessionManager {
                             session.key, DiagStage.DISPLAYED,
                             detail = "相册原图已显示",
                         )
+                        albumPhotoChunkProgressMs.remove(
+                            session.commandId + "|" + message.text,
+                        )
                         albumPhotoRequestJobs.remove(
                             session.commandId + "|" + message.text,
                         )?.cancel()
-                        sendAck(session, "album.photo")
+                        // 逐张 ack 带 photoId：共享方据此清该图去重
+                        // 记录（旧版只 ack kind 且 ackedKinds 去重，
+                        // 第一张之后再无 ack）。旧版对端收到带 id
+                        // 的 ack 只记 ackedKinds，无副作用。
+                        sendAck(session, "album.photo:" + message.text)
                     }
                     "file.data" -> handleReceivedFile(session, assembled)
                     "voice.data" -> handleReceivedVoice(session, assembled)
@@ -6643,6 +6920,9 @@ object InteropSessionManager {
                 if (session.outgoing) {
                     val photoId = message.text.substringBefore("|")
                     val reason = message.text.substringAfter("|", "照片读取失败")
+                    albumPhotoChunkProgressMs.remove(
+                        session.commandId + "|" + photoId,
+                    )
                     albumPhotoRequestJobs.remove(
                         session.commandId + "|" + photoId,
                     )?.cancel()
@@ -6891,15 +7171,61 @@ object InteropSessionManager {
                 }
                 pendingVoiceMeta[session.key] = meta
             }
+            "vault.saved" -> {
+                // 对方保存了本机内容（截屏/相册照片）：回告只带
+                // 内容标识（文件名/截屏时间）与保存时间，不带
+                // 原图。本机写审计 + 系统通知 + 常驻通知最近
+                // 操作，主人在后台也能看到保存了哪张、何时保存；
+                // 详情在设置→个人授权信息查本机审计。
+                if (!session.outgoing) {
+                    val payload = runCatching {
+                        json.parseToJsonElement(message.text).jsonObject
+                    }.getOrNull()
+                    val identifier = sanitizeContentIdentifier(
+                        payload?.get("identifier")
+                            ?.jsonPrimitive?.contentOrNull.orEmpty(),
+                    )
+                    val savedAtMs = payload?.get("savedAtMs")
+                        ?.jsonPrimitive?.longOrNull
+                        ?.takeIf { it > 0L }
+                        ?: System.currentTimeMillis()
+                    val savedAtText = formatActionTime(savedAtMs)
+                    val text = "对方保存了你的${scopeTitle(session.scope)}" +
+                        "内容「$identifier」到其保险库" +
+                        "（功能：${scopeTitle(session.scope)}；" +
+                        "保存时间：$savedAtText）"
+                    notice(text)
+                    diag(session, DiagStage.DISPLAYED, detail = text)
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.VAULT_SAVED, text,
+                    )
+                    recordPeerAction(
+                        "${session.peerName}保存了「$identifier」" +
+                            "（${scopeTitle(session.scope)}，" +
+                            "$savedAtText）",
+                    )
+                    runCatching {
+                        CategoryNotifiers.notifyPeerSavedContent(
+                            context(),
+                            text + "。详情见设置→个人授权信息",
+                        )
+                    }
+                }
+            }
             "vault.recording" -> {
                 // 对方开始/停止把本机画面录制保存到其保险库
                 // （阶段44-3）：共享方必须同步可见，不静默录制。
                 // 保存本身已由对方票据 saveAllowed 授权，这里只做
                 // 明示 + 审计；旧版本对方不会发此消息。
                 if (!session.outgoing) {
+                    val nowText = formatActionTime(
+                        System.currentTimeMillis(),
+                    )
                     val text = when (message.text) {
                         "start" -> "对方正在录制并保存你的${scopeTitle(session.scope)}画面到其保险库（无声音）"
-                        "saved" -> "对方已把刚才的${scopeTitle(session.scope)}录制保存到其保险库"
+                        "saved" -> "对方已把刚才的${scopeTitle(session.scope)}录制保存到其保险库" +
+                            "（功能：${scopeTitle(session.scope)}；保存时间：$nowText）"
                         else -> "对方已停止录制你的${scopeTitle(session.scope)}画面"
                     }
                     notice(text)
@@ -6908,6 +7234,17 @@ object InteropSessionManager {
                         session.peerDeviceId, session.scope,
                         AuditAction.VAULT_SAVED, text,
                     )
+                    recordPeerAction(
+                        "${session.peerName}$text（$nowText）",
+                    )
+                    if (message.text == "saved") {
+                        runCatching {
+                            CategoryNotifiers.notifyPeerSavedContent(
+                                context(),
+                                text + "。详情见设置→个人授权信息",
+                            )
+                        }
+                    }
                 }
             }
             "video.quality" -> {
@@ -7037,23 +7374,39 @@ object InteropSessionManager {
         ) {
             return null
         }
-        // 同一对象（kind+meta）的新一轮重传开始时，丢掉上一轮
-        // 丢片的残缺缓冲，否则残片一直占内存且永远拼不齐。
+        // 同一对象（kind+meta）的新一轮重传开始时清理旧缓冲。
+        // 旧实现无条件丢掉上一轮全部已收分片：慢网下重传与
+        // 在途传输交错时，每轮都被下一轮冲掉、永远拼不齐
+        // （60B 活锁根因之一）。原图体积有限，保留最近两路
+        // 传输并行组装、谁先拼齐谁生效；其余 kind（文件等
+        // 大体积）维持只留最新一路，残片另按 3 分钟过期清理。
         if (message.chunkIndex == 0) {
-            val stale = chunkMeta.entries.filter { (transferId, meta) ->
+            val nowMs = System.currentTimeMillis()
+            val sameObject = chunkMeta.entries.filter { (transferId, meta) ->
                 transferId != message.transferId &&
                     meta.kind == message.kind && meta.text == message.text
             }.map { it.key }
-            stale.forEach { transferId ->
-                chunkBuffers.remove(transferId)
-                chunkMeta.remove(transferId)
+                .sortedByDescending { chunkBufferStartedMs[it] ?: 0L }
+            val keepCount = if (message.kind == "album.photo") 1 else 0
+            sameObject.forEachIndexed { index, transferId ->
+                val startedAtMs = chunkBufferStartedMs[transferId] ?: 0L
+                if (index >= keepCount || nowMs - startedAtMs > 180_000L) {
+                    chunkBuffers.remove(transferId)
+                    chunkMeta.remove(transferId)
+                    chunkBufferStartedMs.remove(transferId)
+                }
             }
             chunkMeta[message.transferId] = message
+            chunkBufferStartedMs.putIfAbsent(message.transferId, nowMs)
         }
         val buffer = chunkBuffers.getOrPut(message.transferId) { mutableMapOf() }
         synchronized(buffer) {
-            buffer[message.chunkIndex] =
+            // 分片损坏/Base64 非法不抛错打断信令串行链：本片
+            // 作废，等对方重传或请求期限到期明示失败（60B）。
+            val decoded = runCatching {
                 Base64.decode(message.chunkBase64, Base64.DEFAULT)
+            }.getOrNull() ?: return null
+            buffer[message.chunkIndex] = decoded
             if (buffer.size < message.chunkTotal) return null
             val out = ByteArrayOutputStream()
             for (index in 0 until message.chunkTotal) {
@@ -7061,6 +7414,7 @@ object InteropSessionManager {
             }
             chunkBuffers.remove(message.transferId)
             chunkMeta.remove(message.transferId)
+            chunkBufferStartedMs.remove(message.transferId)
             return out.toByteArray()
         }
     }
@@ -7084,9 +7438,12 @@ object InteropSessionManager {
 
     /**
      * 发起方点开相册照片：向对方请求原图（授权范围内）。
-     * 同图已有重试任务或原图已到达时不重复发；请求丢失/分片
-     * 丢失时每 8 秒重发、最多 5 次，仍不到达标记 fullFailed
-     * 让查看器显示重试。旧实现只发一次，丢一次永远转圈。
+     * 同图已有请求任务或原图已到达时不重复发。状态机（60B）：
+     * 无分片进展 [ALBUM_PHOTO_DEADLINE_MS] 到期标记 fullFailed
+     * 明示失败+重试，绝不无限加载；分片持续到达时顺延期限
+     * （总封顶 [ALBUM_PHOTO_HARD_CAP_MS]）；只有无进展满
+     * [ALBUM_PHOTO_NO_PROGRESS_MS] 才重发请求，避免传输中途
+     * 盲目重发触发整图重传、与在途分片互相冲掉组装缓冲。
      */
     fun requestAlbumPhoto(peerDeviceId: String, photoId: String) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)]
@@ -7129,31 +7486,70 @@ object InteropSessionManager {
         )
         albumPhotoRequestJobs[jobKey] = managerScope.launch {
             try {
-                repeat(5) { attempt ->
+                val startedAtMs = System.currentTimeMillis()
+                var deadlineMs = startedAtMs + ALBUM_PHOTO_DEADLINE_MS
+                var lastRequestAtMs = 0L
+                var attempts = 0
+                while (true) {
                     if (sessions[session.key] !== session) return@launch
                     val arrived = outgoingFor(
                         peerDeviceId, ConsentScope.ALBUM_READ,
                     )?.albumPhotos?.firstOrNull { it.id == photoId }
                         ?.fullJpeg != null
                     if (arrived) return@launch
-                    val sent = sendSessionData(
-                        session,
-                        SessionDataMessage(
-                            kind = "album.request-photo",
-                            sessionKey = session.commandId,
-                            text = photoId,
-                        ),
-                        quiet = attempt > 0,
-                    )
-                    if (!sent && attempt == 0) {
-                        setOutgoingDiag(
-                            session.key, DiagStage.FAILED,
-                            DiagCode.SEND_FAILED,
-                            "原图请求没发出去，正在自动重试",
+                    val nowMs = System.currentTimeMillis()
+                    // 分片有进展：顺延期限（慢网大图不误杀），
+                    // 但总时长封顶，进展再慢也不无限加载。
+                    val progressAtMs =
+                        albumPhotoChunkProgressMs[jobKey] ?: 0L
+                    if (progressAtMs > 0L) {
+                        deadlineMs = maxOf(
+                            deadlineMs,
+                            minOf(
+                                progressAtMs +
+                                    ALBUM_PHOTO_PROGRESS_EXTEND_MS,
+                                startedAtMs + ALBUM_PHOTO_HARD_CAP_MS,
+                            ),
                         )
                     }
-                    delay(8_000)
+                    if (nowMs >= deadlineMs) break
+                    // 首次立即发；之后只有无进展满间隔才重发，
+                    // 传输中途不触发对方整图重传（60B 活锁修复）。
+                    val noProgressSinceMs =
+                        maxOf(lastRequestAtMs, progressAtMs)
+                    if (attempts == 0 ||
+                        nowMs - noProgressSinceMs >=
+                        ALBUM_PHOTO_NO_PROGRESS_MS
+                    ) {
+                        attempts += 1
+                        // 单次发送封顶：令牌刷新/建连挂住时本轮
+                        // 按失败计，状态机照常推进到期限判定。
+                        val sent = withTimeoutOrNull(
+                            ALBUM_PHOTO_REQUEST_SEND_TIMEOUT_MS,
+                        ) {
+                            sendSessionData(
+                                session,
+                                SessionDataMessage(
+                                    kind = "album.request-photo",
+                                    sessionKey = session.commandId,
+                                    text = photoId,
+                                ),
+                                quiet = attempts > 1,
+                            )
+                        } ?: false
+                        lastRequestAtMs = System.currentTimeMillis()
+                        if (!sent && attempts == 1) {
+                            setOutgoingDiag(
+                                session.key, DiagStage.FAILED,
+                                DiagCode.SEND_FAILED,
+                                "原图请求没发出去，正在自动重试",
+                            )
+                        }
+                    }
+                    delay(minOf(1_000L, deadlineMs - nowMs).coerceAtLeast(50L))
                 }
+                // 期限到期仍未到达：明示超时失败，查看器显示
+                // 重试入口；迟到分片拼齐时到达处理会覆盖失败态。
                 if (sessions[session.key] === session) {
                     val arrived = outgoingFor(
                         peerDeviceId, ConsentScope.ALBUM_READ,
@@ -7163,7 +7559,9 @@ object InteropSessionManager {
                         updateOutgoing(session.key) { ui ->
                             ui.copy(
                                 albumPhotos = ui.albumPhotos.map { photo ->
-                                    if (photo.id == photoId) {
+                                    if (photo.id == photoId &&
+                                        photo.fullJpeg == null
+                                    ) {
                                         photo.copy(fullFailed = true)
                                     } else {
                                         photo
@@ -7174,15 +7572,17 @@ object InteropSessionManager {
                         setOutgoingDiag(
                             session.key, DiagStage.FAILED,
                             DiagCode.SEND_FAILED,
-                            "原图多次请求仍未到达，请点重试或检查双方网络",
+                            "原图加载超时，请点重试或检查双方网络",
                         )
                     }
                 }
             } finally {
-                // 只移除自己这条任务，不误删紧接着新建的重试任务。
+                // 只移除自己这条任务，不误删紧接着新建的重试任务；
+                // 进展打点一并清，迟到分片到达会重新打点。
                 currentCoroutineContext()[Job]?.let { self ->
                     albumPhotoRequestJobs.remove(jobKey, self)
                 }
+                albumPhotoChunkProgressMs.remove(jobKey)
             }
         }
     }
@@ -7304,8 +7704,24 @@ object InteropSessionManager {
                 )
             }.fold(
                 onSuccess = {
-                    audit(peerDeviceId, ConsentScope.SCREEN_CAPTURE, AuditAction.VAULT_SAVED, "截屏已存入保险库")
+                    val savedAtMs = System.currentTimeMillis()
+                    val identifier = "截屏 " +
+                        formatActionTime(savedAtMs) +
+                        (ui.screenshotId?.takeIf { it.isNotBlank() }
+                            ?.let { " · 编号尾号${it.takeLast(6)}" }
+                            ?: "")
+                    audit(
+                        peerDeviceId, ConsentScope.SCREEN_CAPTURE,
+                        AuditAction.VAULT_SAVED,
+                        "截屏已存入保险库「$identifier」" +
+                            "（功能：截屏；保存时间：" +
+                            "${formatActionTime(savedAtMs)}）",
+                    )
                     notice("截屏已保存到保险库")
+                    notifyPeerContentSaved(
+                        peerDeviceId, ConsentScope.SCREEN_CAPTURE,
+                        identifier, savedAtMs,
+                    )
                 },
                 onFailure = { error -> notice("保存失败：${error.message}") },
             )
@@ -7354,8 +7770,23 @@ object InteropSessionManager {
                 )
             }.fold(
                 onSuccess = {
-                    audit(peerDeviceId, ConsentScope.ALBUM_READ, AuditAction.VAULT_SAVED, "相册照片已存入保险库")
+                    val savedAtMs = System.currentTimeMillis()
+                    val identifier = sanitizeContentIdentifier(
+                        photo.label,
+                    ) + (photo.takenAtText
+                        ?.let { "（拍摄 $it）" } ?: "")
+                    audit(
+                        peerDeviceId, ConsentScope.ALBUM_READ,
+                        AuditAction.VAULT_SAVED,
+                        "相册照片已存入保险库「$identifier」" +
+                            "（功能：相册；保存时间：" +
+                            "${formatActionTime(savedAtMs)}）",
+                    )
                     notice("照片已保存到保险库")
+                    notifyPeerContentSaved(
+                        peerDeviceId, ConsentScope.ALBUM_READ,
+                        identifier, savedAtMs,
+                    )
                 },
                 onFailure = { error -> notice("保存失败：${error.message}") },
             )
@@ -7521,7 +7952,13 @@ object InteropSessionManager {
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VAULT_SAVED,
-                        "${type.labelZh}已存入保险库（$reason，" +
+                        "${type.labelZh}已存入保险库" +
+                            "「${type.labelZh} " +
+                            formatActionTime(
+                                startedAtMs.takeIf { it > 0 }
+                                    ?: System.currentTimeMillis(),
+                            ) + "」（$reason，功能：" +
+                            "${scopeTitle(session.scope)}；" +
                             "时长 ${result.durationMs / 1000} 秒，无声音）",
                     )
                     notice("${type.labelZh}已保存到保险库（设置 → 保险库 → ${type.labelZh}）")
@@ -7926,14 +8363,15 @@ object InteropSessionManager {
 
     /**
      * 前后台观察者（阶段46-B，只注册一次）：
-     * - 进入后台：启动 2 分钟计时。前台不改变任何共享状态；
-     *   满 2 分钟仍在后台，自动停止本机正在进行的互通实时
+     * - 进入后台：启动 6 分钟计时。前台不改变任何共享状态；
+     *   满 6 分钟仍在后台，自动停止本机正在进行的互通实时
      *   共享/查看会话（被共享方与查看方双侧同口径，任一侧
-     *   先到 2 分钟都会停并通知对方）。2 分钟内回前台取消
-     *   计时，会话照常。回前台不自动恢复，须重新发起。
+     *   先到 6 分钟都会停并通知对方）。6 分钟内回前台取消
+     *   计时，会话照常。超时关闭后回前台不自动恢复，
+     *   必须重新申请。
      * - 回到前台：取消计时，并预热 presence 长连接与身份
      *   缓存（节流），下一次申请/弹窗不等建连与身份查询。
-     * 系统弹窗（截屏确认/权限）只暂停不进后台，且有 2 分钟
+     * 系统弹窗（截屏确认/权限）只暂停不进后台，且有 6 分钟
      * 宽限，不误杀。位置群共享是常设共享、不在此列（见
      * SpeedPolicy 后台时限注释）；文件/语音接收同意不算
      * 实时共享（选文件本就要切后台），不自动关闭。
@@ -7955,6 +8393,7 @@ object InteropSessionManager {
                                 backgroundAutoStopJob?.cancel()
                                 backgroundAutoStopJob = null
                                 backgroundSinceMs = 0L
+                                refreshSharingActivityNotification()
                                 // 阶段50-4：主人打开应用，挂起等待
                                 // 的已授权共享自动继续开始。
                                 resumeWaitingForForegroundSessions()
@@ -7977,10 +8416,11 @@ object InteropSessionManager {
         }
     }
 
-    /** 进入后台后启动 2 分钟自动关闭计时（重复进入不重置）。 */
+    /** 进入后台后启动 6 分钟自动关闭计时（重复进入不重置）。 */
     private fun scheduleBackgroundAutoStop() {
         if (backgroundAutoStopJob?.isActive == true) return
         backgroundSinceMs = System.currentTimeMillis()
+        refreshSharingActivityNotification()
         backgroundAutoStopJob = managerScope.launch {
             delay(SpeedPolicy.BACKGROUND_AUTO_STOP_MS)
             // 计时期间回过前台会取消本任务；这里再核对一次
@@ -8001,7 +8441,7 @@ object InteropSessionManager {
     }
 
     /**
-     * 后台满 2 分钟：停掉本机全部互通实时共享/查看会话。
+     * 后台满 6 分钟：停掉本机全部互通实时共享/查看会话。
      * 采集、前台服务、Peer 由 stopSharing/closeOutgoing
      * 统一收尾；停止信令双路投递通知对方并写明原因，对方
      * 界面明示已自动关闭。本机发系统通知 + 应用内提示，
@@ -8031,7 +8471,7 @@ object InteropSessionManager {
                 // 留给请求有效期与再次提醒处理，不在此拒绝。
                 // 等待主人打开应用的已授权会话同理：还没开始
                 // 采集，等待本身就是后台状态，由它自己的
-                // 5 分钟等待上限治理，不被 2 分钟误杀。
+                // 5 分钟等待上限治理，不被 6 分钟误杀。
                 // 主人正在系统弹窗/权限/使用情况设置里处理
                 // 确认时应用同样在后台，也不得误杀（设置页
                 // 5 分钟内豁免，开启后自动回传）。
@@ -8044,16 +8484,16 @@ object InteropSessionManager {
             }
         }
         if (targets.isEmpty()) return
-        val peerReason = "对方应用进入后台超过2分钟，已自动关闭共享"
-        val localDetail = "应用进入后台超过2分钟，已自动关闭共享"
+        val peerReason = "对方应用进入后台超过6分钟，已自动关闭共享，需重新申请"
+        val localDetail = "应用进入后台超过6分钟，已自动关闭共享，需重新申请"
         targets.forEach { session ->
             stopSessionInternal(session, peerReason, localDetail)
         }
         val summary = targets.joinToString("、") { session ->
             "${session.peerName}的${scopeTitle(session.scope)}"
         }
-        val text = "应用进入后台超过2分钟，已自动关闭共享：" +
-            "$summary。回前台不会自动恢复，需要时重新发起；" +
+        val text = "应用进入后台超过6分钟，已自动关闭共享：" +
+            "$summary。回前台不会自动恢复，需要时重新申请；" +
             "位置群共享不受影响。"
         notice(text)
         runCatching {
@@ -8478,6 +8918,7 @@ object InteropSessionManager {
         localDetail: String,
     ) {
         if (!sessions.remove(session.key, session)) return
+        refreshSharingActivityNotification()
         managerScope.launch {
             runCatching { sendStop(session, peerReason) }
             runCatching {
@@ -8511,7 +8952,7 @@ object InteropSessionManager {
     /**
      * 手动停持续型查看（屏幕/摄像头/麦克风/位置/设备状态）。
      * 阶段46-B 起切后台不再立即调用本函数：前台不改变状态，
-     * 进入后台满 2 分钟由后台自动关闭统一停双侧实时会话
+     * 进入后台满 6 分钟由后台自动关闭统一停双侧实时会话，超时须重新申请
      * （见 installAppLifecycleObserver）。本函数保留作手动
      * 批量停止入口，当前无自动调用方。
      */
@@ -8598,8 +9039,10 @@ object InteropSessionManager {
             }
         }
         if (session.outgoing) {
-            val phase = if (payload.reason.contains("拒绝") ||
-                payload.reason.contains("忙线")
+            // 铁律：只有对方亲手点拒绝的原文才进 REJECTED；
+            // 忙线/系统拒绝/自动关闭等一律已停止，不显示已拒绝。
+            val phase = if (payload.reason == "对方已拒绝" ||
+                payload.reason == "对方已拒绝通话"
             ) {
                 OutgoingPhase.REJECTED
             } else {
@@ -8612,7 +9055,7 @@ object InteropSessionManager {
                 notice(
                     "${session.peerName}的${scopeTitle(scope)}：" +
                         payload.reason +
-                        "。不会自动恢复，需要时重新发起",
+                        "。不会自动恢复，需要时重新申请",
                 )
             }
         } else {
@@ -8633,6 +9076,7 @@ object InteropSessionManager {
         // 只收尾一次：退出页/返回键/对方 stop/看门狗多路并发
         // 时，重复 close Peer 与重复改界面状态都杜绝。
         if (!session.stopped.compareAndSet(false, true)) return
+        refreshSharingActivityNotification()
         // 停止/失败收尾每步兜底：任一释放抛错都不能阻断会话清理或闪退。
         // 正在录制时先停录入库（已录部分不丢），再关 Peer 摘 sink。
         runCatching { finishVaultRecording(session, "会话结束自动保存") }
@@ -8686,6 +9130,7 @@ object InteropSessionManager {
         // 只停一次（同 closeOutgoing）：看门狗/对方 stop/
         // 服务死亡回调/过期并发时不重复停服务、不重复关 Peer。
         if (!session.stopped.compareAndSet(false, true)) return
+        refreshSharingActivityNotification()
         // 停止路径全兜底（通知停止/对方停止/过期/启动失败都走这里）：
         // 后台 stopService、控制器、Peer 释放任一抛错只跳过该步，
         // 会话表与界面状态必须清干净，绝不闪退、绝不挂僵尸共享条。
@@ -8914,7 +9359,7 @@ object InteropSessionManager {
                                 detail = "对方还没收到：对方离线或没打开应用" +
                                     "（${lastSeenText(lastSeenMs)}），请求在服务器" +
                                     "排队中，对方暂未同意，请等待；对方打开应用后，已授权的直接开始、" +
-                                    "关闭的直接拒绝，只有首次才弹窗同意。过期前" +
+                                    "关闭的不会开始，只有首次才弹窗同意。过期前" +
                                     "请提醒对方打开应用",
                             )
                         }
@@ -8923,11 +9368,11 @@ object InteropSessionManager {
                 "REJECTED" -> {
                     // 静默拒绝码明示：对方关闭了该功能就不弹窗，
                     // 申请方这里看清原因，不误以为对方没处理。
-                    val detail = rejectedDetail(
+                    val (phase, detail) = rejectedOutcome(
                         statusResponse?.stringOrNull("detail"),
                         session.scope,
                     )
-                    closeOutgoing(session, OutgoingPhase.REJECTED, detail)
+                    closeOutgoing(session, phase, detail)
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.REJECTED, detail,
@@ -9087,32 +9532,45 @@ object InteropSessionManager {
     }
 
     /**
-     * 对方回执 REJECTED 的原因明示：共享设置关闭项静默拒绝
-     * （对方不弹窗），申请方必须看清是已关闭/已过期/时间段外，
-     * 不是对方没处理。拒绝码见 SharingFeatureSwitches。
+     * 对方回执 REJECTED 的相位与原因明示（铁律：只有对方
+     * 亲手点「拒绝」才进 REJECTED 相位、才显示已拒绝；
+     * 关闭/撤销/过期/时段外/忙线/未知码一律 FAILED 未接通，
+     * 文案只说真实原因，不冠「拒绝」）。拒绝码见
+     * SharingFeatureSwitches。
      */
-    private fun rejectedDetail(detail: String?, scope: ConsentScope): String =
-        when (detail) {
-            CallPolicy.REJECT_CALL_BUSY ->
+    private fun rejectedOutcome(
+        detail: String?,
+        scope: ConsentScope,
+    ): Pair<OutgoingPhase, String> = when (detail) {
+        "user rejected" ->
+            OutgoingPhase.REJECTED to "对方已拒绝这次请求"
+        CallPolicy.REJECT_CALL_BUSY ->
+            OutgoingPhase.FAILED to
                 "对方忙线中（正在通话或共享中），通话未接通，稍后再拨"
-            SharingFeatureSwitches.REJECT_FEATURE_CLOSED ->
-                "对方已在共享设置关闭「${scopeTitle(scope)}」，" +
-                    "请求已被直接拒绝（对方不会弹窗）。" +
-                    "请对方在共享设置打开该项后再试"
-            SharingFeatureSwitches.REJECT_STANDING_REVOKED ->
-                "对方已关闭全部共享，请求已被直接拒绝" +
-                    "（对方不会弹窗）。请对方在共享设置重新打开后再试"
-            SharingFeatureSwitches.REJECT_STANDING_EXPIRED ->
-                "对方的长期授权已过期，请求已被直接拒绝" +
-                    "（对方不会弹窗）。请对方在共享设置重新打开后再试"
-            SharingFeatureSwitches.REJECT_OUTSIDE_TIME_WINDOW ->
-                "不在对方设置的允许时间段内，请求已被直接拒绝" +
-                    "（对方不会弹窗）。请在允许时间段内再试"
-            SharingFeatureSwitches.REJECT_STANDING_INVALID ->
-                "对方的授权记录异常，请求已被直接拒绝" +
-                    "（对方不会弹窗）。请对方在长期授权管理重新开通后再试"
-            else -> "对方已拒绝这次请求"
-        }
+        SharingFeatureSwitches.REJECT_FEATURE_CLOSED ->
+            OutgoingPhase.FAILED to
+                ("对方已在共享设置关闭「${scopeTitle(scope)}」，" +
+                    "这次未开始（对方不会弹窗）。" +
+                    "请对方在共享设置打开该项后再试")
+        SharingFeatureSwitches.REJECT_STANDING_REVOKED ->
+            OutgoingPhase.FAILED to
+                ("对方已关闭全部共享，这次未开始" +
+                    "（对方不会弹窗）。请对方在共享设置重新打开后再试")
+        SharingFeatureSwitches.REJECT_STANDING_EXPIRED ->
+            OutgoingPhase.FAILED to
+                ("对方的长期授权已过期，这次未开始" +
+                    "（不是对方明确拒绝）。请对方在共享设置重新打开后再试")
+        SharingFeatureSwitches.REJECT_OUTSIDE_TIME_WINDOW ->
+            OutgoingPhase.FAILED to
+                ("不在对方设置的允许时间段内，这次未开始" +
+                    "（不是对方明确拒绝）。请在允许时间段内再试")
+        SharingFeatureSwitches.REJECT_STANDING_INVALID ->
+            OutgoingPhase.FAILED to
+                ("对方的授权记录异常，这次未开始" +
+                    "（不是对方明确拒绝）。请对方在长期授权管理重新开通后再试")
+        else -> OutgoingPhase.FAILED to
+            "对方暂未同意，这次未开始（不是对方明确拒绝），请重新发起"
+    }
 
     /** 任务 B：对方回执 FAILED 的具体原因中文映射。 */
     private fun receiptFailureDetail(detail: String?): String = when {

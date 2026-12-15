@@ -32,6 +32,11 @@ object CategoryNotifiers {
     private const val CHANNEL_GROUP_CHAT = "interop_group_chat"
     const val CHANNEL_INTEROP_REQUEST = "interop_request"
     private const val CHANNEL_SHARING_STATUS = "interop_sharing_status"
+    private const val CHANNEL_SHARING_ACTIVITY = "interop_sharing_activity"
+    private const val CHANNEL_PEER_ACTIONS = "interop_peer_actions"
+
+    /** 共享活动常驻通知 ID（前台服务与普通常驻共用同一条，不叠屏）。 */
+    const val SHARING_ACTIVITY_NOTIFICATION_ID = 0x1A90
 
     /**
      * 首次同意提醒实际以什么方式呈现（阶段44-1）。回执 detail 带
@@ -283,7 +288,7 @@ object CategoryNotifiers {
     ): Int = ("sharing_foreground_" + commandId).hashCode()
 
     /**
-     * 后台满 2 分钟自动关闭共享的系统通知（阶段46-B）：
+     * 后台满 6 分钟自动关闭共享的系统通知：
      * 应用在后台时应用内提示看不到，靠系统通知告知已关闭、
      * 不会自动恢复。尊重互通请求通知开关（关了不弹，应用内
      * 提示回前台仍能看到）；正文只写功能名与对方显示名，
@@ -300,13 +305,168 @@ object CategoryNotifiers {
             context = context,
             channelId = CHANNEL_SHARING_STATUS,
             channelName = "共享状态提醒",
-            channelDescription = "共享因进入后台超过2分钟被自动关闭时提醒，" +
+            channelDescription = "共享因进入后台超过6分钟被自动关闭时提醒，" +
                 "可在通知设置关互通请求提醒一并关闭",
             notificationId = "sharing_auto_closed".hashCode(),
             title = "共享已自动关闭",
             body = body,
             timeoutMs = null,
         )
+    }
+
+    /**
+     * 共享活动常驻通知（后台共享可见性）：解锁后通知栏明示
+     * 对方正在查看什么、本机正在查看什么，以及最近一次对方
+     * 操作（如保存了哪张照片、保存时间）；锁屏只露通用版
+     * （VISIBILITY_PRIVATE + publicVersion），不露对方名字、
+     * 文件名。不可划掉（ongoing），点通知只打开应用，不产生
+     * 同意/停止等副作用；停止仍走应用内状态条与各采集服务
+     * 自己的「停止」action。本通知不带图片/原图，只带文字标识。
+     * 由 InteropSharingForegroundService 作前台服务通知，或在
+     * 采集类前台服务已保进程时由管理器直接发出同一条。
+     */
+    fun buildSharingActivityNotification(
+        context: Context,
+        lines: List<String>,
+        latestAction: String?,
+    ): android.app.Notification {
+        val appContext = context.applicationContext
+        ensureSharingActivityChannel(appContext)
+        val bodyLines = lines.filter { it.isNotBlank() }.take(8)
+            .ifEmpty { listOf("互通共享进行中") }
+        val latest = latestAction?.takeIf { it.isNotBlank() }
+        val bigText = (bodyLines + listOfNotNull(latest?.let { "最近操作：$it" }))
+            .joinToString("\n")
+        val publicVersion = NotificationCompat.Builder(
+            appContext, CHANNEL_SHARING_ACTIVITY,
+        )
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("互通共享进行中")
+            .setContentText("打开应用查看详情")
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
+            .build()
+        return NotificationCompat.Builder(appContext, CHANNEL_SHARING_ACTIVITY)
+            .setSmallIcon(android.R.drawable.stat_notify_sync)
+            .setContentTitle("互通共享进行中")
+            .setContentText(latest ?: bodyLines.first())
+            .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setShowWhen(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setPriority(NotificationCompat.PRIORITY_LOW)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setPublicVersion(publicVersion)
+            .apply {
+                openAppPendingIntent(
+                    appContext, SHARING_ACTIVITY_NOTIFICATION_ID,
+                )?.let { setContentIntent(it) }
+            }
+            .build()
+    }
+
+    /** 直接发出/更新共享活动常驻通知（无 dataSync 前台服务时用）。 */
+    fun showSharingActivity(
+        context: Context,
+        lines: List<String>,
+        latestAction: String?,
+    ) {
+        val appContext = context.applicationContext
+        if (!hasNotificationPermission(appContext)) return
+        val manager = appContext.getSystemService(
+            Context.NOTIFICATION_SERVICE,
+        ) as? NotificationManager ?: return
+        manager.notify(
+            SHARING_ACTIVITY_NOTIFICATION_ID,
+            buildSharingActivityNotification(appContext, lines, latestAction),
+        )
+    }
+
+    /** 无进行中共享时撤掉共享活动常驻通知。 */
+    fun cancelSharingActivity(context: Context) {
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager ?: return
+        manager.cancel(SHARING_ACTIVITY_NOTIFICATION_ID)
+    }
+
+    private fun ensureSharingActivityChannel(context: Context) {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val manager = context.getSystemService(
+            NotificationManager::class.java,
+        ) ?: return
+        if (manager.getNotificationChannel(CHANNEL_SHARING_ACTIVITY) != null) {
+            return
+        }
+        manager.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_SHARING_ACTIVITY,
+                "共享活动",
+                NotificationManager.IMPORTANCE_LOW,
+            ).apply {
+                description = "共享进行中常驻显示对方正在查看什么、" +
+                    "最近保存了什么；锁屏不露详情"
+                lockscreenVisibility =
+                    android.app.Notification.VISIBILITY_PRIVATE
+                setShowBadge(false)
+                setSound(null, null)
+                enableVibration(false)
+            },
+        )
+    }
+
+    /**
+     * 对方保存了本机内容的提醒（透明度铁律，不受互通请求
+     * 通知开关控制——关请求提醒不等于允许静默保存）：
+     * 正文只写功能、内容标识（文件名/截屏时间等）与保存
+     * 时间，绝不带原图/缩略图；锁屏 VISIBILITY_PRIVATE
+     * 不露正文。点通知只打开应用，详情在设置→个人授权
+     * 信息的本机审计里查。通知权限未授予时发不出，审计
+     * 记录照常落盘，回应用仍可查。
+     */
+    fun notifyPeerSavedContent(context: Context, body: String) {
+        val appContext = context.applicationContext
+        if (!hasNotificationPermission(appContext)) return
+        val manager = appContext.getSystemService(
+            Context.NOTIFICATION_SERVICE,
+        ) as? NotificationManager ?: return
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
+            manager.getNotificationChannel(CHANNEL_PEER_ACTIONS) == null
+        ) {
+            manager.createNotificationChannel(
+                NotificationChannel(
+                    CHANNEL_PEER_ACTIONS,
+                    "对方操作提醒",
+                    NotificationManager.IMPORTANCE_DEFAULT,
+                ).apply {
+                    description = "对方保存了你的照片/截屏/录制时提醒，" +
+                        "只写文件名与时间，不带原图；锁屏不露详情"
+                    lockscreenVisibility =
+                        android.app.Notification.VISIBILITY_PRIVATE
+                },
+            )
+        }
+        val notificationId = ("peer_saved_" + body).hashCode()
+        val notification = NotificationCompat.Builder(
+            appContext, CHANNEL_PEER_ACTIONS,
+        )
+            .setSmallIcon(android.R.drawable.stat_notify_chat)
+            .setContentTitle("对方保存了你的内容")
+            .setContentText(body)
+            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setCategory(NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(true)
+            .setOnlyAlertOnce(true)
+            .apply {
+                openAppPendingIntent(appContext, notificationId)
+                    ?.let { setContentIntent(it) }
+            }
+            .build()
+        manager.notify(notificationId, notification)
     }
 
     /** 请求已处理（同意/拒绝/超时）后撤掉对应通知。 */

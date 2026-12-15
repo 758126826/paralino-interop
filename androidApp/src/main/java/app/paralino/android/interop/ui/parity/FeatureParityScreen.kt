@@ -2005,7 +2005,7 @@ private fun FeatureSharingSection(
                         saved == null -> "当前没有生效中的长期授权。"
                         nextScopes.isEmpty() ->
                             "已全部关闭并撤销长期授权，立刻生效；" +
-                                "以后对方请求直接静默拒绝、不弹窗打扰你，" +
+                                "以后对方请求直接不开始、不弹窗打扰你，" +
                                 "申请方会看到已关闭。" +
                                 (syncFailMessage?.let {
                                     "本机已生效，" + it
@@ -2019,7 +2019,7 @@ private fun FeatureSharingSection(
                                 } ?: "")
                         else ->
                             "「$featureTitle」已关闭，立刻生效：正在共享" +
-                                "的已停止，对方下次请求直接静默拒绝、" +
+                                "的已停止，对方下次请求直接不开始、" +
                                 "不弹窗打扰你，申请方会看到已关闭。" +
                                 "长期授权管理同步显示。" +
                                 (syncFailMessage?.let {

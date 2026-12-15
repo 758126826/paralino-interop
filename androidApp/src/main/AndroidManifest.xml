@@ -18,6 +18,10 @@
 
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_LOCATION" />
+    <!-- 互通数据传输前台服务（相册/应用情况/设备状态等非采集类
+         共享切后台时承接真实传输 + 常驻通知明示对方操作；
+         Android 14+ 类型权限，共享结束即停，不作保活）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
 
     <!-- 互通（interop）通知：API 33+ 运行时申请；拒绝时常驻提示不可见，
@@ -283,6 +287,16 @@
             android:enabled="true"
             android:exported="false"
             android:foregroundServiceType="camera|microphone" />
+
+        <!-- 互通数据传输前台服务：dataSync 承接非采集类共享/
+             查看的数据传输，含位置共享时叠加 location 类型；
+             常驻通知明示对方正在查看什么、最近保存了什么，
+             锁屏只露通用版。共享全部结束即停。 -->
+        <service
+            android:name=".interop.notification.InteropSharingForegroundService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="dataSync|location" />
 
         <service
             android:name=".interop.audio.MicShareService"

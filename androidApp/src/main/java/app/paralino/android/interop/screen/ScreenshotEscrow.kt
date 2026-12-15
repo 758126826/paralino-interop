@@ -145,7 +145,7 @@ object ScreenshotEscrowCopy {
     const val CONSENT_SAVE_SCREENSHOT: String =
         "截屏特别说明：截屏完整显示；验证码等敏感内容会自动打码，" +
             "打码部分不会恢复。如果你同意保存，对方可以把这张截屏" +
-            "保存在保险库里；不同意保存则只能查看、不能保存。"
+            "保存在保险库里；暂未同意保存时只能查看、不能保存。"
 
     /** 旧半屏截图说明（不再作为付费卖点）。 */
     const val PAYWALL_SELLING_POINT: String =

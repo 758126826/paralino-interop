@@ -535,10 +535,10 @@ object PeerBehaviorInferer {
         s.detailVersion < 2 -> "前台应用类别未提供（对方旧版本）"
         s.foregroundState ==
             PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT ->
-            "前台应用类别未提供（未获应用情况同意）"
+            "前台应用类别未提供（暂未同意应用情况共享）"
         s.foregroundState ==
             PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS ->
-            "前台应用类别未提供（对方未开启使用情况访问）"
+            "前台应用类别未提供（对方暂未开启使用情况访问）"
         s.foregroundState == PeerStatusWire.FOREGROUND_UNKNOWN ->
             "前台应用类别未知"
         else -> null
@@ -716,10 +716,10 @@ fun foregroundCategoryText(): String = when {
     !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
     foregroundState ==
         PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT ->
-        "未提供（未获应用情况同意）"
+        "未提供（暂未同意应用情况共享）"
     foregroundState ==
         PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS ->
-        "未提供（对方未开启使用情况访问）"
+        "未提供（对方暂未开启使用情况访问）"
     foregroundState == PeerStatusWire.FOREGROUND_UNKNOWN ->
         "未知（推断不出当前前台应用）"
     else -> ForegroundAppCategories.categoryText(foregroundAppCategory)
@@ -816,7 +816,7 @@ val uptimeLine = if (uptimeMs > 0) uptimeText(uptimeMs) else unknown
 val wifiRows = mutableListOf<Pair<String, String>>()
 if (networkText == "Wi-Fi") {
     wifiRows += "Wi-Fi 名称" to wifiSsid.ifBlank {
-        "系统未提供（对方未开启定位权限时安卓不给名称）"
+        "系统未提供（对方暂未开启定位权限时安卓不给名称）"
     }
     if (wifiStandardText.isNotBlank()) wifiRows += "Wi-Fi 标准" to wifiStandardText
     if (wifiFrequencyMhz > 0) {

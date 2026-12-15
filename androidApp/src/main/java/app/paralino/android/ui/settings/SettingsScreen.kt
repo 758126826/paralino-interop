@@ -20,6 +20,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.ui.InteropEntryCard
 import app.paralino.android.interop.ui.account.PersonalAccountSettingsCard
+import app.paralino.android.interop.ui.account.PersonalAuthorizationInfoCard
 import app.paralino.android.notification.rememberNotificationsPermissionHandler
 import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.navigation.AppScreen
@@ -74,7 +75,9 @@ fun SettingsScreen(
             AccountSessionStore(context.applicationContext)
         }
         Column(modifier = Modifier.fillMaxSize()) {
-            Box(
+            // 个人账户在上、个人授权信息紧随其下（对方操作
+            // 本机审计可查），原设置列表再在其下保持不变。
+            Column(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
                     .padding(top = 20.dp),
@@ -92,6 +95,9 @@ fun SettingsScreen(
                         }
                     }
                 )
+                Box(modifier = Modifier.padding(top = 12.dp)) {
+                    PersonalAuthorizationInfoCard()
+                }
             }
             Box(modifier = Modifier.weight(1f)) {
         SettingsScreenCore(

@@ -163,7 +163,7 @@ fun StandingGrantHostScreen(
                                         "并立即生效。" + sync.message
                                 else ->
                                     "已全部关闭并同步撤销。以后对方请求" +
-                                        "直接静默拒绝、不弹窗打扰你，申请方" +
+                                        "直接不开始、不弹窗打扰你，申请方" +
                                         "会看到已关闭。"
                             }
                         }.onFailure { error ->
@@ -287,11 +287,11 @@ fun StandingGrantHostScreen(
                             "即签名保存并同步；不想给的项逐项关掉，" +
                             "时间段不选默认全天。"
                     existing?.revoked == true ->
-                        "已撤销，当前对方请求直接静默拒绝、不弹窗。" +
+                        "已撤销，当前对方请求直接不开始、不弹窗。" +
                             "重新打开开关" +
                             "点开通即可再次生效。"
                     existing?.isExpiredAt(System.currentTimeMillis()) == true ->
-                        "已过期，当前对方请求直接静默拒绝、不弹窗。" +
+                        "已过期，当前对方请求直接不开始、不弹窗。" +
                             "点保存修改" +
                             "即可重新生效。"
                     else ->
@@ -335,7 +335,7 @@ fun StandingGrantHostScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "撤销后立即生效：以后对方请求直接静默拒绝、" +
+                    text = "撤销后立即生效：以后对方请求直接不开始、" +
                         "不弹窗打扰你，申请方明示已关闭；正在向对方" +
                         "共享的会立刻停止。",
                 )
@@ -385,7 +385,7 @@ fun StandingGrantHostScreen(
                                         "长期授权已在本机撤销并立即生效。" + sync.message
                                     else ->
                                         "长期授权已撤销并同步。以后对方请求" +
-                                            "直接静默拒绝、不弹窗，申请方" +
+                                            "直接不开始、不弹窗，申请方" +
                                             "明示已关闭。"
                                 }
                             }.onFailure { error ->

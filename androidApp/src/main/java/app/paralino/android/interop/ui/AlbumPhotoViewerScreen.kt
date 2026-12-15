@@ -270,6 +270,24 @@ private fun ZoomablePhotoPage(
             dismissOffset.snapTo(0f)
         }
     }
+    // 本地超时兜底（60B）：管理器状态机正常时约 45 秒无进展
+    // 即标记 fullFailed；万一任务异常终止/状态没回来，查看器
+    // 自己 55 秒后也明示超时+重试，绝不无限「正在加载原图」。
+    // 点重试重置计时；原图到达/已失败时不计时。
+    var loadTimedOut by remember(photo.id) { mutableStateOf(false) }
+    var retryNonce by remember(photo.id) { mutableStateOf(0) }
+    LaunchedEffect(
+        photo.id, photo.fullJpeg == null, photo.fullFailed,
+        isCurrentPage, retryNonce,
+    ) {
+        loadTimedOut = false
+        if (photo.fullJpeg == null && !photo.fullFailed &&
+            isCurrentPage
+        ) {
+            delay(55_000)
+            loadTimedOut = true
+        }
+    }
     val bytes = photo.fullJpeg ?: photo.thumbJpeg
     // 后台解码；原图到达前保留已显示的缩略图，不闪黑。
     var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
@@ -416,7 +434,7 @@ private fun ZoomablePhotoPage(
                         translationY = offset.y,
                     ),
             )
-        } else if (!photo.fullFailed) {
+        } else if (!photo.fullFailed && !loadTimedOut) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 CircularProgressIndicator(
                     color = Color.White,
@@ -429,18 +447,28 @@ private fun ZoomablePhotoPage(
                 )
             }
         }
-        if (photo.fullJpeg == null && photo.fullFailed) {
+        if (photo.fullJpeg == null &&
+            (photo.fullFailed || loadTimedOut)
+        ) {
             Box(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(bottom = 110.dp)
                     .clip(RoundedCornerShape(percent = 50))
                     .background(AppColors.redMain)
-                    .clickable(onClick = onRetry)
+                    .clickable {
+                        retryNonce += 1
+                        loadTimedOut = false
+                        onRetry()
+                    }
                     .padding(horizontal = 18.dp, vertical = 10.dp),
             ) {
                 Text(
-                    text = "原图加载失败，点击重试",
+                    text = if (photo.fullFailed) {
+                        "原图加载失败，点击重试"
+                    } else {
+                        "原图加载超时，点击重试"
+                    },
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,

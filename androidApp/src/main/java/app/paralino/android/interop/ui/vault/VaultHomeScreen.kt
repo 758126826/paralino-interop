@@ -739,7 +739,7 @@ private fun VaultEmptyState(hasAnyItem: Boolean) {
             } else {
                 "保存需对方事先同意：互通时对方明确同意保存的内容" +
                     "（位置、相册照片、截屏、录制、应用情况等）会加密保存在这里，" +
-                    "没有同意的内容不会被保存。"
+                    "暂未同意保存的内容不会被保存。"
             },
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),

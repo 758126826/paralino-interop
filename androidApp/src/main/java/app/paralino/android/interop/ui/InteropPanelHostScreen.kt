@@ -1073,7 +1073,7 @@ private fun InteropPanelWithNotices(
                                 OutgoingPhase.WAITING ->
                                     ui.detail.ifBlank { "对方暂未同意，请等待…" }
                                 OutgoingPhase.REJECTED ->
-                                    "对方已拒绝。${ui.detail}"
+                                    ui.detail.ifBlank { "对方已拒绝" }
                                 OutgoingPhase.FAILED ->
                                     "未接通（不是对方拒绝）。${ui.detail}"
                                 OutgoingPhase.EXPIRED ->

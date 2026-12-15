@@ -61,7 +61,7 @@ class SingleShotCapture(
                 ScreenShareService.captureOnce(appContext, result.resultCode, data, peerDeviceId)
             } else {
                 callback?.invoke(
-                    Result.failure(SecurityException("用户未同意系统屏幕捕获授权")),
+                    Result.failure(SecurityException("暂未同意系统屏幕捕获授权")),
                 )
             }
         }

@@ -49,7 +49,7 @@ enum class NotificationCategory(
         key = "interopRequests",
         title = "互通请求提醒（只提醒，不带内容）",
         subtitle = "只在首次同意时提醒；已授权直接开始、关闭项" +
-            "静默拒绝都不发请求通知。关后首次请求不弹系统通知，" +
+            "不开始的请求都不发请求通知。关后首次请求不弹系统通知，" +
             "应用内首次同意弹窗照常；暂未同意到期后请求过期，不会自动同意。",
     ),
     PLACE_EVENTS(

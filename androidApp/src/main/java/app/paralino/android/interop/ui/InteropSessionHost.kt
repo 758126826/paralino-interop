@@ -59,7 +59,7 @@ import kotlinx.coroutines.delay
  * - 承接系统动作：MediaProjection 系统弹窗（截屏/屏幕）、相机/麦克风/
  *   相册/定位运行时权限——系统授权不能绕过，结果回交管理器；
  * - 共享中常驻小指示：图标 ACTIVE 色 + 下方小字「正在向xxx共享」，
- *   点指示停止；任一侧进后台满 2 分钟自动关闭共享（管理器）；
+ *   点指示停止；任一侧进后台满 6 分钟自动关闭共享（管理器），超时须重新申请；
  * - 结果提示：拒绝/过期/失败/已同意等如实弹窗，不静默。
  *
  * 游客/未登录不启动（[loggedIn]=false 时管理器停用，不拉命令）。
@@ -162,12 +162,13 @@ fun InteropSessionHost(loggedIn: Boolean) {
     val pendingAction by InteropSessionManager.pendingSystemAction.collectAsState()
 
     // 阶段46-B：切后台不再立即停查看。前台不改变共享状态；
-    // 任一侧应用进入后台满 2 分钟，由管理器统一自动关闭
-    // 双侧互通实时共享/查看会话并通知双方（2 分钟内回前台
+    // 任一侧应用进入后台满 6 分钟，由管理器统一自动关闭
+    // 双侧互通实时共享/查看会话并通知双方（6 分钟内回前台
     // 取消计时，回前台不自动恢复）。见管理器
     // installAppLifecycleObserver。屏幕共享切到其他软件
-    // 展示也算进入后台，满 2 分钟同样自动关闭，属防忘记
-    // 关闭的既定口径；2 分钟内切回本应用可续上计时清零。
+    // 展示也算进入后台，满 6 分钟同样自动关闭，属防忘记
+    // 关闭的既定口径；6 分钟内切回本应用可续上计时清零，
+    // 超时关闭后不自动恢复，必须重新申请。
 
     // ---- 系统弹窗 / 权限 launcher（Activity 创建期注册，收到请求后拉起）----
     var projectionSessionKey by remember { mutableStateOf<String?>(null) }
