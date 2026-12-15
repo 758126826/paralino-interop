@@ -84,7 +84,7 @@ fun MyLoveOnboardingScreen(
     BaseOnboardingScreen(
         modifier = modifier
             .fillMaxSize()
-            .safeDrawingPadding()
+            .safeDrawingPadding(),
         order = pageIndex,
         title = page.title,
         info = page.info,
