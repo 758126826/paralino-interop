@@ -214,6 +214,35 @@ enum class BorrowedEventKind {
 }
 
 /**
+ * SOS「警方信息包」随事件上送的设备/环境信息（第六十五阶段）：
+ * 发送方确认 SOS 时用新鲜设备快照 + 定位点组装，全部可空——
+ * 读不到就留 null，接收方明示「未知」，绝不编造。
+ * [accountMasked]/[deviceTail] 由 relay 按设备令牌盖章回传，
+ * 发送方本地组装时为空；脱敏口径在服务器，本机不拼账号原文。
+ * 电量不在此对象里（走事件既有 batteryPercent），充电状态在此。
+ */
+@Serializable
+data class SosInfo(
+    val deviceBrand: String? = null,
+    val deviceModel: String? = null,
+    val androidRelease: String? = null,
+    val appVersion: String? = null,
+    val networkText: String? = null,
+    val wifiSsid: String? = null,
+    val timeZoneId: String? = null,
+    val charging: Boolean? = null,
+    val speedMps: Double? = null,
+    val altitudeMeters: Double? = null,
+    val headingDeg: Double? = null,
+    /** 定位点距发出 SOS 的秒数（位置有多旧，找人时判断可信度）。 */
+    val locationAgeSec: Long? = null,
+    /** relay 盖章：脱敏账号（如 138****1234 口径由服务器定）。 */
+    val accountMasked: String? = null,
+    /** relay 盖章：发送设备尾号。 */
+    val deviceTail: String? = null,
+)
+
+/**
  * 一条事件（围栏进出 / 到达 / SOS）。
  * 本机发出的：[delivered] 只在 relay 群事件信箱确认收下后才置 true，
  * 未确认前 UI 如实显示「待投递」，不得显示「已通知对方」。
@@ -274,6 +303,13 @@ data class BorrowedEvent(
      * 当前群组列表映射 id。
      */
     val deliveredGroupNames: List<String> = emptyList(),
+    /**
+     * SOS 事件才有：「警方信息包」设备/环境信息（见 [SosInfo]）。
+     * 本机发出时快照落盘随事件投递；收到的事件由 relay 回传
+     * （含服务器盖章的脱敏账号/设备尾号）。旧事件为 null，
+     * 界面明示没带信息包，不编造。
+     */
+    val sosInfo: SosInfo? = null,
 ) {
     /** 是否为从信箱收到的家人事件（而非本机发出）。 */
     @Transient

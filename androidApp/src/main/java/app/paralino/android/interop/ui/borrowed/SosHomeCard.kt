@@ -1,5 +1,8 @@
 package app.paralino.android.interop.ui.borrowed
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -37,11 +40,14 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -56,6 +62,12 @@ import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.GroupEventReceiver
 import app.paralino.android.interop.borrowed.GroupEventResult
 import app.paralino.android.interop.borrowed.SosAlertStore
+import app.paralino.android.interop.borrowed.SosEvidenceClient
+import app.paralino.android.interop.borrowed.SosEvidenceKind
+import app.paralino.android.interop.borrowed.SosEvidenceMeta
+import app.paralino.android.interop.borrowed.SosEvidencePhoto
+import app.paralino.android.interop.borrowed.SosEvidenceRecorder
+import app.paralino.android.interop.borrowed.SosEvidenceText
 import app.paralino.android.interop.borrowed.SosTrackClient
 import app.paralino.android.interop.borrowed.SosTrackParser
 import app.paralino.android.interop.borrowed.SosTrackPoint
@@ -76,7 +88,10 @@ import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.compose.expressions.dsl.const
 import org.maplibre.compose.expressions.value.LineCap
@@ -187,6 +202,9 @@ fun SosHomeSection(
         // 先显本机已落盘的 SOS（不等网络），再启动接收器同步补收。
         refreshLocal()
         GroupEventReceiver.start(context.applicationContext)
+        // 本机自己有未结束 SOS 时恢复警方信息包周期拍照
+        // （主页是登录后落点，不进安全卡也要恢复；幂等）。
+        SosEvidenceRecorder.resumeIfActive(context.applicationContext)
         runCatching { GroupEventReceiver.syncOnce(context.applicationContext) }
         refreshLocal()
         var tick = 0
@@ -1015,6 +1033,15 @@ internal fun SosDetailDialog(
                         )
                     }
                     Spacer(Modifier.height(8.dp))
+                    // 警方信息包：设备/网络信息 + 发送时与每 5 分钟
+                    // 的前/后照片、屏幕截图。历史记录复用同一详情，
+                    // 自动受益；信息只来自事件 sosInfo 与 relay
+                    // 证据元数据，缺失明示未知。
+                    SosEvidenceSection(
+                        event = event,
+                        batteryPercent = batteryPercent,
+                    )
+                    Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             text = "地图跟随最新位置",
@@ -1084,6 +1111,220 @@ internal fun SosDetailDialog(
             }
         }
     }
+}
+
+// ---------------------------------------------------------------- 警方信息包
+
+/**
+ * SOS 详情「警方信息包」区：sosInfo 信息行 + 证据照片/截图清单。
+ * 元数据按 event.groupId + sosKey 拉 relay；照片点击下载到缓存
+ * 后弹窗看大图。还没上传/拉不到都明示原因并给刷新，不编造。
+ */
+@Composable
+private fun SosEvidenceSection(
+    event: BorrowedEvent,
+    batteryPercent: Int?,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val client = remember(context) {
+        SosEvidenceClient(context.applicationContext)
+    }
+    var meta by remember(event.sosKey(), event.groupId) {
+        mutableStateOf<SosEvidenceMeta?>(null)
+    }
+    var loading by remember(event.sosKey(), event.groupId) {
+        mutableStateOf(false)
+    }
+    var error by remember(event.sosKey(), event.groupId) {
+        mutableStateOf<String?>(null)
+    }
+    var refreshNonce by remember(event.sosKey()) { mutableIntStateOf(0) }
+    var downloadingId by remember(event.sosKey()) {
+        mutableStateOf<String?>(null)
+    }
+    var viewingPhoto by remember(event.sosKey()) {
+        mutableStateOf<Pair<SosEvidencePhoto, Bitmap>?>(null)
+    }
+
+    LaunchedEffect(event.sosKey(), event.groupId, refreshNonce) {
+        val groupId = event.groupId?.takeIf { it.isNotBlank() }
+        if (groupId == null) {
+            error = "这条 SOS 没带群组信息，拉不到照片和截图清单。"
+            return@LaunchedEffect
+        }
+        loading = true
+        when (val result = client.fetchEvidence(groupId, event.sosKey())) {
+            is GroupEventResult.Success -> {
+                meta = result.data
+                error = null
+            }
+            is GroupEventResult.Failed -> error = result.message
+        }
+        loading = false
+    }
+
+    // sosInfo 优先认 relay 证据元数据（盖章最全），拉不到时
+    // 用事件自带的；都没有明示没带信息包。
+    val info = meta?.sosInfo ?: event.sosInfo
+    Text(
+        text = "警方信息包（家人确认安危、必要时提供给警方找人）",
+        style = MaterialTheme.typography.body1
+            .copy(fontWeight = FontWeight.Bold),
+        color = AppColors.roseStrong,
+    )
+    SosEvidenceText.infoLines(info, batteryPercent).forEach { line ->
+        Text(text = line, style = MaterialTheme.typography.body2)
+    }
+    meta?.expiresAtMs?.let { expiresAt ->
+        Text(
+            text = "照片和截图在服务器保留到 " +
+                SosEvidenceText.formatClock(expiresAt) + "，之后删除。",
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+        )
+    }
+    Spacer(Modifier.height(4.dp))
+    when {
+        loading && meta == null -> Text(
+            text = "正在拉取照片和截图清单…",
+            style = MaterialTheme.typography.body2,
+        )
+        meta == null -> Text(
+            text = (error ?: "照片和截图清单还没拉到。") +
+                "对方发送时会拍前置、后置照片各一张，之后每 5 分钟" +
+                "再拍照片加屏幕截图；可能还没上传或对方没授权摄像头/截图，" +
+                "稍后点下面刷新再看。",
+            style = MaterialTheme.typography.body2,
+            color = AppColors.roseStrong,
+        )
+        meta!!.photos.isEmpty() -> Text(
+            text = "还没收到照片/截图：对方发送时会拍前置、后置照片各一张，" +
+                "之后每 5 分钟再拍照片加屏幕截图；可能还没上传完成，" +
+                "或对方没授权摄像头/截图，稍后点下面刷新再看。",
+            style = MaterialTheme.typography.body2,
+            color = AppColors.roseStrong,
+        )
+        else -> {
+            if (error != null) {
+                Text(
+                    text = "清单刷新没成功（$error），下面是上次拉到的。",
+                    style = MaterialTheme.typography.body2,
+                    color = AppColors.roseStrong,
+                )
+            }
+            meta!!.photos.forEach { photo ->
+                OutlinedButton(
+                    onClick = {
+                        val groupId = event.groupId
+                            ?.takeIf { it.isNotBlank() }
+                            ?: return@OutlinedButton
+                        if (downloadingId != null) return@OutlinedButton
+                        downloadingId = photo.id
+                        scope.launch {
+                            when (
+                                val result = client.downloadPhoto(
+                                    groupId, event.sosKey(), photo.id,
+                                )
+                            ) {
+                                is GroupEventResult.Success -> {
+                                    val bitmap = withContext(Dispatchers.IO) {
+                                        decodeEvidenceBitmap(result.data)
+                                    }
+                                    if (bitmap != null) {
+                                        viewingPhoto = photo to bitmap
+                                    } else {
+                                        error = "这张照片下载到了但打不开" +
+                                            "（文件可能损坏），可刷新后重试。"
+                                    }
+                                }
+                                is GroupEventResult.Failed ->
+                                    error = result.message
+                            }
+                            downloadingId = null
+                        }
+                    },
+                    enabled = downloadingId == null,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .padding(vertical = 2.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text(
+                        text = if (downloadingId == photo.id) {
+                            "正在下载${SosEvidenceKind.label(photo.kind)}…"
+                        } else {
+                            SosEvidenceText.photoButtonText(photo)
+                        },
+                    )
+                }
+            }
+        }
+    }
+    OutlinedButton(
+        onClick = { refreshNonce += 1 },
+        enabled = !loading,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 48.dp),
+        shape = RoundedCornerShape(12.dp),
+    ) {
+        Text(if (loading) "正在刷新警方信息包…" else "刷新警方信息包")
+    }
+
+    viewingPhoto?.let { (photo, bitmap) ->
+        AlertDialog(
+            onDismissRequest = { viewingPhoto = null },
+            title = {
+                Text(
+                    SosEvidenceKind.label(photo.kind) +
+                        (photo.capturedAtMs?.let {
+                            " · " + SosEvidenceText.formatClock(it)
+                        } ?: ""),
+                )
+            },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 560.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Image(
+                        bitmap = bitmap.asImageBitmap(),
+                        contentDescription =
+                            SosEvidenceKind.label(photo.kind),
+                        contentScale = ContentScale.FillWidth,
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                    Text(
+                        text = "这是对方 SOS 警方信息包里的" +
+                            SosEvidenceKind.label(photo.kind) +
+                            "，必要时可提供给警方找人。",
+                        style = MaterialTheme.typography.body2,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingPhoto = null }) {
+                    Text("关闭")
+                }
+            },
+        )
+    }
+}
+
+/** 解码证据照片（长边超过 2048 先降采样，防大图爆内存）。 */
+private fun decodeEvidenceBitmap(file: java.io.File): Bitmap? {
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeFile(file.absolutePath, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / sample > 2048) {
+        sample *= 2
+    }
+    val options = BitmapFactory.Options().apply { inSampleSize = sample }
+    return BitmapFactory.decodeFile(file.absolutePath, options)
 }
 
 // ---------------------------------------------------------------- SOS 地图

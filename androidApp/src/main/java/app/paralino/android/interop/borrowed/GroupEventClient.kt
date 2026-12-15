@@ -38,7 +38,10 @@ import kotlinx.serialization.json.put
  * - SOS 轨迹：POST /group/sos/track {groupId, sosId, points}
  *   每批 1..50 点，点字段 lat/lng/capturedAt 必填，
  *   accuracyMeters/batteryPercent/speedMps/headingDeg 可选，
- *   clientPointId 稳定幂等键；GET /group/sos/track?groupId=
+ *   clientPointId 稳定幂等键；SOS 还带 sosInfo 警方信息包
+ *   （品牌型号/网络/充电等，relay 盖章脱敏账号/设备尾号并在
+ *   拉取时回传，证据照片通道见 SosEvidenceClient）；
+ *   GET /group/sos/track?groupId=
  *   &sosId=&since=&limit= 响应 points/nextCursor/status；
  *   结束 POST /group/sos/end {groupId, sosId, endedAt}。
  * - 实时提示：信令 WebSocket type=group.event 最小提示，
@@ -68,6 +71,8 @@ data class ReceivedGroupEvent(
     val createdAtMs: Long,
     /** SOS 事件才有：与轨迹点/结束通知相同的求助标识。 */
     val sosId: String? = null,
+    /** SOS 事件才有：「警方信息包」信息（含 relay 盖章脱敏账号/设备尾号）。 */
+    val sosInfo: SosInfo? = null,
 ) {
     /** 来源成员显示名：没设昵称时用「家人」，不展示 deviceId。 */
     val senderName: String
@@ -88,6 +93,7 @@ data class ReceivedGroupEvent(
         groupId = groupId,
         groupName = groupName,
         sosId = sosId,
+        sosInfo = sosInfo,
     )
 }
 
@@ -177,6 +183,10 @@ class GroupEventClient(context: Context) {
                             put("accuracyMeters", it.toDouble())
                         }
                     }
+                    // 警方信息包随 SOS 上送（品牌型号/网络/充电等，
+                    // 见 SosInfo）；脱敏账号/设备尾号由 relay 盖章，
+                    // 本机不回送。旧事件没 sosInfo 就不带。
+                    event.sosInfo?.let { put("sosInfo", it.toWireJson()) }
                 }
                 event.batteryPercent?.takeIf { it in 0..100 }?.let {
                     put("batteryPercent", it)
@@ -431,6 +441,7 @@ class GroupEventClient(context: Context) {
                 ?: obj.longOrNull("createdAt")
                 ?: System.currentTimeMillis(),
             sosId = obj.stringOrNull("sosId"),
+            sosInfo = parseSosInfo(obj["sosInfo"] as? JsonObject),
         )
     }
 

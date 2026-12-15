@@ -2,10 +2,13 @@ package app.paralino.android.interop.ui.borrowed
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
 import android.location.Location
 import android.location.LocationManager
+import android.media.projection.MediaProjectionManager
 import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -60,6 +63,9 @@ import app.paralino.android.interop.borrowed.GroupEventReceiver
 import app.paralino.android.interop.borrowed.GroupEventResult
 import app.paralino.android.interop.borrowed.SafetyUploadTarget
 import app.paralino.android.interop.borrowed.SosAlertStore
+import app.paralino.android.interop.borrowed.SosEvidenceRecorder
+import app.paralino.android.interop.borrowed.SosEvidenceText
+import app.paralino.android.interop.borrowed.SosInfo
 import app.paralino.android.interop.borrowed.SosHistoryRecord
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.borrowed.PlaceFence
@@ -79,6 +85,7 @@ import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.TimeZone
 import kotlinx.coroutines.launch
 
 /**
@@ -153,6 +160,76 @@ fun BorrowedSafetyCard(
     }
     var deletingEvent by remember { mutableStateOf<BorrowedEvent?>(null) }
     var deletingReceived by remember { mutableStateOf(false) }
+    // 警方信息包采集状态（正在拍什么/传没传成/下次几点），
+    // SOS 进行中区明示，发送方看得见，不静默采集。
+    val evidenceStatus by SosEvidenceRecorder.status.collectAsState()
+    // 刚发出、还在等摄像头/截屏授权的 SOS；结束 SOS 后清掉，
+    // 迟到的授权结果不再启动采集。
+    var pendingEvidenceSosId by remember { mutableStateOf<String?>(null) }
+
+    // 截屏系统授权：SOS 确认后申请一次，同意后保持 projection
+    // 每 5 分钟截一张（先打码）；拒绝只跳过截图，SOS 与拍照照常。
+    val screenshotConsentLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val sosId = pendingEvidenceSosId
+        val data: Intent? = result.data
+        if (sosId != null && result.resultCode == Activity.RESULT_OK &&
+            data != null
+        ) {
+            SosEvidenceRecorder.attachScreenshotConsent(
+                context.applicationContext, sosId, result.resultCode, data,
+            )
+            message = "截图已授权：SOS 没结束期间每 5 分钟截一张屏幕" +
+                "（先按本机屏蔽设置打码）随警方信息包发送；" +
+                "点「结束 SOS」或通知栏停止按钮即停。"
+        } else if (sosId != null) {
+            SosEvidenceRecorder.noteScreenshotDenied(sosId)
+            message = "截图没授权：本次 SOS 只拍前置、后置照片，" +
+                "不影响 SOS 本身。"
+        }
+    }
+
+    fun requestScreenshotConsent(sosId: String) {
+        val manager = context.getSystemService(
+            Context.MEDIA_PROJECTION_SERVICE,
+        ) as? MediaProjectionManager
+        if (manager == null) {
+            SosEvidenceRecorder.noteScreenshotDenied(sosId)
+            return
+        }
+        runCatching {
+            screenshotConsentLauncher.launch(
+                manager.createScreenCaptureIntent(),
+            )
+        }.onFailure {
+            SosEvidenceRecorder.noteScreenshotDenied(sosId)
+            message = "截图授权没拉起来：本次 SOS 只拍照片，不影响 SOS 本身。"
+        }
+    }
+
+    // 摄像头权限：SOS 先发、随后申请；授权后补拍发送时照片，
+    // 拒绝明示没拍成但 SOS 已发。随后无论如何再申请截屏授权。
+    val cameraPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        val sosId = pendingEvidenceSosId
+        if (sosId != null) {
+            if (granted) {
+                SosEvidenceRecorder.startImmediatePhotos(
+                    context.applicationContext, sosId,
+                )
+                message = "摄像头已授权，正在拍发送时的前置、后置照片；" +
+                    "SOS 已经发出。"
+            } else {
+                SosEvidenceRecorder.noteCameraPermissionDenied(sosId)
+                message = "没给摄像头权限：发送时照片没拍成，" +
+                    "但 SOS 已经发出，不影响求助；" +
+                    "之后在系统设置里允许摄像头，下一轮周期拍照会自动恢复。"
+            }
+            requestScreenshotConsent(sosId)
+        }
+    }
 
     fun chooseUploadTarget(target: SafetyUploadTarget) {
         uploadTarget = target
@@ -284,22 +361,24 @@ fun BorrowedSafetyCard(
             ) == PackageManager.PERMISSION_GRANTED
 
     @SuppressLint("MissingPermission")
-    fun lastKnownPoint(): TrackPoint? {
+    fun lastKnownLocation(): Location? {
         if (!hasLocationPermission()) return null
         val manager = context.getSystemService(Context.LOCATION_SERVICE)
             as? LocationManager ?: return null
-        val location = listOf(
+        return listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
             LocationManager.PASSIVE_PROVIDER,
         ).mapNotNull { provider ->
             runCatching { manager.getLastKnownLocation(provider) }.getOrNull()
-        }.maxByOrNull { it.time } ?: return null
-        return location.toTrackPoint().copy(
+        }.maxByOrNull { it.time }
+    }
+
+    fun lastKnownPoint(): TrackPoint? =
+        lastKnownLocation()?.toTrackPoint()?.copy(
             batteryPercent = deviceStatus?.batteryPercent
                 ?.takeIf { it in 0..100 },
         )
-    }
 
     fun evaluateFences(point: TrackPoint) {
         // 只判定监测我自己的围栏：成员围栏由 FenceWatchMonitor
@@ -383,7 +462,39 @@ fun BorrowedSafetyCard(
         // 发送前选的目标（默认全部、记住上次选择）：SOS 事件与
         // 实时轨迹都只投这个目标，发出时快照进事件/轨迹状态。
         val target = uploadTarget
-        val point = lastKnownPoint()
+        val location = lastKnownLocation()
+        val point = location?.toTrackPoint()
+        // 警方信息包用发出当刻的新鲜快照组装（不用页面打开时
+        // 的旧状态）；读不到的字段留空，接收方明示未知。
+        val freshStatus = runCatching {
+            DeviceStatusProvider.snapshot(context.applicationContext)
+        }.getOrNull() ?: deviceStatus
+        if (freshStatus != null) deviceStatus = freshStatus
+        val nowMs = System.currentTimeMillis()
+        val sosInfo = SosInfo(
+            deviceBrand = freshStatus?.brand?.takeIf { it.isNotBlank() }
+                ?: freshStatus?.manufacturer?.takeIf { it.isNotBlank() },
+            deviceModel = freshStatus?.model?.takeIf { it.isNotBlank() },
+            androidRelease = freshStatus?.androidRelease
+                ?.takeIf { it.isNotBlank() },
+            appVersion = freshStatus?.appVersionName
+                ?.takeIf { it.isNotBlank() }?.let { name ->
+                    val code = freshStatus.appVersionCode
+                    if (code > 0) "$name ($code)" else name
+                },
+            networkText = freshStatus?.networkText
+                ?.takeIf { it.isNotBlank() },
+            wifiSsid = freshStatus?.wifiSsid
+                ?.takeIf { it.isNotBlank() && it != "<unknown ssid>" },
+            timeZoneId = TimeZone.getDefault().id,
+            charging = freshStatus?.charging,
+            speedMps = point?.speedMps?.toDouble(),
+            altitudeMeters = point?.altitudeMeters,
+            headingDeg = location?.takeIf { it.hasBearing() }
+                ?.bearing?.toDouble(),
+            locationAgeSec = location?.takeIf { it.time > 0 }
+                ?.let { ((nowMs - it.time) / 1000).coerceAtLeast(0L) },
+        )
         // sosId 与事件 id 相同：接收方按事件 id 拉轨迹
         // （GET /group/sos/track?sosId=<事件id>），两边天然对齐，
         // 不依赖服务器再做一层 sosId 映射。
@@ -395,12 +506,13 @@ fun BorrowedSafetyCard(
             lat = point?.lat,
             lng = point?.lng,
             accuracyMeters = point?.accuracyMeters?.takeIf { it > 0f },
-            batteryPercent = deviceStatus?.batteryPercent
+            batteryPercent = freshStatus?.batteryPercent
                 ?.takeIf { it in 0..100 },
-            createdAtMs = System.currentTimeMillis(),
+            createdAtMs = nowMs,
             delivered = false,
             targetGroupId = target.groupId,
             targetGroupName = target.groupName,
+            sosInfo = sosInfo,
         )
         store.appendEvent(event)
         BorrowedNotifier.notifyEvent(context, event)
@@ -410,6 +522,20 @@ fun BorrowedSafetyCard(
             context.applicationContext, sosId,
             target.groupId, target.groupName,
         )
+        // 警方信息包采集立即启动（不等待 SOS 投递结果，失败不
+        // 阻断 SOS）：先拍发送时前+后照片并排 5 分钟周期；
+        // 没摄像头权限时 SOS 照发，随后申请权限，授权补拍、
+        // 拒绝明示；之后再申请一次截屏系统授权。
+        pendingEvidenceSosId = sosId
+        SosEvidenceRecorder.start(context.applicationContext, sosId)
+        if (ContextCompat.checkSelfPermission(
+                context, Manifest.permission.CAMERA,
+            ) == PackageManager.PERMISSION_GRANTED
+        ) {
+            requestScreenshotConsent(sosId)
+        } else {
+            cameraPermissionLauncher.launch(Manifest.permission.CAMERA)
+        }
         events = store.loadEvents()
         message = if (point == null) {
             "SOS 已记录在本机（没取到位置），正在上传到${target.text()}；" +
@@ -473,6 +599,9 @@ fun BorrowedSafetyCard(
         TrackRecorder.start(context.applicationContext)
         // 未结束的 SOS（进程重启/重开页面）恢复记录与同步状态展示。
         SosTrackController.resumeIfActive(context.applicationContext)
+        // 警方信息包周期拍照同步恢复（截图授权随进程失效，
+        // status 明示只拍照片，见 SosEvidenceRecorder）。
+        SosEvidenceRecorder.resumeIfActive(context.applicationContext)
         autoTrack = store.autoTrackEnabled()
         sampleIntervalSec = store.trackSampleIntervalSec()
         uploadTarget = store.safetyUploadTarget()
@@ -549,7 +678,11 @@ fun BorrowedSafetyCard(
                             "（位置、速度、海拔、电量）并同步到同一目标" +
                             "（${uploadTarget.text()}），" +
                             "直到你点「结束 SOS」才停止记录和同步；" +
-                            "已同步出去的轨迹对方已经能看到，结束不会撤回。" +
+                            "已同步出去的轨迹对方已经能看到，结束不会撤回。",
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        SosEvidenceText.disclosureText(uploadTarget.text()) +
                             "紧急情况请同时打电话或发微信给家人，不要只等这个按钮。",
                     )
                 }
@@ -1175,6 +1308,10 @@ fun BorrowedSafetyCard(
                     style = MaterialTheme.typography.body2,
                 )
                 Text(
+                    SosEvidenceText.disclosureText(uploadTarget.text()),
+                    style = MaterialTheme.typography.body2,
+                )
+                Text(
                     "当前 SOS 发送目标：" + uploadTarget.text() +
                         if (uploadTarget.isAllGroups) {
                             allGroupsNamesSuffix(joinedGroups)
@@ -1292,11 +1429,27 @@ fun BorrowedSafetyCard(
                         color = AppColors.roseStrong,
                     )
                 }
+                evidenceStatus?.let { status ->
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.roseStrong,
+                    )
+                }
                 Text(
-                    "停止规则：点下面「结束 SOS」立即停止记录；" +
+                    "危险解除后要亲手点下面「结束 SOS」关闭，不然 SOS " +
+                        "不关闭期间每隔 5 分钟会继续发送前置、后置照片、" +
+                        "屏幕截图和位置等信息，用于家人/警方找人。" +
+                        "发送 SOS 时已立即发前置、后置照片各一张（不录视频）。",
+                    style = MaterialTheme.typography.body2
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = AppColors.roseStrong,
+                )
+                Text(
+                    "停止规则：点下面「结束 SOS」立即停止记录、拍照和截图；" +
                         "剩余轨迹点同步完后通知" +
                         sosTargetText(activeSos, joinedGroups) + "结束。" +
-                        "已同步出去的轨迹对方已经能看到，结束不会撤回。",
+                        "已同步出去的轨迹和照片对方已经能看到，结束不会撤回。",
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.72f),
@@ -1304,6 +1457,10 @@ fun BorrowedSafetyCard(
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
+                        // 结束 SOS 立即停周期拍照/截图（正在传的
+                        // 这一张可传完），迟到的授权不再启动采集。
+                        pendingEvidenceSosId = null
+                        SosEvidenceRecorder.stopEarly()
                         SosTrackController.end(
                             context.applicationContext,
                         )
@@ -1357,6 +1514,13 @@ fun BorrowedSafetyCard(
                         "收尾暂未成功：$error。会自动重试，也可以点下面立即重试。",
                         style = MaterialTheme.typography.body2,
                         color = AppColors.roseStrong,
+                    )
+                }
+                evidenceStatus?.let { status ->
+                    Text(
+                        status,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
                     )
                 }
                 Spacer(Modifier.height(8.dp))

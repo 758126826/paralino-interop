@@ -282,6 +282,15 @@
             android:exported="false"
             android:foregroundServiceType="mediaProjection" />
 
+        <!-- SOS 警方信息包截图：用户系统弹窗同意后保持 projection，
+             SOS 期间每 5 分钟截一张（先打码），常驻通知可停，
+             结束 SOS 即停；口径见 SosEvidenceScreenService。 -->
+        <service
+            android:name=".interop.borrowed.SosEvidenceScreenService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="mediaProjection" />
+
         <service
             android:name=".interop.camera.CameraShareService"
             android:enabled="true"
