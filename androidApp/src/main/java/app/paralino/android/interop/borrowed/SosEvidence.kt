@@ -835,7 +835,7 @@ object SosEvidenceRecorder {
             when (kind) {
                 SosEvidenceKind.SCREENSHOT -> {
                     val jpeg = SosEvidenceScreenService.captureJpeg()
-                        ?: return "$label没截成（截图未授权或已被系统回收）"
+                        ?: return "${label}没截成（截图未授权或已被系统回收）"
                     file.parentFile?.mkdirs()
                     file.writeBytes(jpeg)
                     null
@@ -847,11 +847,11 @@ object SosEvidenceRecorder {
         }
         if (captureError != null) {
             runCatching { file.delete() }
-            return "$label没拍成（$captureError）"
+            return "${label}没拍成（$captureError）"
         }
         if (!file.isFile || file.length() <= 0L) {
             runCatching { file.delete() }
-            return "$label没拍成（没拿到照片数据）"
+            return "${label}没拍成（没拿到照片数据）"
         }
         val client = SosEvidenceClient(context)
         var lastError: String? = null
@@ -862,7 +862,7 @@ object SosEvidenceRecorder {
             ) {
                 is GroupEventResult.Success -> {
                     runCatching { file.delete() }
-                    return "$label已上传"
+                    return "${label}已上传"
                 }
                 is GroupEventResult.Failed -> lastError = result.message
             }
@@ -872,7 +872,7 @@ object SosEvidenceRecorder {
             attempt += 1
             if (stopRequested) break
         }
-        return "$label上传没成功（${lastError ?: "网络问题"}），" +
+        return "${label}上传没成功（${lastError ?: "网络问题"}），" +
             "照片先存在本机缓存"
     }
 
