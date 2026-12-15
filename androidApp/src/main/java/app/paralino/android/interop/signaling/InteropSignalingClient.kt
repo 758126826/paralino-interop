@@ -60,8 +60,25 @@ interface InteropSignalingClient {
         fun onMessage(envelope: SignalingEnvelope)
         fun onError(error: Throwable)
 
-        /** 中继命令队列直达提示（只带 commandId + 类型）：收到后去拉命令本体。 */
-        fun onWakeCommand(commandId: String, typeHint: String?) {}
+        /**
+         * 中继命令队列直达（任务 E）：新 relay 把完整命令记录
+         * [commandJson] 直接推到目标设备已鉴权的在线连接，
+         * 收到即可验签弹窗，不再多一次 HTTP 拉命令往返；
+         * 旧 relay 只带 commandId + 类型时 [commandJson] 为空，
+         * 业务层回退拉取。grant/stop 邮箱与回执同样直推
+         * [grantPayload]/[peerStopPayload]/[receiptStatus]，
+         * 申请方不用等下一轮状态轮询才知道对方已弹窗/已同意。
+         * 直推内容与 HTTP 拉取同一份记录、同一设备令牌门禁，
+         * 业务层照常验签，收到直推不等于已授权。
+         */
+        fun onWakeCommand(
+            commandId: String,
+            typeHint: String?,
+            commandJson: String? = null,
+            grantPayload: String? = null,
+            peerStopPayload: String? = null,
+            receiptStatus: String? = null,
+        ) {}
     }
 
     fun setListener(listener: Listener?)

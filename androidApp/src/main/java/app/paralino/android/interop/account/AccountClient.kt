@@ -51,6 +51,18 @@ import okhttp3.OkHttpClient
  * - POST /account/reset-password-by-email-code {email, emailCode, newPassword}
  *   邮箱账号自助重置；手机号账号仍联系作者处理
  * - POST /account/login {phone? | email?, password, deviceId?} → 同上
+ * - GET /account/me（Bearer 账号令牌）→ 账号资料（脱敏标识、注册/
+ *   最近登录/本机会话开始时间、已登记设备数、singleSession），
+ *   设置页个人账户展示与单设备顶掉校验共用
+ * - POST /account/change-password {currentPassword, newPassword}
+ *   （Bearer 账号令牌）→ 校验当前密码后改密并回新令牌，本机
+ *   会话延续、旧令牌全部失效
+ * - POST /account/logout（Bearer 账号令牌）→ 服务器结束本机
+ *   会话，令牌不可再用
+ * - 单设备登录（任务 C）：同一账号后登录顶掉前面登录，旧令牌
+ *   下次账号请求回 401 session_replaced，上层须提示「已在其他
+ *   设备登录」并清本机会话回登录页；顶掉只失效账号会话，
+ *   设备登记/群组/好友/绑定关系不受影响
  * - POST /account/bind-device {deviceId, deviceName?}（Bearer 账号令牌）
  *   → {deviceId?, bound? / status?}，把本机登记到账号名下
  *   （设备注册；与「绑定对方设备」/bind/＊ 是两回事，勿混淆）
@@ -174,6 +186,42 @@ sealed interface ResetPasswordResult {
 sealed interface AccountBindDeviceResult {
     data class Success(val deviceId: String?, val status: String?) : AccountBindDeviceResult
     data class Failed(val message: String) : AccountBindDeviceResult
+}
+
+/**
+ * 服务器账号资料（GET /account/me，设置页个人账户展示用）。
+ * 标识只有脱敏形式；时间为 epoch 毫秒，服务器未给为 null。
+ */
+data class AccountProfile(
+    val accountId: String?,
+    val kind: AccountIdentifierType?,
+    val phoneTail: String?,
+    val emailMasked: String?,
+    val emailVerified: Boolean?,
+    val createdAtMs: Long?,
+    val lastLoginAtMs: Long?,
+    val passwordChangedAtMs: Long?,
+    /** 本机（唯一）会话开始时间；单设备登录下即最近一次登录。 */
+    val sessionStartedAtMs: Long?,
+    /** 已登记到账号名下的设备数（登记不等于同时登录）。 */
+    val deviceCount: Int?,
+    val singleSession: Boolean,
+)
+
+/** 拉取账号资料结果；[SessionReplaced] 单独成类供上层回登录页。 */
+sealed interface AccountProfileResult {
+    data class Success(val profile: AccountProfile) : AccountProfileResult
+
+    /** 已在其他设备登录，本机令牌被顶掉：提示并回登录页。 */
+    data class SessionReplaced(val message: String) : AccountProfileResult
+    data class Failed(val message: String) : AccountProfileResult
+}
+
+/** 修改密码结果；成功回新会话，上层须落盘替换旧令牌。 */
+sealed interface ChangePasswordResult {
+    data class Success(val session: AccountSession) : ChangePasswordResult
+    data class SessionReplaced(val message: String) : ChangePasswordResult
+    data class Failed(val message: String) : ChangePasswordResult
 }
 
 /**
@@ -347,6 +395,135 @@ class AccountClient(
             )
         }
         return ResetPasswordResult.Success("密码已重置，请用新密码登录")
+    }
+
+    /**
+     * 拉取账号资料（设置页个人账户 + 单设备顶掉校验共用）。
+     * 被顶掉回 [AccountProfileResult.SessionReplaced]，上层提示
+     * 「已在其他设备登录」并清本机会话回登录页；网络错误只回
+     * Failed，不得误判被顶掉而踢用户下线。
+     */
+    suspend fun fetchProfile(session: AccountSession): AccountProfileResult {
+        val http = BillingHttp(
+            serverConfig.copy(authTokenProvider = { session.token }),
+            okHttpClientRef,
+        )
+        val response = try {
+            http.getJson("/account/me")
+        } catch (error: BillingApiException) {
+            return if (error.serverCode == SESSION_REPLACED_CODE) {
+                AccountProfileResult.SessionReplaced(SESSION_REPLACED_MESSAGE)
+            } else {
+                AccountProfileResult.Failed(mapProfileError(error))
+            }
+        }
+        return AccountProfileResult.Success(
+            AccountProfile(
+                accountId = response.stringOrNull("accountId"),
+                kind = when (response.stringOrNull("kind")) {
+                    "phone" -> AccountIdentifierType.PHONE
+                    "email" -> AccountIdentifierType.EMAIL
+                    else -> null
+                },
+                phoneTail = response.stringOrNull("phoneTail"),
+                emailMasked = response.stringOrNull("emailMasked"),
+                emailVerified = response.booleanOrNull("emailVerified"),
+                createdAtMs = normalizeEpochMs(response.longOrNull("createdAt")),
+                lastLoginAtMs = normalizeEpochMs(
+                    response.longOrNull("lastLoginAt"),
+                ),
+                passwordChangedAtMs = normalizeEpochMs(
+                    response.longOrNull("passwordChangedAt"),
+                ),
+                sessionStartedAtMs = normalizeEpochMs(
+                    response.longOrNull("sessionStartedAt"),
+                ),
+                deviceCount = response.longOrNull("deviceCount")
+                    ?.toInt()?.takeIf { it >= 0 },
+                singleSession = response.booleanOrNull("singleSession") ?: true,
+            ),
+        )
+    }
+
+    /**
+     * 修改密码（设置页个人账户-账号安全）：校验当前密码，
+     * 成功回新会话（本机继续登录、旧令牌失效），上层落盘替换；
+     * 当前密码不对、与旧密码相同、格式不对分别中文提示。
+     * 密码只进 POST body，不落盘不记日志。
+     */
+    suspend fun changePassword(
+        session: AccountSession,
+        currentPassword: String,
+        newPassword: String,
+    ): ChangePasswordResult {
+        if (currentPassword.isEmpty()) {
+            return ChangePasswordResult.Failed("请输入当前密码")
+        }
+        validateNewPassword(newPassword)?.let {
+            return ChangePasswordResult.Failed(it)
+        }
+        if (newPassword == currentPassword) {
+            return ChangePasswordResult.Failed("新密码不能和当前密码相同")
+        }
+        val http = BillingHttp(
+            serverConfig.copy(authTokenProvider = { session.token }),
+            okHttpClientRef,
+        )
+        val response = try {
+            http.postJson(
+                "/account/change-password",
+                buildJsonObject {
+                    put("currentPassword", currentPassword)
+                    put("newPassword", newPassword)
+                },
+            )
+        } catch (error: BillingApiException) {
+            return if (error.serverCode == SESSION_REPLACED_CODE) {
+                ChangePasswordResult.SessionReplaced(SESSION_REPLACED_MESSAGE)
+            } else {
+                ChangePasswordResult.Failed(mapChangePasswordError(error))
+            }
+        }
+        // 服务器回新令牌但不回完整标识：沿用本机会话标识落盘，
+        // 脱敏展示与绑定预填不变。
+        return when (
+            val parsed = parseSession(
+                response,
+                session.identifierType,
+                session.phone ?: session.email.orEmpty(),
+            )
+        ) {
+            is AccountAuthResult.Success -> ChangePasswordResult.Success(
+                parsed.session.copy(
+                    phone = parsed.session.phone ?: session.phone,
+                    email = parsed.session.email ?: session.email,
+                    phoneTail = parsed.session.phoneTail ?: session.phoneTail,
+                    emailVerified = parsed.session.emailVerified
+                        ?: session.emailVerified,
+                ),
+            )
+            is AccountAuthResult.Failed -> ChangePasswordResult.Failed(
+                parsed.message,
+            )
+        }
+    }
+
+    /**
+     * 退出登录时通知服务器结束本机会话（令牌不可再用）。
+     * 尽力而为：网络失败/已被顶掉都回 false，上层照常清本机
+     * 会话回登录页，不因服务器没回话卡住退出。
+     */
+    suspend fun logout(session: AccountSession): Boolean {
+        val http = BillingHttp(
+            serverConfig.copy(authTokenProvider = { session.token }),
+            okHttpClientRef,
+        )
+        return try {
+            http.postJson("/account/logout", buildJsonObject {})
+            true
+        } catch (error: BillingApiException) {
+            false
+        }
     }
 
     /**
@@ -559,7 +736,32 @@ class AccountClient(
         else -> "登录失败，请稍后重试"
     }
 
+    private fun mapProfileError(error: BillingApiException): String = when {
+        error.isRateLimited -> "操作太频繁，请稍后再试"
+        error.httpCode == 401 || error.httpCode == 403 ->
+            "登录状态已失效，请重新登录后重试"
+        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
+        else -> "账号信息加载失败，请稍后重试"
+    }
+
+    private fun mapChangePasswordError(error: BillingApiException): String =
+        when {
+            error.serverCode == "password_unchanged" ->
+                "新密码不能和当前密码相同"
+            error.serverCode == "invalid_password" ->
+                "新密码须为 $MIN_PASSWORD_LENGTH-$MAX_PASSWORD_LENGTH 个字符"
+            error.isRateLimited || error.serverCode in LOCKED_CODES ->
+                "尝试次数过多，请稍后再试"
+            error.serverCode in BAD_CREDENTIAL_CODES ||
+                error.httpCode == 401 || error.httpCode == 403 ->
+                "当前密码不正确，请检查后重试"
+            error.serverCode == "network_error" ->
+                "网络连接失败，请检查网络后重试"
+            else -> "修改密码失败，请稍后重试"
+        }
+
     private fun mapBindDeviceError(error: BillingApiException): String = when {
+        error.serverCode == SESSION_REPLACED_CODE -> SESSION_REPLACED_MESSAGE
         error.isRateLimited -> "操作太频繁，请稍后再试"
         error.httpCode == 401 || error.httpCode == 403 ->
             "登录状态已失效，请重新登录后重试"
@@ -568,6 +770,13 @@ class AccountClient(
     }
 
     companion object {
+        /** 单设备顶掉错误码（服务器 401，任务 C）。 */
+        const val SESSION_REPLACED_CODE: String = "session_replaced"
+
+        /** 被顶掉统一提示文案，上层弹窗后回登录页。 */
+        const val SESSION_REPLACED_MESSAGE: String =
+            "该账号已在其他设备登录，本机登录已失效，请重新登录"
+
         /** 新密码最短长度（注册本地预检；服务器规则若更严以服务器文案为准）。 */
         const val MIN_PASSWORD_LENGTH: Int = 8
 
@@ -838,6 +1047,18 @@ class AccountSessionStore(
         check(result.saved) {
             "登录状态保存失败（诊断码 ${result.diagnosticCode ?: "未知"}）"
         }
+    }
+
+    /**
+     * 替换会话但保持原「记住账号」勾选状态（修改密码回新令牌
+     * 时用）：未勾选的会话不能因改密变成冷启动自动登录。
+     */
+    @Synchronized
+    fun savePreservingRememberMe(
+        session: AccountSession,
+    ): AccountSessionSaveResult {
+        val rememberMe = loadStored()?.second ?: true
+        return saveWithResult(session, rememberMe)
     }
 
     private fun commitSession(encoded: String) {

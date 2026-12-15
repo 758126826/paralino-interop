@@ -14,7 +14,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.paralino.android.interop.notification.FenceAlarmPrefs
 import app.paralino.android.interop.notification.NotificationCategory
-import app.paralino.android.interop.notification.NotificationChannelPrefs
+import app.paralino.android.interop.notification.QuietHoursPrefs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -166,13 +166,14 @@ object BorrowedNotifier {
         kind: BorrowedEventKind,
     ) {
         val appContext = context.applicationContext
-        // 通知设置逐项开关：SOS 与到达/离开分开判定，关了不弹。
+        // 通知设置逐项开关 + 勿扰时段：SOS 豁免勿扰照常弹，
+        // 到达/离开在勿扰时段内不弹（事件仍进主页卡）。
         val category = if (isSos) {
             NotificationCategory.SOS
         } else {
             NotificationCategory.PLACE_EVENTS
         }
-        if (!NotificationChannelPrefs.isEnabled(appContext, category)) return
+        if (!QuietHoursPrefs.shouldNotify(appContext, category)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 appContext, Manifest.permission.POST_NOTIFICATIONS,

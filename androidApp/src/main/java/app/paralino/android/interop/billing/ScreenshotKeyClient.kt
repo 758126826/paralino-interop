@@ -25,7 +25,7 @@ import okhttp3.OkHttpClient
  *   screenshotId 须匹配 [A-Za-z0-9_-]{8,128}（本客户端用 UUID）；
  *   keyBase64 解码后恰 32 字节。201 新托管 / 200 幂等重复托管，
  *   两者都算成功。被截手机在免费截屏 + 对方同意保存时直传托管密钥；
- *   requesterDeviceId 为观看方设备（付费后申请释放的设备）。
+ *   requesterDeviceId 为观看方设备（申请释放的受益设备）。
  *   已确认契约（relay 已实现）：escrow 令牌设备 = 托管方
  *   （被截方），requesterDeviceId 为受益设备（观看方），两者不
  *   要求一致，被截方直传不会被 device_mismatch 拒绝；release 时
@@ -34,13 +34,13 @@ import okhttp3.OkHttpClient
  *   200、同受益方换密钥 409、不同受益方 403。接线给
  *   [deviceTokenProvider] 供本机设备令牌即可（escrow 在被截方
  *   供被截方令牌，release 在观看方供观看方令牌）。
- * - POST /screenshot/key/release {screenshotId, deviceId, entitlementToken}
- *   观看方付费后申请：服务器校验权益令牌（签名/功能/过期/撤销）与
- *   设备绑定，通过返回 200 {keyBase64, releasedAt, expiresAt,
- *   releaseCount}；未付费 403、托管过期 410、未知 screenshotId 404、
- *   设备不一致 401/403 device_mismatch。本客户端以
- *   [BillingApiException] 抛出（httpCode 区分），调用方据此保留半屏：
- *   403 提示付费，410/404 说明完整图已无法解锁，不得重试轰炸。
+ * - POST /screenshot/key/release {screenshotId, deviceId, entitlementToken?}
+ *   阶段45-A 截屏不收费：服务器只校验设备令牌与受益方一致，
+ *   不再要求付费权益；entitlementToken 可选带上兼容旧 relay。
+ *   通过返回 200 {keyBase64, releasedAt, expiresAt, releaseCount}；
+ *   托管过期 410、未知 screenshotId 404、设备不一致
+ *   401/403 device_mismatch。本客户端以 [BillingApiException]
+ *   抛出（httpCode 区分），调用方据此保留半屏。
  *
  * 安全：
  * - 密钥与权益令牌只放 POST body 走 https，不进 URL、不写日志、不落盘；
@@ -73,8 +73,8 @@ class ScreenshotKeyClient(
     )
 
     /**
-     * 托管完整图密钥（被截方调用）。成功返回 Unit；
-     * 失败抛 [BillingApiException]，截屏管线据此丢弃密文只发半屏。
+     * 托管完整图密钥（旧半屏方案兼容保留）。成功返回 Unit；
+     * 失败抛 [BillingApiException]，截屏管线据此丢弃密文只发预览。
      * [accountId] 可空：有账号体系时传观看方账号，服务器据此绑定权益。
      */
     suspend fun escrowKey(
@@ -100,28 +100,28 @@ class ScreenshotKeyClient(
     }
 
     /**
-     * 申请释放完整图密钥（观看方付费后调用）。
-     * [entitlementToken] 必须是验签通过的权益令牌原文
-     * （EntitlementStore.loadRawTokenForServerCall），服务器再验一次。
-     * 未付费/令牌无效抛 httpCode=403 的 [BillingApiException]；
+     * 申请释放完整图密钥（受益观看方调用，不要求付费）。
+     * [entitlementToken] 可空：有验签权益时带上兼容旧 relay，
+     * 新 relay 不校验它，只认设备令牌与受益方一致。
      * 成功返回 32 字节密钥，调用方解密后立即清零。
      */
     suspend fun releaseKey(
         screenshotId: String,
         deviceId: String,
-        entitlementToken: String,
+        entitlementToken: String? = null,
     ): ByteArray {
         require(SCREENSHOT_ID_PATTERN.matches(screenshotId)) {
             "screenshotId 须为 8-128 位字母/数字/下划线/连字符"
         }
         require(deviceId.isNotBlank()) { "deviceId 不能为空" }
-        require(entitlementToken.isNotBlank()) { "entitlementToken 不能为空" }
         val response = http.postJson(
             "/screenshot/key/release",
             buildJsonObject {
                 put("screenshotId", screenshotId)
                 put("deviceId", deviceId)
-                put("entitlementToken", entitlementToken)
+                if (!entitlementToken.isNullOrBlank()) {
+                    put("entitlementToken", entitlementToken)
+                }
             },
         )
         val keyBase64 = response.stringOrNull("keyBase64")

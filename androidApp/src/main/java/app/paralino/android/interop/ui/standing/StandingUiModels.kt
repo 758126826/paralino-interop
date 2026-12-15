@@ -120,13 +120,15 @@ val InteropFeature.standingSwitchSubtitle: String
     get() = "$description · ${standingSystemDialogKind.hint}"
 
 // ---------------------------------------------------------------------------
-// 有效期三档 / 时间段 / 授权状态
+// 有效期档位（含临时共享短档）/ 时间段 / 授权状态
 // ---------------------------------------------------------------------------
 
 /**
- * 常设授权有效期三档。[durationMillis] 供接入层生成到期时刻；
- * UNTIL_REVOKED 为 null = 不设到期、直至撤销（「长期有效」的落点，
- * 但页面必须同时明示随时可撤销）。
+ * 常设授权有效期档位。[durationMillis] 供接入层生成到期时刻；
+ * 临时共享短档（1 小时/24 小时/7 天，任务 G 第 9 条）到点自动
+ * 过期、回到逐次确认，不用记得手动撤销；UNTIL_REVOKED 为
+ * null = 不设到期、直至撤销（「长期有效」的落点，但页面必须
+ * 同时明示随时可撤销）。
  */
 enum class StandingValidityOption(
     val label: String,
@@ -134,6 +136,24 @@ enum class StandingValidityOption(
     val durationMillis: Long?,
     val wireName: String,
 ) {
+    ONE_HOUR(
+        label = "临时 1 小时",
+        description = "临时共享：1 小时后自动过期，过期后对方再请求要重新经你同意",
+        durationMillis = 60L * 60 * 1000,
+        wireName = "1h",
+    ),
+    ONE_DAY(
+        label = "临时 24 小时",
+        description = "临时共享：24 小时后自动过期，过期后对方再请求要重新经你同意",
+        durationMillis = 24L * 60 * 60 * 1000,
+        wireName = "24h",
+    ),
+    SEVEN_DAYS(
+        label = "临时 7 天",
+        description = "临时共享：7 天后自动过期，到期前会提醒续期",
+        durationMillis = 7L * 24 * 60 * 60 * 1000,
+        wireName = "7d",
+    ),
     THIRTY_DAYS(
         label = "30 天",
         description = "30 天后自动过期，到期前会提醒续期",
@@ -215,13 +235,24 @@ fun resolveStandingStatus(
     expiresAtMillis: Long?,
     revokedAtMillis: Long?,
     nowMillis: Long,
-): StandingGrantStatus = when {
-    revokedAtMillis != null -> StandingGrantStatus.REVOKED
-    expiresAtMillis != null && expiresAtMillis <= nowMillis -> StandingGrantStatus.EXPIRED
-    expiresAtMillis != null &&
-        expiresAtMillis - nowMillis <= STANDING_EXPIRING_SOON_MILLIS ->
-        StandingGrantStatus.EXPIRING_SOON
-    else -> StandingGrantStatus.ACTIVE
+    totalDurationMillis: Long? = null,
+): StandingGrantStatus {
+    // 临时短档（1 小时/24 小时/7 天）「即将到期」按总时长
+    // 四分之一封顶，避免一开通就标即将到期；长档仍到期前 7 天。
+    val soonThreshold = if (totalDurationMillis != null) {
+        minOf(STANDING_EXPIRING_SOON_MILLIS, totalDurationMillis / 4)
+    } else {
+        STANDING_EXPIRING_SOON_MILLIS
+    }
+    return when {
+        revokedAtMillis != null -> StandingGrantStatus.REVOKED
+        expiresAtMillis != null && expiresAtMillis <= nowMillis ->
+            StandingGrantStatus.EXPIRED
+        expiresAtMillis != null &&
+            expiresAtMillis - nowMillis <= soonThreshold ->
+            StandingGrantStatus.EXPIRING_SOON
+        else -> StandingGrantStatus.ACTIVE
+    }
 }
 
 /** 到期倒计时文案，如「还剩 23 天」/「还剩 5 小时」/「长期有效」/「已过期」。 */

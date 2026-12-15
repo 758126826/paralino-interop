@@ -188,9 +188,16 @@ internal class BillingHttp(
     companion object {
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
-        fun defaultClient(): OkHttpClient =
+        /**
+         * 全进程共享一个 OkHttpClient（任务 E）：此前每次构造
+         * BillingHttp/各客户端都新建 OkHttpClient，连接池随之
+         * 丢弃，经隧道到 relay 的每个请求都要重新 TCP+TLS
+         * 握手，申请/拉命令/回执每一步都多等一轮握手。
+         * 共享后同 host 请求复用 keep-alive 连接，只剩往返本身。
+         * 超时口径不变（阶段 F 快速失败：连接 8s/读 12s/写 8s）。
+         */
+        private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
-                // 阶段 F 快速失败：连接 8s/读 12s/写 8s，超时给中文提示。
                 .connectTimeout(
                     app.paralino.android.interop.extras.SpeedPolicy.HTTP_CONNECT_SECONDS,
                     TimeUnit.SECONDS,
@@ -204,6 +211,9 @@ internal class BillingHttp(
                     TimeUnit.SECONDS,
                 )
                 .build()
+        }
+
+        fun defaultClient(): OkHttpClient = sharedClient
     }
 }
 

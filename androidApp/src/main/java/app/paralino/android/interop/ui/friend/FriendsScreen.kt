@@ -43,6 +43,8 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.chat.ChatPinStore
+import app.paralino.android.interop.chat.ChatPinning
 import app.paralino.android.interop.friend.FriendList
 import app.paralino.android.interop.friend.FriendPeer
 import app.paralino.android.interop.friend.FriendRelationship
@@ -86,6 +88,14 @@ fun FriendsScreen(
     var searched by remember { mutableStateOf(false) }
     var removeTarget by remember { mutableStateOf<FriendPeer?>(null) }
     var blockTarget by remember { mutableStateOf<FriendPeer?>(null) }
+    // 好友置顶（任务 F）：本机顺序按 accountId 记，
+    // 置顶好友排列表最前，不改服务器好友关系。
+    val pinStore = remember(context) {
+        ChatPinStore(context.applicationContext)
+    }
+    var pinnedFriends by remember {
+        mutableStateOf(pinStore.pinnedFriends())
+    }
 
     fun showMessage(text: String, isError: Boolean) {
         message = text
@@ -370,7 +380,9 @@ fun FriendsScreen(
                 loading -> FriendHint("正在加载…")
                 list.friends.isEmpty() ->
                     FriendHint("还没有好友。先在上方搜索对方手机号/邮箱添加，对方同意后出现在这里。")
-                else -> list.friends.forEach { friend ->
+                else -> ChatPinning.pinnedFirst(
+                    list.friends, pinnedFriends,
+                ) { it.accountId }.forEach { friend ->
                     FriendRow(
                         friend = friend,
                         busy = busy,
@@ -394,6 +406,11 @@ fun FriendsScreen(
                         },
                         onRemove = { removeTarget = friend },
                         onBlock = { blockTarget = friend },
+                        pinned = friend.accountId in pinnedFriends,
+                        onTogglePin = {
+                            pinnedFriends = pinStore
+                                .toggleFriend(friend.accountId)
+                        },
                     )
                     Spacer(Modifier.height(10.dp))
                 }
@@ -581,6 +598,8 @@ private fun FriendRow(
     onClick: () -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
+    pinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -596,7 +615,8 @@ private fun FriendRow(
                     ),
                 )
                 Text(
-                    text = friend.maskedIdentifier + " · " + when {
+                    text = friend.maskedIdentifier +
+                        (if (pinned) " · 已置顶" else "") + " · " + when {
                         friend.deviceId == null -> "暂无登录设备"
                         friend.online -> "在线"
                         else -> "离线（申请会先送到服务器，对方上线后收到）"
@@ -617,6 +637,9 @@ private fun FriendRow(
         }
         Spacer(Modifier.height(6.dp))
         Row {
+            TextButton(onClick = onTogglePin, enabled = !busy) {
+                Text(if (pinned) "取消置顶" else "置顶")
+            }
             TextButton(onClick = onRemove, enabled = !busy) { Text("删除好友") }
             TextButton(onClick = onBlock, enabled = !busy) { Text("拉黑") }
         }

@@ -19,7 +19,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -77,29 +76,6 @@ fun PaidLockBadge(modifier: Modifier = Modifier) {
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
                 color = interopGoldContent(),
-            ),
-            maxLines = 1,
-        )
-    }
-}
-
-/** 免费半屏角标：截屏未付费不锁定，标注「免费半屏」（右半显示、左半马赛克）。 */
-@Composable
-fun FreeHalfCaptureBadge(modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .semantics { contentDescription = "免费半屏截屏，付费解锁完整截屏" }
-            .clip(RoundedCornerShape(percent = 50))
-            .background(AppColors.accent.copy(alpha = 0.16f))
-            .padding(horizontal = 8.dp, vertical = 4.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = "免费半屏",
-            style = MaterialTheme.typography.caption.copy(
-                fontSize = 11.sp,
-                fontWeight = FontWeight.Bold,
-                color = interopAccentContent(),
             ),
             maxLines = 1,
         )

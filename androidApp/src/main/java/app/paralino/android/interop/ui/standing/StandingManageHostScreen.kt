@@ -226,12 +226,20 @@ private fun StandingGrant.toSummary(): StandingGrantSummary {
         grantId = grantId,
         deviceId = granteeDeviceId,
         deviceName = "成员设备 ···" + granteeDeviceId.takeLast(6),
-        status = resolveStandingStatus(expiresAt, revokedAt, now),
+        status = resolveStandingStatus(
+            expiresAt,
+            revokedAt,
+            now,
+            totalDurationMillis = validity.durationMs,
+        ),
         enabledFeatures = scopes.mapNotNull {
             InteropFeature.fromWireName(it.wireName)
         },
         saveAllowed = saveAllowed,
         validity = when (validity) {
+            StandingValidity.HOUR_1 -> StandingValidityOption.ONE_HOUR
+            StandingValidity.HOURS_24 -> StandingValidityOption.ONE_DAY
+            StandingValidity.DAYS_7 -> StandingValidityOption.SEVEN_DAYS
             StandingValidity.DAYS_30 -> StandingValidityOption.THIRTY_DAYS
             StandingValidity.DAYS_90 -> StandingValidityOption.NINETY_DAYS
             StandingValidity.UNTIL_REVOKED -> StandingValidityOption.UNTIL_REVOKED
@@ -251,6 +259,9 @@ private fun StandingGrant.toSummary(): StandingGrantSummary {
 }
 
 private fun StandingValidityOption.toCoreValidity(): StandingValidity = when (this) {
+    StandingValidityOption.ONE_HOUR -> StandingValidity.HOUR_1
+    StandingValidityOption.ONE_DAY -> StandingValidity.HOURS_24
+    StandingValidityOption.SEVEN_DAYS -> StandingValidity.DAYS_7
     StandingValidityOption.THIRTY_DAYS -> StandingValidity.DAYS_30
     StandingValidityOption.NINETY_DAYS -> StandingValidity.DAYS_90
     StandingValidityOption.UNTIL_REVOKED -> StandingValidity.UNTIL_REVOKED

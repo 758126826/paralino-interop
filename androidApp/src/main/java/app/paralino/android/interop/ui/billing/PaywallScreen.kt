@@ -71,7 +71,6 @@ import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
-import app.paralino.android.interop.screen.ScreenshotEscrowCopy
 import app.paralino.android.interop.ui.ContactWechatLink
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
@@ -87,7 +86,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
-* 付费墙页（第六阶段 C 组）：摄像头 / 屏幕功能 ¥50 一次性解锁（截屏免费半屏）。
+* 付费墙页（第六阶段 C 组）：完整功能 ¥50 一次性解锁（截屏不收费、完整显示）。
 *
 * 无状态 Composable：状态经 [PaywallUiState] 下发，动作经 [PaywallActions]
 * 上报；主开通路径为个人收款码 + 交易单号提交自动开通（事后核查、
@@ -264,7 +263,7 @@ color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 )
  } else {
 Spacer(Modifier.height(14.dp))
-InvitePriceBreakdown(discount = state.inviteDiscount)
+InvitePriceBreakdown(discount = state.inviteDiscount, actions = actions)
 }
 if (state.config.inviteEntryEnabled) {
 Spacer(Modifier.height(14.dp))
@@ -292,10 +291,10 @@ style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
 )
 Text(
 text = if (state.inviteDiscount.isFreeActivate) {
-"已邀 ${state.inviteDiscount.invitedCount}/25 人，已减满 ¥50，可免费开通"
+"已邀 ${state.inviteDiscount.progressCount}/25 人，已减满 ¥50，可免费开通"
 } else if (state.inviteDiscount.hasDiscount) {
-"已邀 ${state.inviteDiscount.invitedCount}/25 人，已减 " +
-"${state.inviteDiscount.discountText}，邀满 25 人免费开通"
+"已邀 ${state.inviteDiscount.progressCount}/25 人，已减 " +
+"${state.inviteDiscount.discountText}，还差 ${state.inviteDiscount.invitesToFree} 人免费开通"
 } else {
 "邀请一人减 ¥2，邀满 25 人免费开通"
 },
@@ -323,14 +322,14 @@ style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(4.dp))
 Text(
-text = "未付费：相册看前10张、摄像头/屏幕流畅档、截屏半屏、麦克风锁定；位置、应用情况免费。付费后全部放开。",
+text = "未付费：相册解锁后显示全部照片、摄像头/屏幕流畅档、麦克风锁定；截屏完整显示，位置、应用情况免费。付费后全部放开。",
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
 )
 Spacer(Modifier.height(14.dp))
 
-// 解锁项说明（麦克风/相册全量/自由选档/完整截屏，文案与面板一致）
+// 解锁项说明（麦克风/相册全量/自由选档，文案与面板一致）
 Column(
 modifier = Modifier
 .fillMaxWidth()
@@ -364,20 +363,13 @@ Column(modifier = Modifier.weight(1f)) {
 Text(
 text = when (feature) {
 app.paralino.android.interop.ui.InteropFeature.SCREEN_LIVE -> "实时屏幕"
-app.paralino.android.interop.ui.InteropFeature.SCREEN_CAPTURE -> "完整截屏"
 else -> feature.title
 },
 style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(2.dp))
 Text(
-text = if (feature == app.paralino.android.interop.ui.InteropFeature.SCREEN_CAPTURE) {
-"未付费可免费截屏，只显示右半边、左半边马赛克；付费后完整显示。" +
-ScreenshotEscrowCopy.PAYWALL_SELLING_POINT +
-"。对方同意与系统弹窗照常，验证码等敏感内容屏蔽永久生效。"
-} else {
-feature.consentDetail
-},
+text = feature.consentDetail,
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 lineHeight = 18.sp,
@@ -1444,7 +1436,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "一次性解锁完整功能：麦克风、相册全部照片、摄像头/屏幕自由选清晰度、完整截屏，长期有效，没有自动续费。" +
+            text = "一次性解锁完整功能：麦克风、相册全部照片、摄像头/屏幕自由选清晰度，长期有效，没有自动续费。" +
                 "付款前请核对金额为应付 ${state.inviteDiscount.payableText}。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
@@ -2060,6 +2052,22 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
             enabled = state.canSubmitClaim,
             modifier = Modifier.fillMaxWidth(),
         )
+        if (!state.inviteDiscount.isReady) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = if (state.inviteDiscount.isLoading) {
+                    "正在刷新邀请减免，确认最新应付后才能提交交易单号。"
+                } else {
+                    "邀请减免加载失败，应付金额未确认，暂不能提交交易单号；" +
+                        "请点上方「刷新邀请减免」重试，勿按猜测金额付款。"
+                },
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+            )
+        }
         if (state.claimTradeNoInput.isNotEmpty() &&
             normalizeTradeNoInput(state.claimTradeNoInput).length < TRADE_NO_MIN_LENGTH
         ) {
@@ -2174,7 +2182,13 @@ private fun FreeActivateSection(state: PaywallUiState, actions: PaywallActions) 
  * 免费开通；无减免时减免行显示 ¥0，公式同样成立。
  */
 @Composable
-private fun InvitePriceBreakdown(discount: InviteDiscountUiState) {
+private fun InvitePriceBreakdown(
+    discount: InviteDiscountUiState,
+    actions: PaywallActions,
+) {
+    var detailsExpanded by remember(discount.details.size) {
+        mutableStateOf(discount.details.size in 1..5)
+    }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "原价 ${discount.baseText} - 邀请减免 ${discount.discountText}" +
@@ -2182,7 +2196,8 @@ private fun InvitePriceBreakdown(discount: InviteDiscountUiState) {
                 if (discount.isFreeActivate) {
                     "（已邀满 25 人，免费开通）"
                 } else {
-                    "（已邀 ${discount.invitedCount}/25 人，邀满 25 人免费）"
+                    "（已邀 ${discount.progressCount}/25 人，" +
+                        "还差 ${discount.invitesToFree} 人免费）"
                 },
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.SemiBold,
@@ -2193,10 +2208,140 @@ private fun InvitePriceBreakdown(discount: InviteDiscountUiState) {
         Spacer(Modifier.height(6.dp))
         InvitePriceRow(label = "原价", value = discount.baseText)
         InvitePriceRow(
-            label = "邀请减免（已邀 ${discount.invitedCount}/25 人）",
-            value = "-${discount.discountText}",
+            label = "已邀达标好友（每人减 ¥2）",
+            value = "${discount.invitedCount} 人",
         )
+        if (discount.pendingCount > 0) {
+            InvitePriceRow(
+                label = "已注册待完成配对（达标后每人再减 ¥2）",
+                value = "${discount.pendingCount} 人",
+            )
+        }
+        if (discount.disqualifiedCount > 0) {
+            InvitePriceRow(
+                label = "不计入减免",
+                value = "${discount.disqualifiedCount} 人",
+            )
+        }
+        InvitePriceRow(label = "已减金额", value = "-${discount.discountText}")
         InvitePriceRow(label = "应付金额", value = discount.payableText, bold = true)
+        InvitePriceRow(
+            label = "还差几人免费开通",
+            value = if (discount.isFreeActivate) {
+                "已可免费开通"
+            } else {
+                "还差 ${discount.invitesToFree} 人"
+            },
+        )
+        Spacer(Modifier.height(8.dp))
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Text(
+                text = if (discount.details.isEmpty()) {
+                    "邀请明细：暂无好友通过你的邀请码注册"
+                } else {
+                    "邀请明细（脱敏，共 ${discount.totalInvitedCount} 人）"
+                },
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            if (discount.details.isNotEmpty()) {
+                Text(
+                    text = if (detailsExpanded) "收起" else "查看",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.5.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = interopAccentContent(),
+                    ),
+                    modifier = Modifier
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { detailsExpanded = !detailsExpanded }
+                        .padding(horizontal = 8.dp),
+                )
+            }
+            Text(
+                text = if (discount.isLoading) "刷新中…" else "刷新邀请减免",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = interopAccentContent(),
+                ),
+                modifier = Modifier
+                    .heightIn(min = 48.dp)
+                    .clip(RoundedCornerShape(8.dp))
+                    .clickable(enabled = !discount.isLoading) {
+                        actions.onRefreshInviteDiscount()
+                    }
+                    .padding(horizontal = 8.dp),
+            )
+        }
+        if (detailsExpanded) {
+            discount.details.forEach { detail ->
+                InviteDetailRow(detail = detail)
+            }
+            if (discount.totalInvitedCount > discount.details.size) {
+                Text(
+                    text = "明细只显示最近 ${discount.details.size} 条，" +
+                        "共 ${discount.totalInvitedCount} 人，人数与减免以服务器统计为准。",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+        }
+        Text(
+            text = "好友填你的邀请码注册并完成配对后计入达标，每增加一位应付同步减少 ¥2；" +
+                "提交交易单号前会再刷新一次，付款金额须等于最新应付才能开通。",
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.sp,
+                lineHeight = 17.sp,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+        )
+    }
+}
+
+/** 一条脱敏邀请明细：脱敏标签 + 状态 + 注册/达标日期，不含对方账号信息。 */
+@Composable
+private fun InviteDetailRow(detail: InviteDetailUiItem) {
+    val dateMs = detail.qualifiedAtMs ?: detail.boundAtMs
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = detail.maskedLabel,
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            if (dateMs != null) {
+                Text(
+                    text = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA).format(Date(dateMs)),
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+        }
+        Text(
+            text = detail.statusText,
+            style = MaterialTheme.typography.body2.copy(
+                fontSize = 12.5.sp,
+                fontWeight = FontWeight.SemiBold,
+                color = interopAccentContent(),
+            ),
+        )
     }
 }
 
@@ -2240,6 +2385,22 @@ private fun PaywallPreviewInviteDiscount() {
                     entitlement = PaywallEntitlement.NotOwned,
                     inviteDiscount = InviteDiscountUiState(
                         invitedCount = 5,
+                        totalInvitedCount = 6,
+                        pendingCount = 1,
+                        details = listOf(
+                            InviteDetailUiItem(
+                                maskedLabel = "好友 A1B2",
+                                status = "bound",
+                                boundAtMs = 1765670400000L,
+                            ),
+                            InviteDetailUiItem(
+                                maskedLabel = "好友 C3D4",
+                                status = "qualified",
+                                boundAtMs = 1765584000000L,
+                                qualifiedAtMs = 1765670400000L,
+                                rewardFen = 200L,
+                            ),
+                        ),
                         availableDiscountFen = 1000L,
                         payableFen = 4000L,
                     ),

@@ -50,13 +50,19 @@ import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
+import app.paralino.android.interop.ui.billing.InviteDetailUiItem
 import app.paralino.android.interop.ui.billing.PAYWALL_PRICE_TEXT
 import app.paralino.android.interop.ui.billing.formatFenText
 import app.paralino.android.interop.ui.interopAccentContent
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
+import app.paralino.core.utils.MY_LOVE_DOWNLOAD_URL
+import app.paralino.core.utils.myLoveShareText
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * 邀请好友减免页（My Love 付费 ¥50 的邀请减免）。
@@ -95,8 +101,16 @@ sealed interface InviteLoadState {
     data class Loaded(
         /** 我的邀请码（服务器原样，复制 / 分享用此值）。 */
         val myCode: String,
-        /** 已邀请成功人数（对方完成配对后计入）。 */
+        /** 已达标人数（对方完成配对后计入，每人减 ¥2）；进度用此值。 */
         val invitedCount: Int = 0,
+        /** 绑定总数（含待配对与不计入）。 */
+        val totalInvitedCount: Int = 0,
+        /** 已注册待完成配对人数（暂未减免）。 */
+        val pendingCount: Int = 0,
+        /** 不计入人数。 */
+        val disqualifiedCount: Int = 0,
+        /** 脱敏邀请明细（新注册在前）。 */
+        val details: List<InviteDetailUiItem> = emptyList(),
         /** 可用减免分，0 = 暂无减免。 */
         val availableDiscountFen: Long = 0L,
         /** 应付分（原价 ¥50 减减免，钳制 0..5000；0 = 可免费开通）。 */
@@ -106,6 +120,18 @@ sealed interface InviteLoadState {
         val hasBoundInviter: Boolean = false,
     ) : InviteLoadState {
         val hasDiscount: Boolean get() = availableDiscountFen > 0
+
+        /** 进度展示人数钳制到 25。 */
+        val progressCount: Int
+            get() = invitedCount.coerceIn(0, INVITE_FREE_ACTIVATE_COUNT)
+
+        /** 还差几位达标好友免费开通（按当前应付推算，每人减 ¥2）。 */
+        val invitesToFree: Int
+            get() = if (payableFen <= 0L) {
+                0
+            } else {
+                ((payableFen + 199L) / 200L).toInt()
+            }
     }
 
     data class Failed(val message: String) : InviteLoadState
@@ -229,6 +255,8 @@ fun InviteScreen(
                 Spacer(Modifier.height(16.dp))
                 InviteStatsCard(load = load)
                 Spacer(Modifier.height(16.dp))
+                InviteDetailsCard(load = load)
+                Spacer(Modifier.height(16.dp))
                 InviteRulesCard()
                 Spacer(Modifier.height(16.dp))
                 InviteCodeInputSection(state = state, actions = actions)
@@ -271,7 +299,7 @@ private fun InviteBindDistinctionBanner() {
     }
 }
 
-/** 我的邀请码卡：大字展示 + 一键复制 + 系统分享。 */
+/** 我的邀请码卡：大字展示 + 一键复制 + 系统分享 + 下载链接明示可复制。 */
 @Composable
 private fun MyInviteCodeCard(code: String) {
     val context = LocalContext.current
@@ -340,6 +368,46 @@ private fun MyInviteCodeCard(code: String) {
                 modifier = Modifier.weight(1f),
             )
         }
+        Spacer(Modifier.height(12.dp))
+        // 下载链接明示可复制（任务 H）：点按整行复制链接，
+        // 与「分享给好友」文案里的链接是同一个。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .border(
+                    1.dp,
+                    AppColors.accent.copy(alpha = 0.35f),
+                    RoundedCornerShape(14.dp),
+                )
+                .clickable { copyDownloadUrl(context) }
+                .padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Icon(
+                painter = CoreAppIcons.ContentCopy.asPainterResource(),
+                contentDescription = "复制下载链接",
+                modifier = Modifier.size(20.dp),
+                tint = interopAccentContent(),
+            )
+            Spacer(Modifier.width(10.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "下载链接（点按复制，分享文案已含此链接）",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.5.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+                Text(
+                    text = MY_LOVE_DOWNLOAD_URL,
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        color = interopAccentContent(),
+                    ),
+                )
+            }
+        }
     }
 }
 
@@ -356,7 +424,7 @@ private fun InviteStatsCard(load: InviteLoadState.Loaded) {
         Row(modifier = Modifier.fillMaxWidth()) {
             InviteStatCell(
                 label = "邀请进度",
-                value = "${load.invitedCount} / $INVITE_FREE_ACTIVATE_COUNT 人",
+                value = "${load.progressCount} / $INVITE_FREE_ACTIVATE_COUNT 人",
                 modifier = Modifier.weight(1f),
             )
             InviteStatCell(
@@ -377,14 +445,23 @@ private fun InviteStatsCard(load: InviteLoadState.Loaded) {
                     "已邀 ${load.invitedCount}/$INVITE_FREE_ACTIVATE_COUNT 人，" +
                         "已减满 $PAYWALL_PRICE_TEXT，应付 ¥0，去付费墙点「免费开通」即可。"
                 load.hasDiscount ->
-                    "已邀 ${load.invitedCount}/$INVITE_FREE_ACTIVATE_COUNT 人，" +
-                        "原价 $PAYWALL_PRICE_TEXT，已减 ${formatFenText(load.availableDiscountFen)}，" +
-                        "付费时按应付 ${formatFenText(load.payableFen)} 付款；" +
-                        "邀满 $INVITE_FREE_ACTIVATE_COUNT 人免费开通。"
+                    "已邀达标 ${load.invitedCount} 人" +
+                        (if (load.pendingCount > 0) {
+                            "，另有 ${load.pendingCount} 人已注册待完成配对"
+                        } else {
+                            ""
+                        }) +
+                        "；原价 $PAYWALL_PRICE_TEXT，已减 ${formatFenText(load.availableDiscountFen)}，" +
+                        "付费时按应付 ${formatFenText(load.payableFen)} 付款，" +
+                        "还差 ${load.invitesToFree} 人免费开通。"
                 else ->
-                    "已邀 ${load.invitedCount}/$INVITE_FREE_ACTIVATE_COUNT 人，暂无减免。" +
-                        "邀请好友完成配对后，每人减 $INVITE_DISCOUNT_PER_PERSON_TEXT，" +
-                        "邀满 $INVITE_FREE_ACTIVATE_COUNT 人免费开通。"
+                    "已邀达标 ${load.invitedCount} 人" +
+                        (if (load.pendingCount > 0) {
+                            "，另有 ${load.pendingCount} 人已注册待完成配对，达标后每人减 $INVITE_DISCOUNT_PER_PERSON_TEXT"
+                        } else {
+                            "，暂无减免"
+                        }) +
+                        "。还差 ${load.invitesToFree} 人免费开通。"
             },
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
@@ -414,6 +491,84 @@ private fun InviteStatCell(label: String, value: String, modifier: Modifier = Mo
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             ),
         )
+    }
+}
+
+/**
+ * 脱敏邀请明细：每位通过邀请码注册的好友一行（脱敏标签 + 状态 +
+ * 日期），不展示对方账号/设备信息；新注册在前。
+ */
+@Composable
+private fun InviteDetailsCard(load: InviteLoadState.Loaded) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(20.dp))
+            .background(MaterialTheme.colors.surface)
+            .padding(20.dp),
+    ) {
+        Text(
+            text = "邀请明细（脱敏，共 ${load.totalInvitedCount} 人）",
+            style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
+        )
+        Spacer(Modifier.height(8.dp))
+        if (load.details.isEmpty()) {
+            Text(
+                text = "暂无好友通过你的邀请码注册。好友注册并完成配对后，" +
+                    "这里会逐条显示，应付同步减少 $INVITE_DISCOUNT_PER_PERSON_TEXT。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    lineHeight = 18.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                ),
+            )
+        } else {
+            load.details.forEach { detail ->
+                val dateMs = detail.qualifiedAtMs ?: detail.boundAtMs
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = detail.maskedLabel,
+                            style = MaterialTheme.typography.body2.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        if (dateMs != null) {
+                            Text(
+                                text = SimpleDateFormat("yyyy-MM-dd", Locale.CHINA)
+                                    .format(Date(dateMs)),
+                                style = MaterialTheme.typography.body2.copy(
+                                    fontSize = 12.sp,
+                                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                                ),
+                            )
+                        }
+                    }
+                    Text(
+                        text = detail.statusText,
+                        style = MaterialTheme.typography.body2.copy(
+                            fontSize = 12.5.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = interopAccentContent(),
+                        ),
+                    )
+                }
+            }
+            if (load.totalInvitedCount > load.details.size) {
+                Text(
+                    text = "明细只显示最近 ${load.details.size} 条，人数与减免以服务器统计为准。",
+                    style = MaterialTheme.typography.body2.copy(
+                        fontSize = 12.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+        }
     }
 }
 
@@ -628,11 +783,24 @@ private fun copyInviteCode(context: Context, code: String) {
     Toast.makeText(context, "邀请码已复制", Toast.LENGTH_SHORT).show()
 }
 
-/** 系统分享邀请文案（只承诺邀请方减免，不虚构被邀请人优惠）。 */
+/** 一键复制下载链接到剪贴板并 Toast 反馈。 */
+private fun copyDownloadUrl(context: Context) {
+    val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
+    if (clipboard == null) {
+        Toast.makeText(context, "复制失败，请长按链接手动复制", Toast.LENGTH_SHORT).show()
+        return
+    }
+    clipboard.setPrimaryClip(ClipData.newPlainText("My Love 下载链接", MY_LOVE_DOWNLOAD_URL))
+    Toast.makeText(context, "下载链接已复制", Toast.LENGTH_SHORT).show()
+}
+
+/** 系统分享邀请文案（含下载链接；只承诺邀请方减免，不虚构被邀请人优惠）。 */
 private fun shareInviteCode(context: Context, code: String) {
-    val text = "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
-        "注册时填写我的邀请码：$code（ML 开头，只用于付费减免），" +
-        "完成配对后我可获得减免。绑定设备不用邀请码，用手机号查找、对方确认。"
+    val text = myLoveShareText(
+        "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
+            "注册时填写我的邀请码：$code（ML 开头，只用于付费减免），" +
+            "完成配对后我可获得减免。绑定设备不用邀请码，用手机号查找、对方确认。"
+    )
     val intent = Intent(Intent.ACTION_SEND).apply {
         type = "text/plain"
         putExtra(Intent.EXTRA_TEXT, text)
@@ -661,6 +829,22 @@ private fun InvitePreviewLoaded() {
                     loadState = InviteLoadState.Loaded(
                         myCode = "ML8K2P9Q",
                         invitedCount = 5,
+                        totalInvitedCount = 6,
+                        pendingCount = 1,
+                        details = listOf(
+                            InviteDetailUiItem(
+                                maskedLabel = "好友 A1B2",
+                                status = "bound",
+                                boundAtMs = 1765670400000L,
+                            ),
+                            InviteDetailUiItem(
+                                maskedLabel = "好友 C3D4",
+                                status = "qualified",
+                                boundAtMs = 1765584000000L,
+                                qualifiedAtMs = 1765670400000L,
+                                rewardFen = 200L,
+                            ),
+                        ),
                         availableDiscountFen = 1000L,
                         payableFen = 4000L,
                     ),

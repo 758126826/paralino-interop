@@ -138,7 +138,7 @@ fun MyLoveOnboardingScreen(
 
 /**
  * 6 页文案（中文默认）：①欢迎与位置共享 ②互通必须同意
- * ③免费半屏截屏 ④隐私与打码 ⑤邀请好友与免费功能
+ * ③分档使用（截屏完整显示） ④隐私与打码 ⑤邀请好友与免费功能
  * ⑥开始使用。引导页不提价格。
  */
 private enum class MyLoveOnboardingPage(
@@ -167,10 +167,10 @@ private enum class MyLoveOnboardingPage(
     FREE_CAPTURE(
         tag = "分档使用",
         title = "先免费用起来",
-        info = "对方同意后，相册可看前10张，摄像头和屏幕流畅档、" +
-            "截屏半屏免费使用；完整功能 ¥50 一次开通，同样要对方同意。",
+        info = "对方同意后，截屏完整显示，摄像头和屏幕流畅档；" +
+            "相册解锁完整功能后显示全部照片，同样要对方同意。",
         buttonText = "下一步",
-        chips = listOf("相册前10张", "流畅档", "先同意"),
+        chips = listOf("截屏完整显示", "流畅档", "先同意"),
     ),
     PRIVACY(
         tag = "隐私保护",
@@ -201,7 +201,7 @@ private enum class MyLoveOnboardingPage(
 
 /**
  * 每页大插图：占页面上半部，白玉嫩粉卡内 Canvas 自绘场景
- * （地图定位针 / 同意双心 / 半屏马赛克 / 隐私盾牌打码 /
+ * （地图定位针 / 同意双心 / 完整截屏 / 隐私盾牌打码 /
  * 邀请好友 / 开始使用），要点小标签压在插图底部。
  */
 @Composable
@@ -289,7 +289,7 @@ private val SceneInk = AppColors.ink
 private val SceneMuted = AppColors.inkSecondary
 
 // ---- 自绘插图场景（Compose Canvas 矢量绘制，无图片资源）----
-// kind 与页序一一对应：0 位置地图 1 同意双心 2 半屏马赛克
+// kind 与页序一一对应：0 位置地图 1 同意双心 2 完整截屏
 // 3 隐私盾牌打码 4 邀请好友 5 开始使用。白玉底、嫩粉/嫩红配色。
 
 private fun DrawScope.drawGuideScene(kind: Int) {
@@ -483,39 +483,20 @@ private fun DrawScope.drawCaptureScene() {
     val screenTop = top + inset
     val screenW = phoneW - inset * 2f
     val screenH = phoneH - inset * 2f
-    // 左半马赛克格
-    val cols = 4
-    val rows = 8
-    val cellW = screenW / 2f / cols
-    val cellH = screenH / rows
-    for (row in 0 until rows) {
-        for (col in 0 until cols) {
-            val shade = when ((row + col) % 3) {
-                0 -> ScenePink.copy(alpha = 0.55f)
-                1 -> SceneMuted.copy(alpha = 0.45f)
-                else -> SceneRoseLight
-            }
-            drawRect(shade,
-                Offset(screenLeft + col * cellW, screenTop + row * cellH),
-                Size(cellW + 1f, cellH + 1f))
-        }
-    }
-    // 右半清楚可见
+    // 整屏清楚可见（截屏完整显示）
     drawRect(
         brush = Brush.verticalGradient(listOf(ScenePink, SceneRoseStrong)),
-        topLeft = Offset(screenLeft + screenW / 2f, screenTop),
-        size = Size(screenW / 2f, screenH),
+        topLeft = Offset(screenLeft, screenTop),
+        size = Size(screenW, screenH),
     )
-    drawHeart(screenLeft + screenW * 0.75f, screenTop + screenH * 0.42f,
+    drawHeart(screenLeft + screenW * 0.50f, screenTop + screenH * 0.42f,
         screenW * 0.34f, SceneWhite)
     drawCircle(SceneWhite.copy(alpha = 0.85f), screenW * 0.05f,
-        Offset(screenLeft + screenW * 0.75f, screenTop + screenH * 0.68f))
+        Offset(screenLeft + screenW * 0.50f, screenTop + screenH * 0.68f))
     drawRoundRect(SceneWhite.copy(alpha = 0.85f),
-        Offset(screenLeft + screenW * 0.62f, screenTop + screenH * 0.76f),
+        Offset(screenLeft + screenW * 0.37f, screenTop + screenH * 0.76f),
         Size(screenW * 0.26f, screenH * 0.035f), CornerRadius(10f, 10f))
-    // 中缝与听筒
-    drawLine(SceneWhite, Offset(screenLeft + screenW / 2f, screenTop),
-        Offset(screenLeft + screenW / 2f, screenTop + screenH), strokeWidth = 4f)
+    // 听筒
     drawCircle(SceneWhite.copy(alpha = 0.7f), 5f, Offset(w / 2f, top + inset * 0.55f))
     drawSparkle(w * 0.16f, h * 0.24f, h * 0.05f, SceneRose)
     drawSparkle(w * 0.85f, h * 0.30f, h * 0.04f, ScenePink)

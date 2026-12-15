@@ -16,7 +16,8 @@ import app.paralino.android.interop.model.ConsentScope
  *   本类不读任何明文「已购」标记。
  *
  * 阶段44-2 分档：硬门禁只有麦克风（[check] 拦截）；相册前 10 张、
- * 摄像头/实时屏幕流畅档、截屏半屏是分档限制，不拦截发起，
+ * 摄像头/实时屏幕流畅档是分档限制，不拦截发起；截屏阶段45-A
+ * 起不收费、完整显示，不再是分档限制，
  * 放开判定走 [hasEntitlement] / [albumPhotoLimit] / [captureQuality]，
  * 且共享方（对方手机）按请求方权益在源头执行同一上限，
  * 改观看端客户端绕不过对方手机的源头限制（对方改机除外，
@@ -93,27 +94,12 @@ class PaywallGate(
     fun checkRecording(sessionScope: ConsentScope): PaywallDecision = check(sessionScope)
 
     /**
-     * 截屏完整度：截屏本身免费放行（[check] 对 SCREEN_CAPTURE 返回 Allowed），
-     * 未付费为 [CaptureQuality.HALF_FREE]（左半马赛克），
-     * 权益令牌含 screen.capture 且有效为 [CaptureQuality.FULL_PAID]。
-     * 请求方 UI 用它标注「免费半屏」；被截手机源头处理时，
-     * 接入层须以验签通过的请求方权益令牌判定后传入截屏管线，
-     * 未能验签一律按 HALF_FREE（fail-safe，不给完整图）。
+     * 截屏完整度：阶段45-A 取消半屏方案，截屏不收费，
+     * 未付费也完整显示，恒返回 [CaptureQuality.FULL_PAID]，
+     * 不查权益令牌。敏感内容打码与对方同意照常，不受影响。
+     * 保留本入口供既有调用方使用，勿再按付费分档截屏。
      */
-    fun captureQuality(): CaptureQuality {
-        // 开关关闭：截屏完整显示，不走半屏马赛克（敏感屏蔽照常）。
-        if (!BillingFeatureSwitch.ENABLED) return CaptureQuality.FULL_PAID
-        val entitlement = entitlementProvider() ?: return CaptureQuality.HALF_FREE
-        val now = nowProvider()
-        return if (entitlement.status != EntitlementStatus.REVOKED &&
-            !entitlement.isExpiredAt(now) &&
-            entitlement.covers(ConsentScope.SCREEN_CAPTURE)
-        ) {
-            CaptureQuality.FULL_PAID
-        } else {
-            CaptureQuality.HALF_FREE
-        }
-    }
+    fun captureQuality(): CaptureQuality = CaptureQuality.FULL_PAID
 
     /**
      * 本机权益是否覆盖 [scope]（分档放开判定：相册全量、

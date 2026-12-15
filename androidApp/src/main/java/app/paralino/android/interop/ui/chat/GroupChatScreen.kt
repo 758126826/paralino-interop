@@ -3,6 +3,7 @@ package app.paralino.android.interop.ui.chat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,6 +19,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
@@ -28,10 +30,12 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
 import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -51,12 +55,19 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
+import app.paralino.android.interop.chat.ChatPinStore
+import app.paralino.android.interop.chat.ChatPinning
+import app.paralino.android.interop.chat.ChatSearch
 import app.paralino.android.interop.chat.ChatSendState
+import app.paralino.android.interop.chat.ConnectivityMonitor
 import app.paralino.android.interop.chat.GroupChatClient
 import app.paralino.android.interop.chat.GroupChatMessage
 import app.paralino.android.interop.chat.GroupChatResult
 import app.paralino.android.interop.chat.GroupChatStore
 import app.paralino.android.interop.chat.GroupChatSync
+import app.paralino.android.interop.chat.QuickReplies
+import app.paralino.android.interop.chat.QuickReplyStore
+import app.paralino.android.interop.chat.ReadReceiptText
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.notification.CategoryNotifiers
 import app.paralino.core.resources.CoreAppIcons
@@ -335,6 +346,18 @@ fun GroupChatHost(
     var loadError by remember { mutableStateOf<String?>(null) }
     var selected by remember { mutableStateOf<OwnGroup?>(null) }
     var unreadByGroup by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
+    // 群组置顶（任务 F）：本机顺序，置顶群排在选群列表最前。
+    val pinStore = remember(context) {
+        ChatPinStore(context.applicationContext)
+    }
+    var pinnedGroups by remember {
+        mutableStateOf(pinStore.pinnedGroups())
+    }
+    // 断网状态条（任务 F）：断网明示，恢复后自动同步。
+    val online by ConnectivityMonitor.online.collectAsState()
+    LaunchedEffect(Unit) {
+        ConnectivityMonitor.start(context.applicationContext)
+    }
 
     fun refreshUnread() {
         val me = runCatching { client.myDeviceId() }.getOrNull()
@@ -403,6 +426,10 @@ fun GroupChatHost(
                     )
                 }
                 Spacer(Modifier.height(8.dp))
+                if (online == false) {
+                    OfflineBanner()
+                    Spacer(Modifier.height(8.dp))
+                }
                 when {
                     loadError != null -> Text(
                         text = "群组加载失败：$loadError",
@@ -416,7 +443,9 @@ fun GroupChatHost(
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.75f),
                     )
-                    else -> groups.forEach { group ->
+                    else -> ChatPinning.pinnedFirst(
+                        groups, pinnedGroups,
+                    ) { it.groupId }.forEach { group ->
                         val unread = unreadByGroup[group.groupId] ?: 0
                         Card(
                             modifier = Modifier
@@ -446,6 +475,11 @@ fun GroupChatHost(
                                     )
                                     Text(
                                         text = "${group.memberCount} 位成员" +
+                                            (if (group.groupId in pinnedGroups) {
+                                                " · 已置顶"
+                                            } else {
+                                                ""
+                                            }) +
                                             if (unread > 0) {
                                                 " · 新消息 $unread 条"
                                             } else {
@@ -463,6 +497,20 @@ fun GroupChatHost(
                                 if (unread > 0) {
                                     GroupChatUnreadBadge(unread)
                                     Spacer(Modifier.width(8.dp))
+                                }
+                                TextButton(
+                                    onClick = {
+                                        pinnedGroups = pinStore
+                                            .toggleGroup(group.groupId)
+                                    },
+                                ) {
+                                    Text(
+                                        if (group.groupId in pinnedGroups) {
+                                            "取消置顶"
+                                        } else {
+                                            "置顶"
+                                        },
+                                    )
                                 }
                                 Text(
                                     text = "进入 ›",
@@ -506,6 +554,45 @@ private fun GroupChatConversation(
     var input by remember(group.groupId) { mutableStateOf("") }
     var status by remember(group.groupId) { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
+    // 消息搜索（任务 F）：只搜本机已存消息，关搜索回全量。
+    var searchOpen by remember(group.groupId) { mutableStateOf(false) }
+    var searchQuery by remember(group.groupId) { mutableStateOf("") }
+    // 快捷回复（任务 F）：点短语直接发送，管理里可增删。
+    val quickReplyStore = remember(context) {
+        QuickReplyStore(context.applicationContext)
+    }
+    var quickReplies by remember {
+        mutableStateOf(quickReplyStore.phrases())
+    }
+    var quickManageOpen by remember { mutableStateOf(false) }
+    // 已读回执名单对名字：成员表 deviceId 与同账号多设备
+    // deviceIds 都映射到显示名；拉不到只报人数不猜人。
+    var memberNames by remember(group.groupId) {
+        mutableStateOf<Map<String, String>>(emptyMap())
+    }
+    var receiptDetail by remember {
+        mutableStateOf<GroupChatMessage?>(null)
+    }
+    // 断网状态（任务 F）：断网出状态条，恢复自动同步并
+    // 重发失败消息（同 clientId 幂等，不会重复两条）。
+    val online by ConnectivityMonitor.online.collectAsState()
+    var wasOffline by remember(group.groupId) { mutableStateOf(false) }
+    LaunchedEffect(Unit) {
+        ConnectivityMonitor.start(context.applicationContext)
+    }
+    LaunchedEffect(group.groupId) {
+        when (val result = client.members(group.groupId)) {
+            is GroupChatResult.Success -> {
+                memberNames = result.data.flatMap { member ->
+                    val name = member.displayName
+                        ?.takeIf { it.isNotBlank() } ?: "家人"
+                    (listOf(member.deviceId) + member.deviceIds)
+                        .map { it to name }
+                }.toMap()
+            }
+            is GroupChatResult.Failed -> Unit
+        }
+    }
 
     fun refreshFromStore() {
         messages = store.loadMessages(group.groupId)
@@ -542,14 +629,19 @@ private fun GroupChatConversation(
                     status = null
                     refreshFromStore()
                 }
-                is GroupChatResult.Failed -> status = result.message
+                is GroupChatResult.Failed -> {
+                    status = result.message
+                    // 同步中途失败时已合并落盘的消息也要显示
+                    // 并标已读（人正在看），防离开后未读复活。
+                    refreshFromStore()
+                }
             }
             delay(5_000L)
         }
     }
 
-    LaunchedEffect(messages.size) {
-        if (messages.isNotEmpty()) {
+    LaunchedEffect(messages.size, searchQuery) {
+        if (messages.isNotEmpty() && searchQuery.isBlank()) {
             listState.animateScrollToItem(messages.lastIndex)
         }
     }
@@ -600,6 +692,37 @@ private fun GroupChatConversation(
         }
     }
 
+    // 断网恢复自动重连：立刻同步一轮，并把发送失败的消息
+    // 按原 clientId 重发（服务器幂等，不会变成两条）。
+    LaunchedEffect(online) {
+        when (online) {
+            false -> wasOffline = true
+            true -> if (wasOffline) {
+                wasOffline = false
+                status = "网络已恢复，正在同步…"
+                val failed = store.loadMessages(group.groupId)
+                    .filter { it.state == ChatSendState.FAILED }
+                failed.forEach { sendMessage(it.text, it) }
+                when (
+                    val result = GroupChatSync.syncGroup(
+                        context.applicationContext, group.groupId,
+                        ackRead = true,
+                    )
+                ) {
+                    is GroupChatResult.Success -> {
+                        status = "网络已恢复，已同步"
+                        refreshFromStore()
+                    }
+                    is GroupChatResult.Failed -> {
+                        status = "网络已恢复但同步没成：" + result.message
+                        refreshFromStore()
+                    }
+                }
+            }
+            null -> Unit
+        }
+    }
+
     Column(modifier = Modifier.fillMaxSize()) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
@@ -617,6 +740,38 @@ private fun GroupChatConversation(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
             }
+            Spacer(Modifier.weight(1f))
+            TextButton(
+                onClick = {
+                    searchOpen = !searchOpen
+                    if (!searchOpen) searchQuery = ""
+                },
+            ) { Text(if (searchOpen) "关搜索" else "搜索") }
+        }
+        if (online == false) {
+            Spacer(Modifier.height(6.dp))
+            OfflineBanner()
+        }
+        if (searchOpen) {
+            Spacer(Modifier.height(6.dp))
+            OutlinedTextField(
+                value = searchQuery,
+                onValueChange = { searchQuery = it.take(60) },
+                placeholder = { Text("搜本群消息或发送人…") },
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(12.dp),
+            )
+            val hitCount = ChatSearch.filter(messages, searchQuery).size
+            Text(
+                text = if (searchQuery.isBlank()) {
+                    "输入关键词，只搜这台手机上存着的本群消息"
+                } else {
+                    "找到 $hitCount 条（只搜本机已存消息）"
+                },
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+            )
         }
         status?.let { text ->
             Spacer(Modifier.height(6.dp))
@@ -628,7 +783,8 @@ private fun GroupChatConversation(
         }
         Spacer(Modifier.height(8.dp))
 
-        if (messages.isEmpty()) {
+        val visibleMessages = ChatSearch.filter(messages, searchQuery)
+        if (visibleMessages.isEmpty()) {
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -636,7 +792,12 @@ private fun GroupChatConversation(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "还没有消息，在下方输入第一句和家人打招呼吧。",
+                    text = if (messages.isEmpty()) {
+                        "还没有消息，在下方输入第一句和家人打招呼吧。"
+                    } else {
+                        "本机存着的消息里没搜到「$searchQuery」，" +
+                            "换个词试试（更早的消息可能已不在本机）。"
+                    },
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -649,15 +810,20 @@ private fun GroupChatConversation(
                     .weight(1f),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {
-                items(messages, key = { it.id + it.clientId.orEmpty() }) { message ->
+                items(visibleMessages, key = { it.id + it.clientId.orEmpty() }) { message ->
                     ChatBubble(
                         message = message,
                         // 与未读/通知同一发送方口径：自己发的
                         // 永不算接收提醒（见 GroupChatMessage.isMine）。
                         mine = message.isMine(myDeviceId),
-                        onRetry = {
-                            if (message.state == ChatSendState.FAILED) {
-                                sendMessage(message.text, message)
+                        onTap = {
+                            when {
+                                message.state == ChatSendState.FAILED ->
+                                    sendMessage(message.text, message)
+                                // 点自己已发送消息看已读回执详情。
+                                message.isMine(myDeviceId) &&
+                                    message.state == ChatSendState.SENT ->
+                                    receiptDetail = message
                             }
                         },
                     )
@@ -666,6 +832,31 @@ private fun GroupChatConversation(
         }
 
         Spacer(Modifier.height(8.dp))
+        // 快捷回复短语：点一条直接发送；管理里增删自定义。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            quickReplies.forEach { phrase ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(AppColors.jadeInset)
+                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .clickable { sendMessage(phrase, null) }
+                        .padding(horizontal = 12.dp, vertical = 7.dp),
+                ) {
+                    Text(text = phrase, fontSize = 13.sp)
+                }
+                Spacer(Modifier.width(8.dp))
+            }
+            TextButton(onClick = { quickManageOpen = true }) {
+                Text("管理快捷语")
+            }
+        }
+        Spacer(Modifier.height(6.dp))
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
@@ -695,13 +886,212 @@ private fun GroupChatConversation(
             ) { Text("发送", fontSize = 15.sp) }
         }
     }
+
+    // 已读回执详情：点自己已发送的消息打开，名单对不上
+    // 成员表时只报人数（见 ReadReceiptText.detail）。
+    receiptDetail?.let { message ->
+        Dialog(onDismissRequest = { receiptDetail = null }) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = "已读回执",
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = ReadReceiptText.detail(
+                            recipientCount = message.recipientCount,
+                            readCount = message.readCount,
+                            readByNames = message.readByDeviceIds
+                                .mapNotNull { memberNames[it] },
+                        ),
+                        style = MaterialTheme.typography.body1,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "对方打开群聊看到这条才算已读；" +
+                            "人数以服务器记录为准。",
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.6f),
+                    )
+                    Spacer(Modifier.height(12.dp))
+                    Button(
+                        onClick = { receiptDetail = null },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = AppColors.accentDark,
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("知道了") }
+                }
+            }
+        }
+    }
+
+    if (quickManageOpen) {
+        QuickReplyManageDialog(
+            phrases = quickReplies,
+            onAdd = { phrase ->
+                val next = quickReplyStore.add(phrase)
+                if (next != null) quickReplies = next
+                next != null
+            },
+            onRemove = { phrase ->
+                quickReplies = quickReplyStore.remove(phrase)
+            },
+            onReset = { quickReplies = quickReplyStore.reset() },
+            onClose = { quickManageOpen = false },
+        )
+    }
+}
+
+/** 断网状态条：明示断网与恢复后自动同步，不冒充已连通。 */
+@Composable
+private fun OfflineBanner() {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(10.dp))
+            .background(AppColors.accentLight)
+            .border(1.dp, AppColors.accent, RoundedCornerShape(10.dp))
+            .padding(horizontal = 12.dp, vertical = 8.dp),
+    ) {
+        Text(
+            text = "网络已断开：新消息暂时收不到，发送会留在本机；" +
+                "网络恢复后自动同步，失败的消息自动重发。",
+            style = MaterialTheme.typography.body2,
+            color = AppColors.roseStrong,
+        )
+    }
+}
+
+/** 快捷语管理：增删自定义短语、恢复默认；点短语直接发送。 */
+@Composable
+private fun QuickReplyManageDialog(
+    phrases: List<String>,
+    onAdd: (String) -> Boolean,
+    onRemove: (String) -> Unit,
+    onReset: () -> Unit,
+    onClose: () -> Unit,
+) {
+    var draft by remember { mutableStateOf("") }
+    var note by remember { mutableStateOf<String?>(null) }
+    Dialog(onDismissRequest = onClose) {
+        Card(
+            shape = RoundedCornerShape(16.dp),
+            modifier = Modifier.fillMaxWidth(),
+        ) {
+            Column(
+                modifier = Modifier
+                    .padding(20.dp)
+                    .heightIn(max = 560.dp),
+            ) {
+                Text(
+                    text = "快捷回复短语",
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = "在群聊里点一条短语就直接发送。" +
+                        "最多 ${QuickReplies.MAX_PHRASES} 条，每条最多 " +
+                        "${QuickReplies.MAX_PHRASE_LENGTH} 字，只存在这台手机。",
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                )
+                Spacer(Modifier.height(10.dp))
+                LazyColumn(
+                    modifier = Modifier.weight(1f, fill = false),
+                    verticalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    items(phrases, key = { it }) { phrase ->
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = phrase,
+                                style = MaterialTheme.typography.body1,
+                                modifier = Modifier.weight(1f),
+                            )
+                            TextButton(onClick = { onRemove(phrase) }) {
+                                Text("删除")
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = draft,
+                        onValueChange = {
+                            draft = it.take(QuickReplies.MAX_PHRASE_LENGTH)
+                        },
+                        placeholder = { Text("写一条自己的短语…") },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Button(
+                        onClick = {
+                            note = if (onAdd(draft)) {
+                                draft = ""
+                                null
+                            } else {
+                                "没加上：短语重复、为空或已满 " +
+                                    "${QuickReplies.MAX_PHRASES} 条"
+                            }
+                        },
+                        enabled = draft.isNotBlank(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = AppColors.accentDark,
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("添加") }
+                }
+                note?.let {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = it,
+                        style = MaterialTheme.typography.caption,
+                        color = AppColors.roseStrong,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                Row {
+                    OutlinedButton(
+                        onClick = onReset,
+                        shape = RoundedCornerShape(12.dp),
+                    ) { Text("恢复默认短语") }
+                    Spacer(Modifier.weight(1f))
+                    Button(
+                        onClick = onClose,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = AppColors.accentDark,
+                            contentColor = Color.White,
+                        ),
+                    ) { Text("完成") }
+                }
+            }
+        }
+    }
 }
 
 @Composable
 private fun ChatBubble(
     message: GroupChatMessage,
     mine: Boolean,
-    onRetry: () -> Unit,
+    onTap: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -746,8 +1136,10 @@ private fun ChatBubble(
                         RoundedCornerShape(14.dp),
                     )
                     .clickable(
-                        enabled = message.state == ChatSendState.FAILED,
-                        onClick = onRetry,
+                        // 失败点重试；自己已发送点看已读回执。
+                        enabled = message.state == ChatSendState.FAILED ||
+                            (mine && message.state == ChatSendState.SENT),
+                        onClick = onTap,
                     )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
@@ -762,11 +1154,13 @@ private fun ChatBubble(
                     message.state == ChatSendState.PENDING -> " · 发送中…"
                     message.state == ChatSendState.FAILED ->
                         " · 发送失败，点消息重试"
-                    mine && message.recipientCount == 0 ->
-                        " · 已存入信箱，群里只有你，没人能收到"
-                    mine && (message.readCount ?: 0) > 0 ->
-                        " · 已发送 · ${message.readCount} 人已读"
-                    mine -> " · 已发送"
+                    // 已读回执（任务 F）：全部已读、x/y 人已读、
+                    // 还没人看分开明示，点消息看名单。
+                    mine -> " · " + (
+                        ReadReceiptText.summary(
+                            message.recipientCount, message.readCount,
+                        ) ?: "已发送"
+                        )
                     else -> ""
                 },
                 style = MaterialTheme.typography.caption,

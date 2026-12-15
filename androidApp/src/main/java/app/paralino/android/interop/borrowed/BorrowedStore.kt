@@ -335,12 +335,21 @@ class BorrowedStore(context: Context) {
 
     fun appendEvent(event: BorrowedEvent) {
         val next = (listOf(event) + loadEvents()).take(MAX_EVENTS)
-        prefs.edit().putString(KEY_EVENTS, json.encodeToString(next)).apply()
+        // 同步落盘：本机发出的 SOS 事件 id 是发送方排除的依据，
+        // apply 异步写丢失后，自己的 SOS 会被当家人求助拉回
+        // 本机挂红卡/计未读（发送方不该收到自己的提醒）。
+        prefs.edit().putString(KEY_EVENTS, json.encodeToString(next))
+            .commit()
     }
 
-    /** 清除本机事件记录与家人动态；游标与已见集合保留，防重复弹通知。 */
+    /**
+     * 清除本机事件记录与家人动态；游标、已见集合与已处理 SOS
+     * 历史归档（SosAlertStore 独立存储）保留：清完立刻更新
+     * 版本也不会让已确认消除的提醒复活，历史记录仍可查。
+     * 同步落盘，防清除没落盘就被杀进程/升级。
+     */
     fun clearEvents() {
-        prefs.edit().remove(KEY_EVENTS).remove(KEY_RECEIVED).apply()
+        prefs.edit().remove(KEY_EVENTS).remove(KEY_RECEIVED).commit()
     }
 
     /**
@@ -396,7 +405,8 @@ class BorrowedStore(context: Context) {
                 it
             }
         }
-        prefs.edit().putString(KEY_EVENTS, json.encodeToString(next)).apply()
+        prefs.edit().putString(KEY_EVENTS, json.encodeToString(next))
+            .commit()
     }
 
     // ------------------------------------------------------------ 家人动态
@@ -412,7 +422,10 @@ class BorrowedStore(context: Context) {
     fun appendReceived(event: BorrowedEvent) {
         val current = loadReceived()
         if (current.any { it.id == event.id && it.groupId == event.groupId }) return
-        val next = (listOf(event) + current).take(MAX_EVENTS)
+        // 裁剪保 SOS：未处理 SOS 本体被围栏/到达事件挤出上限
+        // 会让主页红卡无故消失（提醒被吞）；已处理 SOS 本体
+        // 是历史回填的依据。SOS 单独封顶，其余事件照常淘汰。
+        val next = ReceivedEventTrim.trim(listOf(event) + current)
         // 同步落盘：收到即落盘再记已见/弹通知，确认处理后
         // 立刻更新版本也不丢事件本体与已处理过滤的依据。
         prefs.edit().putString(KEY_RECEIVED, json.encodeToString(next))
@@ -522,6 +535,34 @@ class BorrowedStore(context: Context) {
         const val MAX_LOCAL_FENCES = 100
         val SAMPLE_INTERVAL_CHOICES = listOf(5, 10, 30, 60)
         const val MAX_EVENTS = 200
-        const val MAX_SEEN = 1000
+        // 已见封顶只淘汰最旧的：1000 条在多群高频事件下
+        // 可能淘汰掉仍在 relay 30 天保留期内的记录，升级
+        // 重拉时重复弹通知；5000 条短键私有目录可承受。
+        const val MAX_SEEN = 5000
+    }
+}
+
+/**
+ * 家人动态裁剪纯口径（可单测）：SOS 事件单独封顶保留，
+ * 其余事件按新→旧封顶。入参顺序即新→旧（appendReceived
+ * 把新事件放最前），结果保持原顺序。
+ */
+object ReceivedEventTrim {
+
+    const val MAX_OTHER_EVENTS = 200
+    const val MAX_SOS_EVENTS = 300
+
+    fun trim(events: List<BorrowedEvent>): List<BorrowedEvent> {
+        var sosKept = 0
+        var otherKept = 0
+        return events.filter { event ->
+            if (event.kind == BorrowedEventKind.SOS) {
+                sosKept += 1
+                sosKept <= MAX_SOS_EVENTS
+            } else {
+                otherKept += 1
+                otherKept <= MAX_OTHER_EVENTS
+            }
+        }
     }
 }

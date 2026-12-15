@@ -29,7 +29,8 @@ import kotlinx.serialization.Serializable
  *   开了查看功能不等于允许保存；保存的会话票据口径与 ConsentModels 一致
  *   （票据 saveAllowed = 常设授权 saveAllowed 与本次请求 saveRequested 的交集）。
  *
- * 与 ConsentGrant 的关系：常设授权是长期策略（30 天/90 天/直至撤销），
+ * 与 ConsentGrant 的关系：常设授权是时效策略（临时 1 小时/24 小时/7 天、
+ * 30 天/90 天/直至撤销），
  * ConsentGrant 是单次会话的短期票据。常设授权只是「免确认签发票据」的来源之一，
  * 每次自动执行仍签发一张新的短期 ConsentGrant（新 nonce、短有效期），
  * 会话层校验口径不变。详见 STANDING.md。
@@ -38,9 +39,23 @@ import kotlinx.serialization.Serializable
  * kotlinx.serialization 已在 androidApp 依赖中，可直接用 @Serializable。
  */
 
-/** 常设授权有效期档位。到期自动失效（不再自动执行，回到弹确认窗），可续期。 */
+/**
+ * 常设授权有效期档位。到期自动失效（不再自动执行，回到弹确认窗），可续期。
+ * 临时共享档（任务 G 第 9 条，借鉴微信位置共享/临时授权时效）：
+ * 1 小时 / 24 小时 / 7 天，到点自动过期，不用记得手动撤销；
+ * 与长档共用同一套到期判定、签名与 relay 校验，只是时长不同。
+ */
 @Serializable
 enum class StandingValidity {
+    /** 临时共享 1 小时。 */
+    HOUR_1,
+
+    /** 临时共享 24 小时。 */
+    HOURS_24,
+
+    /** 临时共享 7 天。 */
+    DAYS_7,
+
     /** 30 天。 */
     DAYS_30,
 
@@ -53,6 +68,9 @@ enum class StandingValidity {
     /** 有效时长毫秒；[UNTIL_REVOKED] 为 null（无到期时间）。 */
     val durationMs: Long?
         get() = when (this) {
+            HOUR_1 -> 60L * 60 * 1000
+            HOURS_24 -> 24L * 60 * 60 * 1000
+            DAYS_7 -> 7L * 24 * 60 * 60 * 1000
             DAYS_30 -> 30L * 24 * 60 * 60 * 1000
             DAYS_90 -> 90L * 24 * 60 * 60 * 1000
             UNTIL_REVOKED -> null
@@ -221,7 +239,15 @@ data class StandingGrant(
     fun renewalReminderAt(): Long? {
         if (revoked) return null
         val exp = expiresAt ?: return null
-        return exp - RENEWAL_REMIND_BEFORE_MS
+        // 临时短档（1 小时/24 小时/7 天）提醒提前量按总时长
+        // 四分之一封顶，避免一开通就「到期前 7 天」误报提醒。
+        val duration = validity.durationMs
+        val remindBefore = if (duration != null) {
+            minOf(RENEWAL_REMIND_BEFORE_MS, duration / 4)
+        } else {
+            RENEWAL_REMIND_BEFORE_MS
+        }
+        return exp - remindBefore
     }
 
     /** 是否已到续期提醒时刻且尚未过期（供 UI/通知层轮询本地状态时判断）。 */
@@ -259,7 +285,9 @@ data class StandingGrant(
             StandingValidity.UNTIL_REVOKED -> {
                 if (expiresAt != null) problems += "UNTIL_REVOKED must have null expiresAt"
             }
-            StandingValidity.DAYS_30, StandingValidity.DAYS_90 -> {
+            StandingValidity.HOUR_1, StandingValidity.HOURS_24,
+            StandingValidity.DAYS_7, StandingValidity.DAYS_30,
+            StandingValidity.DAYS_90 -> {
                 val exp = expiresAt
                 if (exp == null) {
                     problems += "$validity must have expiresAt"

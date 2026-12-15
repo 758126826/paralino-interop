@@ -54,6 +54,8 @@ import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.group.OwnAccountDevice
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.core.ui.theme.AppColors
+import app.paralino.android.interop.chat.ChatPinStore
+import app.paralino.android.interop.chat.ChatPinning
 import app.paralino.android.interop.chat.GroupChatStore
 import app.paralino.android.interop.chat.GroupChatSync
 import app.paralino.android.interop.ui.chat.GroupChatUnreadBadge
@@ -116,6 +118,14 @@ fun OwnGroupsScreen(
     }
     val chatStore = remember(context) {
         GroupChatStore(context.applicationContext)
+    }
+    // 群组置顶（任务 F）：本机顺序，置顶群排列表最前，
+    // 与群聊选群列表同一份记录。
+    val pinStore = remember(context) {
+        ChatPinStore(context.applicationContext)
+    }
+    var pinnedGroups by remember {
+        mutableStateOf(pinStore.pinnedGroups())
     }
 
     fun showMessage(text: String, isError: Boolean) {
@@ -482,7 +492,9 @@ fun OwnGroupsScreen(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
             }
-            else -> groups.forEach { group ->
+            else -> ChatPinning.pinnedFirst(groups, pinnedGroups) {
+                it.groupId
+            }.forEach { group ->
                 GroupCard(
                     group = group,
                     expanded = expandedGroupId == group.groupId,
@@ -532,6 +544,10 @@ fun OwnGroupsScreen(
                     },
                     onMemberClick = onMemberClick,
                     chatUnread = chatUnreadByGroup[group.groupId] ?: 0,
+                    pinned = group.groupId in pinnedGroups,
+                    onTogglePin = {
+                        pinnedGroups = pinStore.toggleGroup(group.groupId)
+                    },
                     onLeaveClick = { leaveTarget = group },
                     onStandingClick = { member ->
                         standingTarget = member.deviceId to
@@ -751,6 +767,8 @@ private fun GroupCard(
     onRetryMembers: () -> Unit = {},
     onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
     chatUnread: Int = 0,
+    pinned: Boolean = false,
+    onTogglePin: () -> Unit = {},
     onLeaveClick: () -> Unit,
     onStandingClick: (OwnGroupMember) -> Unit = {},
 ) {
@@ -794,10 +812,14 @@ private fun GroupCard(
                     Text(
                         text = "${group.memberCount} 位成员 · " +
                             "${if (group.role == "owner") "我是群主" else "成员"}" +
+                            (if (pinned) " · 已置顶" else "") +
                             " · 点这里看成员",
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
+                }
+                TextButton(onClick = onTogglePin) {
+                    Text(if (pinned) "取消置顶" else "置顶")
                 }
                 Text(
                     text = if (expanded) "收起" else "成员",

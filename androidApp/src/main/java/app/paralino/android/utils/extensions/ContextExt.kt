@@ -17,6 +17,7 @@ import android.provider.Settings
 import androidx.core.content.ContextCompat
 import app.paralino.core.resources.moko.*
 import app.paralino.core.models.base.BackendResourceIDs
+import app.paralino.core.utils.myLoveShareText
 
 
 val Context.batterLevel: Int
@@ -46,15 +47,19 @@ fun Context.isDarkThemeOn(): Boolean {
 }
 
 fun Context.shareAndCopy(data: String, copyKey: String = app.paralino.android.BuildConfig.APPLICATION_ID) {
-    copy(data, copyKey)
-    share(data)
+    val text = myLoveShareText(data)
+    copy(text, copyKey)
+    share(text)
 }
 
+// 安卓端系统分享统一出口：设置分享应用、个人码分享、引导页与
+// 地图主页的个人码分享都走这里，文案统一补下载链接（已含不重复）。
+// 保险库导出等文件分享不走这里，不受影响。
 fun Context.share(data: String) {
     val intent = Intent(Intent.ACTION_SEND)
     intent.type = "text/plain"
-    intent.putExtra(Intent.EXTRA_TEXT, data);
-    startActivity(Intent.createChooser(intent, "Share"))
+    intent.putExtra(Intent.EXTRA_TEXT, myLoveShareText(data));
+    startActivity(Intent.createChooser(intent, "分享 My Love"))
 }
 
 fun Context.copy(data: String, copyKey: String = app.paralino.android.BuildConfig.APPLICATION_ID + "_copyKey") {

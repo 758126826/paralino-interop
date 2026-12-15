@@ -51,30 +51,28 @@ object ScreenShareRuntime {
 
     /**
      * 单帧截屏结果回调，由 SingleShotCapture 注册，截完即清空。
-     * 第十一阶段结果含半屏预览 + 可选完整图密文（见 ScreenshotCaptureResult）。
+     * 结果为敏感屏蔽后的完整图（见 ScreenshotCaptureResult）。
      */
     @Volatile
     var singleShotCallback: ((Result<ScreenshotCaptureResult>) -> Unit)? = null
 
     /**
      * 本次截屏对方是否同意保存（ConsentGrant.saveAllowed）。
-     * 未注入/判定失败一律 false：不生成完整图密文、不托管密钥，
-     * 只发半屏预览。接入层须按本次会话票据注入，不得预置为 true。
+     * 阶段45-A 起不再据此生成完整图密文；参数兼容保留。
+     * 接入层须按本次会话票据注入，不得预置为 true。
      */
     @Volatile
     var screenshotSaveAllowedProvider: (() -> Boolean)? = null
 
     /**
-     * 完整图密钥托管器（被截方直传 relay，见 ScreenshotKeyEscrower）。
-     * 未注入时免费截屏只发半屏预览，不产无密钥密文。
+     * 完整图密钥托管器（旧半屏方案兼容保留，新截屏不再托管）。
      */
     @Volatile
     var screenshotKeyEscrower: ScreenshotKeyEscrower? = null
 
     /**
-     * 截屏完整度提供者（第十阶段）：接入层以验签通过的请求方权益令牌
-     * 判定（PaywallGate.captureQuality 口径）后注入。
-     * 未注入/判定失败一律 HALF_FREE（免费半屏），绝不默认给完整图。
+     * 截屏完整度提供者（兼容保留）：阶段45-A 截屏恒完整显示，
+     * 未注入/判定失败同样完整显示，不再半屏。
      */
     @Volatile
     var captureQualityProvider: (() -> CaptureQuality)? = null

@@ -9,6 +9,7 @@ import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.android.interop.notification.CategoryNotifiers
 import java.net.URLEncoder
 import java.util.UUID
@@ -68,6 +69,12 @@ data class GroupChatMessage(
     val recipientCount: Int? = null,
     /** 已读人数（relay readCount）。 */
     val readCount: Int? = null,
+    /**
+     * 已读设备名单（relay readBy，只回给发送方；他人消息
+     * 为空）。点开自己消息时按群成员表对名字，对不上只
+     * 报人数。旧版本存的消息没有此字段，默认空表兼容。
+     */
+    val readByDeviceIds: List<String> = emptyList(),
 ) {
     val senderName: String
         get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
@@ -217,6 +224,10 @@ object GroupChatParser {
             state = ChatSendState.SENT,
             recipientCount = obj.longOrNull("recipientCount")?.toInt(),
             readCount = obj.longOrNull("readCount")?.toInt(),
+            readByDeviceIds = (obj["readBy"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                ?.filter { it.isNotBlank() }
+                .orEmpty(),
         )
     }
 
@@ -235,6 +246,15 @@ class GroupChatClient(context: Context) {
 
     suspend fun listGroups(): GroupChatResult<List<OwnGroup>> =
         when (val r = groupClient.listGroups()) {
+            is GroupResult.Success -> GroupChatResult.Success(r.data)
+            is GroupResult.Failed -> GroupChatResult.Failed(r.message)
+        }
+
+    /** 群成员表（已读回执名单对名字用，复用群组客户端）。 */
+    suspend fun members(
+        groupId: String,
+    ): GroupChatResult<List<OwnGroupMember>> =
+        when (val r = groupClient.members(groupId)) {
             is GroupResult.Success -> GroupChatResult.Success(r.data)
             is GroupResult.Failed -> GroupChatResult.Failed(r.message)
         }
@@ -437,6 +457,8 @@ class GroupChatStore(context: Context) {
                     recipientCount = message.recipientCount
                         ?: old.recipientCount,
                     readCount = message.readCount ?: old.readCount,
+                    readByDeviceIds = message.readByDeviceIds
+                        .ifEmpty { old.readByDeviceIds },
                 )
             } else {
                 current += message
@@ -486,6 +508,17 @@ class GroupChatStore(context: Context) {
                 .commit()
         }
     }
+
+    /**
+     * 本机存过消息的群组 id（历史记录页枚举用）：从消息键名
+     * 还原，不依赖当前群组列表——已退出群组的历史消息也
+     * 能在记录里查到。只读键名，不改任何存储口径。
+     */
+    fun knownGroupIds(): List<String> = prefs.all.keys
+        .filter { it.startsWith(KEY_MESSAGES_PREFIX) }
+        .map { it.removePrefix(KEY_MESSAGES_PREFIX) }
+        .filter { it.isNotBlank() }
+        .sorted()
 
     /** 未读数：只算接收端收到的他人消息，自己发的不计。 */
     fun unreadCount(groupId: String, myDeviceId: String?): Int =
@@ -591,9 +624,14 @@ object GroupChatSync {
             }
         }
         // 正在查看该群时，后台同步也按已读：清未读、ack、
-        // 撤通知；查看后徽标清零不再提示。
+        // 撤通知；查看后徽标清零不再提示。同步中途失败
+        // （如翻页第二页断网）时已合并落盘的那批消息用户
+        // 正在看，同样必须标已读——只在全成功时标，会让
+        // 这批消息在离开会话后以未读徽标复活。ack 失败
+        // 无妨：本机水位已落盘，relay 重投被水位挡住，
+        // 下一轮查看同步再 ack。
         val effectiveAckRead = ackRead || viewingGroupId == groupId
-        if (effectiveAckRead && failure == null) {
+        if (effectiveAckRead) {
             store.markRead(groupId)
             CategoryNotifiers.cancelGroupChat(appContext, groupId)
             val upToSeq = store.loadMessages(groupId)

@@ -62,7 +62,7 @@ internal fun MaskReason.maskedSubtitleZh(): String = when (this) {
     MaskReason.PHONE_NUMBER -> "画面中有手机号码，已自动屏蔽"
     MaskReason.MONEY_AMOUNT -> "画面中有存款/余额金额，已自动屏蔽"
     MaskReason.OCR_UNCERTAIN -> "画面内容无法确认安全，已自动屏蔽"
-    MaskReason.FREE_TIER_HALF -> "免费半屏截屏，左半边已打码，付费解锁完整截屏"
+    MaskReason.FREE_TIER_HALF -> "旧版半屏截屏，左半边已打码"
 }
 
 /** 屏蔽原因 → 图标（CoreAppIcons 近似映射，补专用图标时只改这里）。 */

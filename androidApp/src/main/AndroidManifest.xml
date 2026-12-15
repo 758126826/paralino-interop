@@ -172,6 +172,12 @@
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
 
+            <!-- 桌面快捷方式（任务 G 第 11 条）：长按图标直达
+                 SOS 求助页（确认后才发送）/好友页。 -->
+            <meta-data
+                android:name="android.app.shortcuts"
+                android:resource="@xml/shortcuts" />
+
             <intent-filter android:autoVerify="true">
                 <action android:name="android.intent.action.VIEW" />
 

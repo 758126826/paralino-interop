@@ -26,12 +26,9 @@ import kotlin.coroutines.resumeWithException
  *
  * 屏蔽（第五阶段）：截到的帧在被看手机源头经 MaskingGate 打码后才编码回传
  * （见 ScreenShareService.maskAndEncodeScreenshot），原文不传输/不保存/不进日志。
- * 未付费截屏免费半屏（左半马赛克、右半显示，源头处理）；
- * [captureQualityProvider] 须以验签权益判定，未注入按免费半屏。
- * 第十一阶段：免费 + 对方同意保存（[saveAllowedProvider] 认本次票据）
- * 时完整图密文随半屏预览回传、密钥由本机直传 relay 托管
- * （[keyEscrower]），付费后观看方可解锁已保存的半屏截图；
- * 未同意保存/托管失败只回半屏。结果见 [ScreenshotCaptureResult]。
+ * 阶段45-A：截屏不收费，未付费也完整显示，不再左半马赛克；
+ * [captureQualityProvider] 等旧注入参数仅兼容保留，不再生效。
+ * 结果见 [ScreenshotCaptureResult]。
  * [maskingGate] 可空注入：未注入且屏蔽启用（默认）时 fail-closed——
  * 截屏失败报错、不发送任何画面；只有主人自己关闭屏蔽才发送未打码画面。
  */
@@ -71,7 +68,7 @@ class SingleShotCapture(
 
     /**
      * 发起一次单帧截屏。调用前上层必须已完成应用内弹窗同意并签发 ConsentGrant。
-     * [onResult] 返回截屏结果（半屏预览/完整图 + 可选完整图密文）或失败
+     * [onResult] 返回截屏结果（敏感屏蔽后的完整图）或失败
      * 原因（含屏蔽不可用/打码失败的 fail-closed 失败，此时没有任何画面
      * 发出）；成功后上层负责加密回传并记审计，保存时带密文走保险库
      * saveWithFullImageCipher（saveAllowed=false 时结果必无密文）。
@@ -90,7 +87,7 @@ class SingleShotCapture(
         if (foregroundPackageProvider != null) {
             ScreenShareRuntime.foregroundPackageProvider = foregroundPackageProvider
         }
-        // 完整度只认验签权益判定；未注入时 Service 按 HALF_FREE 处理。
+        // 阶段45-A 截屏恒完整显示；旧注入参数兼容保留，不再生效。
         if (captureQualityProvider != null) {
             ScreenShareRuntime.captureQualityProvider = captureQualityProvider
         }

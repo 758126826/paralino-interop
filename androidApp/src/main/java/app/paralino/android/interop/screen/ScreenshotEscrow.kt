@@ -8,11 +8,10 @@ import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
 /**
- * 免费半屏截屏的完整图密钥托管（第十一阶段）。
+ * 旧版半屏截屏的完整图密钥托管（第十一阶段，存量兼容）。
  *
- * 背景：第十阶段未付费截屏只显示右半边、左半马赛克。Young 新要求：
- * 付费 ¥50 后，之前免费保存的半屏截图也能完整打开。因此免费截屏且
- * 对方同意保存时，被截手机源头生成两份：
+ * 阶段45-A 起新截屏完整显示、不再生成半屏预览与完整图密文；
+ * 本文件保留给旧保险库半屏条目解锁。旧方案当时生成两份：
  * - 半屏预览图（左马赛克右清晰）明文传观看方，立即显示、可保存；
  * - 完整图密文：敏感屏蔽后的完整图（验证码等永久屏蔽，付费不恢复）
  *   用随机 AES-256-GCM 密钥加密，密文传观看方存保险库；
@@ -26,35 +25,32 @@ import javax.crypto.spec.SecretKeySpec
  * 铁律：
  * - 敏感屏蔽在加密之前完成且永久生效：完整图密文里也没有验证码原文，
  *   付费解锁打开的仍是屏蔽后的完整图。
- * - 未同意保存（saveAllowed=false）：不生成完整图密文、不托管密钥，
- *   只发半屏预览，事后付费也无法恢复这一张——同意文案须明示。
- * - 托管失败（未注入托管器/断网/服务器拒绝）：丢弃密文与密钥，只发
- *   半屏预览（[ScreenshotKeyState.NONE]），绝不把「无密钥的密文」
- *   发给观看方冒充可解锁，也绝不因此改发完整图明文。
- * - 付费截屏（FULL_PAID）直接完整图，不生成密文、不托管。
+ * - 旧条目解锁只认受益设备本身（设备令牌与托管受益方一致），
+ *   不再要求付费权益（阶段45-A 截屏从付费限制中移除）。
+ * - 新截屏（FULL_PAID）直接完整图，不生成密文、不托管。
  * - 密钥用完即清零（调用方 fill(0)），不写日志、不落盘、不进审计 detail。
  */
 
 /**
  * 一次单帧截屏的结果（被截方产出，经端到端加密通道传观看方）。
  *
- * @param previewJpeg 可直接显示的 JPEG：免费为半屏预览，付费为完整图。
+ * @param previewJpeg 可直接显示的 JPEG：新截屏为完整图，旧条目为半屏预览。
  * @param fullImageCiphertext 完整图密文（IV 前置，见 [ScreenshotFullImageCrypto]）；
- *   非空仅当免费截屏 + 对方同意保存 + 密钥托管成功。观看方保存时原样
+ *   仅旧版半屏截屏可能非空。观看方保存时原样
  *   交保险库（保险库再套一层本机加密存加密区），不得尝试本地解密。
  * @param screenshotId 完整图标识（托管/释放密钥的键），与密文同有同无。
- * @param keyState 密钥状态：ESCROWED = 付费后可申请解锁；
- *   NONE = 无完整图（付费直出/未同意保存/托管失败）。
- * @param quality 本次截屏完整度判定（验签权益口径，见 CaptureQuality）。
+ * @param keyState 密钥状态：ESCROWED = 旧半屏图可申请解锁；
+ *   NONE = 无完整图密文（新截屏完整直出）。
+ * @param quality 本次截屏完整度（见 CaptureQuality）。
  */
 class ScreenshotCaptureResult(
     val previewJpeg: ByteArray,
     val fullImageCiphertext: ByteArray? = null,
     val screenshotId: String? = null,
     val keyState: ScreenshotKeyState = ScreenshotKeyState.NONE,
-    val quality: CaptureQuality = CaptureQuality.HALF_FREE,
+    val quality: CaptureQuality = CaptureQuality.FULL_PAID,
 ) {
-    /** 是否带可付费解锁的完整图密文。保存入保险库时据此走托管保存路径。 */
+    /** 是否带可解锁的完整图密文（旧半屏条目）。保存入保险库时据此走托管保存路径。 */
     val hasEscrowedFullImage: Boolean
         get() = keyState == ScreenshotKeyState.ESCROWED &&
             fullImageCiphertext != null && !screenshotId.isNullOrBlank()
@@ -64,7 +60,7 @@ class ScreenshotCaptureResult(
  * 密钥托管器：被截手机把完整图密钥直传 relay 托管。
  * 接入层用 billing/ScreenshotKeyClient 适配（补 accountId），
  * 经 [ScreenShareRuntime.screenshotKeyEscrower] 或 SingleShotCapture 注入。
- * 实现抛异常 = 托管失败，截屏管线丢弃密文只发半屏预览（fail-closed）。
+ * 实现抛异常 = 托管失败，截屏管线丢弃密文只发预览（fail-closed）。
  * [key] 为 32 字节 AES-256 密钥，调用后管线清零，实现不得留存引用。
  */
 fun interface ScreenshotKeyEscrower {
@@ -143,24 +139,23 @@ object ScreenshotFullImageCrypto {
 object ScreenshotEscrowCopy {
 
     /**
-     * 被截方同意保存文案（截屏场景追加句）：完整图加密保存在对方手机、
-     * 付费后可解锁、敏感屏蔽永久。未同意保存则不保存完整图密文。
+     * 被截方同意保存文案（截屏场景追加句）：完整显示、敏感
+     * 屏蔽永久；同意保存才可保存，不同意只能查看。
      */
     const val CONSENT_SAVE_SCREENSHOT: String =
-        "截屏特别说明：未付费时对方只能看到右半边，左半边马赛克；" +
-            "如果你同意保存，完整图会以加密形式保存在对方手机里，" +
-            "对方付费后可解锁完整打开。验证码等敏感内容在加密前已屏蔽，" +
-            "付费后也不会恢复。不同意保存则不保存完整图，只显示半屏。"
+        "截屏特别说明：截屏完整显示；验证码等敏感内容会自动打码，" +
+            "打码部分不会恢复。如果你同意保存，对方可以把这张截屏" +
+            "保存在保险库里；不同意保存则只能查看、不能保存。"
 
-    /** 付费墙卖点：付费后之前保存的半屏截图也能完整打开。 */
+    /** 旧半屏截图说明（不再作为付费卖点）。 */
     const val PAYWALL_SELLING_POINT: String =
-        "付费后之前保存的半屏截图也能完整打开"
+        "之前保存的旧版半屏截图也可完整打开"
 
-    /** 未付费打开已保存半屏截图时的提示。 */
+    /** 打开已保存旧版半屏截图时的提示。 */
     const val LOCKED_HINT: String =
-        "这是免费半屏截图，左半边已马赛克。付费后可完整打开已保存截图。"
+        "这是旧版半屏截图，左半边已马赛克。点下方解锁完整图即可完整打开，敏感打码部分不会恢复。"
 
-    /** 已付费但完整图尚未解锁（待自动解锁/可手动重试）时的提示。 */
+    /** 完整图尚未解锁（待自动解锁/可手动重试）时的提示。 */
     const val UNLOCK_PENDING_HINT: String =
         "完整图已加密保存在本机，解锁后可完整打开。"
 

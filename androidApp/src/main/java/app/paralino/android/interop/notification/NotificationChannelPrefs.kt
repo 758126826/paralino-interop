@@ -1,6 +1,7 @@
 package app.paralino.android.interop.notification
 
 import android.content.Context
+import java.util.Calendar
 
 /**
  * 通知渠道逐项开关（通知设置追加）：SOS / 群聊 / 互通请求 /
@@ -154,5 +155,117 @@ object NotificationChannelPrefs {
             }
         }
         if (changed) editor.apply()
+    }
+}
+
+/**
+ * 通知勿扰时段（任务 F，借鉴热门软件的夜间免打扰）：
+ * 主人设一段每天重复的安静时间（如 22:00 到次日 07:00），
+ * 时段内普通通知不弹，事件本身照常进应用内列表与未读数，
+ * 过了时段不补弹旧通知（打开应用能看到）。
+ *
+ * 豁免两类，勿扰时段内照常提醒：SOS 求助（救命优先）、
+ * 互通首次同意请求（不提醒就会超时按拒绝，家人干等）。
+ * 共享进行中等常驻提示本就不在本枚举内，不受影响。
+ * 开始等于结束视为未生效，防误设成全天静音。
+ * 本机存储、拨动即生效，不进服务器备份（与出圈警报铃
+ * 同口径），换机恢复默认关闭。
+ */
+data class QuietHours(
+    val enabled: Boolean = false,
+    /** 开始分钟数（0 到 1439，如 22:00 为 1320）。 */
+    val startMinute: Int = DEFAULT_START_MINUTE,
+    /** 结束分钟数（0 到 1439，如 07:00 为 420）。 */
+    val endMinute: Int = DEFAULT_END_MINUTE,
+) {
+    /** 某分钟是否落在勿扰时段内（支持跨午夜）。 */
+    fun contains(minuteOfDay: Int): Boolean {
+        if (!enabled || startMinute == endMinute) return false
+        val minute = minuteOfDay.mod(MINUTES_PER_DAY)
+        return if (startMinute < endMinute) {
+            minute in startMinute until endMinute
+        } else {
+            minute >= startMinute || minute < endMinute
+        }
+    }
+
+    companion object {
+        const val MINUTES_PER_DAY = 24 * 60
+        const val DEFAULT_START_MINUTE = 22 * 60
+        const val DEFAULT_END_MINUTE = 7 * 60
+
+        /** 分钟数转 HH:mm 显示。 */
+        fun format(minute: Int): String {
+            val normalized = minute.mod(MINUTES_PER_DAY)
+            return "%02d:%02d".format(normalized / 60, normalized % 60)
+        }
+    }
+}
+
+/** 勿扰时段的本机存储与发出点判定（与逐项开关同一文件）。 */
+object QuietHoursPrefs {
+
+    private const val PREFS_NAME = "interop_notification_channels"
+    private const val KEY_ENABLED = "quiet_hours_enabled"
+    private const val KEY_START = "quiet_hours_start_minute"
+    private const val KEY_END = "quiet_hours_end_minute"
+
+    private fun prefs(context: Context) = context.applicationContext
+        .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    fun load(context: Context): QuietHours {
+        val stored = prefs(context)
+        return QuietHours(
+            enabled = stored.getBoolean(KEY_ENABLED, false),
+            startMinute = stored.getInt(
+                KEY_START, QuietHours.DEFAULT_START_MINUTE,
+            ).mod(QuietHours.MINUTES_PER_DAY),
+            endMinute = stored.getInt(
+                KEY_END, QuietHours.DEFAULT_END_MINUTE,
+            ).mod(QuietHours.MINUTES_PER_DAY),
+        )
+    }
+
+    /** 设置页拨动或改时间即落盘，下一次通知判定就认。 */
+    fun save(context: Context, quietHours: QuietHours) {
+        prefs(context).edit()
+            .putBoolean(KEY_ENABLED, quietHours.enabled)
+            .putInt(
+                KEY_START,
+                quietHours.startMinute.mod(QuietHours.MINUTES_PER_DAY),
+            )
+            .putInt(
+                KEY_END,
+                quietHours.endMinute.mod(QuietHours.MINUTES_PER_DAY),
+            )
+            .apply()
+    }
+
+    /** 现在是否在勿扰时段内（按手机本地时间）。 */
+    fun isQuietNow(context: Context): Boolean {
+        val calendar = Calendar.getInstance()
+        val minuteOfDay = calendar.get(Calendar.HOUR_OF_DAY) * 60 +
+            calendar.get(Calendar.MINUTE)
+        return load(context).contains(minuteOfDay)
+    }
+
+    /**
+     * 发出点统一判定：逐项开关开着，且不在勿扰时段内
+     * （SOS 与互通首次请求豁免勿扰，只认逐项开关）。
+     * 设置页开关状态仍读 isEnabled，不被时段带偏。
+     */
+    fun shouldNotify(
+        context: Context,
+        category: NotificationCategory,
+    ): Boolean {
+        if (!NotificationChannelPrefs.isEnabled(context, category)) {
+            return false
+        }
+        if (category == NotificationCategory.SOS ||
+            category == NotificationCategory.INTEROP_REQUEST
+        ) {
+            return true
+        }
+        return !isQuietNow(context)
     }
 }

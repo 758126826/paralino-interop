@@ -99,9 +99,11 @@ import org.maplibre.spatialk.geojson.Position
  *   高德导航按钮（复用 navigateToPeerInAmap，WGS-84 入参）、
  *   多条 SOS 可切换。
  * - 关闭口径（定版）：未处理时点「关闭」/返回/收起，只收起
- *   弹窗或红卡，提醒不清除（收起后留一条「SOS 未处理」小条，
- *   通知也不撤）；只有点「已处理，不再显示」才彻底清理——
- *   红卡/小条/详情全消失、全部群组副本一并记已处理、通知撤掉。
+ *   弹窗或红卡，提醒不清除（收起后留一条「SOS 未处理」小条）；
+ *   点开详情即已读：未读数清零并撤系统通知，但红卡保留；
+ *   只有点「已处理，不再显示」才彻底清理——红卡/小条/详情
+ *   全消失、全部群组副本一并记已处理、通知撤掉，且本体
+ *   归档到「消息与 SOS 记录」可重新查看（SosHistoryScreen）。
  * - 轨迹实时更新：主页可见期间每 10 秒轮询 relay
  *   GET /group/sos/track?sosId=&after= 增量合并（契约与容错
  *   解析见 SosTrackClient）；拉不到如实明示并保留上次位置，
@@ -181,6 +183,9 @@ fun SosHomeSection(
     // 主页可见期间：先同步一轮信箱，之后每 5 秒读本机落盘
     // （WS 提示收到的 SOS 立刻上卡），每 60 秒再同步一轮兜底。
     LaunchedEffect(Unit) {
+        // 旧版本已处理 SOS 回填历史归档（只在有新增时写盘）：
+        // 趁本体还在家人动态里补齐，之后被裁剪/清除也不丢历史。
+        runCatching { alertStore.backfillHistory(store.loadReceived()) }
         // 先显本机已落盘的 SOS（不等网络），再启动接收器同步补收。
         refreshLocal()
         GroupEventReceiver.start(context.applicationContext)
@@ -277,6 +282,14 @@ fun SosHomeSection(
         // 已读双口径同步落盘：确认后立刻更新版本也不丢，
         // 升级后未读数不复活、迟到副本不再弹通知。
         alertStore.markRead(listOf(event.sosKey(), event.id))
+        // 查看即撤系统通知（全部群组副本）：只清未读数字
+        // 不撤通知，通知栏那条会一直挂着像没看过，点它
+        // 回来还会以为是新求助。未处理红卡仍保留提醒，
+        // 彻底消除只认「已处理」。
+        BorrowedNotifier.cancelReceivedSos(
+            context.applicationContext,
+            store.loadReceived().filter { it.sosKey() == event.sosKey() },
+        )
         readIds = alertStore.readIds()
         navMessage = null
         detailOpen = true
@@ -444,6 +457,9 @@ fun SosHomeSection(
                 // 清选中与导航提示；其它未处理 SOS 照常显示。
                 val copies = store.loadReceived()
                     .filter { it.sosKey() == effective.sosKey() }
+                // 先归档历史再记已处理：窗口消失后仍能在
+                // 「消息与 SOS 记录」里重新查看这条 SOS。
+                alertStore.archiveHandled(copies.ifEmpty { listOf(effective) })
                 alertStore.markDismissed(
                     copies.map { it.id } + effective.sosKey(),
                 )
@@ -775,8 +791,13 @@ private fun SosCollapsedStrip(
 
 // ---------------------------------------------------------------- 详情
 
+/**
+ * SOS 详情（主页与历史记录共用）：[onDismissSos] 为 null 时
+ * 是历史重看模式——不显示「已处理」按钮，关闭只关窗口，
+ * 不改变任何已读/已处理状态。
+ */
 @Composable
-private fun SosDetailDialog(
+internal fun SosDetailDialog(
     event: BorrowedEvent,
     allSos: List<BorrowedEvent>,
     readIds: Set<String>,
@@ -791,7 +812,7 @@ private fun SosDetailDialog(
     onSelect: (BorrowedEvent) -> Unit,
     onNavigate: () -> Unit,
     onRefreshTrack: () -> Unit,
-    onDismissSos: () -> Unit,
+    onDismissSos: (() -> Unit)?,
     onClose: () -> Unit,
 ) {
     var followLatest by remember(event.sosKey()) { mutableStateOf(true) }
@@ -912,7 +933,13 @@ private fun SosDetailDialog(
                                 ) {
                                     Text(
                                         text = sosSenderName(other) +
-                                            if (other.sosKey() !in readIds) " ·未读" else "",
+                                            if (other.sosKey() !in readIds &&
+                                                other.id !in readIds
+                                            ) {
+                                                " ·未读"
+                                            } else {
+                                                ""
+                                            },
                                         fontSize = 14.sp,
                                         fontWeight = if (selected) {
                                             FontWeight.Bold
@@ -1072,19 +1099,29 @@ private fun SosDetailDialog(
                     }
                     Spacer(Modifier.height(8.dp))
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(
-                            onClick = onDismissSos,
-                            modifier = Modifier
-                                .weight(1f)
-                                .heightIn(min = 48.dp),
-                            shape = RoundedCornerShape(12.dp),
-                        ) { Text("已处理，不再显示") }
+                        if (onDismissSos != null) {
+                            OutlinedButton(
+                                onClick = onDismissSos,
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 48.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            ) { Text("已处理，不再显示") }
+                        }
                         TextButton(
                             onClick = onClose,
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
-                        ) { Text("关闭（保留提醒）") }
+                        ) {
+                            Text(
+                                if (onDismissSos != null) {
+                                    "关闭（保留提醒）"
+                                } else {
+                                    "关闭"
+                                },
+                            )
+                        }
                     }
                 }
             }
@@ -1370,19 +1407,19 @@ private const val TRACK_RETRY_MS = 20_000L
  * 见 BorrowedSafetyCard.sendSos），旧事件没 sosId 时用事件 id。
  * 已读/已处理/轨迹拉取都按这个键，同一条发多群只算一条。
  */
-private fun BorrowedEvent.sosKey(): String =
+internal fun BorrowedEvent.sosKey(): String =
     sosId?.takeIf { it.isNotBlank() } ?: id
 
-private fun sosSenderName(event: BorrowedEvent): String =
+internal fun sosSenderName(event: BorrowedEvent): String =
     event.senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
 
-private fun formatCoords(lat: Double, lng: Double): String =
+internal fun formatCoords(lat: Double, lng: Double): String =
     "%.5f, %.5f".format(Locale.US, lat, lng)
 
-private fun formatSosTime(ms: Long): String =
+internal fun formatSosTime(ms: Long): String =
     SimpleDateFormat("MM-dd HH:mm:ss", Locale.getDefault()).format(Date(ms))
 
-private fun relativeSosTime(ms: Long, nowMs: Long): String {
+internal fun relativeSosTime(ms: Long, nowMs: Long): String {
     val diffSec = ((nowMs - ms) / 1000).coerceAtLeast(0)
     return when {
         diffSec < 10 -> "刚刚"

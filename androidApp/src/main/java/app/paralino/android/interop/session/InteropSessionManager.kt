@@ -108,6 +108,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.async
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -156,7 +158,7 @@ data class OutgoingSessionUi(
     val startedAtMs: Long = 0L,
     val screenshotJpeg: ByteArray? = null,
     val screenshotFullPaid: Boolean = false,
-    /** 免费半屏 + 同意保存时的完整图密文（密钥托管服务器，付费后解锁）。 */
+    /** 旧版半屏截屏的完整图密文（新截屏完整直出，恒为空）。 */
     val screenshotFullCipher: ByteArray? = null,
     val screenshotId: String? = null,
     val grantNonce: String = "",
@@ -365,7 +367,7 @@ internal data class SessionDataMessage(
  * 互通真实流程管理器（第 3 项）：
  * 选成员发起 → relay 命令队列送达对方 → 对方任意界面弹窗同意/拒绝
  * （长期授权命中免弹，系统授权仍需）→ 同意后会话：
- * 截屏（MediaProjection 系统授权后回传，免费半屏/付费完整，敏感打码）、
+ * 截屏（MediaProjection 系统授权后回传，完整显示，敏感打码）、
  * 相册/应用情况/位置回传数据，屏幕/摄像头/麦克风 WebRTC。
  * 请求超时/拒绝/过期经命令回执 + 信令回传发起方；双方各写审计。
  *
@@ -489,6 +491,10 @@ object InteropSessionManager {
         var ackTimeoutJob: Job? = null,
         /** 回执首次变 CONSENTED 的时刻（grant 看门狗）。 */
         @Volatile var consentedReceiptAtMs: Long = 0L,
+        /** 任务 E 耗时诊断：本机点发起时刻/服务器收到时刻/分段文案。 */
+        @Volatile var requestSentAtMs: Long = 0L,
+        @Volatile var serverReceivedAtMs: Long = 0L,
+        @Volatile var timingText: String = "",
         /**
          * 观看端 offer 先到、本地轨还没加好时暂存：旧实现立即 answer
          * （answer 里没有视频轨）且不重协商，画面永远过不去；
@@ -573,6 +579,36 @@ object InteropSessionManager {
         ConcurrentHashMap<String, org.webrtc.VideoSink>()
     private val signalingByPeer = ConcurrentHashMap<String, RelaySignalingClient>()
     private val connectedPeers = ConcurrentHashMap.newKeySet<String>()
+
+    /**
+     * 本机 presence 长连接（任务 E）：登录后常驻一条只含本机
+     * 的信令连接，relay 据此把申请命令直推到本机在线连接，
+     * 对方不用先打开与本机的面板、也不用等轮询才弹窗。
+     * 此前只有选人进面板/发起/同意时才建与对方的信令连接，
+     * 被申请方空闲时 relay 无处直推，只能靠 4 秒轮询发现，
+     * 再串行拉命令+查身份，弹窗自然慢半天。presence 房间
+     * 只有本机一台，收不到任何会话信令，只收 wake.command。
+     */
+    @Volatile
+    private var presenceClient: RelaySignalingClient? = null
+
+    @Volatile
+    private var presenceJob: Job? = null
+
+    /** 对方身份公钥短缓存（任务 E，见 SpeedPolicy 有效期口径）。 */
+    private class CachedPeerIdentity(
+        val name: String,
+        val publicKey: String,
+        val memberDeviceIds: Set<String>,
+        val cachedAtMs: Long,
+    )
+
+    private val peerIdentityCache =
+        ConcurrentHashMap<String, CachedPeerIdentity>()
+
+    /** 同一命令回执串行链：弹窗先行后 WOKEN 回执异步上报，
+     *  同意/拒绝回执不得抢先于 WOKEN 到达 relay（状态机拒收）。 */
+    private val receiptMutexes = ConcurrentHashMap<String, Mutex>()
     private val processedCommandIds = ConcurrentHashMap.newKeySet<String>()
     private val chunkBuffers = ConcurrentHashMap<String, MutableMap<Int, ByteArray>>()
     private val chunkMeta = ConcurrentHashMap<String, SessionDataMessage>()
@@ -852,20 +888,180 @@ object InteropSessionManager {
             enabled = false
             pollJob?.cancel()
             pollJob = null
+            presenceJob?.cancel()
+            presenceJob = null
+            presenceClient?.disconnect()
+            presenceClient = null
+            peerIdentityCache.clear()
             return
         }
         if (enabled && pollJob?.isActive == true) return
         enabled = true
+        // 任务 E 预连接：登录即建 presence 长连接等直推，并预热
+        // 群成员/好友身份公钥缓存，对方申请到达时验签不用再
+        // 串行查群组列表+逐群成员。失败静默，轮询兜底照常。
+        ensurePresenceSignaling()
+        managerScope.launch { runCatching { warmPeerIdentityCache() } }
         pollJob?.cancel()
         pollJob = managerScope.launch {
             while (enabled) {
+                // 固定节拍：间隔从本轮开始算，不再是本轮串行
+                // 请求耗时 + 间隔（旧实现一轮慢请求能把实际
+                // 轮询周期拖到十几秒，弹窗跟着迟到）。
+                val roundStartedMs = System.currentTimeMillis()
                 runCatching { pollOnce() }
                 val busy = sessions.isNotEmpty() ||
                     _state.value.incoming != null
-                delay(
-                    if (busy) SpeedPolicy.POLL_ACTIVE_MS
-                    else SpeedPolicy.POLL_IDLE_MS,
-                )
+                val intervalMs = when {
+                    busy -> SpeedPolicy.POLL_ACTIVE_MS
+                    presenceClient?.isOpen == true ->
+                        SpeedPolicy.POLL_IDLE_MS
+                    else -> SpeedPolicy.POLL_IDLE_NO_WS_MS
+                }
+                val elapsedMs = System.currentTimeMillis() - roundStartedMs
+                delay((intervalMs - elapsedMs).coerceAtLeast(200L))
+            }
+        }
+    }
+
+    /**
+     * 建/保 presence 长连接。断开后信令客户端自身退避重连
+     * （令牌 7 天有效）；这里再兜底一层：连接不在打开/连接中
+     * 时隔一小会用新令牌重建，防令牌失效后永远连不上。
+     */
+    private fun ensurePresenceSignaling() {
+        if (!enabled || !ServerConfig.isConfigured) return
+        if (presenceJob?.isActive == true) return
+        presenceJob = managerScope.launch {
+            var notOpenSinceMs = 0L
+            while (enabled) {
+                val client = presenceClient
+                if (client?.isOpen == true) {
+                    notOpenSinceMs = 0L
+                } else if (notOpenSinceMs == 0L) {
+                    notOpenSinceMs = System.currentTimeMillis()
+                }
+                // 长时间连不上多半是令牌失效后客户端拿旧令牌
+                // 反复退避重连：45 秒未打开就换新令牌重建连接，
+                // 不让直推通道悄悄死掉只剩轮询。
+                val stale = client != null && !client.isOpen &&
+                    notOpenSinceMs > 0L &&
+                    System.currentTimeMillis() - notOpenSinceMs > 45_000L
+                if (client == null || stale ||
+                    (!client.isOpen && !client.isConnecting)
+                ) {
+                    runCatching {
+                        if (stale) {
+                            client?.disconnect()
+                            presenceClient = null
+                            notOpenSinceMs = System.currentTimeMillis()
+                        }
+                        val token = ensureToken(forceRefresh = stale)
+                        val myId = identityStore.deviceId()
+                        val fresh = presenceClient ?: RelaySignalingClient(
+                            ServerConfig.webSocketBaseUrl(),
+                        ).also { presenceClient = it }
+                        fresh.setListener(PresenceSignalingListener())
+                        fresh.connect(
+                            roomId = "presence-" + myId,
+                            deviceId = myId,
+                            authToken = token,
+                        )
+                    }
+                }
+                delay(5_000L)
+            }
+        }
+    }
+
+    /** presence 连接只收 wake.command 直推，不处理会话信令。 */
+    private class PresenceSignalingListener :
+        app.paralino.android.interop.signaling.InteropSignalingClient.Listener {
+        override fun onConnected() = Unit
+        override fun onDisconnected(reason: String?) = Unit
+        override fun onMessage(envelope: SignalingEnvelope) = Unit
+        override fun onError(error: Throwable) = Unit
+        override fun onWakeCommand(
+            commandId: String,
+            typeHint: String?,
+            commandJson: String?,
+            grantPayload: String?,
+            peerStopPayload: String?,
+            receiptStatus: String?,
+        ) {
+            handleWakePush(
+                commandId, commandJson, grantPayload,
+                peerStopPayload, receiptStatus,
+            )
+        }
+    }
+
+    /**
+     * wake.command 直推统一入口（presence 与对方信令连接共用）。
+     * 带完整命令直接验签处理（零额外往返）；带 grant/stop
+     * 直接处理；只带回执状态或旧版只有提示时立刻拉取，
+     * 不等下一轮轮询。拉取只拉命令+查未决状态，不跑整轮
+     * pollOnce 的邮箱/过期检查，弹窗路径不被无关往返拖住。
+     */
+    private fun handleWakePush(
+        commandId: String,
+        commandJson: String?,
+        grantPayload: String?,
+        peerStopPayload: String?,
+        receiptStatus: String?,
+    ) {
+        if (!enabled) return
+        managerScope.launch {
+            runCatching {
+                when {
+                    !commandJson.isNullOrBlank() -> {
+                        val obj = json.parseToJsonElement(commandJson)
+                            as? JsonObject
+                        if (obj != null) {
+                            if (processedCommandIds.add(commandId)) {
+                                runCatching { handleIncomingCommand(obj) }
+                                    .onFailure {
+                                        processedCommandIds.remove(commandId)
+                                    }
+                            }
+                        } else {
+                            fetchIncomingCommands()
+                        }
+                    }
+                    !grantPayload.isNullOrBlank() -> {
+                        val session = sessions.values.firstOrNull {
+                            it.outgoing && it.commandId == commandId
+                        }
+                        if (session != null) {
+                            handleGrant(
+                                session.peerDeviceId, grantPayload,
+                                viaMailbox = true,
+                            )
+                        } else {
+                            checkOutgoingTimeouts()
+                        }
+                    }
+                    !peerStopPayload.isNullOrBlank() -> {
+                        val session = sessions.values.firstOrNull {
+                            it.commandId == commandId
+                        }
+                        if (session != null) {
+                            handleRemoteStop(
+                                session.peerDeviceId, peerStopPayload,
+                            )
+                        }
+                    }
+                    else -> coroutineScope {
+                        val incoming = async {
+                            runCatching { fetchIncomingCommands() }
+                        }
+                        val outgoing = async {
+                            runCatching { checkOutgoingTimeouts() }
+                        }
+                        incoming.await()
+                        outgoing.await()
+                    }
+                }
             }
         }
     }
@@ -928,34 +1124,141 @@ object InteropSessionManager {
      * 身份、绝不弹窗/不开始会话。
      */
     private suspend fun peerIdentity(peerDeviceId: String): Pair<String, String?> {
+        // 任务 E：60 秒短缓存命中直接返回，申请/弹窗验签零往返。
+        val cached = peerIdentityCache[peerDeviceId]
+        if (cached != null &&
+            System.currentTimeMillis() - cached.cachedAtMs <
+            SpeedPolicy.IDENTITY_CACHE_TTL_MS
+        ) {
+            return cached.name to cached.publicKey
+        }
+        val resolved = resolvePeerIdentity(peerDeviceId)
+        if (!resolved.second.isNullOrBlank()) {
+            peerIdentityCache[peerDeviceId] = CachedPeerIdentity(
+                name = resolved.first,
+                publicKey = resolved.second.orEmpty(),
+                memberDeviceIds = resolved.third,
+                cachedAtMs = System.currentTimeMillis(),
+            )
+            // 只缓存这一台设备的公钥：同账号其它设备各有自己的
+            // 公钥，拿代表设备公钥冒充会验签失败（预热时按台填）。
+        }
+        return resolved.first to resolved.second
+    }
+
+    /**
+     * 并行查身份（任务 E）：旧实现先串行查群组列表、再逐群
+     * 串行查成员、最后才查好友，群多时申请/弹窗前要等
+     * N+2 次隧道往返。现在群组与好友同时查、各群成员同时查，
+     * 总耗时约等于最慢的一次往返。命中口径不变：群成员优先，
+     * 按 deviceIds 命中合并成员，验签用实际设备公钥。
+     */
+    private suspend fun resolvePeerIdentity(
+        peerDeviceId: String,
+    ): Triple<String, String?, Set<String>> = coroutineScope {
         val client = groupClient
-        val groups = (client.listGroups() as? GroupResult.Success)?.data
+        val groupsDeferred = async {
+            (client.listGroups() as? GroupResult.Success)?.data
+        }
+        val friendDeferred = async { friendPeerOfDevice(peerDeviceId) }
+        val groups = groupsDeferred.await()
         if (groups != null) {
-            for (group in groups) {
-                val members = (client.members(group.groupId) as? GroupResult.Success)?.data
-                    ?: continue
-                // 任务 B：成员按账号合并，代表 deviceId 可能是对方另一台
-                // 设备；按 deviceIds 命中成员，验签用实际那台设备的公钥，
-                // 否则对方换设备后签名校验必失败、请求石沉大海没反应。
-                val member = members.firstOrNull {
+            val memberLists = groups.map { group ->
+                async {
+                    (client.members(group.groupId)
+                        as? GroupResult.Success)?.data
+                }
+            }.map { it.await() }
+            for (members in memberLists) {
+                val member = members?.firstOrNull {
                     it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
-                }
-                if (member != null) {
-                    val exactKey = member.devicePublicKeys[peerDeviceId]
-                        ?: member.publicKeyBase64
-                    return (member.displayName ?: "家人") to exactKey
-                }
+                } ?: continue
+                val exactKey = member.devicePublicKeys[peerDeviceId]
+                    ?: member.publicKeyBase64
+                return@coroutineScope Triple(
+                    member.displayName ?: "家人",
+                    exactKey,
+                    member.deviceIds.toSet() + member.deviceId,
+                )
             }
         }
-        val friend = friendPeerOfDevice(peerDeviceId)
+        val friend = friendDeferred.await()
         if (friend != null) {
             val exactKey = friend.devices
                 .firstOrNull { it.deviceId == peerDeviceId }
                 ?.publicKeyBase64
                 ?: friend.publicKeyBase64
-            return friend.displayTitle to exactKey
+            return@coroutineScope Triple(
+                friend.displayTitle,
+                exactKey,
+                friend.devices.map { it.deviceId }.toSet() +
+                    setOfNotNull(friend.deviceId, peerDeviceId),
+            )
         }
-        return "家人" to null
+        Triple("家人", null, setOf(peerDeviceId))
+    }
+
+    /**
+     * 预热身份缓存（任务 E）：登录/进面板时把群成员与好友的
+     * 设备公钥并行拉一遍填缓存，对方申请直推到达时验签弹窗
+     * 不再等身份查询。只填正结果，失败静默，过期自动重查。
+     */
+    private suspend fun warmPeerIdentityCache() {
+        if (!enabled || !ServerConfig.isConfigured) return
+        val client = groupClient
+        val now = System.currentTimeMillis()
+        coroutineScope {
+            val groupsDeferred = async {
+                (client.listGroups() as? GroupResult.Success)?.data
+            }
+            val friendsDeferred = async {
+                runCatching {
+                    ServerConfig.friendClient(context()).list()
+                }.getOrNull() as? FriendResult.Success
+            }
+            val groups = groupsDeferred.await().orEmpty()
+            val memberLists = groups.map { group ->
+                async {
+                    (client.members(group.groupId)
+                        as? GroupResult.Success)?.data
+                }
+            }.map { it.await() }
+            for (members in memberLists) {
+                for (member in members.orEmpty()) {
+                    val ids = member.deviceIds.toSet() + member.deviceId
+                    for (deviceId in ids) {
+                        val key = member.devicePublicKeys[deviceId]
+                            ?: member.publicKeyBase64
+                        if (!key.isNullOrBlank()) {
+                            peerIdentityCache[deviceId] = CachedPeerIdentity(
+                                name = member.displayName ?: "家人",
+                                publicKey = key,
+                                memberDeviceIds = ids,
+                                cachedAtMs = now,
+                            )
+                        }
+                    }
+                }
+            }
+            val friends = friendsDeferred.await()?.data?.friends.orEmpty()
+            for (friend in friends) {
+                val ids = friend.devices.map { it.deviceId }.toSet() +
+                    setOfNotNull(friend.deviceId)
+                for (device in friend.devices) {
+                    val key = device.publicKeyBase64
+                        ?: friend.publicKeyBase64
+                    if (!key.isNullOrBlank()) {
+                        peerIdentityCache[device.deviceId] =
+                            CachedPeerIdentity(
+                                name = friend.displayTitle,
+                                publicKey = key,
+                                memberDeviceIds = ids,
+                                cachedAtMs = now,
+                            )
+                    }
+                }
+            }
+        }
     }
 
     /** 好友列表里拥有该设备的已确认好友；查不到/未登录/失败为 null。 */
@@ -971,25 +1274,14 @@ object InteropSessionManager {
 
     /** 对方同账号全部 deviceIds（群成员或好友，代表+旧设备），grant issuer 对齐校验用。 */
     private suspend fun peerMemberDeviceIds(peerDeviceId: String): Set<String> {
-        val client = groupClient
-        val groups = (client.listGroups() as? GroupResult.Success)?.data
-            ?: return setOf(peerDeviceId)
-        for (group in groups) {
-            val members = (client.members(group.groupId) as? GroupResult.Success)?.data
-                ?: continue
-            val member = members.firstOrNull {
-                it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
-            }
-            if (member != null) return member.deviceIds.toSet() + member.deviceId
+        val cached = peerIdentityCache[peerDeviceId]
+        if (cached != null &&
+            System.currentTimeMillis() - cached.cachedAtMs <
+            SpeedPolicy.IDENTITY_CACHE_TTL_MS
+        ) {
+            return cached.memberDeviceIds
         }
-        // 好友（不在同群）：同账号全部已证明设备，grant issuer
-        // 可能是好友的另一台设备，同样要对齐校验。
-        val friend = friendPeerOfDevice(peerDeviceId)
-        if (friend != null) {
-            return friend.devices.map { it.deviceId }.toSet() +
-                setOfNotNull(friend.deviceId, peerDeviceId)
-        }
-        return setOf(peerDeviceId)
+        return resolvePeerIdentity(peerDeviceId).third
     }
 
     private fun myDisplayName(): String {
@@ -1055,8 +1347,20 @@ object InteropSessionManager {
      */
     fun prewarm(peerDeviceId: String) {
         if (!enabled || peerDeviceId.isBlank()) return
+        ensurePresenceSignaling()
         managerScope.launch {
-            runCatching { ensureSignaling(peerDeviceId) }
+            // 任务 E：进面板/选人即并行预连接信令 + 预热对方
+            // 身份公钥，点功能发起时两样都已就绪，不串行等待。
+            coroutineScope {
+                val signaling = async {
+                    runCatching { ensureSignaling(peerDeviceId) }
+                }
+                val identity = async {
+                    runCatching { peerIdentity(peerDeviceId) }
+                }
+                signaling.await()
+                identity.await()
+            }
         }
     }
 
@@ -1138,8 +1442,18 @@ object InteropSessionManager {
             }
         }
 
-        override fun onWakeCommand(commandId: String, typeHint: String?) {
-            managerScope.launch { runCatching { pollOnce() } }
+        override fun onWakeCommand(
+            commandId: String,
+            typeHint: String?,
+            commandJson: String?,
+            grantPayload: String?,
+            peerStopPayload: String?,
+            receiptStatus: String?,
+        ) {
+            handleWakePush(
+                commandId, commandJson, grantPayload,
+                peerStopPayload, receiptStatus,
+            )
         }
     }
 
@@ -1205,6 +1519,7 @@ object InteropSessionManager {
         reason: String,
         saveRequested: Boolean,
     ) {
+        val sendStartedMs = System.currentTimeMillis()
         check(ServerConfig.isConfigured) { "服务器地址还没配置好，暂时不能发起互通" }
         // 阶段44-2 硬门禁只有麦克风：未付费发起麦克风先拦下进
         // 付费页、不打扰对方；相册/摄像头/屏幕/截屏照常发起，
@@ -1234,7 +1549,17 @@ object InteropSessionManager {
                 return
             }
         }
-        val (_, peerPublicKey) = peerIdentity(peerDeviceId)
+        // 任务 E 并行：身份查询与信令预连接同时跑，本地组包/
+        // 签名不等它们；旧实现身份串行查完、组包、再连信令、
+        // 最后才 POST 命令，每一步都等隧道往返。
+        val identityStartedMs = System.currentTimeMillis()
+        val identityDeferred = managerScope.async {
+            runCatching { peerIdentity(peerDeviceId) }
+                .getOrDefault("家人" to null)
+        }
+        managerScope.launch {
+            runCatching { ensureSignaling(peerDeviceId) }
+        }
         val now = System.currentTimeMillis()
         val request = ConsentRequest(
             id = UUID.randomUUID().toString(),
@@ -1263,6 +1588,8 @@ object InteropSessionManager {
         )
         val commandId = "cmd-" + UUID.randomUUID().toString().replace("-", "")
         val key = sessionKey(peerDeviceId, scope)
+        val (_, peerPublicKey) = identityDeferred.await()
+        val identityMs = System.currentTimeMillis() - identityStartedMs
         val session = Session(
             key = key,
             peerDeviceId = peerDeviceId,
@@ -1277,6 +1604,7 @@ object InteropSessionManager {
             reason = request.reason,
         )
         session.videoQuality = videoQuality
+        session.requestSentAtMs = sendStartedMs
         sessions[key] = session
         _state.update { state ->
             state.copy(
@@ -1295,8 +1623,9 @@ object InteropSessionManager {
                 )),
             )
         }
-        // 先连信令房间，对方同意后 grant 能直达；命令队列负责把请求送到对方。
-        ensureSignaling(peerDeviceId)
+        // 信令预连接已在上方并行发起，不等它打开就发命令：
+        // 命令直推走对方 presence 长连接，grant 回程再用信令。
+        val postStartedMs = System.currentTimeMillis()
         val commandResponse = relayPost(
             "/command",
             buildJsonObject {
@@ -1325,9 +1654,26 @@ object InteropSessionManager {
         val targetLastSeenMs = (commandResponse["targetLastSeenAt"]
             as? kotlinx.serialization.json.JsonPrimitive)
             ?.content?.toLongOrNull()
+        val serverReceivedAtMs = (commandResponse["serverReceivedAt"]
+            as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toLongOrNull() ?: 0L
+        session.serverReceivedAtMs = serverReceivedAtMs
+        // 任务 E 耗时分段（本机时钟段精确，服务器段为约数）：
+        // 身份查询/命令往返/点发起至服务器收到。
+        val postMs = System.currentTimeMillis() - postStartedMs
+        val timingText = "耗时：身份查询 ${identityMs}ms · " +
+            "发送到服务器往返 ${postMs}ms · " +
+            "点发起至服务器收到约 " +
+            "${(System.currentTimeMillis() - sendStartedMs)}ms" +
+            if (deliveryHint == "ws") {
+                "，已直推对方手机，正在等对方弹窗确认"
+            } else {
+                ""
+            }
+        session.timingText = timingText
         updateOutgoing(key) {
             it.copy(
-                detail = when {
+                detail = timingText + "。" + when {
                     deliveryHint == "ws" || targetOnline ->
                         "对方手机在线，请求已发出，正在等对方手机" +
                             "确认收到（还不等于对方已看到）"
@@ -1344,7 +1690,11 @@ object InteropSessionManager {
         audit(peerDeviceId, scope, AuditAction.REQUESTED, "发起${scopeTitle(scope)}请求")
     }
 
-    private suspend fun handleGrant(peerDeviceId: String, payloadJson: String) {
+    private suspend fun handleGrant(
+        peerDeviceId: String,
+        payloadJson: String,
+        viaMailbox: Boolean = false,
+    ) {
         val grant = runCatching { json.decodeFromString<GrantPayload>(payloadJson) }
             .getOrNull() ?: run {
                 // 不再静默丢弃：解析失败明示，否则只剩「对方已同意
@@ -1469,9 +1819,12 @@ object InteropSessionManager {
                 ),
             )
         }
-        // grant 若经邮箱到达，说明 WS 路没通：强制用新令牌重进
-        // 与实际设备配对的房间，ready/心跳/数据才有路可走。
-        runCatching { ensureSignaling(issuer, forceReconnect = true) }
+        // grant 经邮箱/直推到达才强制重进与实际设备配对的房间
+        // （WS 路可能没通）；grant 本身经 WS 到达说明连接活着，
+        // 任务 E 不再无条件断开重连拖慢 ready/数据首帧。
+        runCatching {
+            ensureSignaling(issuer, forceReconnect = viaMailbox)
+        }
         runCatching { startOutgoingSession(session) }
             .onFailure { error ->
                 failOutgoing(
@@ -1629,9 +1982,19 @@ object InteropSessionManager {
 
     private suspend fun pollOnce() {
         if (!enabled || appContext == null || !ServerConfig.isConfigured) return
-        fetchIncomingCommands()
-        checkOutgoingTimeouts()
-        pollSessionMailboxes()
+        // 任务 E：拉入站命令与查未决/邮箱并行，入站弹窗不被
+        // 出站状态查询的隧道往返拖住（旧实现整轮串行）。
+        coroutineScope {
+            val incoming = async {
+                runCatching { fetchIncomingCommands() }
+            }
+            val rest = async {
+                runCatching { checkOutgoingTimeouts() }
+                runCatching { pollSessionMailboxes() }
+            }
+            incoming.await()
+            rest.await()
+        }
         checkViewerPresence()
         checkSessionExpiry()
     }
@@ -1716,6 +2079,7 @@ object InteropSessionManager {
     }
 
     private suspend fun handleIncomingCommand(obj: JsonObject) {
+        val receivedAtMs = System.currentTimeMillis()
         val commandId = obj.stringOrNull("commandId") ?: return
         val fromDeviceId = obj.stringOrNull("fromDeviceId") ?: return
         val type = obj.stringOrNull("type") ?: return
@@ -1746,7 +2110,14 @@ object InteropSessionManager {
             audit(fromDeviceId, scope, AuditAction.REJECTED, "收到已过期的${scopeTitle(scope)}请求")
             return
         }
+        // 任务 E：查身份的同时预连与申请方的信令房间，同意后
+        // grant 直达不用再等建连；身份走 60 秒缓存时零往返。
+        managerScope.launch {
+            runCatching { ensureSignaling(fromDeviceId) }
+        }
+        val identityStartedMs = System.currentTimeMillis()
         val (peerName, peerPublicKey) = peerIdentity(fromDeviceId)
+        val identityMs = System.currentTimeMillis() - identityStartedMs
         if (peerPublicKey.isNullOrBlank() ||
             !InteropSessionCrypto.verifyBase64(
                 peerPublicKey,
@@ -1806,12 +2177,28 @@ object InteropSessionManager {
         }.onFailure { error ->
             standingError = error.message ?: error.javaClass.simpleName
         }.getOrNull()
+        // 任务 E 耗时分段：对方发出至本机收到为跨机时钟约数，
+        // 本机收到至处理（身份验签）为本机精确段。
+        val serverReceivedAtMs = (obj["serverReceivedAt"]
+            as? kotlinx.serialization.json.JsonPrimitive)
+            ?.content?.toLongOrNull()
+        val timingText = "耗时：对方发出至本机收到约 " +
+            "${(receivedAtMs - request.requestedAt).coerceAtLeast(0)}ms" +
+            (if (serverReceivedAtMs != null) {
+                "（服务器收到至本机约 " +
+                    "${(receivedAtMs - serverReceivedAtMs).coerceAtLeast(0)}ms）"
+            } else {
+                ""
+            }) +
+            " · 身份验签 ${identityMs}ms · " +
+            "本机收到至弹窗 ${System.currentTimeMillis() - receivedAtMs}ms"
+        session.timingText = timingText
         val standingDiag = standingDiagText(
             peerDeviceId = fromDeviceId,
             scope = scope,
             decision = standingDecision,
             error = standingError,
-        )
+        ) + "；" + timingText
         _state.update {
             it.copy(
                 standingDiag = standingDiag,
@@ -1915,7 +2302,6 @@ object InteropSessionManager {
         } else {
             presentation.receiptDetail
         }
-        reportReceipt(commandId, "WOKEN", presentationDetail)
         val incomingUi = IncomingRequestUi(
             commandId = commandId,
             peerDeviceId = fromDeviceId,
@@ -1941,6 +2327,12 @@ object InteropSessionManager {
             } else {
                 incomingQueue.add(incomingUi)
             }
+        }
+        // 任务 E：弹窗已呈现后再异步上报 WOKEN 回执，旧实现
+        // 等回执往返完成才把弹窗放进界面状态，白等一轮隧道
+        // 往返。回执串行链保证同意/拒绝回执不抢跑 WOKEN。
+        managerScope.launch {
+            reportReceipt(commandId, "WOKEN", presentationDetail)
         }
     }
 
@@ -2372,8 +2764,8 @@ object InteropSessionManager {
         // - 麦克风硬门禁：请求方未付费直接拒绝，不开始采集；
         // - 摄像头/实时屏幕：未付费不拒绝，但档位钳到流畅档，
         //   请求载荷带高档也不生效；付费后按请求档位（默认起）。
-        // 相册 10 张上限在 sendAlbumIndex 源头执行；截屏半屏在
-        // captureQualityFor 源头执行。以上都不替代对方同意：
+        // 相册 10 张上限在 sendAlbumIndex 源头执行；截屏阶段45-A
+        // 起不收费、完整显示。以上都不替代对方同意：
         // 本函数只在已同意/长期授权命中后调用。
         if (BillingFeatureSwitch.ENABLED &&
             session.scope == ConsentScope.MIC_LIVE &&
@@ -2464,20 +2856,29 @@ object InteropSessionManager {
         // GRANT_NOT_RECEIVED 显示未接通，这边却照常开始采集共享
         // 计时（截图现象）。邮箱按 commandId 投递，不依赖房间，
         // 申请方轮询命令状态即可取到并验签。
-        val wsSent = runCatching {
-            sendSignaling(
-                session.peerDeviceId,
-                InteropMessageType.SESSION_GRANT,
-                grantJson,
-            )
-        }.getOrDefault(false)
-        val mailboxSent = runCatching {
-            relayPost(
-                "/command/${encode(session.commandId)}/grant",
-                buildJsonObject { put("payload", grantJson) },
-            )
-            true
-        }.getOrDefault(false)
+        // 任务 E：grant 双路并行投递，旧实现先等 WS（未打开时
+        // 最多等 4 秒）再发邮箱，同意后申请方还要干等。
+        val (wsSent, mailboxSent) = coroutineScope {
+            val wsDeferred = async {
+                runCatching {
+                    sendSignaling(
+                        session.peerDeviceId,
+                        InteropMessageType.SESSION_GRANT,
+                        grantJson,
+                    )
+                }.getOrDefault(false)
+            }
+            val mailboxDeferred = async {
+                runCatching {
+                    relayPost(
+                        "/command/${encode(session.commandId)}/grant",
+                        buildJsonObject { put("payload", grantJson) },
+                    )
+                    true
+                }.getOrDefault(false)
+            }
+            wsDeferred.await() to mailboxDeferred.await()
+        }
         if (!wsSent && !mailboxSent) {
             diag(
                 session, DiagStage.FAILED, DiagCode.SEND_FAILED,
@@ -2571,15 +2972,21 @@ object InteropSessionManager {
     }
 
     private suspend fun reportReceipt(commandId: String, status: String, detail: String) {
-        runCatching {
-            relayPost(
-                "/command/${encode(commandId)}/receipt",
-                buildJsonObject {
-                    put("status", status)
-                    put("deviceId", identityStore.deviceId())
-                    put("detail", detail)
-                },
-            )
+        // 同一命令回执串行（任务 E）：弹窗先行、WOKEN 异步上报
+        // 后，同意/拒绝回执排队等 WOKEN 先到 relay，不抢跑
+        // 触发状态机 409。不同命令互不阻塞。
+        val mutex = receiptMutexes.getOrPut(commandId) { Mutex() }
+        mutex.withLock {
+            runCatching {
+                relayPost(
+                    "/command/${encode(commandId)}/receipt",
+                    buildJsonObject {
+                        put("status", status)
+                        put("deviceId", identityStore.deviceId())
+                        put("detail", detail)
+                    },
+                )
+            }
         }
     }
 
@@ -2627,15 +3034,9 @@ object InteropSessionManager {
         }.getOrDefault(false)
     }
 
-    /** 截屏完整度：开关关恒完整；开关开按请求方权益，源头半屏/完整。 */
+    /** 截屏完整度：阶段45-A 取消半屏，未付费也完整显示，恒完整。 */
     private suspend fun captureQualityFor(peerDeviceId: String): CaptureQuality =
-        if (!BillingFeatureSwitch.ENABLED ||
-            verifyPeerEntitlement(peerDeviceId, ConsentScope.SCREEN_CAPTURE)
-        ) {
-            CaptureQuality.FULL_PAID
-        } else {
-            CaptureQuality.HALF_FREE
-        }
+        CaptureQuality.FULL_PAID
 
     // ---------------------------------------------------------------- 共享方会话
 
@@ -3390,7 +3791,7 @@ object InteropSessionManager {
         val entry = visible.firstOrNull { it.id == photoId } ?: run {
             sendAlbumPhotoError(
                 session, photoId,
-                "这张照片不在当前可查看范围内（未付费只显示前10张）",
+                "这张照片不在当前可查看范围内（解锁完整功能后可显示全部照片）",
             )
             return
         }
@@ -4094,7 +4495,7 @@ object InteropSessionManager {
         return allSent
     }
 
-    /** 发出待确认截屏（含免费半屏的完整图密文）；ack 前可重复调用重发。 */
+    /** 发出待确认截屏（完整图）；ack 前可重复调用重发。 */
     private suspend fun sendPendingScreenshot(session: Session) {
         val pending = session.pendingScreenshot ?: return
         val sent = sendBinary(
@@ -4327,7 +4728,18 @@ object InteropSessionManager {
                     val existing = ui.albumPhotos.associateBy { it.id }
                     ui.copy(
                         albumLoading = false,
-                        detail = "对方授权了 ${entries.size} 张照片（仅授权范围内）",
+                        // 阶段45-A 文案：未付费源头只回传前10张，
+                        // 不得写成对方只授权了10张；提示解锁后
+                        // 显示全部照片。付费后不提张数限制。
+                        detail = if (paidFeaturesUnlocked() ||
+                            entries.size < app.paralino.android.interop
+                                .billing.PaidFeatureConfig
+                                .FREE_ALBUM_PHOTO_LIMIT
+                        ) {
+                            "对方已同意 · 仅显示授权范围内的照片"
+                        } else {
+                            "对方已同意 · 解锁完整功能后可显示全部照片"
+                        },
                         albumPhotos = entries.map { entry ->
                             AlbumPhotoData(
                                 id = entry.id,
@@ -4416,16 +4828,11 @@ object InteropSessionManager {
                         updateOutgoing(session.key) {
                             it.copy(
                                 phase = OutgoingPhase.ACTIVE,
-                                // 阶段44-2：未付费对方源头半屏马赛克，
-                                // 付费完整显示；敏感内容打码照常。
-                                detail = if (paidFeaturesUnlocked()) {
-                                    "截屏已回传（完整显示，敏感内容已打码）"
-                                } else {
-                                    "截屏已回传（免费半屏，左半马赛克）"
-                                },
+                                // 阶段45-A：截屏完整显示，
+                                // 敏感内容打码照常。
+                                detail = "截屏已回传（完整显示，敏感内容已打码）",
                                 screenshotJpeg = assembled,
-                                screenshotFullPaid =
-                                    paidFeaturesUnlocked(),
+                                screenshotFullPaid = true,
                             )
                         }
                         setOutgoingDiag(
@@ -5153,7 +5560,7 @@ object InteropSessionManager {
 
     /**
      * 保存截屏到本机保险库。只有对方同意保存（saveAllowed）才可调用成功；
-     * 免费半屏带完整图密文时一并存入，付费后走解锁流程。
+     * 新截屏为完整图直接保存（旧半屏密文兼容一并存入）。
      */
     fun saveScreenshotToVault(peerDeviceId: String) {
         val ui = outgoingFor(peerDeviceId, ConsentScope.SCREEN_CAPTURE) ?: return
@@ -6375,7 +6782,10 @@ object InteropSessionManager {
             // 不再等到看门狗判 GRANT_NOT_RECEIVED 显示未接通。
             val grantPayload = statusResponse?.stringOrNull("grantPayload")
             if (!grantPayload.isNullOrBlank() && !session.grantHandled) {
-                handleGrant(session.peerDeviceId, grantPayload)
+                handleGrant(
+                    session.peerDeviceId, grantPayload,
+                    viaMailbox = true,
+                )
                 continue
             }
             val peerStop = statusResponse?.stringOrNull("peerStopPayload")
@@ -6433,7 +6843,13 @@ object InteropSessionManager {
                 )
                 "WOKEN", "DELIVERED" -> updateOutgoing(session.key) {
                     it.copy(
-                        detail = ConsentPromptStatusText.waitingDetail(
+                        detail = (if (session.timingText.isNotBlank()) {
+                            session.timingText +
+                                " · 点发起至对方手机收到约 " +
+                                "${(now - session.requestSentAtMs).coerceAtLeast(0)}ms。"
+                        } else {
+                            ""
+                        }) + ConsentPromptStatusText.waitingDetail(
                             status = status,
                             detail = statusResponse?.stringOrNull("detail"),
                             ageMs = now -

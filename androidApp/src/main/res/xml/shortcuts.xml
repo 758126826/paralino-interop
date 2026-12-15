@@ -1,0 +1,37 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 桌面快捷方式（任务 G 第 11 条）：长按图标直达 SOS 求助页/好友页。
+     SOS 只打开求助页、页内二次确认才发送，防误触直接发。 -->
+<shortcuts xmlns:android="http://schemas.android.com/apk/res/android">
+    <shortcut
+        android:shortcutId="sos"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_sos"
+        android:shortcutShortLabel="@string/shortcut_sos_short"
+        android:shortcutLongLabel="@string/shortcut_sos_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.paralino.android"
+            android:targetClass="app.paralino.android.ui.main.MainActivity">
+            <extra
+                android:name="shortcut_target"
+                android:value="sos" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+    <shortcut
+        android:shortcutId="friends"
+        android:enabled="true"
+        android:icon="@drawable/ic_shortcut_friends"
+        android:shortcutShortLabel="@string/shortcut_friends_short"
+        android:shortcutLongLabel="@string/shortcut_friends_long">
+        <intent
+            android:action="android.intent.action.VIEW"
+            android:targetPackage="app.paralino.android"
+            android:targetClass="app.paralino.android.ui.main.MainActivity">
+            <extra
+                android:name="shortcut_target"
+                android:value="friends" />
+        </intent>
+        <categories android:name="android.shortcut.conversation" />
+    </shortcut>
+</shortcuts>

@@ -50,9 +50,8 @@ import kotlinx.coroutines.withTimeoutOrNull
  * - 屏蔽在源头（第五阶段）：截屏帧先停 projection，再经 MaskingGate 打码后
  *   才编码回传；原文不传输、不保存、不进日志。屏蔽启用而 MaskingGate 未注入/
  *   打码失败/超时 → 截屏失败报错，绝不发送原文（fail-closed）。
- * - 第十一阶段：免费截屏 + 对方同意保存时，屏蔽后完整图加密成密文随
- *   半屏预览回传，密钥由本机直传 relay 托管（不经观看方明文）；
- *   付费后观看方可解锁已保存的半屏截图。托管失败/未同意保存只发半屏。
+ * - 阶段45-A：截屏不收费、完整显示，不再半屏、不再产完整图
+ *   密文托管；旧保险库半屏图走既有解锁流程。
  *   实时帧同理：屏蔽启用而帧接收端未接入打码时直接丢帧。
  * - 停止/销毁时释放 VirtualDisplay、ImageReader、MediaProjection，并回调审计。
  *
@@ -365,14 +364,10 @@ class ScreenShareService : Service() {
     }
 
     /**
-     * 截屏打码 + 编码 + 完整图托管（后台线程，第十一阶段）。
-     * 顺序不可换：先敏感屏蔽，再半屏/完整分流，后编码；
+     * 截屏打码 + 编码（后台线程）。
+     * 顺序不可换：先敏感屏蔽，后编码完整图；
      * 原文 Bitmap 编码前不产生任何字节流。异常向上抛，由调用方转失败结果。
-     *
-     * 免费 + 同意保存：完整图（已屏蔽）JPEG 加密为密文，密钥由本机
-     * 直传 relay 托管成功后才把密文放入结果；托管器未注入/失败/超时
-     * 一律丢弃密文与密钥，只回半屏预览（状态 NONE），不冒充可解锁。
-     * 未同意保存不产密文不托管；付费直接完整图、无需托管。
+     * 阶段45-A 未付费也完整显示，不产完整图密文、不托管密钥。
      */
     private suspend fun maskAndEncodeScreenshot(raw: Bitmap): ScreenshotCaptureResult {
         val settings = ScreenShareRuntime.maskingSettings()
@@ -381,10 +376,8 @@ class ScreenShareService : Service() {
                 ?: UsageStatsForegroundPackageProvider(this))
                 .currentForegroundPackage()
         }.getOrNull()
-        // 完整度认验签权益；未注入/异常一律免费半屏，不给完整图明文。
-        val quality = runCatching {
-            ScreenShareRuntime.captureQualityProvider?.invoke()
-        }.getOrNull() ?: CaptureQuality.HALF_FREE
+        // 阶段45-A 截屏恒完整显示，不认付费分档。
+        val quality = CaptureQuality.FULL_PAID
         // 保存同意认本次票据；未注入/异常一律未同意，不产完整图密文。
         val saveAllowed = runCatching {
             ScreenShareRuntime.screenshotSaveAllowedProvider?.invoke()
@@ -421,9 +414,9 @@ class ScreenShareService : Service() {
     }
 
     /**
-     * 完整图加密 + 密钥托管。托管成功才返回带密文的结果；
-     * 任何失败（无托管器/断网/超时/服务器拒绝）丢弃密文只回半屏，
-     * 密钥与完整图明文字节清零。完整图已敏感屏蔽，付费不恢复。
+     * 完整图加密 + 密钥托管（旧半屏方案兼容保留，新截屏
+     * fullMasked 恒为 null 不会走到这里）。任何失败丢弃密文
+     * 只回预览，密钥与完整图明文字节清零。
      */
     private suspend fun escrowFullImage(
         previewJpeg: ByteArray,
@@ -462,7 +455,7 @@ class ScreenShareService : Service() {
         } catch (e: CancellationException) {
             throw e
         } catch (e: Throwable) {
-            // 托管失败不拖垮截屏：半屏预览照常回传，完整图不可恢复。
+            // 托管失败不拖垮截屏：预览照常回传，完整图不可恢复。
             previewOnly
         } finally {
             encrypted?.key?.fill(0)
@@ -652,7 +645,7 @@ class ScreenShareService : Service() {
         private const val REQUEST_STOP = 1
         private const val MAX_IMAGES = 2
 
-        /** 密钥托管网络超时；超时丢弃密文只发半屏，不无限等服务器。 */
+        /** 密钥托管网络超时；超时丢弃密文只发预览，不无限等服务器。 */
         private const val ESCROW_TIMEOUT_MS = 20_000L
 
         /**

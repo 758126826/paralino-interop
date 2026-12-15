@@ -11,11 +11,15 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
+import androidx.compose.material.AlertDialog
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Scaffold
 import androidx.compose.material.ScaffoldState
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.material.rememberScaffoldState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -25,6 +29,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
@@ -33,6 +39,9 @@ import androidx.lifecycle.repeatOnLifecycle
 import app.paralino.android.app_rating.AppRatingPresenter
 import androidx.navigation3.runtime.entryProvider
 import androidx.navigation3.ui.NavDisplay
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.account.AccountClient
+import app.paralino.android.interop.account.AccountProfileResult
 import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.GuestModeStore
@@ -40,6 +49,8 @@ import app.paralino.android.interop.legal.LegalConsentStore
 import app.paralino.android.interop.ui.InteropSessionHost
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
 import app.paralino.android.ui.navigation.AppScreen
+import app.paralino.android.ui.settings.FontScaleStore
+import app.paralino.android.ui.settings.ShortcutRequestStore
 import app.paralino.android.ui.theme.AppBackgroundLayer
 import app.paralino.android.ui.navigation.MainNavHost
 import app.paralino.android.ui.navigation.loggedOutEntries
@@ -79,6 +90,9 @@ class MainActivity : AppCompatActivity() {
             )
         }
         handleExtraDeeplink(intent?.data)
+        // 桌面快捷方式（任务 G 第 11 条）：只记目标，登录/告知
+        // 门控通过后在 MainAppScreen 跳转，SOS 不直接发送。
+        ShortcutRequestStore.postFromIntent(intent)
 
         lifecycleScope.launch {
             repeatOnLifecycle(Lifecycle.State.STARTED) {
@@ -94,6 +108,7 @@ class MainActivity : AppCompatActivity() {
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         handleExtraDeeplink(intent.data)
+        ShortcutRequestStore.postFromIntent(intent)
     }
 
     private fun handleExtraDeeplink(deeplinkUri: Uri?) {
@@ -106,6 +121,18 @@ fun RootApp(
     vm: MainViewModel,
     onAppClose: () -> Unit
 ) {
+    // 字体大小（任务 G 第 7 条）：设置里选的倍率叠加系统字体
+    // 缩放，全应用 sp 文字即时生效；标准档 1.0 与改版前一致。
+    val rootContext = LocalContext.current
+    FontScaleStore.init(rootContext)
+    val fontOption by FontScaleStore.optionFlow.collectAsState()
+    val baseDensity = LocalDensity.current
+    CompositionLocalProvider(
+        LocalDensity provides Density(
+            density = baseDensity.density,
+            fontScale = baseDensity.fontScale * fontOption.scale,
+        ),
+    ) {
     AppTheme {
         // 背景层：默认白玉嫩粉渐变，或设置里选的相册图+遮罩，
         // 整体不透明，垫在最下层。主题 background 不透明、
@@ -151,11 +178,43 @@ fun RootApp(
         // 游客在原 UI 点「注册/登录」：临时回账号页，游客标记保留，
         // 账号页返回即回游客原 UI；注册/登录成功清除游客标记。
         var guestWantsAuth by remember { mutableStateOf(false) }
-        // 会话运行中过期：每分钟复查，过期即清会话回账号页。
+        // 单设备顶掉提示（任务 C）：非空时弹窗明示已在其他
+        // 设备登录，确认后留在登录页重新登录。
+        var sessionReplacedMessage by remember {
+            mutableStateOf<String?>(null)
+        }
+        // 被顶掉处理：只清被顶的那份会话（期间若已重新登录
+        // 保存了新会话，不误清新登录），回登录页并弹窗提示。
+        val onOwnSessionReplaced: (String?) -> Unit = { kickedToken ->
+            val stored = sessionStore.load()
+            if (kickedToken == null || stored?.token == kickedToken) {
+                sessionStore.clear()
+                guestModeStore.clear()
+                isGuest = false
+                guestWantsAuth = false
+                ownSession = null
+                sessionReplacedMessage =
+                    AccountClient.SESSION_REPLACED_MESSAGE
+            }
+        }
+        // 会话运行中复查：启动即查、之后每分钟查一次。过期清
+        // 会话回账号页；向服务器校验单设备会话，被其他设备
+        // 登录顶掉则提示并回登录页。网络失败不踢下线。
         LaunchedEffect(sessionStore) {
             while (true) {
+                val current = sessionStore.load()
+                ownSession = current
+                if (current != null && ServerConfig.isConfigured) {
+                    val client = ServerConfig.accountClient(
+                        sessionStore.authTokenProvider(),
+                    )
+                    if (client.fetchProfile(current)
+                        is AccountProfileResult.SessionReplaced
+                    ) {
+                        onOwnSessionReplaced(current.token)
+                    }
+                }
                 delay(60_000)
-                ownSession = sessionStore.load()
             }
         }
         val onOwnAuthSuccess: () -> Unit = {
@@ -220,6 +279,7 @@ fun RootApp(
                 onOwnAccountLogout = onOwnLogout,
                 isGuest = session == null,
                 onGuestRegisterLogin = { guestWantsAuth = true },
+                onOwnSessionReplaced = onOwnSessionReplaced,
             )
         }
 
@@ -227,6 +287,21 @@ fun RootApp(
         // 对方发起请求即弹同意/拒绝，共享中常驻条与系统授权都在此承接；
         // 游客/未登录不启动，不拉命令。
         InteropSessionHost(loggedIn = session != null && !showLegalConsent)
+
+        // 单设备顶掉弹窗（任务 C）：已回登录页，弹窗明示原因，
+        // 点「知道了」留在登录页重新登录（重新登录会顶掉对方）。
+        sessionReplacedMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = { sessionReplacedMessage = null },
+                title = { Text("已在其他设备登录") },
+                text = { Text(message) },
+                confirmButton = {
+                    TextButton(
+                        onClick = { sessionReplacedMessage = null },
+                    ) { Text("知道了") }
+                },
+            )
+        }
 
         // 法律告知页展示期间不叠更新/加载弹窗，同意后进原门控再恢复。
         if (!showLegalConsent) when (uiState.userState) {
@@ -261,6 +336,7 @@ fun RootApp(
                 progress = null
             )
         }
+    }
     }
 }
 
@@ -320,8 +396,23 @@ fun MainAppScreen(
     onOwnAccountLogout: () -> Unit = {},
     isGuest: Boolean = false,
     onGuestRegisterLogin: () -> Unit = {},
+    onOwnSessionReplaced: (String?) -> Unit = {},
 ) {
     val appState = rememberAppState(startScreen = AppScreen.MainHome.MainMap(), scaffoldState = scaffoldState)
+    // 桌面快捷方式跳转（任务 G 第 11 条）：SOS 只进「安全与轨迹」
+    // 页（页内二次确认才发送），好友进好友页；游客由目标页原
+    // 拦截弹注册/登录。消费后清空，旋转/重组不重复跳转。
+    val shortcutTarget by ShortcutRequestStore.pendingTarget.collectAsState()
+    LaunchedEffect(shortcutTarget) {
+        when (ShortcutRequestStore.consume()) {
+            ShortcutRequestStore.TARGET_SOS ->
+                appState.navController.navigate(
+                    AppScreen.MainHome.OwnSettingsSection("SAFETY"),
+                )
+            ShortcutRequestStore.TARGET_FRIENDS ->
+                appState.navController.navigate(AppScreen.MainHome.OwnFriends)
+        }
+    }
     LaunchedEffect(pendingDeeplink) {
         delay(500)
         when (pendingDeeplink) {
@@ -372,6 +463,7 @@ fun MainAppScreen(
                 onOwnAccountLogout = onOwnAccountLogout,
                 isGuest = isGuest,
                 onGuestRegisterLogin = onGuestRegisterLogin,
+                onOwnSessionReplaced = onOwnSessionReplaced,
             )
         }
     }

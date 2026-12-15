@@ -1,6 +1,7 @@
 package app.paralino.android.interop.billing
 
 import android.content.Context
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -19,8 +20,13 @@ import okhttp3.OkHttpClient
  * 服务器契约（服务器组实现，路径已定；字段名以下列为准，解析容忍别名，
  * 联调时逐项确认并回填本文档）：
  * - GET /invite/my-code → {inviteCode}（容忍 code / myCode）
- * - GET /invite/status → {invitedCount, availableDiscountFen, payableFen,
- *   baseFen?, boundInviteCode? / hasBoundInviter?}
+ * - GET /invite/status → {invitedCount（绑定总数，含待配对/不计入）,
+ *   qualifiedCount（已达标、每人减 ¥2）, pendingCount（已注册待配对）,
+ *   disqualifiedCount, availableDiscountFen, payableFen,
+ *   invitesToFreeActivate（还差几人免费，按当前应付推算）,
+ *   invitees（脱敏明细：maskedLabel/status/boundAt/qualifiedAt/
+ *   rewardFen，不含被邀请人设备/账号/IP）, baseFen?,
+ *   boundInviteCode? / hasBoundInviter?}
  *   （容忍 discountFen / availableFen、payableAmountFen 等别名，见解析处）
  * - POST /invite/free-activate {deviceId, accountId?} → 应付为 0
  *   （邀满 25 人）时免费开通，成功 {entitlementToken}（容忍 token），
@@ -217,13 +223,23 @@ class InviteClient(
                 ?: response.longOrNull("payableAmountFen")
                 ?: (baseFen - discountFen)
             ).coerceIn(MIN_PAYABLE_FEN, baseFen)
+        val qualifiedCount = (response.longOrNull("qualifiedCount") ?: 0L)
+            .toInt().coerceAtLeast(0)
+        val pendingCount = (response.longOrNull("pendingCount") ?: 0L)
+            .toInt().coerceAtLeast(0)
+        val disqualifiedCount = (response.longOrNull("disqualifiedCount") ?: 0L)
+            .toInt().coerceAtLeast(0)
         return InviteStatus(
             invitedCount = (
                 response.longOrNull("invitedCount")
                     ?: response.longOrNull("inviteCount")
                     ?: response.longOrNull("invited")
-                    ?: 0L
+                    ?: (qualifiedCount + pendingCount + disqualifiedCount).toLong()
                 ).toInt().coerceAtLeast(0),
+            qualifiedCount = qualifiedCount,
+            pendingCount = pendingCount,
+            disqualifiedCount = disqualifiedCount,
+            details = parseDetails(response),
             availableDiscountFen = discountFen,
             payableFen = payableFen,
             baseFen = baseFen,
@@ -234,6 +250,22 @@ class InviteClient(
                 ?: (response.stringOrNull("boundInviteCode") != null),
             myCode = response.stringOrNull("inviteCode") ?: response.stringOrNull("myCode"),
         )
+    }
+
+    /** 脱敏邀请明细（服务器 invitees 数组）；字段缺失时给空列表，旧服务器兼容。 */
+    private fun parseDetails(response: JsonObject): List<InviteDetail> {
+        val array = response["invitees"] as? JsonArray ?: return emptyList()
+        return array.mapNotNull { element ->
+            val item = element as? JsonObject ?: return@mapNotNull null
+            InviteDetail(
+                maskedLabel = item.stringOrNull("maskedLabel")?.takeIf { it.isNotBlank() }
+                    ?: "好友",
+                status = item.stringOrNull("status") ?: "bound",
+                boundAtMs = item.longOrNull("boundAt")?.takeIf { it > 0 },
+                qualifiedAtMs = item.longOrNull("qualifiedAt")?.takeIf { it > 0 },
+                rewardFen = (item.longOrNull("rewardFen") ?: 0L).coerceAtLeast(0L),
+            )
+        }
     }
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
@@ -347,7 +379,16 @@ private fun JsonObject.booleanOrNull(name: String): Boolean? {
  *   服务器只回 hasBoundInviter 时此项为 null、[hasBoundInviter] 为 true。
  */
 data class InviteStatus(
+    /** 绑定总数（含待配对与不计入），不是减免口径；展示进度用 [qualifiedCount]。 */
     val invitedCount: Int = 0,
+    /** 已达标人数（完成配对、每人减 ¥2），充值页「已邀 N/25 人」用此值。 */
+    val qualifiedCount: Int = 0,
+    /** 已注册绑定、待完成配对人数（暂未减免）。 */
+    val pendingCount: Int = 0,
+    /** 不计入人数（如已付费后才绑定）。 */
+    val disqualifiedCount: Int = 0,
+    /** 脱敏邀请明细（新注册在前，服务器最多回 100 条）。 */
+    val details: List<InviteDetail> = emptyList(),
     val availableDiscountFen: Long = 0L,
     val payableFen: Long = Product.PAID_FEATURES_V1.amountFen,
     val baseFen: Long = Product.PAID_FEATURES_V1.amountFen,
@@ -360,10 +401,18 @@ data class InviteStatus(
     /** 应付是否为 0（可免费开通，付费墙据此展示「免费开通」按钮）。 */
     val isFreeActivate: Boolean get() = payableFen <= 0L
 
-    /** 还差几人邀满 25 人免费开通（已满为 0）。 */
+    /**
+     * 还差几位达标好友可把当前应付减到 0（应付已为 0 时为 0）。
+     * 按应付推算而非达标总数：减免已花掉/退款恢复后与服务器应付一致，
+     * 无减免时即 25 - 已达标人数。
+     */
     val invitesToFreeActivate: Int
-        get() = (InviteClient.FREE_ACTIVATE_INVITE_COUNT - invitedCount)
-            .coerceAtLeast(0)
+        get() = if (payableFen <= 0L) {
+            0
+        } else {
+            ((payableFen + InviteClient.DISCOUNT_PER_INVITE_FEN - 1) /
+                InviteClient.DISCOUNT_PER_INVITE_FEN).toInt()
+        }
 
     /** 还差几人减满 ¥50（已减满为 0；与 [invitesToFreeActivate] 同口径）。 */
     val invitesToMaxDiscount: Int
@@ -373,6 +422,23 @@ data class InviteStatus(
             return ((remainingFen + InviteClient.DISCOUNT_PER_INVITE_FEN - 1) /
                 InviteClient.DISCOUNT_PER_INVITE_FEN).toInt()
         }
+}
+
+/**
+ * 一条脱敏邀请明细：只含服务器生成的脱敏标签与状态/时间/减免分，
+ * 不含被邀请人的设备、账号、手机号或 IP。
+ * status 取值 bound（已注册待配对）/ qualified（已达标减 ¥2）/
+ * disqualified_paid（不计入）。
+ */
+data class InviteDetail(
+    val maskedLabel: String,
+    val status: String,
+    val boundAtMs: Long? = null,
+    val qualifiedAtMs: Long? = null,
+    val rewardFen: Long = 0L,
+) {
+    val isQualified: Boolean get() = status == "qualified"
+    val isPending: Boolean get() = status == "bound"
 }
 
 /** 我的邀请码结果。 */

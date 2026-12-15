@@ -32,8 +32,8 @@ import app.paralino.core.resources.CoreAppIcons.asPainterResource
 /**
  * 自有收费说明页（第十六阶段 A 组）：上游订阅付费墙全部入口的落点。
  *
- * 本 App 只有一个收费项：摄像头 + 实时屏幕 ¥50 一次性解锁
- * （免费半屏截屏、邀请一人减 ¥2、邀满 25 人免费）。
+ * 本 App 只有一个收费项：完整功能 ¥50 一次性解锁
+ * （截屏不收费完整显示、邀请一人减 ¥2、邀满 25 人免费）。
  * 没有订阅、没有年费、没有群组/地点数量等 Pro 限制；
  * 实际付款走互通面板内的付费墙（ui/billing/PaywallScreen），
  * 本页只说明，不收钱、不跳任何外部订阅页面。
@@ -94,14 +94,14 @@ fun OwnChargeInfoScreen(
             Spacer(Modifier.height(10.dp))
             Text(
                 text = "只有这一项收费：麦克风、相册全部照片、摄像头/屏幕" +
-                    "自由选清晰度、完整截屏。付一次，长期使用，不是订阅、" +
+                    "自由选清晰度。付一次，长期使用，不是订阅、" +
                     "没有年费、不会自动扣款。",
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "未付费可用：相册前10张、摄像头/屏幕流畅档、截屏" +
-                    "右半边（左半边马赛克）；位置、群组、地点等其它功能免费。",
+                text = "未付费可用：相册解锁后显示全部照片、摄像头/屏幕" +
+                    "流畅档、截屏完整显示；位置、群组、地点等其它功能免费。",
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))

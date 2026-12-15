@@ -44,6 +44,8 @@ import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.ButtonStyle
 import app.paralino.core.utils.ConditionErrorType
 import app.paralino.core.utils.Emojis
+import app.paralino.core.utils.MY_LOVE_DOWNLOAD_URL
+import app.paralino.core.utils.myLoveShareText
 import dev.icerock.moko.resources.compose.stringResource
 import kotlinx.coroutines.flow.collectLatest
 
@@ -156,9 +158,16 @@ fun SettingsScreenCore(
 
         SettingsActionItem(
             name = stringResource(MR.strings.setting_title_share),
-            icon = CoreAppIcons.Share.asPainterResource()
+            icon = CoreAppIcons.Share.asPainterResource(),
+            // 界面明示下载链接，分享文案含同一链接（任务 H）。
+            description = "下载链接（分享文案含此链接）：" + MY_LOVE_DOWNLOAD_URL
         ) {
-            onShareApp("My Love（联系微信 " + BackendResourceIDs.supportContact + "）")
+            onShareApp(
+                myLoveShareText(
+                    "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
+                        "联系微信 " + BackendResourceIDs.supportContact + "。"
+                )
+            )
         }
 
         AnimatedVisibility(

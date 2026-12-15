@@ -309,8 +309,11 @@ class ClaimClient(
         error.serverCode in DUPLICATE_CODES || error.httpCode == 409 ->
             "这个交易单号已提交过，请勿重复提交；如长时间未开通请联系作者核对"
         error.serverCode in AMOUNT_CODES ->
-            "金额与应付 ¥${amountFen / 100} 不符，无法受理；" +
-                "请核对付款金额后联系作者处理，勿重复付款"
+            "付款金额与当前应付 ${formatFen(amountFen)} 不符，无法受理；" +
+                "邀请人数变化会让应付同步减少，请刷新邀请减免核对最新应付，" +
+                "已按旧金额付款的联系作者处理，勿重复付款"
+        error.serverCode == "use_free_activation" ->
+            "邀请减免已抵扣全额，应付为 ¥0，请点「免费开通」，不要提交交易单号"
         error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
         else -> error.userMessage
     }
@@ -347,6 +350,14 @@ class ClaimClient(
         fun isWellFormedTradeNo(normalized: String): Boolean =
             normalized.length in 6..64 &&
                 normalized.all { (it.isLetterOrDigit() && it.code < 128) || it == '-' || it == '_' }
+
+        /** 分转展示文案：整元「¥48」，带角分「¥46.50」（金额不符提示用）。 */
+        fun formatFen(fen: Long): String =
+            if (fen % 100L == 0L) {
+                "¥${fen / 100}"
+            } else {
+                "¥${fen / 100}.${(fen % 100).toString().padStart(2, '0')}"
+            }
 
         /** 展示打码：只露后 6 位（状态区 / 排查用），完整单号不进日志与截图。 */
         fun maskTradeNo(tradeNo: String): String =

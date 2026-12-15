@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="shortcut_sos_short">SOS 求助</string>
+    <string name="shortcut_sos_long">打开 SOS 求助页（确认后才发送）</string>
+    <string name="shortcut_friends_short">打开好友</string>
+    <string name="shortcut_friends_long">打开好友列表</string>
+</resources>

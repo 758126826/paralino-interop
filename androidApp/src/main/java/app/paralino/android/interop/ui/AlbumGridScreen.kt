@@ -98,9 +98,9 @@ fun AlbumGridScreen(
     /** 手动继续加载缺失缩略图；非空且仍有缺失时底部显示按钮。 */
     onRetryMissingThumbnails: (() -> Unit)? = null,
     /**
-     * 阶段44-2 未付费分档：true 时网格只含前10张，底部小字
-     * 明示更多需开通完整功能（入口小卡由调用方放页面下方，
-     * 本页不弹营销、不遮挡已显示照片）。
+     * 未付费分档：true 时网格只含前10张，底部小字提示解锁
+     * 完整功能后显示全部照片（不写对方只授权了10张；入口
+     * 小卡由调用方放页面下方，本页不弹营销、不遮挡照片）。
      */
     freeLimitReached: Boolean = false,
     thumbnailContent: (@Composable (AlbumPhotoItem) -> Unit)? = null,
@@ -148,8 +148,17 @@ fun AlbumGridScreen(
                     text = if (photos.isNotEmpty() &&
                         loadedThumbs < photos.size
                     ) {
-                        "共 ${photos.size} 项 · 缩略图已加载 " +
+                        // 未付费只回传前10张时不写「共10项」，
+                        // 避免误读为对方相册只有10张。
+                        val countText = if (freeLimitReached) {
+                            "已显示 ${photos.size} 项"
+                        } else {
+                            "共 ${photos.size} 项"
+                        }
+                        "$countText · 缩略图已加载 " +
                             "$loadedThumbs/${photos.size} · 仅授权范围内"
+                    } else if (freeLimitReached) {
+                        "已显示 ${photos.size} 项 · 解锁后显示全部照片"
                     } else {
                         "共 ${photos.size} 项 · 仅授权范围内"
                     },
@@ -325,7 +334,7 @@ fun AlbumGridScreen(
                     if (freeLimitReached) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
                             Text(
-                                text = "未付费只显示前10张 · 开通完整功能后可看全部",
+                                text = "解锁完整功能后可显示全部照片",
                                 style = MaterialTheme.typography.caption.copy(
                                     color = MaterialTheme.colors.onSurface
                                         .copy(alpha = 0.62f),

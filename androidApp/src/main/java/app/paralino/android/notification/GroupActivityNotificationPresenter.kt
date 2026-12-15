@@ -22,7 +22,7 @@ import app.paralino.core.logg
 import app.paralino.core.provider.InAppLogger
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.android.interop.notification.NotificationCategory
-import app.paralino.android.interop.notification.NotificationChannelPrefs
+import app.paralino.android.interop.notification.QuietHoursPrefs
 
 class GroupActivityNotificationPresenter(
     private val context: Context,
@@ -39,7 +39,7 @@ class GroupActivityNotificationPresenter(
         // 群组动态/隐私区），关了该类不弹；未知类别不拦截。
         val category = NotificationCategory.fromLoggerTag(payload.loggerTag)
         if (category != null &&
-            !NotificationChannelPrefs.isEnabled(context, category)
+            !QuietHoursPrefs.shouldNotify(context, category)
         ) {
             return
         }

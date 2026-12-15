@@ -7,9 +7,7 @@ import android.content.Context
 import android.graphics.Bitmap
 import android.os.Build
 import android.os.Process
-import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.billing.CaptureQuality
-import app.paralino.android.interop.masking.FrameMasker
 import app.paralino.android.interop.masking.MaskSource
 import app.paralino.android.interop.masking.MaskingGate
 import app.paralino.android.interop.masking.MaskingSettings
@@ -150,8 +148,9 @@ object ScreenMaskingPolicy {
  * - gate 抛异常/超时由调用方捕获，同样不发送。
  * - 整帧屏蔽时 gate 返回占位图，照常发送占位图（对方看到「已屏蔽」而非原文）。
  *
- * [settings].enabled=false（主人已关闭屏蔽）时跳过敏感屏蔽，
- * 但 [quality]=HALF_FREE 时左半马赛克照常（付费限制与屏蔽开关独立）。
+ * 阶段45-A：截屏取消半屏方案，未付费也完整显示；[quality] 参数
+ * 仅为兼容旧调用方保留，不再生效。敏感屏蔽与付费无关，照常执行；
+ * [settings].enabled=false（主人已关闭屏蔽）时才跳过敏感屏蔽。
  * 返回图可能与 [bitmap] 相同（Pass 或关闭屏蔽）或为新图；调用方编码后
  * 负责回收返回图，且当返回图 !== [bitmap] 时回收原文图。
  */
@@ -160,7 +159,7 @@ suspend fun maskScreenshotBitmap(
     gate: MaskingGate?,
     settings: MaskingSettings,
     foregroundPackage: String?,
-    quality: CaptureQuality = CaptureQuality.HALF_FREE,
+    quality: CaptureQuality = CaptureQuality.FULL_PAID,
 ): Bitmap {
     val prepared = prepareScreenshotBitmaps(
         bitmap = bitmap,
@@ -168,18 +167,17 @@ suspend fun maskScreenshotBitmap(
         settings = settings,
         foregroundPackage = foregroundPackage,
         quality = quality,
-        // 旧入口不产完整图：只给可发送图，完整图密文走托管管线。
         saveAllowed = false,
     )
     return prepared.preview
 }
 
 /**
- * 第十一阶段截屏产物（编码前）：[preview] 可直接显示/保存；
- * [fullMasked] 为敏感屏蔽后的完整图，仅免费截屏 + 对方同意保存时
- * 非空，调用方加密托管后回收，绝不明文发送/保存。
- * 所有权：调用方负责回收 [preview] 与 [fullMasked] 及原文图中
- * 互不相同的每一张（同一张只回收一次）。
+ * 截屏产物（编码前）：[preview] 为敏感屏蔽后的完整图，可直接
+ * 显示和保存；[fullMasked] 阶段45-A 起恒为 null（不再产半屏
+ * 预览加完整图密文，旧保险库半屏图的解锁走既有托管流程）。
+ * 所有权：调用方负责回收 [preview] 与原文图中互不相同的每一张
+ * （同一张只回收一次）。
  */
 class PreparedScreenshotBitmaps(
     val preview: Bitmap,
@@ -187,12 +185,9 @@ class PreparedScreenshotBitmaps(
 )
 
 /**
- * 截屏源头处理（第十一阶段）：先敏感屏蔽（永久，付费不恢复），再按
- * 完整度与保存同意分流——
- * - FULL_PAID：preview = 完整图，fullMasked = null（无需托管）；
- * - HALF_FREE + saveAllowed：preview = 半屏马赛克图，
- *   fullMasked = 屏蔽后完整图（待加密托管，付费后可解锁）；
- * - HALF_FREE + 未同意保存：只产半屏预览，完整图不保留、不托管。
+ * 截屏源头处理：只做敏感屏蔽，屏蔽后完整显示。
+ * [quality] 与 [saveAllowed] 仅为兼容旧调用方保留，不再生效：
+ * 未付费不再左半马赛克，也不再产完整图密文待托管。
  * fail-closed 口径同 [maskScreenshotBitmap]：屏蔽启用而 gate 未注入
  * 抛异常，不发送任何画面。
  */
@@ -201,11 +196,9 @@ suspend fun prepareScreenshotBitmaps(
     gate: MaskingGate?,
     settings: MaskingSettings,
     foregroundPackage: String?,
-    quality: CaptureQuality = CaptureQuality.HALF_FREE,
+    quality: CaptureQuality = CaptureQuality.FULL_PAID,
     saveAllowed: Boolean = false,
 ): PreparedScreenshotBitmaps {
-    // 顺序不可换：先敏感内容屏蔽，再免费半屏马赛克（第十阶段）。
-    // 半屏与屏蔽开关无关：主人关闭屏蔽也不等于免费给完整图。
     val sensitiveMasked: Bitmap = if (!settings.enabled) {
         bitmap
     } else {
@@ -214,26 +207,5 @@ suspend fun prepareScreenshotBitmaps(
         )
         activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
     }
-    // 开关关闭时截屏完整显示；阶段44-2 开关已启用，未付费半屏，
-    // 调用方传入的半屏判定不生效；敏感内容屏蔽已在上面照常完成。
-    val effectiveQuality = if (BillingFeatureSwitch.ENABLED) {
-        quality
-    } else {
-        CaptureQuality.FULL_PAID
-    }
-    if (effectiveQuality == CaptureQuality.FULL_PAID) {
-        return PreparedScreenshotBitmaps(preview = sensitiveMasked, fullMasked = null)
-    }
-    val half = FrameMasker.halfScreenMosaic(sensitiveMasked)
-    return if (saveAllowed) {
-        // 保留屏蔽后完整图待加密托管；half 是副本，两图互不影响。
-        PreparedScreenshotBitmaps(preview = half, fullMasked = sensitiveMasked)
-    } else {
-        if (half !== sensitiveMasked && sensitiveMasked !== bitmap &&
-            !sensitiveMasked.isRecycled
-        ) {
-            sensitiveMasked.recycle()
-        }
-        PreparedScreenshotBitmaps(preview = half, fullMasked = null)
-    }
+    return PreparedScreenshotBitmaps(preview = sensitiveMasked, fullMasked = null)
 }

@@ -51,6 +51,7 @@ import app.paralino.android.interop.billing.EntitlementStatus
 import app.paralino.android.interop.billing.EntitlementStore
 import app.paralino.android.interop.billing.EntitlementTokenCodec
 import app.paralino.android.interop.billing.InviteFreeActivateResult
+import app.paralino.android.interop.billing.InviteStatus
 import app.paralino.android.interop.billing.InviteStatusResult
 import app.paralino.android.interop.billing.ParasodiumEntitlementVerifier
 import app.paralino.android.interop.billing.PayProvider as BillingPayProvider
@@ -84,7 +85,7 @@ import kotlinx.coroutines.withContext
  *   邀请减免、点 JL39023 弹二维码都在付费页内）。
  *
  * 门禁不变：付费只解锁本机功能使用权，每次查看仍须对方同意；
- * 免费半屏截屏不经本页拦截。游客由调用方先拦到注册/登录，
+ * 截屏不收费、完整显示，不经本页拦截。游客由调用方先拦到注册/登录，
  * 本文件不为游客创建账号、不发送注册信息。
  */
 
@@ -279,23 +280,52 @@ fun PaywallRoute(
         }
     }
 
-    suspend fun refreshInviteDiscount() {
+    /**
+     * 拉取最新邀请状态并同步充值页展示（已达标/待配对人数、已减、
+     * 应付、还差几人、脱敏明细）。成功返回服务器状态，失败返回 null
+     * 且展示置为加载失败（应付不可信，提交单号会被拦下）。
+     * 已达标人数用 qualifiedCount：invitedCount 是含待配对的绑定总数，
+     * 不能当减免进度展示。
+     */
+    suspend fun refreshInviteDiscount(): InviteStatus? {
         state = state.copy(
             inviteDiscount = state.inviteDiscount.copy(isLoading = true, loadFailed = false),
         )
-        state = when (val result = inviteClient.fetchStatus(deviceId, accountId)) {
-            is InviteStatusResult.Success -> state.copy(
-                inviteDiscount = InviteDiscountUiState(
-                    invitedCount = result.status.invitedCount,
-                    availableDiscountFen = result.status.availableDiscountFen,
-                    payableFen = result.status.payableFen,
-                    isLoading = false,
-                    loadFailed = false,
-                ),
-            )
-            is InviteStatusResult.Failed -> state.copy(
-                inviteDiscount = InviteDiscountUiState(isLoading = false, loadFailed = true),
-            )
+        return when (val result = inviteClient.fetchStatus(deviceId, accountId)) {
+            is InviteStatusResult.Success -> {
+                val status = result.status
+                state = state.copy(
+                    inviteDiscount = InviteDiscountUiState(
+                        invitedCount = status.qualifiedCount,
+                        totalInvitedCount = status.invitedCount,
+                        pendingCount = status.pendingCount,
+                        disqualifiedCount = status.disqualifiedCount,
+                        details = status.details.map { detail ->
+                            InviteDetailUiItem(
+                                maskedLabel = detail.maskedLabel,
+                                status = detail.status,
+                                boundAtMs = detail.boundAtMs,
+                                qualifiedAtMs = detail.qualifiedAtMs,
+                                rewardFen = detail.rewardFen,
+                            )
+                        },
+                        availableDiscountFen = status.availableDiscountFen,
+                        payableFen = status.payableFen,
+                        isLoading = false,
+                        loadFailed = false,
+                    ),
+                )
+                status
+            }
+            is InviteStatusResult.Failed -> {
+                state = state.copy(
+                    inviteDiscount = InviteDiscountUiState(
+                        isLoading = false,
+                        loadFailed = true,
+                    ),
+                )
+                null
+            }
         }
     }
 
@@ -421,6 +451,10 @@ fun PaywallRoute(
                 onOpenInvite?.invoke()
             }
 
+            override fun onRefreshInviteDiscount() {
+                scope.launch { refreshInviteDiscount() }
+            }
+
             override fun onFreeActivate() {
                 state = state.copy(freeActivateState = FreeActivateUiState.Activating)
                 scope.launch {
@@ -440,8 +474,42 @@ fun PaywallRoute(
             }
 
             override fun onSubmitClaim() {
+                val shownPayableFen = state.inviteDiscount.clampedPayableFen
                 state = state.copy(claimState = ClaimUiState.Submitting)
                 scope.launch {
+                    // 提交前再拉一次邀请状态：期间有新好友达标时应付已同步
+                    // 减少，交易号对应金额必须等于最新应付。金额变了就不
+                    // 提交旧金额，先把新应付展示出来让用户核对付款金额；
+                    // 拉取失败也不按猜测金额提交。服务器同样按自身记录
+                    // 复核 amountFen 必须等于应付（amount_mismatch 拒绝）。
+                    val fresh = refreshInviteDiscount()
+                    if (fresh == null) {
+                        state = state.copy(
+                            claimState = ClaimUiState.Failed(
+                                "邀请减免刷新失败，交易单号未提交；" +
+                                    "请检查网络后重试，勿重复付款。",
+                            ),
+                        )
+                        return@launch
+                    }
+                    val freshPayableFen = fresh.payableFen
+                        .coerceIn(0L, PAYWALL_PRICE_FEN.toLong())
+                    if (freshPayableFen != shownPayableFen) {
+                        state = state.copy(
+                            claimState = ClaimUiState.Failed(
+                                if (freshPayableFen == 0L) {
+                                    "邀请人数已达标，应付已变为 ¥0，交易单号未提交；" +
+                                        "请点「免费开通」，不用付款。"
+                                } else {
+                                    "邀请减免已更新：应付从 ${formatFenText(shownPayableFen)} " +
+                                        "变为 ${formatFenText(freshPayableFen)}，交易单号未提交。" +
+                                        "请确认你的付款金额等于最新应付再提交；" +
+                                        "已按旧金额付款的联系 JL39023 核对，勿重复付款。"
+                                },
+                            ),
+                        )
+                        return@launch
+                    }
                     val channel = if (state.claimChannel == PayProvider.ALIPAY) {
                         BillingPayProvider.ALIPAY
                     } else {
@@ -454,7 +522,7 @@ fun PaywallRoute(
                         deviceId = deviceId,
                         accountId = accountId,
                         store = store,
-                        amountFen = state.inviteDiscount.clampedPayableFen,
+                        amountFen = freshPayableFen,
                     )) {
                         is ClaimSubmitResult.Failed ->
                             state = state.copy(claimState = ClaimUiState.Failed(result.message))

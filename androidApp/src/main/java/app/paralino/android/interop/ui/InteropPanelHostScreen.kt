@@ -88,7 +88,7 @@ import org.koin.core.parameter.parametersOf
  * 付费入口（阶段44-2 启用）：成员选择页与互通面板底部都有低调
  * 小字「完整功能 ¥50 · 点此了解」入口卡（已开通显示低调状态）。
  * 分档：相册未付费前10张、摄像头/实时屏幕未付费流畅档、
- * 截屏未付费半屏、麦克风未付费锁定点开付费页。paidFeaturesUnlocked
+ * 截屏不收费完整显示、麦克风未付费锁定点开付费页。paidFeaturesUnlocked
  * 按本机验签权益判定。付费不等于对方同意，本页不绕过同意门禁。
  *
  * 自有账号入口（第十五阶段 B 组）：成员选择页顶部 + 成员面板内各一张
@@ -1344,7 +1344,7 @@ private fun InteropViewerContent(
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                // 完整截屏解锁入口（底部低调小卡）：免费半屏照常看，付费后完整显示。
+                // 完整功能入口（底部低调小卡）：截屏本身不收费、完整显示。
                 PaywallEntrySection(
                     guestWithoutSession = false,
                     onGuestBlock = {},

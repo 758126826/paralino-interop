@@ -39,6 +39,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
@@ -64,6 +66,37 @@ fun AppSettingsScreen(
 ) {
     var showStandingManage by remember { mutableStateOf(false) }
     var showVault by remember { mutableStateOf(false) }
+    var showAppearanceExtras by remember { mutableStateOf(false) }
+    if (showAppearanceExtras) {
+        // 外观与更多（任务 G 第 7/8/10/11/12 条）：字体大小、深色
+        // 模式、个人数据导出、桌面快捷方式、版本更新检查，独立
+        // 一页滚动看全，不挤原设置列表。
+        Scaffold(
+            modifier = Modifier.safeDrawingPadding().fillMaxSize(),
+            topBar = {
+                DefaultToolbar(
+                    title = "外观与更多",
+                    navigationIcon = {
+                        ToolbarButtons.Back { showAppearanceExtras = false }
+                    },
+                )
+            },
+        ) { paddingValues ->
+            Column(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(paddingValues)
+                    .verticalScroll(rememberScrollState())
+                    .padding(bottom = 40.dp),
+            ) {
+                AppearanceSettingsCard()
+                DataExportSettingsCard()
+                ShortcutSettingsCard()
+                AppUpdateSettingsCard()
+            }
+        }
+        return
+    }
     if (showVault) {
         VaultHostScreen(
             onBack = { showVault = false },
@@ -164,6 +197,43 @@ fun AppSettingsScreen(
             // 背景图片（任务3）：从相册选图作全应用背景，毛玻璃卡片透出；
             // 复制进应用私有目录持久化，重启不丢；可恢复默认渐变。
             BackgroundImageSettingsCard()
+            // 外观与更多入口（任务 G）：字体/深色/导出/快捷方式/更新。
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp)
+                    .fillMaxWidth()
+                    .glassCard(RoundedCornerShape(16.dp))
+                    .clickable { showAppearanceExtras = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "外观与更多",
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "字体大小 · 深色模式 · 个人数据导出 · " +
+                            "桌面快捷方式 · 版本更新",
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.82f),
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.h6.copy(
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.45f),
+                    ),
+                )
+            }
             Box(modifier = Modifier.weight(1f)) {
                 AppSettingsScreenCore(
                     vm = vm,

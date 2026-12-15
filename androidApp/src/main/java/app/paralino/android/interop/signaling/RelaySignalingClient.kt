@@ -182,9 +182,20 @@ class RelaySignalingClient(
                 listener?.onError(error)
                 return
             }
-            // 命令队列直达提示：只带 commandId + 类型，业务层拉命令本体。
+            // 命令队列直达（任务 E）：新 relay 带完整命令/grant/
+            // stop/回执，业务层直接处理；旧 relay 只带提示时
+            // 业务层回退 HTTP 拉取。直推不等于授权，照常验签。
             if (wire.type == "wake.command") {
-                wire.commandId?.let { listener?.onWakeCommand(it, wire.typeHint) }
+                wire.commandId?.let {
+                    listener?.onWakeCommand(
+                        commandId = it,
+                        typeHint = wire.typeHint,
+                        commandJson = wire.command?.toString(),
+                        grantPayload = wire.grantPayload,
+                        peerStopPayload = wire.peerStopPayload,
+                        receiptStatus = wire.receiptStatus,
+                    )
+                }
                 return
             }
             // 服务器错误（如 peer not in room）要让业务层知道，不能静默吞。
@@ -254,17 +265,32 @@ class RelaySignalingClient(
         val commandId: String? = null,
         val typeHint: String? = null,
         val error: String? = null,
+        // 任务 E 直推字段（旧 relay 不带，全部可空兼容）。
+        val command: kotlinx.serialization.json.JsonElement? = null,
+        val grantPayload: String? = null,
+        val peerStopPayload: String? = null,
+        val receiptStatus: String? = null,
+        val receiptDetail: String? = null,
+        val serverReceivedAt: Long? = null,
     )
 
     companion object {
         private const val NORMAL_CLOSURE = 1000
         private val SYSTEM_TYPES = setOf("welcome", "join", "leave")
 
-        private fun defaultClient(): OkHttpClient =
+        /**
+         * 全进程共享一个 OkHttpClient（任务 E）：presence 长连接
+         * 与每对方一条信令连接共用连接池/调度线程，不再每建
+         * 一条连接就新起一套池子；隧道下连接复用也少握手。
+         */
+        private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
                 // WebSocket 心跳：中继与 NAT 都需要保活（阶段 F：25s→20s）。
                 .pingInterval(SpeedPolicy.WS_PING_SECONDS, TimeUnit.SECONDS)
                 .connectTimeout(SpeedPolicy.HTTP_CONNECT_SECONDS, TimeUnit.SECONDS)
                 .build()
+        }
+
+        private fun defaultClient(): OkHttpClient = sharedClient
     }
 }

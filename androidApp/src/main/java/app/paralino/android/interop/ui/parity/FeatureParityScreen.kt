@@ -79,6 +79,7 @@ import app.paralino.android.interop.notification.CategoryNotifiers
 import app.paralino.android.interop.notification.FenceAlarmPrefs
 import app.paralino.android.interop.notification.NotificationCategory
 import app.paralino.android.interop.notification.NotificationChannelPrefs
+import app.paralino.android.interop.ui.notification.QuietHoursCard
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.standing.SharingFeatureSwitches
 import app.paralino.android.interop.standing.StandingGrant
@@ -88,6 +89,7 @@ import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.UnifiedRedIcon
 import app.paralino.android.interop.ui.borrowed.BorrowedSafetyCard
 import app.paralino.android.interop.ui.borrowed.FenceMapEditorDialog
+import app.paralino.android.interop.ui.borrowed.MessageSosHistoryEntry
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -395,6 +397,10 @@ fun FeatureParityScreen(
                 selectedSection = selectedSection,
                 onSectionClick = { section -> openSectionPage(section) },
             )
+            // 消息与 SOS 记录入口（任务D，最小挂载）：已处理
+            // SOS 弹窗消失后在这里重新查看；不占 12 项宫格。
+            Spacer(Modifier.height(12.dp))
+            MessageSosHistoryEntry()
         }
 
         if (openSection == MoreSection.GROUP_SELECT) {
@@ -837,6 +843,11 @@ fun FeatureParityScreen(
         }
 
         }
+        if (openSection == MoreSection.PROFILE) {
+            // 个人信息页同一记录入口：已处理 SOS/已读消息回看。
+            Spacer(Modifier.height(12.dp))
+            MessageSosHistoryEntry()
+        }
         // ---------------- 通知设置（独立页） ----------------
         // 逐项渠道开关：SOS/群聊/互通请求/到达离开/低电量/
         // 群组动态/隐私区/账号安全。拨动即落本机
@@ -894,6 +905,9 @@ fun FeatureParityScreen(
                     )
                 }
             }
+            // 勿扰时段（任务 F）：拨动即落本机立刻生效，
+            // SOS 与互通首次请求豁免，见 QuietHoursCard。
+            QuietHoursCard()
             // 首次同意提醒呈现保障（阶段44-1）：全屏通知/通知
             // 权限/渠道重要性状态明示 + 跳系统设置引导。代码
             // 不能代开任何一项，须主人在系统设置手动开；解锁

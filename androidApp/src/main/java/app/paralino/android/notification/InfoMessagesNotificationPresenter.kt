@@ -22,7 +22,7 @@ import app.paralino.core.domain.notifications.IPushNotificationPresenter
 import app.paralino.core.provider.InAppLogger
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.android.interop.notification.NotificationCategory
-import app.paralino.android.interop.notification.NotificationChannelPrefs
+import app.paralino.android.interop.notification.QuietHoursPrefs
 
 class InfoMessagesNotificationPresenter(
     private val context: Context,
@@ -36,7 +36,7 @@ class InfoMessagesNotificationPresenter(
 
     override fun showPushNotification(payload: Payload) {
         // 通知设置「账号安全/系统提醒」关后不弹。
-        if (!NotificationChannelPrefs.isEnabled(
+        if (!QuietHoursPrefs.shouldNotify(
                 context, NotificationCategory.ACCOUNT_SECURITY,
             )
         ) {

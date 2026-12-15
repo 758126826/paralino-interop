@@ -31,6 +31,7 @@ import app.paralino.android.interop.ui.InteropPanelHostScreen
 import app.paralino.android.interop.ui.account.AccountAuthHostScreen
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.account.OwnMainShellScreen
+import app.paralino.android.interop.ui.account.PersonalAccountScreen
 import app.paralino.android.interop.ui.friend.FriendsScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
@@ -68,7 +69,6 @@ import app.paralino.android.ui.settings.LicencesScreen
 import app.paralino.android.ui.settings.LocationSettingsScreen
 import app.paralino.android.ui.settings.RawDataScreen
 import app.paralino.android.ui.settings.SettingsScreen
-import app.paralino.android.ui.settings.profile.AccountScreen
 import app.paralino.android.ui.settings.profile.EditProfileScreen
 import app.paralino.android.ui.settings.profile.UserDevicesScreen
 import app.paralino.android.ui.share.SharingStartScreen
@@ -97,6 +97,7 @@ fun MainNavHost(
     onOwnAccountLogout: () -> Unit = {},
     isGuest: Boolean = false,
     onGuestRegisterLogin: () -> Unit = {},
+    onOwnSessionReplaced: (String?) -> Unit = {},
 ) {
     NavDisplay(
         modifier = modifier,
@@ -108,7 +109,11 @@ fun MainNavHost(
         predictivePopTransitionSpec = { slidePopTransition() },
         entryProvider = entryProvider {
             homeEntries(appState = appState, onAppClose = onAppClose, onOwnAccountLogout = onOwnAccountLogout, isGuest = isGuest, onGuestRegisterLogin = onGuestRegisterLogin)
-            settingsEntries(appState)
+            settingsEntries(
+                appState,
+                onOwnAccountLogout = onOwnAccountLogout,
+                onOwnSessionReplaced = onOwnSessionReplaced,
+            )
             commonEntries(appState)
         }
     )
@@ -476,12 +481,22 @@ fun EntryProviderScope<NavKey>.homeEntries(
     }
 }
 
-fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
+fun EntryProviderScope<NavKey>.settingsEntries(
+    appState: MainAppState,
+    onOwnAccountLogout: () -> Unit = {},
+    onOwnSessionReplaced: (String?) -> Unit = {},
+) {
     entry<AppScreen.Settings.SettingsRoot> {
         SettingsScreen(appState)
     }
+    // 个人账户（任务 C）：自有账号信息/账号安全/修改密码页，
+    // 取代上游资料页（上游账号不再决定进出，其资料为空）。
     entry<AppScreen.Settings.ProfileDetails> {
-        AccountScreen(appState)
+        PersonalAccountScreen(
+            onBack = { appState.navController.popBackStack() },
+            onLogout = onOwnAccountLogout,
+            onSessionReplaced = onOwnSessionReplaced,
+        )
     }
     entry<AppScreen.Settings.PersonalCodes> {
         PersonalCodeScreen(appState)
@@ -502,10 +517,12 @@ fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
             onAuthSuccess = { appState.navController.popBackStack() },
         )
     }
+    // 改密码落个人账户页（任务 C，含当前密码校验与新令牌回存）。
     entry<AppScreen.Settings.ProfileDetails.ChangePassword> {
-        AccountAuthHostScreen(
+        PersonalAccountScreen(
             onBack = { appState.navController.popBackStack() },
-            onAuthSuccess = { appState.navController.popBackStack() },
+            onLogout = onOwnAccountLogout,
+            onSessionReplaced = onOwnSessionReplaced,
         )
     }
     entry<AppScreen.Settings.ProfileDetails.ConvertAccount> {

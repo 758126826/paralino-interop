@@ -37,7 +37,6 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.masking.MaskReason
 import app.paralino.android.interop.webrtc.VideoQualityTier
 import app.paralino.android.interop.ui.masking.MaskedPlaceholder
@@ -109,9 +108,6 @@ fun ViewerScreen(
     videoContent: (@Composable () -> Unit)? = null,
     maskedReason: MaskReason? = null,
     regionMaskReason: MaskReason? = null,
-    /** 未付费截屏免费半屏：显示「付费解锁完整截屏」引导条。 */
-    captureFreeHalf: Boolean = false,
-    onUpgradeCapture: (() -> Unit)? = null,
     /**
      * 清晰度档位（屏幕/摄像头）：非空时底部控制栏上方显示
      * 流畅/默认/高清/超清选择条，切换即时通知对方采集端并
@@ -316,37 +312,6 @@ fun ViewerScreen(
             )
         }
 
-        // 免费半屏引导：未付费截屏只显示右半边，引导付费解锁完整截屏
-        // 开关关闭时不显示半屏引导条；启用后未付费显示小字引导。
-        if (BillingFeatureSwitch.ENABLED && captureFreeHalf && !isTerminal) {
-            Row(
-                modifier = Modifier
-                    .align(Alignment.BottomCenter)
-                    .navigationBarsPadding()
-                    .padding(horizontal = 16.dp, vertical = 104.dp)
-                    .clip(RoundedCornerShape(percent = 50))
-                    .background(Color.Black.copy(alpha = 0.55f))
-                    .then(
-                        if (onUpgradeCapture != null) {
-                            Modifier.clickable(onClick = onUpgradeCapture)
-                        } else {
-                            Modifier
-                        },
-                    )
-                    .padding(horizontal = 16.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "免费半屏截屏 · 付费解锁完整截屏",
-                    style = MaterialTheme.typography.caption.copy(
-                        color = Color.White,
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    maxLines = 1,
-                )
-            }
-        }
-
         // 清晰度档位选择条：底部控制栏上方居中胶囊，四档点选。
         // 切换即时生效（对方采集端改分辨率/帧率/码率上限，
         // 不重连），并记住选择下次沿用；默认档 = 原清晰度。
@@ -493,7 +458,7 @@ fun ViewerScreen(
                 if (onScreenshot != null) {
                     ViewerControlButton(
                         icon = CoreAppIcons.Visibility.asPainterResource(),
-                        label = if (BillingFeatureSwitch.ENABLED && captureFreeHalf) "半屏截屏" else "截屏",
+                        label = "截屏",
                         onClick = onScreenshot,
                     )
                 }

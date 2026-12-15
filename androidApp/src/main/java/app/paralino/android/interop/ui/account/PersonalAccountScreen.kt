@@ -1,0 +1,571 @@
+package app.paralino.android.interop.ui.account
+
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.Button
+import androidx.compose.material.ButtonDefaults
+import androidx.compose.material.CircularProgressIndicator
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedButton
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.account.AccountClient
+import app.paralino.android.interop.account.AccountIdentifierType
+import app.paralino.android.interop.account.AccountProfile
+import app.paralino.android.interop.account.AccountProfileResult
+import app.paralino.android.interop.account.AccountSession
+import app.paralino.android.interop.account.AccountSessionStore
+import app.paralino.android.interop.account.ChangePasswordResult
+import app.paralino.android.interop.account.RememberedPasswordStore
+import app.paralino.core.ui.theme.AppColors
+import app.paralino.core.ui.theme.glassCard
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import kotlinx.coroutines.launch
+
+/**
+ * 设置页个人账户（任务 C）：设置根页顶部卡 + 完整个人账户页。
+ *
+ * 卡片显示当前账号（脱敏）或未登录状态，点进个人账户页：
+ * 账号信息（登录账号/类型/邮箱验证/注册与登录时间/已登记
+ * 设备数）、账号安全（单设备登录说明、修改密码、忘记密码
+ * 路径）、退出登录。进页即向服务器拉一次账号资料校验会话：
+ * 若已被其他设备登录顶掉，回调 [PersonalAccountScreen] 的
+ * onSessionReplaced，由上层清本机会话、弹窗提示并回登录页；
+ * 网络失败只提示加载失败，保留本机信息展示，不误踢下线。
+ *
+ * 顶掉只失效账号会话：设备登记、群组、好友、绑定关系不在
+ * 本页处理，也不受顶掉影响。
+ */
+
+/** 设置根页顶部的个人账户卡；未登录点进登录/注册，已登录点进个人账户页。 */
+@Composable
+fun PersonalAccountSettingsCard(
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val sessionStore = remember(context) {
+        AccountSessionStore(context.applicationContext)
+    }
+    val session = remember(sessionStore) { sessionStore.load() }
+    Row(
+        modifier = modifier
+            .fillMaxWidth()
+            .glassCard(RoundedCornerShape(16.dp))
+            .clickable(onClick = onClick)
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = "个人账户",
+                style = MaterialTheme.typography.subtitle1.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = if (session != null) {
+                    "已登录：${session.maskedIdentifier} · " +
+                        "账号信息 / 账号安全 / 修改密码"
+                } else {
+                    "未登录 · 点这里登录或注册"
+                },
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+            )
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = "单设备登录：同一账号在其他设备登录后，本机自动退出",
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            )
+        }
+        Spacer(Modifier.width(8.dp))
+        Text(
+            text = "›",
+            style = MaterialTheme.typography.h6,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+        )
+    }
+}
+
+/**
+ * 个人账户完整页。退出登录先通知服务器结束会话（尽力而为）
+ * 再清本机并回调 [onLogout] 回登录页；被顶掉回调
+ * [onSessionReplaced]（上层负责清会话+弹窗+回登录页）。
+ */
+@Composable
+fun PersonalAccountScreen(
+    onBack: () -> Unit,
+    onLogout: () -> Unit,
+    onSessionReplaced: (String?) -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val sessionStore = remember(context) {
+        AccountSessionStore(context.applicationContext)
+    }
+    val client = remember(sessionStore) {
+        ServerConfig.accountClient(sessionStore.authTokenProvider())
+    }
+    var session by remember(sessionStore) {
+        mutableStateOf<AccountSession?>(sessionStore.load())
+    }
+    var profile by remember { mutableStateOf<AccountProfile?>(null) }
+    var loadingProfile by remember { mutableStateOf(false) }
+    var statusMessage by remember { mutableStateOf<String?>(null) }
+    var statusIsError by remember { mutableStateOf(false) }
+    var currentPassword by remember { mutableStateOf("") }
+    var newPassword by remember { mutableStateOf("") }
+    var confirmPassword by remember { mutableStateOf("") }
+    var changingPassword by remember { mutableStateOf(false) }
+    var confirmLogout by remember { mutableStateOf(false) }
+    var loggingOut by remember { mutableStateOf(false) }
+
+    fun showStatus(message: String, isError: Boolean) {
+        statusMessage = message
+        statusIsError = isError
+    }
+
+    fun refreshProfile(clearStatusOnSuccess: Boolean = true) {
+        val current = session ?: return
+        if (loadingProfile) return
+        loadingProfile = true
+        scope.launch {
+            when (val result = client.fetchProfile(current)) {
+                is AccountProfileResult.Success -> {
+                    profile = result.profile
+                    if (clearStatusOnSuccess) statusMessage = null
+                }
+                is AccountProfileResult.SessionReplaced ->
+                    onSessionReplaced(current.token)
+                is AccountProfileResult.Failed ->
+                    showStatus(result.message, isError = true)
+            }
+            loadingProfile = false
+        }
+    }
+
+    // 进页校验一次会话：被顶掉立即提示回登录页，不等下次操作。
+    LaunchedEffect(Unit) { refreshProfile() }
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .safeDrawingPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp, vertical = 16.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            TextButton(onClick = onBack) { Text("‹ 返回") }
+            Spacer(Modifier.width(4.dp))
+            Text(
+                text = "个人账户",
+                style = MaterialTheme.typography.h6.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+        }
+        Spacer(Modifier.height(12.dp))
+
+        val currentSession = session
+        if (currentSession == null) {
+            AccountSectionCard(title = "账号信息") {
+                Text(
+                    text = "当前未登录。登录后这里显示账号信息、账号安全" +
+                        "和修改密码。",
+                    style = MaterialTheme.typography.body2,
+                )
+            }
+            return@Column
+        }
+
+        statusMessage?.let { message ->
+            Text(
+                text = message,
+                style = MaterialTheme.typography.body2,
+                color = if (statusIsError) {
+                    MaterialTheme.colors.error
+                } else {
+                    AppColors.accentDark
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+        }
+
+        AccountSectionCard(title = "账号信息") {
+            AccountInfoRow("登录账号", currentSession.maskedIdentifier)
+            AccountInfoRow(
+                "账号类型",
+                (profile?.kind ?: currentSession.identifierType).label + "账号",
+            )
+            if ((profile?.kind ?: currentSession.identifierType) ==
+                AccountIdentifierType.EMAIL
+            ) {
+                AccountInfoRow(
+                    "邮箱验证",
+                    when (profile?.emailVerified ?: currentSession.emailVerified) {
+                        true -> "已验证"
+                        false -> "未验证"
+                        null -> "未知"
+                    },
+                )
+            }
+            AccountInfoRow("注册时间", formatAccountTime(profile?.createdAtMs))
+            AccountInfoRow(
+                "最近登录",
+                formatAccountTime(
+                    profile?.lastLoginAtMs ?: profile?.sessionStartedAtMs,
+                ),
+            )
+            AccountInfoRow(
+                "本机登录时间",
+                formatAccountTime(
+                    profile?.sessionStartedAtMs ?: currentSession.savedAtMs,
+                ),
+            )
+            AccountInfoRow(
+                "已登记设备",
+                profile?.deviceCount?.let { "$it 台（登记不等于同时登录）" }
+                    ?: "加载中或暂未获取",
+            )
+            AccountInfoRow(
+                "登录有效期至",
+                formatAccountTime(currentSession.expiresAtMs),
+            )
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                OutlinedButton(
+                    onClick = { refreshProfile() },
+                    enabled = !loadingProfile,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("刷新账号状态")
+                }
+                if (loadingProfile) {
+                    Spacer(Modifier.width(12.dp))
+                    CircularProgressIndicator()
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+
+        AccountSectionCard(title = "账号安全") {
+            Text(
+                text = "单设备登录：同一账号只能在一台设备保持登录。" +
+                    "在其他设备登录后，本机登录自动失效，下次打开或" +
+                    "操作时会提示「已在其他设备登录」并回到登录页。" +
+                    "群组、好友和设备绑定关系不受影响，重新登录即可恢复。",
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+            )
+            profile?.passwordChangedAtMs?.let { changedAt ->
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "密码最近修改：${formatAccountTime(changedAt)}",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                )
+            }
+            Spacer(Modifier.height(14.dp))
+            Text(
+                text = "修改密码",
+                style = MaterialTheme.typography.subtitle2.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+            )
+            Spacer(Modifier.height(8.dp))
+            AccountPasswordField(
+                label = "当前密码",
+                value = currentPassword,
+                enabled = !changingPassword,
+                onValueChange = { currentPassword = it },
+            )
+            Spacer(Modifier.height(10.dp))
+            AccountPasswordField(
+                label = "新密码（至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位）",
+                value = newPassword,
+                enabled = !changingPassword,
+                onValueChange = { newPassword = it },
+            )
+            Spacer(Modifier.height(10.dp))
+            AccountPasswordField(
+                label = "再输入一次新密码",
+                value = confirmPassword,
+                enabled = !changingPassword,
+                onValueChange = { confirmPassword = it },
+            )
+            Spacer(Modifier.height(12.dp))
+            Button(
+                onClick = {
+                    when {
+                        currentPassword.isEmpty() ->
+                            showStatus("请输入当前密码", isError = true)
+                        newPassword != confirmPassword ->
+                            showStatus("两次输入的新密码不一致", isError = true)
+                        else -> {
+                            changingPassword = true
+                            scope.launch {
+                                when (
+                                    val result = client.changePassword(
+                                        currentSession,
+                                        currentPassword,
+                                        newPassword,
+                                    )
+                                ) {
+                                    is ChangePasswordResult.Success -> {
+                                        val saved = sessionStore
+                                            .savePreservingRememberMe(
+                                                result.session,
+                                            )
+                                        session = result.session
+                                        // 已记住密码且正是本账号时同步
+                                        // 更新，避免下次回填旧密码。
+                                        val rememberedStore =
+                                            RememberedPasswordStore(
+                                                context.applicationContext,
+                                            )
+                                        val remembered = rememberedStore.load()
+                                        val identifier = result.session.phone
+                                            ?: result.session.email
+                                        if (remembered != null &&
+                                            identifier != null &&
+                                            remembered.matches(
+                                                result.session
+                                                    .identifierType,
+                                                identifier,
+                                            )
+                                        ) {
+                                            rememberedStore.save(
+                                                result.session
+                                                    .identifierType,
+                                                identifier,
+                                                newPassword,
+                                            )
+                                        }
+                                        currentPassword = ""
+                                        newPassword = ""
+                                        confirmPassword = ""
+                                        showStatus(
+                                            if (saved.saved) {
+                                                "密码已修改，本机继续登录，" +
+                                                    "旧登录令牌已失效"
+                                            } else {
+                                                "密码已修改，但本机登录状态" +
+                                                    "保存失败，请重新登录"
+                                            },
+                                            isError = !saved.saved,
+                                        )
+                                        refreshProfile(
+                                            clearStatusOnSuccess = false,
+                                        )
+                                    }
+                                    is ChangePasswordResult.SessionReplaced ->
+                                        onSessionReplaced(currentSession.token)
+                                    is ChangePasswordResult.Failed ->
+                                        showStatus(
+                                            result.message,
+                                            isError = true,
+                                        )
+                                }
+                                changingPassword = false
+                            }
+                        }
+                    }
+                },
+                enabled = !changingPassword,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+                colors = ButtonDefaults.buttonColors(
+                    backgroundColor = AppColors.accentDark,
+                    contentColor = Color.White,
+                ),
+            ) {
+                Text(
+                    text = if (changingPassword) "正在修改…" else "确认修改密码",
+                    fontSize = 15.sp,
+                )
+            }
+            Spacer(Modifier.height(10.dp))
+            Text(
+                text = if (currentSession.identifierType ==
+                    AccountIdentifierType.EMAIL
+                ) {
+                    "忘记当前密码：退出登录后在登录页用邮箱验证码重置。"
+                } else {
+                    "忘记当前密码：手机号账号暂不支持短信找回，" +
+                        "请联系作者 JL39023 处理。"
+                },
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            )
+        }
+        Spacer(Modifier.height(16.dp))
+
+        OutlinedButton(
+            onClick = { confirmLogout = true },
+            enabled = !loggingOut,
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(min = 48.dp),
+            shape = RoundedCornerShape(12.dp),
+        ) {
+            Text(
+                text = if (loggingOut) "正在退出…" else "退出登录",
+                fontSize = 15.sp,
+            )
+        }
+        Spacer(Modifier.height(24.dp))
+    }
+
+    if (confirmLogout) {
+        AlertDialog(
+            onDismissRequest = { confirmLogout = false },
+            title = { Text("退出登录") },
+            text = {
+                Text(
+                    "退出后本机登录失效，需要重新输入账号密码登录。" +
+                        "群组、好友和设备绑定关系保留。",
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmLogout = false
+                        val current = session
+                        loggingOut = true
+                        scope.launch {
+                            // 服务器结束会话尽力而为，失败也清本机。
+                            if (current != null) client.logout(current)
+                            sessionStore.clear()
+                            session = null
+                            loggingOut = false
+                            onLogout()
+                        }
+                    },
+                ) { Text("确认退出") }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmLogout = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+}
+
+@Composable
+private fun AccountSectionCard(
+    title: String,
+    content: @Composable () -> Unit,
+) {
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .glassCard(RoundedCornerShape(16.dp))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = title,
+            style = MaterialTheme.typography.subtitle1.copy(
+                fontWeight = FontWeight.Bold,
+            ),
+        )
+        Spacer(Modifier.height(10.dp))
+        content()
+    }
+}
+
+@Composable
+private fun AccountInfoRow(label: String, value: String) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(vertical = 3.dp),
+    ) {
+        Text(
+            text = label,
+            style = MaterialTheme.typography.body2,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            modifier = Modifier.width(96.dp),
+        )
+        Text(
+            text = value,
+            style = MaterialTheme.typography.body2.copy(
+                fontWeight = FontWeight.SemiBold,
+            ),
+            modifier = Modifier.weight(1f),
+        )
+    }
+}
+
+@Composable
+private fun AccountPasswordField(
+    label: String,
+    value: String,
+    enabled: Boolean,
+    onValueChange: (String) -> Unit,
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 56.dp),
+        enabled = enabled,
+        singleLine = true,
+        label = { Text(label) },
+        visualTransformation = PasswordVisualTransformation(),
+        keyboardOptions = KeyboardOptions(
+            keyboardType = KeyboardType.Password,
+            imeAction = ImeAction.Next,
+        ),
+        shape = RoundedCornerShape(14.dp),
+    )
+}
+
+private fun formatAccountTime(epochMs: Long?): String {
+    if (epochMs == null || epochMs <= 0) return "暂未获取"
+    return SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.CHINA)
+        .format(Date(epochMs))
+}

@@ -41,8 +41,8 @@ enum class PayProvider(val wireName: String, val label: String) {
  * - 分档限制（未付费可用但受限，付费放开）：相册只显示前
  *   [FREE_ALBUM_PHOTO_LIMIT] 张；前置/后置摄像头、实时屏幕
  *   只能流畅档（最低像素），付费后默认清晰度并可自由选档；
- * - 截屏（screen.capture）免费可用但未付费只给右半屏（左半马赛克，
- *   见 [CaptureQuality]），付费完整显示。
+ * - 截屏（screen.capture）不收费，未付费也完整显示
+ *   （阶段45-A 取消半屏方案，见 [CaptureQuality]）。
  * 免费：位置、应用情况、保存库动作本身（vault.save）等其余功能。
  * 注意录制画面按会话 scope 判定，不是按 vault.save 判定，
  * 见 [PaywallGate.checkRecording]；摄像头/屏幕录制随会话档位走，
@@ -69,7 +69,8 @@ data class PaidFeatureConfig(
 
         /**
          * 权益令牌 features 全集（与 relay PRODUCTS 同步，排序后签发）：
-         * 相册全量、摄像头/屏幕自由选档、完整截屏、麦克风。
+         * 相册全量、摄像头/屏幕自由选档、麦克风；screen.capture
+         * 保留在令牌里兼容旧令牌，截屏本身已不收费、不靠它放行。
          * 旧令牌只有其中四项时，relay 在权益状态查询时按当前商品
          * 补齐 features 并重签（已购不重复收费），客户端判定仍只认
          * 验签通过的令牌 covers 结果。
@@ -94,21 +95,16 @@ data class PaidFeatureConfig(
 }
 
 /**
- * 截屏完整度（Young 2026-12-14 定版）：未付费也可截屏，但只显示右半边，
- * 左半边在被截手机源头马赛克（竖着分，左不显示、右显示）；
- * 付费后完整显示。判定只认服务器签发且验签通过的 [Entitlement]
- * （令牌 features 含 screen.capture 且未过期未撤销），
- * 不得用客户端明文开关决定——源头按此结果处理。
- * 第十一阶段：免费截屏且对方同意保存时，敏感屏蔽后的完整图以密文
- * 传观看方、密钥托管服务器，付费后可解锁打开已保存的半屏截图
- * （见 screen/ScreenshotEscrow.kt）；未同意保存仍只发半屏。
- * 客户端被破解改判定属已知边界（见 BILLING 文档），服务器令牌是主防线。
+ * 截屏完整度：阶段45-A 取消半屏方案，截屏不收费，未付费也
+ * 完整显示（敏感内容屏蔽照常）。新代码恒用 [FULL_PAID]；
+ * [HALF_FREE] 仅保留兼容旧保险库半屏条目与旧调用方，
+ * 源头处理不再按它做左半马赛克。
  */
 enum class CaptureQuality(val label: String) {
-    /** 未付费：免费半屏，左半马赛克、右半正常。 */
-    HALF_FREE("免费半屏"),
+    /** 旧版半屏标记（兼容保留，新截屏不再产生）。 */
+    HALF_FREE("旧版半屏"),
 
-    /** 已付费：完整截屏（敏感内容屏蔽照常生效）。 */
+    /** 完整截屏（敏感内容屏蔽照常生效），未付费同样适用。 */
     FULL_PAID("完整截屏"),
 }
 

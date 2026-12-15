@@ -18,7 +18,7 @@ import app.paralino.android.interop.ui.InteropFeature
  * - [PaywallConfig.officialPaymentEnabled] 与核心组
  *   `BillingConfig.officialPaymentEnabled` 同名同义，默认关；
  * - 硬锁定只有麦克风（与核心组 `DEFAULT_PAID_SCOPES` 一致）；
- *   相册前10张、摄像头/屏幕流畅档、截屏半屏为分档限制（阶段44-2）。
+ *   相册前10张、摄像头/屏幕流畅档为分档限制；截屏完整显示不收费。
  *
  * 铁律（文案与逻辑都不得违背）：
  * - 付费解锁的是「功能使用权」，不等于对方同意查看；对方授权 / 屏蔽规则不变，
@@ -64,7 +64,16 @@ fun formatFenText(fen: Long): String =
  * 应付为 0 时付费墙只展示「免费开通」按钮，隐藏收款码与单号提交区。
  */
 data class InviteDiscountUiState(
+    /** 已达标人数（完成配对、每人减 ¥2）；「已邀 N/25 人」进度用此值。 */
     val invitedCount: Int = 0,
+    /** 绑定总数（含待配对与不计入），明细条数口径。 */
+    val totalInvitedCount: Int = 0,
+    /** 已注册待完成配对人数（暂未减免，达标后应付再减 ¥2）。 */
+    val pendingCount: Int = 0,
+    /** 不计入人数（如已付费后才绑定）。 */
+    val disqualifiedCount: Int = 0,
+    /** 脱敏邀请明细（新注册在前），充值页展示用。 */
+    val details: List<InviteDetailUiItem> = emptyList(),
     val availableDiscountFen: Long = 0L,
     val payableFen: Long = PAYWALL_PRICE_FEN.toLong(),
     val isLoading: Boolean = false,
@@ -85,6 +94,51 @@ data class InviteDiscountUiState(
 
     /** 应付为 0（邀满 25 人）：展示「免费开通」，隐藏收款码 / 单号区。 */
     val isFreeActivate: Boolean get() = clampedPayableFen == 0L && !loadFailed
+
+    /** 进度展示人数：达标数钳制到 25（超过 25 人进度仍显示 25/25）。 */
+    val progressCount: Int get() = invitedCount.coerceIn(0, INVITE_FREE_COUNT)
+
+    /**
+     * 还差几位达标好友可免费开通：按当前应付推算（每人减 ¥2），
+     * 应付为 0 时为 0；加载中/失败时不展示推算值（界面据此隐藏）。
+     */
+    val invitesToFree: Int
+        get() = if (clampedPayableFen <= 0L) {
+            0
+        } else {
+            ((clampedPayableFen + INVITE_DISCOUNT_PER_PERSON_FEN - 1) /
+                INVITE_DISCOUNT_PER_PERSON_FEN).toInt()
+        }
+
+    /** 邀请减免数据是否可信可用（加载完成且未失败）；提交单号前置条件。 */
+    val isReady: Boolean get() = !isLoading && !loadFailed
+}
+
+/** 每邀请一位达标好友减免分：¥2。 */
+const val INVITE_DISCOUNT_PER_PERSON_FEN: Long = 200L
+
+/** 邀满免费开通人数：25 人 × ¥2 = ¥50。 */
+const val INVITE_FREE_COUNT: Int = 25
+
+/**
+ * 一条脱敏邀请明细（充值页/邀请页展示）：服务器生成的脱敏标签，
+ * 不含被邀请人设备、账号、手机号或 IP。
+ * status 取值 bound（已注册待配对）/ qualified（已达标）/
+ * disqualified_paid（不计入）。
+ */
+data class InviteDetailUiItem(
+    val maskedLabel: String,
+    val status: String,
+    val boundAtMs: Long? = null,
+    val qualifiedAtMs: Long? = null,
+    val rewardFen: Long = 0L,
+) {
+    val statusText: String
+        get() = when (status) {
+            "qualified" -> "已达标，减 ${formatFenText(rewardFen.coerceAtLeast(0L))}"
+            "disqualified_paid" -> "不计入减免"
+            else -> "已注册，待完成配对"
+        }
 }
 
 /**
@@ -101,27 +155,21 @@ sealed interface FreeActivateUiState {
 
 /**
  * 硬锁定项（阶段44-2）：只有麦克风未付费不能发起、面板显示锁。
- * 相册（前10张）、摄像头/实时屏幕（流畅档）、截屏（半屏）是
- * 分档限制不锁定，只在受限处小字提示，入口保持低调。
+ * 相册（前10张）、摄像头/实时屏幕（流畅档）是分档限制不锁定，
+ * 只在受限处小字提示，入口保持低调；截屏完整显示不收费。
  */
 val PAID_FEATURES: List<InteropFeature> = listOf(
     InteropFeature.MIC,
 )
 
-/** 付费墙展示的解锁项：麦克风 + 相册全量 + 自由选档 + 完整截屏。 */
+/** 付费墙展示的解锁项：麦克风 + 相册全量 + 自由选档（截屏不收费不在此列）。 */
 val PAYWALL_UNLOCK_FEATURES: List<InteropFeature> = listOf(
     InteropFeature.MIC,
     InteropFeature.ALBUM,
     InteropFeature.CAMERA_FRONT,
     InteropFeature.CAMERA_BACK,
     InteropFeature.SCREEN_LIVE,
-    InteropFeature.SCREEN_CAPTURE,
 )
-
-/** 截屏是否处于免费半屏（未付费）：面板标注「免费半屏」用。 */
-fun InteropFeature.isFreeHalfCapture(paidUnlocked: Boolean): Boolean =
-    BillingFeatureSwitch.ENABLED &&
-        this == InteropFeature.SCREEN_CAPTURE && !paidUnlocked
 
 /** 该入口是否属于付费功能。面板锁标识与点击分流统一用本函数判定。 */
 fun InteropFeature.isPaidFeature(): Boolean =
@@ -261,7 +309,9 @@ data class PaywallUiState(
             claimState !is ClaimUiState.Pending &&
             claimState !is ClaimUiState.Confirmed &&
             // 应付为 0 走免费开通，不走单号提交（amountFen 范围 1..5000）
-            !inviteDiscount.isFreeActivate
+            !inviteDiscount.isFreeActivate &&
+            // 邀请减免未加载完/加载失败时应付不可信，禁止按猜测金额提交
+            inviteDiscount.isReady
 
     /** 支付按钮是否可用：未购（或已撤销）+ 已勾协议 + 无进行中订单 + 非恢复中。 */
     val canPay: Boolean
@@ -271,7 +321,8 @@ data class PaywallUiState(
             !orderState.isInProgress &&
             !isRestoring &&
             // 应付为 0 走免费开通，不拉起官方支付
-            !inviteDiscount.isFreeActivate
+            !inviteDiscount.isFreeActivate &&
+            inviteDiscount.isReady
 
     /** 「免费开通」按钮可用：应付为 0 + 未购/已撤销 + 非开通中。 */
     val canFreeActivate: Boolean
@@ -320,6 +371,14 @@ interface PaywallActions {
      * 未接线时配合 [PaywallConfig.inviteEntryEnabled]=false 隐藏入口，不放死按钮。
      */
     fun onOpenInvite() {}
+
+    /**
+     * 刷新邀请减免（重新拉邀请状态，应付随新达标好友同步减少）。
+     * 默认空实现；接线层覆盖后充值页展示「刷新邀请减免」入口。
+     * 提交交易单号前接线层还会再刷新一次并与展示应付比对，
+     * 金额已变化时不提交旧金额（见 PaywallEntry）。
+     */
+    fun onRefreshInviteDiscount() {}
 
     /**
      * 点击「免费开通」（应付为 0、邀满 25 人时展示）：上层调

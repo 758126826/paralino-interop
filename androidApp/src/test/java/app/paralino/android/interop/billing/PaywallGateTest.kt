@@ -10,7 +10,7 @@ import org.junit.Test
 /**
  * 阶段44-2 分档口径锁定（静态新增，未运行，本阶段不编译）：
  * 麦克风硬门禁；相册前10张；摄像头/屏幕不拦截只分档；
- * 截屏未付费半屏。付费判定只认权益令牌 covers。
+ * 截屏不收费、未付费也完整显示（阶段45-A）。付费判定只认权益令牌 covers。
  */
 class PaywallGateTest {
 
@@ -46,7 +46,7 @@ class PaywallGateTest {
                 is PaywallDecision.Allowed,
         )
         assertEquals(10, gate.albumPhotoLimit())
-        assertEquals(CaptureQuality.HALF_FREE, gate.captureQuality())
+        assertEquals(CaptureQuality.FULL_PAID, gate.captureQuality())
         assertFalse(gate.isFullyUnlocked())
         assertTrue(gate.isPaidFeature(ConsentScope.MIC_LIVE))
         assertFalse(gate.isPaidFeature(ConsentScope.CAMERA_FRONT))

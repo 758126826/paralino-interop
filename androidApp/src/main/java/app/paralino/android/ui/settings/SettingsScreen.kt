@@ -3,15 +3,23 @@ package app.paralino.android.ui.settings
 import android.annotation.SuppressLint
 import android.content.res.Configuration
 import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.ui.unit.dp
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Scaffold
 import androidx.compose.material.Surface
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.tooling.preview.Preview
+import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.ui.InteropEntryCard
+import app.paralino.android.interop.ui.account.PersonalAccountSettingsCard
 import app.paralino.android.notification.rememberNotificationsPermissionHandler
 import app.paralino.android.ui.main.MainAppState
 import app.paralino.android.ui.navigation.AppScreen
@@ -59,6 +67,33 @@ fun SettingsScreen(
             )
         }
     ) {
+        // 个人账户（任务 C）：设置根页顶部卡显示当前账号，
+        // 已登录进个人账户页（账号信息/账号安全/修改密码），
+        // 未登录进自有账号登录页。原设置列表在其下保持不变。
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
+        Column(modifier = Modifier.fillMaxSize()) {
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 20.dp),
+            ) {
+                PersonalAccountSettingsCard(
+                    onClick = {
+                        if (sessionStore.load() != null) {
+                            appState.navController.navigate(
+                                AppScreen.Settings.ProfileDetails
+                            )
+                        } else {
+                            appState.navController.navigate(
+                                AppScreen.MainHome.OwnAccount
+                            )
+                        }
+                    }
+                )
+            }
+            Box(modifier = Modifier.weight(1f)) {
         SettingsScreenCore(
             appState = appState,
             viewModel = vm,
@@ -92,6 +127,8 @@ fun SettingsScreen(
                 context.share(it)
             }
         )
+            }
+        }
     }
 }
 

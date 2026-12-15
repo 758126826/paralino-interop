@@ -69,7 +69,8 @@ object CategoryNotifiers {
         text: String,
         unreadCount: Int,
     ) {
-        if (!NotificationChannelPrefs.isEnabled(
+        // 逐项开关 + 勿扰时段：时段内不弹，未读数照常保留。
+        if (!QuietHoursPrefs.shouldNotify(
                 context, NotificationCategory.GROUP_CHAT,
             )
         ) {
