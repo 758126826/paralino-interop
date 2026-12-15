@@ -33,7 +33,7 @@ import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
-import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
+import app.paralino.android.interop.ui.legal.LegalConsentScreen
 import app.paralino.android.interop.ui.parity.FeatureParityScreen
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
@@ -454,11 +454,12 @@ fun EntryProviderScope<NavKey>.settingsEntries(appState: MainAppState) {
     entry<AppScreen.Settings.GeneralInfo> {
         GeneralInfoScreen(appState)
     }
-    // 设置/关于重看说明：My Love 版 6 页（第二十五阶段），
-    // 不再展示旧说明页。
+    // 设置/关于重看法律告知（只看模式，不退出软件）。
     entry<AppScreen.Settings.WelcomeOnboarding> {
-        MyLoveOnboardingScreen(
-            onFinish = { appState.navController.popBackStack() }
+        LegalConsentScreen(
+            reviewOnly = true,
+            onConsented = { appState.navController.popBackStack() },
+            onDeclineExit = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.Settings.AppSettings> {
@@ -560,16 +561,17 @@ fun EntryProviderScope<NavKey>.loggedOutEntries(
             onGuestEnter = onGuestEnter,
         )
     }
-    // 未登录说明路由同样指向 My Love 版，看完进自有账号页。
+    // 未登录路由同样指向法律告知页，同意后进自有账号页。
     entry<AppScreen.LoggedOut.WelcomeOnboarding> {
-        MyLoveOnboardingScreen(
-            onFinish = {
+        LegalConsentScreen(
+            onConsented = {
                 appState.navController.navigate(
                     screen = AppScreen.LoggedOut.OwnAccount,
                     popUpTo = AppScreen.LoggedOut.WelcomeOnboarding::class,
                     inclusive = true
                 )
-            }
+            },
+            onDeclineExit = { appState.navController.popBackStack() },
         )
     }
     entry<AppScreen.LoggedOut.Login> {
@@ -738,8 +740,10 @@ fun OwnShellNavHost(
                 )
             }
             entry<AppScreen.MainHome.OwnOnboarding> {
-                MyLoveOnboardingScreen(
-                    onFinish = { appState.navController.popBackStack() }
+                LegalConsentScreen(
+                    reviewOnly = true,
+                    onConsented = { appState.navController.popBackStack() },
+                    onDeclineExit = { appState.navController.popBackStack() },
                 )
             }
             entry<AppScreen.MainHome.OwnGroups> {

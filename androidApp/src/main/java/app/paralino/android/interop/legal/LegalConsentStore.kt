@@ -1,0 +1,44 @@
+package app.paralino.android.interop.legal
+
+import android.content.Context
+
+/**
+ * 法律告知同意记录（版本化落盘）。
+ *
+ * 只在本机 SharedPreferences 保存：同意的告知版本、同意时间戳。
+ * 不创建账号、不上传服务器。告知内容实质变更时递增
+ * [CURRENT_VERSION]，旧版本同意自动失效，下次打开重新展示
+ * 法律告知页、必须重新点同意才能进入（个保法第十四条：
+ * 处理目的/方式/种类变更应重新取得同意）。
+ */
+class LegalConsentStore(context: Context) {
+
+    private val prefs =
+        context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+
+    /** 当前版本是否已同意。版本不符视为未同意。 */
+    fun hasConsentedCurrentVersion(): Boolean =
+        prefs.getInt(KEY_VERSION, 0) >= CURRENT_VERSION
+
+    /** 已同意的版本（0=从未同意），供设置页展示。 */
+    fun consentedVersion(): Int = prefs.getInt(KEY_VERSION, 0)
+
+    /** 同意时间戳毫秒（0=从未同意）。 */
+    fun consentedAtMillis(): Long = prefs.getLong(KEY_TIME, 0L)
+
+    /** 记录同意当前版本。同步落盘，杀进程不丢。 */
+    fun recordConsent() {
+        prefs.edit()
+            .putInt(KEY_VERSION, CURRENT_VERSION)
+            .putLong(KEY_TIME, System.currentTimeMillis())
+            .commit()
+    }
+
+    companion object {
+        /** 法律告知版本。内容实质变更时 +1，强制重新同意。 */
+        const val CURRENT_VERSION = 1
+        private const val PREFS_NAME = "interop_legal_consent"
+        private const val KEY_VERSION = "legal_consent_version"
+        private const val KEY_TIME = "legal_consent_time"
+    }
+}
