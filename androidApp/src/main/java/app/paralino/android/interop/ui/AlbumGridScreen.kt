@@ -98,8 +98,8 @@ fun AlbumGridScreen(
     /** 手动继续加载缺失缩略图；非空且仍有缺失时底部显示按钮。 */
     onRetryMissingThumbnails: (() -> Unit)? = null,
     /**
-     * 未付费分档：true 时网格只含前10张，底部嫩粉按钮提示
-     * 解锁后显示全部照片（不写对方只授权了10张、不写金额）；
+     * 未付费分档：true 时网格只含前6张，底部嫩粉按钮提示
+     * 解锁后显示全部照片（不写对方只授权了6张、不写金额）；
      * 点按钮才进收费页，未达上限不显示收费提示。
      */
     freeLimitReached: Boolean = false,
@@ -150,8 +150,8 @@ fun AlbumGridScreen(
                     text = if (photos.isNotEmpty() &&
                         loadedThumbs < photos.size
                     ) {
-                        // 未付费只回传前10张时不写「共10项」，
-                        // 避免误读为对方相册只有10张。
+                        // 未付费只回传前6张时不写「共6项」，
+                        // 避免误读为对方相册只有6张。
                         val countText = if (freeLimitReached) {
                             "已显示 ${photos.size} 项"
                         } else {

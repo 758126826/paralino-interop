@@ -50,6 +50,7 @@ class CameraShareService : Service() {
     private var peerDeviceId: String? = null
     private var facing: CameraFacing = CameraFacing.BACK
     private var includeMicrophone: Boolean = false
+    private var notificationTitle: String? = null
 
     @Volatile
     private var stopping = false
@@ -116,6 +117,7 @@ class CameraShareService : Service() {
                 facing = CameraFacing.fromNameOrNull(intent.getStringExtra(EXTRA_FACING))
                     ?: CameraFacing.BACK
                 includeMicrophone = intent.getBooleanExtra(EXTRA_INCLUDE_MICROPHONE, false)
+                notificationTitle = intent.getStringExtra(EXTRA_NOTIFICATION_TITLE)
                 startSharing()
             }
             else -> stopSelf()
@@ -313,7 +315,7 @@ class CameraShareService : Service() {
             context = this,
             channelId = CHANNEL_ID,
             smallIconRes = android.R.drawable.ic_menu_camera,
-            title = "摄像头共享中 · 点击停止",
+            title = notificationTitle ?: "摄像头共享中 · 点击停止",
             subText = subText,
             stopPendingIntent = stopPendingIntent,
             extraActions = listOf(
@@ -335,6 +337,7 @@ class CameraShareService : Service() {
         private const val EXTRA_PEER_DEVICE_ID = "extra_peer_device_id"
         private const val EXTRA_FACING = "extra_facing"
         private const val EXTRA_INCLUDE_MICROPHONE = "extra_include_microphone"
+        private const val EXTRA_NOTIFICATION_TITLE = "extra_notification_title"
         private const val CHANNEL_ID = "interop_camera_share_v2"
         private const val LEGACY_CHANNEL_ID = "interop_camera_share"
         private const val NOTIFICATION_ID = 0x1A7F
@@ -355,6 +358,9 @@ class CameraShareService : Service() {
             peerDeviceId: String,
             facing: CameraFacing,
             includeMicrophone: Boolean,
+            // 视频通话复用本服务时传通话标题，常驻通知如实
+            // 显示「视频通话中」，不冒充摄像头共享。
+            notificationTitle: String? = null,
         ): Boolean {
             // 先建就绪闩再发启动：上层 await 它，确认 camera 前台
             // 服务真正进入后才开 Camera2（防竞态闪退，同麦克风）。
@@ -364,6 +370,7 @@ class CameraShareService : Service() {
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
                 .putExtra(EXTRA_FACING, facing.name)
                 .putExtra(EXTRA_INCLUDE_MICROPHONE, includeMicrophone)
+                .putExtra(EXTRA_NOTIFICATION_TITLE, notificationTitle)
             val started = runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.isSuccess

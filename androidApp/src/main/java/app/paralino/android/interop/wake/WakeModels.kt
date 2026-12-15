@@ -74,6 +74,9 @@ enum class WakeCommandType(val wireName: String) {
             // 仍须对方弹窗同意；此处返回 null 表示不生成 WakeCommandType。
             ConsentScope.DEVICE_STATUS, ConsentScope.CLIPBOARD_SHARE,
             ConsentScope.FILE_SEND, ConsentScope.VOICE_MESSAGE -> null
+            // 通话不走唤醒命令枚举：经 relay 命令队列
+            // type=call.audio/call.video 直达，仍须被叫亲手接听。
+            ConsentScope.CALL_AUDIO, ConsentScope.CALL_VIDEO -> null
             ConsentScope.VAULT_SAVE -> null
         }
     }

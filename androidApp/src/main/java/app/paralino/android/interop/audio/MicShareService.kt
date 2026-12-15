@@ -47,6 +47,7 @@ class MicShareService : Service() {
 
     private var peerDeviceId: String? = null
     private var muted: Boolean = false
+    private var notificationTitle: String? = null
 
     @Volatile
     private var stopping = false
@@ -91,6 +92,7 @@ class MicShareService : Service() {
             }
             ACTION_START -> {
                 peerDeviceId = intent.getStringExtra(EXTRA_PEER_DEVICE_ID)
+                notificationTitle = intent.getStringExtra(EXTRA_NOTIFICATION_TITLE)
                 muted = false
                 startSharing()
             }
@@ -257,7 +259,7 @@ class MicShareService : Service() {
             context = this,
             channelId = CHANNEL_ID,
             smallIconRes = android.R.drawable.ic_btn_speak_now,
-            title = "麦克风共享中 · 点击停止",
+            title = notificationTitle ?: "麦克风共享中 · 点击停止",
             subText = if (muted) "已静音" else null,
             stopPendingIntent = stopPendingIntent,
             extraActions = listOf(
@@ -278,6 +280,7 @@ class MicShareService : Service() {
 
         private const val EXTRA_PEER_DEVICE_ID = "extra_peer_device_id"
         private const val EXTRA_MUTED = "extra_muted"
+        private const val EXTRA_NOTIFICATION_TITLE = "extra_notification_title"
         private const val CHANNEL_ID = "interop_mic_share_v2"
         private const val LEGACY_CHANNEL_ID = "interop_mic_share"
         private const val NOTIFICATION_ID = 0x1A80
@@ -289,13 +292,19 @@ class MicShareService : Service() {
          * 正常路径经 MicShareController.start() 调用，不要绕过 Controller 直调。
          */
         /** 后台启动被系统拒绝时返回 false，绝不抛回同意/权限回调闪退。 */
-        fun start(context: Context, peerDeviceId: String): Boolean {
+        fun start(
+            context: Context,
+            peerDeviceId: String,
+            // 语音通话复用本服务时传通话标题（同摄像头服务）。
+            notificationTitle: String? = null,
+        ): Boolean {
             // 先建就绪闩再发启动：上层 await 它，确认 microphone
             // 前台服务真正进入后才开 WebRTC 音频轨（防竞态闪退）。
             MicShareRuntime.resetForegroundLatch()
             val intent = Intent(context, MicShareService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
+                .putExtra(EXTRA_NOTIFICATION_TITLE, notificationTitle)
             val started = runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.isSuccess

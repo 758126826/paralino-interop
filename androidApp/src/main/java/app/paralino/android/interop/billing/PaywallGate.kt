@@ -15,7 +15,7 @@ import app.paralino.android.interop.model.ConsentScope
  * - 判定依据是验签通过的 [Entitlement]（由 EntitlementStore 每次加载重验签），
  *   本类不读任何明文「已购」标记。
  *
- * 阶段44-2 分档：硬门禁只有麦克风（[check] 拦截）；相册前 10 张、
+ * 阶段44-2 分档：硬门禁只有麦克风（[check] 拦截）；相册前 6 张、
  * 摄像头/实时屏幕流畅档是分档限制，不拦截发起；截屏阶段45-A
  * 起不收费、完整显示，不再是分档限制，
  * 放开判定走 [hasEntitlement] / [albumPhotoLimit] / [captureQuality]，

@@ -1,10 +1,17 @@
 package app.paralino.android.interop.extras
 
 import android.app.ActivityManager
+import android.app.AppOpsManager
 import android.app.KeyguardManager
+import android.app.usage.UsageEvents
+import android.app.usage.UsageStatsManager
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.content.pm.ApplicationInfo
+import android.content.pm.PackageManager
+import android.media.AudioDeviceInfo
+import android.media.AudioManager
 import android.net.ConnectivityManager
 import android.net.NetworkCapabilities
 import android.net.wifi.WifiInfo
@@ -13,6 +20,7 @@ import android.os.BatteryManager
 import android.os.Build
 import android.os.Environment
 import android.os.PowerManager
+import android.os.Process
 import android.os.StatFs
 import android.os.SystemClock
 import android.view.WindowManager
@@ -30,10 +38,25 @@ import java.util.TimeZone
  * 仅在对方同意 device.status（弹窗同意或常设授权命中）后由
  * 会话管理器调用，每 15 秒一帧，停止/过期/逐项关闭即停。
  * 每组采集独立 runCatching：一组失败只缺该组，不拖垮整帧。
+ *
+ * 对方状态信号（detailVersion=2）门禁分开，不互相推导：
+ * - [motionSignal] 只能由调用方在定位同意有效时传入
+ *   （海拔/速度/活动），不传即明示未提供；本类不自行
+ *   读取定位、不申请定位权限。
+ * - [foregroundCategoryConsentGranted] 为 true（APPS_USAGE
+ *   同意有效）且系统「使用情况访问」已授权时才用
+ *   UsageStats 推断前台应用类别；任一不满足明示未提供
+ *   且不做任何 UsageStats 查询。只回类别，不回包名/应用名。
+ * - 屏幕方向/媒体声音/品牌映射属 device.status 本身。
  */
 object DeviceStatusProvider {
 
-    fun snapshot(context: Context): DeviceStatusSnapshot {
+    fun snapshot(
+        context: Context,
+        motionSignal: PeerMotionSignalInput? = null,
+        foregroundCategoryConsentGranted: Boolean = false,
+    ): DeviceStatusSnapshot {
+        val capturedAtMs = System.currentTimeMillis()
         // ---- 电量 ----
         var percent = -1
         var charging = false
@@ -263,6 +286,79 @@ object DeviceStatusProvider {
             appVersionCode = info.longVersionCode
         }
 
+        // ---- 对方状态信号：方向 / 媒体声音 / 响铃 ----
+        var screenOrientation = PeerStatusWire.ORIENTATION_UNKNOWN
+        runCatching {
+            screenOrientation = PeerStatusWire.orientationOf(
+                context.resources.configuration.orientation,
+                screenWidth,
+                screenHeight,
+            )
+        }
+        var mediaAudioActive: Boolean? = null
+        var audioOutputText = ""
+        var ringerModeText = ""
+        runCatching {
+            val audio = context.getSystemService(Context.AUDIO_SERVICE)
+                as? AudioManager
+            if (audio != null) {
+                @Suppress("DEPRECATION")
+                mediaAudioActive = audio.isMusicActive
+                ringerModeText = when (audio.ringerMode) {
+                    AudioManager.RINGER_MODE_NORMAL -> "响铃"
+                    AudioManager.RINGER_MODE_VIBRATE -> "振动"
+                    AudioManager.RINGER_MODE_SILENT -> "静音"
+                    else -> ""
+                }
+                val outputs = audio.getDevices(
+                    AudioManager.GET_DEVICES_OUTPUTS,
+                ).map { it.type }
+                audioOutputText = when {
+                    outputs.any {
+                        it == AudioDeviceInfo.TYPE_BLUETOOTH_A2DP ||
+                            it == AudioDeviceInfo.TYPE_BLUETOOTH_SCO
+                    } || (
+                        Build.VERSION.SDK_INT >=
+                            Build.VERSION_CODES.S &&
+                            outputs.any {
+                                it == AudioDeviceInfo.TYPE_BLE_HEADSET ||
+                                    it == AudioDeviceInfo.TYPE_BLE_SPEAKER
+                            }
+                        ) -> "蓝牙耳机/音箱"
+                    outputs.any {
+                        it == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
+                            it == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
+                            it == AudioDeviceInfo.TYPE_USB_HEADSET
+                    } -> "有线耳机"
+                    outputs.contains(
+                        AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
+                    ) -> "扬声器"
+                    else -> ""
+                }
+            }
+        }
+
+        // ---- 对方状态信号：移动/海拔（定位同意内传入） ----
+        val motion = PeerMotionSignals.normalize(motionSignal, capturedAtMs)
+
+        // ---- 对方状态信号：前台应用类别（双门禁） ----
+        val foreground = collectForegroundCategory(
+            context,
+            foregroundCategoryConsentGranted,
+        )
+        val videoBrowsingHint: Boolean? = when {
+            foreground.state != PeerStatusWire.FOREGROUND_PROVIDED -> null
+            foreground.category == PeerStatusWire.CATEGORY_VIDEO -> true
+            foreground.category == PeerStatusWire.CATEGORY_UNKNOWN -> null
+            else -> false
+        }
+
+        // ---- 品牌 logo 映射 ----
+        val brandMapping = BrandLogoMapping.resolve(
+            Build.BRAND.orEmpty(),
+            Build.MANUFACTURER.orEmpty(),
+        )
+
         return DeviceStatusSnapshot(
             batteryPercent = percent,
             charging = charging,
@@ -271,8 +367,8 @@ object DeviceStatusProvider {
             networkText = networkText,
             metered = metered,
             downstreamKbps = downstreamKbps,
-            capturedAtMs = System.currentTimeMillis(),
-            detailVersion = 1,
+            capturedAtMs = capturedAtMs,
+            detailVersion = 2,
             manufacturer = Build.MANUFACTURER.orEmpty(),
             brand = Build.BRAND.orEmpty(),
             model = Build.MODEL.orEmpty(),
@@ -313,8 +409,176 @@ object DeviceStatusProvider {
             cpuCores = Runtime.getRuntime().availableProcessors(),
             localeText = Locale.getDefault().toLanguageTag(),
             timeZoneId = TimeZone.getDefault().id.orEmpty(),
+            brandLogoKey = brandMapping.logoKey,
+            brandDisplayName = brandMapping.displayName,
+            motionState = motion.motionState,
+            speedMps = motion.speedMps,
+            altitudeMeters = motion.altitudeMeters,
+            activityText = motion.activityText,
+            motionCapturedAtMs = motion.capturedAtMs,
+            foregroundState = foreground.state,
+            foregroundAppCategory = foreground.category,
+            foregroundSinceMs = foreground.sinceMs,
+            videoBrowsingHint = videoBrowsingHint,
+            screenOrientation = screenOrientation,
+            mediaAudioActive = mediaAudioActive,
+            audioOutputText = audioOutputText,
+            ringerModeText = ringerModeText,
         )
     }
+
+    private data class ForegroundCategory(
+        val state: String,
+        val category: String,
+        val sinceMs: Long,
+    )
+
+    /**
+     * 前台应用类别采集（双门禁，缺一不查）：
+     * 1. [consentGranted]=false（无 APPS_USAGE 同意）→
+     *    明示未提供，零 UsageStats 查询；
+     * 2. 系统「使用情况访问」未授权 → 明示未提供；
+     * 3. 双满足才 queryEvents 推断真前台包（口径与
+     *    apps/AppUsageProvider、screen/ScreenMasking 一致：
+     *    最近 RESUMED 且其后未 PAUSED，回看 24 小时），
+     *    包名只在本机映射成类别，绝不进快照/日志。
+     * 推断不出（锁屏/桌面/事件缺失）回未知，不拿最近
+     * 使用的应用冒充当前前台。
+     */
+    private fun collectForegroundCategory(
+        context: Context,
+        consentGranted: Boolean,
+    ): ForegroundCategory {
+        if (!consentGranted) {
+            return ForegroundCategory(
+                PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT,
+                PeerStatusWire.CATEGORY_NOT_PROVIDED,
+                0L,
+            )
+        }
+        if (!hasUsageAccessPermission(context)) {
+            return ForegroundCategory(
+                PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS,
+                PeerStatusWire.CATEGORY_NOT_PROVIDED,
+                0L,
+            )
+        }
+        val inferred = runCatching {
+            val manager = context.getSystemService(
+                UsageStatsManager::class.java,
+            ) ?: return@runCatching null
+            val now = System.currentTimeMillis()
+            val events = manager.queryEvents(
+                now - FOREGROUND_LOOKBACK_MS,
+                now,
+            ) ?: return@runCatching null
+            val event = UsageEvents.Event()
+            var foregroundPackage: String? = null
+            var foregroundSinceMs = 0L
+            while (events.hasNextEvent()) {
+                events.getNextEvent(event)
+                val pkg = event.packageName ?: continue
+                when (event.eventType) {
+                    UsageEvents.Event.ACTIVITY_RESUMED,
+                    UsageEvents.Event.MOVE_TO_FOREGROUND,
+                    -> {
+                        foregroundPackage = pkg
+                        foregroundSinceMs = event.timeStamp
+                    }
+                    UsageEvents.Event.ACTIVITY_PAUSED,
+                    UsageEvents.Event.MOVE_TO_BACKGROUND,
+                    -> {
+                        if (pkg == foregroundPackage) {
+                            foregroundPackage = null
+                            foregroundSinceMs = 0L
+                        }
+                    }
+                }
+            }
+            foregroundPackage?.let { it to foregroundSinceMs }
+        }.getOrNull()
+        if (inferred == null) {
+            return ForegroundCategory(
+                PeerStatusWire.FOREGROUND_UNKNOWN,
+                PeerStatusWire.CATEGORY_UNKNOWN,
+                0L,
+            )
+        }
+        val (packageName, sinceMs) = inferred
+        val category = when {
+            packageName == context.packageName ->
+                PeerStatusWire.CATEGORY_SELF_APP
+            else -> ForegroundAppCategories
+                .categoryOfPackage(packageName)
+                ?: systemCategoryOf(context, packageName)
+        }
+        return ForegroundCategory(
+            PeerStatusWire.FOREGROUND_PROVIDED,
+            category,
+            sinceMs,
+        )
+    }
+
+    /**
+     * 系统声明类别兜底（ApplicationInfo.category，API 26+，
+     * minSdk 29 无需守卫）。包不可见（包可见性过滤）或
+     * 未声明类别回未知，不猜。
+     */
+    private fun systemCategoryOf(
+        context: Context,
+        packageName: String,
+    ): String {
+        val appInfo = runCatching {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+                context.packageManager.getApplicationInfo(
+                    packageName,
+                    PackageManager.ApplicationInfoFlags.of(0),
+                )
+            } else {
+                @Suppress("DEPRECATION")
+                context.packageManager.getApplicationInfo(packageName, 0)
+            }
+        }.getOrNull() ?: return PeerStatusWire.CATEGORY_UNKNOWN
+        return when (appInfo.category) {
+            ApplicationInfo.CATEGORY_GAME -> PeerStatusWire.CATEGORY_GAME
+            ApplicationInfo.CATEGORY_VIDEO -> PeerStatusWire.CATEGORY_VIDEO
+            ApplicationInfo.CATEGORY_AUDIO -> PeerStatusWire.CATEGORY_MUSIC
+            ApplicationInfo.CATEGORY_SOCIAL -> PeerStatusWire.CATEGORY_SOCIAL
+            ApplicationInfo.CATEGORY_NEWS -> PeerStatusWire.CATEGORY_NEWS
+            ApplicationInfo.CATEGORY_MAPS -> PeerStatusWire.CATEGORY_MAPS
+            ApplicationInfo.CATEGORY_PRODUCTIVITY ->
+                PeerStatusWire.CATEGORY_PRODUCTIVITY
+            ApplicationInfo.CATEGORY_IMAGE -> PeerStatusWire.CATEGORY_IMAGE
+            ApplicationInfo.CATEGORY_ACCESSIBILITY ->
+                PeerStatusWire.CATEGORY_OTHER
+            else -> PeerStatusWire.CATEGORY_UNKNOWN
+        }
+    }
+
+    /** 系统「使用情况访问」是否已由用户在系统设置手动授予。 */
+    private fun hasUsageAccessPermission(context: Context): Boolean {
+        val appOps = context.getSystemService(AppOpsManager::class.java)
+            ?: return false
+        val mode = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            appOps.unsafeCheckOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName,
+            )
+        } else {
+            @Suppress("DEPRECATION")
+            appOps.checkOpNoThrow(
+                AppOpsManager.OPSTR_GET_USAGE_STATS,
+                Process.myUid(),
+                context.packageName,
+            )
+        }
+        return mode == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** 前台推断回看窗口：与 AppUsageProvider 一致取 24 小时。 */
+    private const val FOREGROUND_LOOKBACK_MS: Long =
+        24L * 60 * 60 * 1000
 
     /** Wi-Fi 标准人话（API 30+，旧系统/未知回空不显示该行）。 */
     private fun wifiStandardText(info: WifiInfo): String {

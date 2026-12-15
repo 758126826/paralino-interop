@@ -1,5 +1,8 @@
 package app.paralino.android.interop.ui.friend
 
+import android.Manifest
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Box
@@ -56,6 +59,7 @@ import app.paralino.android.interop.friend.FriendRelationship
 import app.paralino.android.interop.friend.FriendRequestItem
 import app.paralino.android.interop.friend.FriendResult
 import app.paralino.android.interop.friend.FriendSearchHit
+import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.core.ui.theme.AppColors
 import kotlinx.coroutines.launch
 
@@ -108,6 +112,66 @@ fun FriendsScreen(
     }
     val contactVersion by ContactProfileStore.versionFlow.collectAsState()
     var editTarget by remember { mutableStateOf<FriendPeer?>(null) }
+    // 好友通话拨打：先申请系统权限（语音=麦克风，视频另加
+    // 摄像头），授予后才发出呼叫；对方亲手接听才接通，
+    // 长期授权不自动接听。权限被拒明示，不发出请求。
+    var pendingCall by remember {
+        mutableStateOf<Pair<FriendPeer, Boolean>?>(null)
+    }
+    val callPermissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { grants ->
+        val pending = pendingCall
+        pendingCall = null
+        if (pending != null) {
+            val (friend, video) = pending
+            val granted = grants[Manifest.permission.RECORD_AUDIO] == true &&
+                (!video || grants[Manifest.permission.CAMERA] == true)
+            val deviceId = friend.deviceId
+            when {
+                !granted -> showMessage(
+                    if (video) {
+                        "未允许麦克风/摄像头权限，未拨打视频通话"
+                    } else {
+                        "未允许麦克风权限，未拨打语音通话"
+                    },
+                    isError = true,
+                )
+                deviceId == null -> showMessage(
+                    "「${friendDisplayName(friend)}」还没有在这台手机" +
+                        "登录过（账号下暂无设备），暂时不能拨打通话",
+                    isError = true,
+                )
+                else -> InteropSessionManager.startCall(
+                    peerDeviceId = deviceId,
+                    peerName = friendDisplayName(friend),
+                    video = video,
+                )
+            }
+        }
+    }
+    fun dialFriend(friend: FriendPeer, video: Boolean) {
+        if (friend.deviceId == null) {
+            showMessage(
+                "「${friendDisplayName(friend)}」还没有在这台手机" +
+                    "登录过（账号下暂无设备），暂时不能拨打通话。" +
+                    "让对方先打开软件登录一次。",
+                isError = true,
+            )
+            return
+        }
+        pendingCall = friend to video
+        callPermissionLauncher.launch(
+            if (video) {
+                arrayOf(
+                    Manifest.permission.RECORD_AUDIO,
+                    Manifest.permission.CAMERA,
+                )
+            } else {
+                arrayOf(Manifest.permission.RECORD_AUDIO)
+            },
+        )
+    }
 
     fun friendKeys(friend: FriendPeer): List<String> =
         ContactDisplay.friendKeys(
@@ -183,7 +247,8 @@ fun FriendsScreen(
         Text(
             text = "输入对方注册时用的手机号或邮箱搜索添加，对方同意后成为好友。" +
                 "点好友就能进互通面板申请共享（位置/相册/屏幕等），" +
-                "每一项仍须对方点同意或长期授权命中，没有静默查看。",
+                "每一项仍须对方点同意或长期授权命中，没有静默查看。" +
+                "好友行可直接拨打语音/视频通话，对方亲手接听才接通。",
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )
@@ -440,6 +505,8 @@ fun FriendsScreen(
                         },
                         onRemove = { removeTarget = friend },
                         onBlock = { blockTarget = friend },
+                        onVoiceCall = { dialFriend(friend, video = false) },
+                        onVideoCall = { dialFriend(friend, video = true) },
                         pinned = friend.accountId in pinnedFriends,
                         onTogglePin = {
                             pinnedFriends = pinStore
@@ -649,6 +716,8 @@ private fun FriendRow(
     pinned: Boolean = false,
     onTogglePin: () -> Unit = {},
     onEditProfile: () -> Unit = {},
+    onVoiceCall: () -> Unit = {},
+    onVideoCall: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
@@ -696,6 +765,12 @@ private fun FriendRow(
         }
         Spacer(Modifier.height(6.dp))
         Row {
+            TextButton(onClick = onVoiceCall, enabled = !busy) {
+                Text("语音通话")
+            }
+            TextButton(onClick = onVideoCall, enabled = !busy) {
+                Text("视频通话")
+            }
             TextButton(onClick = onTogglePin, enabled = !busy) {
                 Text(if (pinned) "取消置顶" else "置顶")
             }

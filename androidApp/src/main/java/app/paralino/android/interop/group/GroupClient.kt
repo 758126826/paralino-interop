@@ -685,7 +685,7 @@ class GroupClient(
             "device_public_key_conflict" ->
                 "本机设备身份与服务器记录冲突：请登录原账号自动恢复，" +
                     "或到群组页清理旧设备后重新加入（重启应用解决不了）"
-            "account_device_limit" -> "这个账号绑定的设备太多了"
+            "account_device_limit" -> "这个账号近期活跃的设备太多了，请在设置里移除不用的旧设备后再试"
             "device_key_proof_invalid" -> "设备身份验证失败，请重试"
             "device_key_proof_required" -> "应用版本太旧，请更新应用后再试"
             "network_error" -> "网络连接失败，请检查网络后重试"

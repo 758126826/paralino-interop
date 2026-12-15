@@ -128,6 +128,25 @@ private fun InteropOptOutNote() {
 }
 
 /**
+ * 设备状态类别边界小字（发起/同意弹窗共用）：设备状态只回
+ * 前台应用类别，不回应用名/包名（应用名只走「应用情况」
+ * 自己的通道）；移动/海拔只在定位同意有效时才带。与
+ * PeerStatusWire 门禁口径一致，不夸大不缩小。
+ */
+@Composable
+private fun DeviceStatusCategoryNote() {
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = "设备状态里只回前台应用类别（如视频/社交/游戏），" +
+            "不回应用名和包名；移动/海拔只在定位同意有效时才带。",
+        style = MaterialTheme.typography.caption.copy(
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+        ),
+        textAlign = TextAlign.Center,
+    )
+}
+
+/**
  * 风险告知块（任务3）：相册/截屏/实时屏幕/摄像头/麦克风五类
  * 功能在授权对话框里逐功能明示点同意/发送后面临的风险——
  * 对方可看什么、可保存什么、互惠、敏感打码边界、可关闭撤销
@@ -303,6 +322,9 @@ fun RequestConsentSheetContent(
             reciprocal = true,
         )
         InteropOptOutNote()
+        if (feature == InteropFeature.DEVICE_STATUS) {
+            DeviceStatusCategoryNote()
+        }
         Spacer(Modifier.height(18.dp))
 
         OutlinedTextField(
@@ -560,6 +582,9 @@ fun IncomingConsentDialogContent(
                 ),
                 textAlign = TextAlign.Center,
             )
+        }
+        if (feature == InteropFeature.DEVICE_STATUS) {
+            DeviceStatusCategoryNote()
         }
         if (feature == InteropFeature.CLIPBOARD) {
             Spacer(Modifier.height(8.dp))

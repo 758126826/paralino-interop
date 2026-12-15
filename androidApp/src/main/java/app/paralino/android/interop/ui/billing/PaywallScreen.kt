@@ -322,7 +322,7 @@ style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(4.dp))
 Text(
-text = "未付费：相册解锁后显示全部照片、摄像头/屏幕流畅档、麦克风锁定；截屏完整显示，位置、应用情况免费。付费后全部放开。",
+text = "未付费：相册只显示前6张、解锁后显示全部照片，摄像头/屏幕流畅档、麦克风锁定；截屏完整显示，位置、应用情况免费。付费后全部放开。",
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),

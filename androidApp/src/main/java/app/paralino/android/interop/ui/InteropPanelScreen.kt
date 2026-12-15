@@ -133,7 +133,7 @@ enum class InteropFeature(
     DEVICE_STATUS(
         title = "设备状态",
         description = "型号 · 电量 · Wi-Fi · 存储",
-        consentDetail = "对方同意后，你可以看到对方手机的型号、系统版本、电量与充电、Wi-Fi 与网络、存储与内存等详细信息，每 15 秒更新。对方可随时停止，也可在共享设置里逐项关闭。",
+        consentDetail = "对方同意后，你可以看到对方手机的型号、系统版本、电量与充电、Wi-Fi 与网络、存储与内存等详细信息，每 15 秒更新。其中前台应用只回类别（如视频/社交/游戏），不回应用名和包名。对方可随时停止，也可在共享设置里逐项关闭。",
         scopeWireName = "device.status",
     ),
     CLIPBOARD(

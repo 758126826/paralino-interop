@@ -50,6 +50,7 @@ import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.apps.AppDisplayNames
+import app.paralino.android.interop.billing.PaidFeatureConfig
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.OutgoingPhase
@@ -90,7 +91,7 @@ import org.koin.core.parameter.parametersOf
  *
  * 付费入口（阶段44-2 启用）：成员选择页与互通面板底部都有低调
  * 小字「完整功能 ¥50 · 点此了解」入口卡（已开通显示低调状态）。
- * 分档：相册未付费前10张、摄像头/实时屏幕未付费流畅档、
+ * 分档：相册未付费前6张、摄像头/实时屏幕未付费流畅档、
  * 截屏不收费完整显示、麦克风未付费锁定点开付费页。paidFeaturesUnlocked
  * 按本机验签权益判定。付费不等于对方同意，本页不绕过同意门禁。
  *
@@ -1401,14 +1402,14 @@ private fun InteropViewerContent(
         }
         InteropFeature.ALBUM -> {
             var selectedPhotoId by remember { mutableStateOf<String?>(null) }
-            // 阶段44-2 分档：未付费只显示前10张（对方手机源头
-            // 同样只回传前10张；这里再截一次防旧版本对方全量
+            // 阶段44-2 分档：未付费只显示前6张（对方手机源头
+            // 同样只回传前6张；这里再截一次防旧版本对方全量
             // 回传时超限展示）。付费后全量。入口小卡放页面下方。
             val allPhotos = ui?.albumPhotos.orEmpty()
             val visiblePhotos = if (paidFeaturesUnlocked) {
                 allPhotos
             } else {
-                allPhotos.take(10)
+                allPhotos.take(PaidFeatureConfig.FREE_ALBUM_PHOTO_LIMIT)
             }
             Column(modifier = modifier.fillMaxSize()) {
             Box(modifier = Modifier.weight(1f)) {
@@ -1432,7 +1433,8 @@ private fun InteropViewerContent(
                 modifier = Modifier.fillMaxSize(),
                 isLoading = ui?.albumLoading == true,
                 freeLimitReached = !paidFeaturesUnlocked &&
-                    visiblePhotos.size >= 10,
+                    visiblePhotos.size >=
+                    PaidFeatureConfig.FREE_ALBUM_PHOTO_LIMIT,
                 onUnlockClick = onOpenPaywall,
                 onBack = onBack,
                 onRetryMissingThumbnails = {
@@ -1474,7 +1476,7 @@ private fun InteropViewerContent(
             // 旧实现小弹窗 1:1 看不清（见 AlbumPhotoViewerScreen）。
             if (selectedPhotoId != null && ui != null) {
                 AlbumPhotoViewerScreen(
-                    // 大图左右滑同样只在可见范围内（未付费前10张）。
+                    // 大图左右滑同样只在可见范围内（未付费前6张）。
                     photos = visiblePhotos,
                     initialPhotoId = selectedPhotoId!!,
                     saveAllowed = ui.saveAllowed,

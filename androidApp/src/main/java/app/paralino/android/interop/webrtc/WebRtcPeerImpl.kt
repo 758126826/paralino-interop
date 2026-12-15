@@ -569,6 +569,42 @@ class WebRtcScreenPeer internal constructor(
             }
         }
 
+    /** 已真正 addSink 到本地摄像头轨的预览渲染器（视频通话小窗）。 */
+    private var boundLocalVideoSink: VideoSink? = null
+
+    /**
+     * 本地摄像头预览注入点（视频通话本机小窗）：与远端渲染
+     * 同规矩换绑/解绑 removeSink 旧渲染器；本地轨还没开时
+     * 先记下，addCameraVideoTrack 开轨后自动接上。只挂
+     * 摄像头轨，屏幕共享轨不预览（避免画面套娃）。
+     */
+    @Volatile
+    var localVideoSink: VideoSink? = null
+        set(value) {
+            synchronized(lock) {
+                if (field === value && boundLocalVideoSink === value) {
+                    return
+                }
+                field = value
+                val track = videoTrack
+                if (track != null && videoTrackIsCamera &&
+                    !closed.get()
+                ) {
+                    val bound = boundLocalVideoSink
+                    if (bound != null && bound !== value) {
+                        runCatching { track.removeSink(bound) }
+                        boundLocalVideoSink = null
+                    }
+                    if (value != null && boundLocalVideoSink !== value) {
+                        runCatching { track.addSink(value) }
+                            .onSuccess { boundLocalVideoSink = value }
+                    }
+                } else if (value == null) {
+                    boundLocalVideoSink = null
+                }
+            }
+        }
+
     /** 已真正 addSink 到 [remoteVideoTrack] 的录制 sink（阶段44-3）。 */
     private var boundRemoteRecordingSink: VideoSink? = null
 
@@ -1088,6 +1124,11 @@ class WebRtcScreenPeer internal constructor(
                 videoTrack = track
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("摄像头视频轨加入会话失败")
+                // 视频通话本地预览：渲染器先就绪时开轨即接上。
+                localVideoSink?.let { sink ->
+                    runCatching { track.addSink(sink) }
+                        .onSuccess { boundLocalVideoSink = sink }
+                }
                 applySenderQualityLocked(videoQualitySpec)
                 // 先加轨再开采集：开采集失败时上面清理路径能把轨一并撤掉。
                 // initialize/startCapture 是 native 崩溃高发点，单独面包屑：
@@ -1311,6 +1352,16 @@ class WebRtcScreenPeer internal constructor(
         runCatching { audioTrack?.setEnabled(!muted) }
     }
 
+    /**
+     * 视频通话关/开本机摄像头画面：关轨不关会话、不停采集
+     * 服务，对方看到黑屏/静止帧，上层经信令同步「对方已
+     * 关闭摄像头」明示；重新打开即恢复发送。
+     */
+    fun setCameraEnabled(enabled: Boolean) {
+        if (!videoTrackIsCamera) return
+        runCatching { videoTrack?.setEnabled(enabled) }
+    }
+
     private fun cleanupVideoTrackLocked() {
         // 顺序铁律（开轨失败清理，PeerConnection 还活着）：
         // 先 removeTrack 把 sender/编码器从轨上摘掉，再停采集、
@@ -1322,6 +1373,10 @@ class WebRtcScreenPeer internal constructor(
             runCatching { peerConnection.removeTrack(sender) }
         }
         videoSender = null
+        boundLocalVideoSink?.let { sink ->
+            runCatching { videoTrack?.removeSink(sink) }
+        }
+        boundLocalVideoSink = null
         runCatching { cameraCapturer?.stopCapture() }
         runCatching { cameraCapturer?.dispose() }
         cameraCapturer = null

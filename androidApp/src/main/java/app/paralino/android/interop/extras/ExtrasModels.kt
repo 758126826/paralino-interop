@@ -25,6 +25,19 @@ const val CLIPBOARD_MAX_CHARS = 8_000
 /** 设备状态回传周期（同意后每 15 秒一帧，停止即停）。 */
 const val DEVICE_STATUS_INTERVAL_MS = 15_000L
 
+/**
+ * 移动/海拔信号最大年龄：定位信号超过 2 分钟视为过期，
+ * 速度/海拔一律丢弃并明示未知，不拿旧定位冒充当前状态。
+ */
+const val MOTION_SIGNAL_MAX_AGE_MS = 120_000L
+
+/**
+ * 静止判定上限（米/秒，约 1.8km/h）：低于此值算静止，
+ * 容忍 GPS 静止漂移；与 presence/MotionClassifier 的
+ * 静止口径（<1km/h）同量级，本处只做静止/移动二分。
+ */
+const val STILL_MAX_SPEED_MPS = 0.5f
+
 fun humanBytes(bytes: Long): String = when {
 bytes < 1024 -> "$bytes B"
 bytes < 1024 * 1024 -> "${bytes / 1024} KB"
@@ -43,15 +56,510 @@ return cleaned.take(80).ifBlank { "文件"}
 }
 
 /**
+ * 对方状态信号的线缆取值（detailVersion>=2 新增）。
+ *
+ * 门禁口径（不可互相推导，与 ConsentScope 一致）：
+ * - 移动/海拔来自定位，只能由调用方在 LOCATION_SHARE 同意
+ *   有效时以 [PeerMotionSignalInput] 传入；没传即
+ *   [MOTION_NOT_PROVIDED]，device.status 同意本身不解锁定位。
+ * - 前台应用类别来自 UsageStats，只能在 APPS_USAGE 同意
+ *   有效且系统「使用情况访问」已授权时采集；无同意
+ *   [FOREGROUND_NOT_PROVIDED_NO_CONSENT]、无系统授权
+ *   [FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS]，两种未提供
+ *   分开明示。只回传类别，不回传包名/应用名——应用名仍
+ *   只走 APPS_USAGE 自己的通道。
+ * - 品牌/电量/网络/屏幕方向/媒体声音属 device.status 本身。
+ */
+object PeerStatusWire {
+    const val MOTION_NOT_PROVIDED = "not_provided"
+    const val MOTION_UNKNOWN = "unknown"
+    const val MOTION_STILL = "still"
+    const val MOTION_MOVING = "moving"
+
+    const val FOREGROUND_NOT_PROVIDED_NO_CONSENT = "not_provided_no_consent"
+    const val FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS =
+        "not_provided_no_usage_access"
+    const val FOREGROUND_PROVIDED = "provided"
+    const val FOREGROUND_UNKNOWN = "unknown"
+
+    const val CATEGORY_NOT_PROVIDED = "not_provided"
+    const val CATEGORY_UNKNOWN = "unknown"
+    const val CATEGORY_VIDEO = "video"
+    const val CATEGORY_SOCIAL = "social"
+    const val CATEGORY_GAME = "game"
+    const val CATEGORY_MUSIC = "music"
+    const val CATEGORY_NEWS = "news"
+    const val CATEGORY_MAPS = "maps"
+    const val CATEGORY_PRODUCTIVITY = "productivity"
+    const val CATEGORY_SHOPPING = "shopping"
+    const val CATEGORY_IMAGE = "image"
+    const val CATEGORY_SELF_APP = "self_app"
+    const val CATEGORY_OTHER = "other"
+
+    const val ORIENTATION_PORTRAIT = "portrait"
+    const val ORIENTATION_LANDSCAPE = "landscape"
+    const val ORIENTATION_UNKNOWN = "unknown"
+
+    /**
+     * 屏幕方向纯判定：[configurationOrientation] 为
+     * Configuration.ORIENTATION_* 数值（1=竖屏、2=横屏），
+     * 未定义时用窗口宽高比兜底，都没有回未知不猜。
+     */
+    fun orientationOf(
+        configurationOrientation: Int,
+        widthPx: Int,
+        heightPx: Int,
+    ): String = when (configurationOrientation) {
+        1 -> ORIENTATION_PORTRAIT
+        2 -> ORIENTATION_LANDSCAPE
+        else -> when {
+            widthPx > heightPx && heightPx > 0 -> ORIENTATION_LANDSCAPE
+            heightPx > widthPx && widthPx > 0 -> ORIENTATION_PORTRAIT
+            else -> ORIENTATION_UNKNOWN
+        }
+    }
+}
+
+/**
+ * 调用方传入的移动/海拔信号（定位同意门禁内才允许传入）。
+ *
+ * [activityText] 为调用方已有的活动判定文案（如
+ * MotionClassifier 的「走路/坐车」），可空，空时只显示
+ * 静止/移动二分。[capturedAtMs] 为定位样本时间，过期
+ * （见 [ExtrasLimits.MOTION_SIGNAL_MAX_AGE_MS]）整组丢弃。
+ */
+data class PeerMotionSignalInput(
+    val speedMps: Float? = null,
+    val altitudeMeters: Double? = null,
+    val activityText: String = "",
+    val capturedAtMs: Long = 0L,
+)
+
+/** 移动/海拔信号归一化（纯函数，可单测）。 */
+object PeerMotionSignals {
+
+    data class Normalized(
+        val motionState: String,
+        val speedMps: Float?,
+        val altitudeMeters: Double?,
+        val activityText: String,
+        val capturedAtMs: Long,
+    )
+
+    /**
+     * [input] 为 null=调用方未提供（无定位同意/无信号）；
+     * 样本过期、时间异常（未来超过 60 秒）=未知且数值全丢；
+     * 速度非法（NaN/负数/超 300m/s）只丢速度，海拔合法
+     * （-500..9000 米）可单独保留，移动状态回未知不猜。
+     */
+    fun normalize(input: PeerMotionSignalInput?, nowMs: Long): Normalized {
+        if (input == null) {
+            return Normalized(
+                PeerStatusWire.MOTION_NOT_PROVIDED, null, null, "", 0L,
+            )
+        }
+        val ageMs = nowMs - input.capturedAtMs
+        if (input.capturedAtMs <= 0L ||
+            ageMs > ExtrasLimits.MOTION_SIGNAL_MAX_AGE_MS ||
+            ageMs < -60_000L
+        ) {
+            return Normalized(
+                PeerStatusWire.MOTION_UNKNOWN, null, null, "", 0L,
+            )
+        }
+        val speed = input.speedMps?.takeIf {
+            it.isFinite() && it >= 0f && it <= 300f
+        }
+        val altitude = input.altitudeMeters?.takeIf {
+            it.isFinite() && it >= -500.0 && it <= 9_000.0
+        }
+        val state = when {
+            speed == null -> PeerStatusWire.MOTION_UNKNOWN
+            speed < ExtrasLimits.STILL_MAX_SPEED_MPS ->
+                PeerStatusWire.MOTION_STILL
+            else -> PeerStatusWire.MOTION_MOVING
+        }
+        return Normalized(
+            motionState = state,
+            speedMps = speed,
+            altitudeMeters = altitude,
+            activityText = input.activityText.trim().take(24),
+            capturedAtMs = input.capturedAtMs,
+        )
+    }
+}
+
+/**
+ * 品牌 logo 映射数据（纯函数，可单测）：把 Build.BRAND /
+ * MANUFACTURER 归一成 UI 可查 logo 的稳定 key + 中文显示名。
+ * 子品牌优先于母品牌（Redmi/POCO 先于小米、荣耀先于华为、
+ * 一加/realme 先于 OPPO、iQOO 先于 vivo），未知品牌
+ * logoKey=unknown、显示名回退原始品牌/厂商，不编造。
+ */
+object BrandLogoMapping {
+
+    data class Result(val logoKey: String, val displayName: String)
+
+    // logoKey to (显示名, 别名)：顺序即匹配优先级。
+    private val known: List<Triple<String, String, List<String>>> = listOf(
+        Triple("samsung", "三星", listOf("samsung")),
+        Triple("apple", "苹果", listOf("apple", "iphone")),
+        Triple("honor", "荣耀", listOf("honor")),
+        Triple("huawei", "华为", listOf("huawei")),
+        Triple("redmi", "Redmi", listOf("redmi")),
+        Triple("poco", "POCO", listOf("poco")),
+        Triple("blackshark", "黑鲨", listOf("blackshark")),
+        Triple("xiaomi", "小米", listOf("xiaomi")),
+        Triple("oneplus", "一加", listOf("oneplus")),
+        Triple("realme", "realme", listOf("realme")),
+        Triple("oppo", "OPPO", listOf("oppo")),
+        Triple("iqoo", "iQOO", listOf("iqoo")),
+        Triple("vivo", "vivo", listOf("vivo")),
+        Triple("google", "Google", listOf("google", "pixel")),
+        Triple("sony", "索尼", listOf("sony")),
+        Triple("motorola", "摩托罗拉", listOf("motorola", "moto")),
+        Triple("nokia", "诺基亚", listOf("nokia", "hmd")),
+        Triple("asus", "华硕", listOf("asus", "rog")),
+        Triple("lenovo", "联想", listOf("lenovo")),
+        Triple("nubia", "努比亚", listOf("nubia")),
+        Triple("zte", "中兴", listOf("zte")),
+        Triple("meizu", "魅族", listOf("meizu")),
+        Triple("nothing", "Nothing", listOf("nothing")),
+        Triple("tecno", "传音 TECNO", listOf("tecno")),
+        Triple("infinix", "传音 Infinix", listOf("infinix")),
+        Triple("itel", "传音 itel", listOf("itel")),
+        Triple("lg", "LG", listOf("lg")),
+        Triple("sharp", "夏普", listOf("sharp")),
+    )
+
+    fun resolve(brand: String, manufacturer: String = ""): Result {
+        val candidates = listOf(brand, manufacturer)
+            .map { normalize(it) }
+            .filter { it.isNotBlank() }
+        for ((logoKey, displayName, aliases) in known) {
+            val hit = candidates.any { candidate ->
+                aliases.any { alias ->
+                    candidate == alias ||
+                        (alias.length >= 4 && candidate.contains(alias))
+                }
+            }
+            if (hit) return Result(logoKey, displayName)
+        }
+        return Result(
+            logoKey = "unknown",
+            displayName = brand.trim().ifBlank { manufacturer.trim() },
+        )
+    }
+
+    private fun normalize(raw: String): String =
+        raw.lowercase().filter { it.isLetterOrDigit() }
+}
+
+/**
+ * 前台应用类别映射（纯函数，可单测）。
+ *
+ * 已知包名表优先（国产视频/社交应用的系统 category 常标
+ * 社交或未定义，靠它纠正）；表外应用由采集端用
+ * ApplicationInfo.category 兜底（见 DeviceStatusProvider）。
+ * 类别只用于状态推测，不回传包名/应用名。
+ */
+object ForegroundAppCategories {
+
+    private val knownPackages: Map<String, String> = buildMap {
+        listOf(
+            "com.ss.android.ugc.aweme",
+            "com.ss.android.ugc.aweme.lite",
+            "com.smile.gifmaker",
+            "com.kuaishou.nebula",
+            "tv.danmaku.bili",
+            "com.bilibili.app.in",
+            "com.youku.phone",
+            "com.qiyi.video",
+            "com.tencent.qqlive",
+            "com.hunantv.imgo.activity",
+            "com.google.android.youtube",
+            "com.netflix.mediaclient",
+            "com.zhiliaoapp.musically",
+            "com.ss.android.ugc.trill",
+            "com.disney.disneyplus",
+            "com.tencent.weishi",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_VIDEO) }
+        listOf(
+            "com.tencent.mm",
+            "com.tencent.mobileqq",
+            "com.tencent.tim",
+            "com.sina.weibo",
+            "com.xingin.xhs",
+            "com.instagram.android",
+            "com.facebook.katana",
+            "com.twitter.android",
+            "com.whatsapp",
+            "org.telegram.messenger",
+            "com.discord",
+            "com.snapchat.android",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_SOCIAL) }
+        listOf(
+            "com.netease.cloudmusic",
+            "com.tencent.qqmusic",
+            "com.kugou.android",
+            "cn.kuwo.player",
+            "com.spotify.music",
+            "com.apple.android.music",
+            "com.google.android.apps.youtube.music",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_MUSIC) }
+        listOf(
+            "com.autonavi.minimap",
+            "com.baidu.BaiduMap",
+            "com.google.android.apps.maps",
+            "com.tencent.map",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_MAPS) }
+        listOf(
+            "com.taobao.taobao",
+            "com.tmall.wireless",
+            "com.jingdong.app.mall",
+            "com.xunmeng.pinduoduo",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_SHOPPING) }
+        listOf(
+            "com.ss.android.article.news",
+            "com.netease.newsreader.activity",
+            "com.tencent.news",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_NEWS) }
+        listOf(
+            "com.alibaba.android.rimet",
+            "com.ss.android.lark",
+            "com.tencent.wework",
+        ).forEach { put(it, PeerStatusWire.CATEGORY_PRODUCTIVITY) }
+    }
+
+    /** 已知包名类别；未知返回 null，交采集端系统 category 兜底。 */
+    fun categoryOfPackage(packageName: String): String? =
+        knownPackages[packageName.trim()]
+
+    fun categoryText(category: String): String = when (category) {
+        PeerStatusWire.CATEGORY_VIDEO -> "视频类应用"
+        PeerStatusWire.CATEGORY_SOCIAL -> "社交/聊天类应用"
+        PeerStatusWire.CATEGORY_GAME -> "游戏类应用"
+        PeerStatusWire.CATEGORY_MUSIC -> "音乐类应用"
+        PeerStatusWire.CATEGORY_NEWS -> "新闻资讯类应用"
+        PeerStatusWire.CATEGORY_MAPS -> "地图导航类应用"
+        PeerStatusWire.CATEGORY_PRODUCTIVITY -> "办公效率类应用"
+        PeerStatusWire.CATEGORY_SHOPPING -> "购物类应用"
+        PeerStatusWire.CATEGORY_IMAGE -> "图片/相册类应用"
+        PeerStatusWire.CATEGORY_SELF_APP -> "本应用（My Love）"
+        PeerStatusWire.CATEGORY_OTHER -> "其他类应用"
+        PeerStatusWire.CATEGORY_NOT_PROVIDED -> "未提供"
+        else -> "未知类别"
+    }
+}
+
+/**
+ * 行为推测结果：永远是推测、不是事实。[displayText] 固定
+ * 带「推测/可能/依据/不是确定事实」，UI 不得剥掉这些字样
+ * 单独展示 [label] 冒充确定状态。
+ */
+data class PeerBehaviorInference(
+    val label: String,
+    /** 把握：较高/中等/较低。 */
+    val confidenceText: String,
+    val reasons: List<String>,
+) {
+    fun displayText(): String =
+        "推测：$label（把握：$confidenceText；依据：" +
+            reasons.joinToString("、") +
+            "；只是推测，不是确定事实）"
+}
+
+/**
+ * 行为推测纯函数：只吃一帧 [DeviceStatusSnapshot] 信号，
+ * 不读系统状态、不联网。信号缺失（未同意/未授权/旧版）
+ * 就降把握并在依据里明示缺什么，不拿缺失当否定证据。
+ */
+object PeerBehaviorInferer {
+
+    /** 快速移动门槛（米/秒，约 29km/h，乘车量级）。 */
+    private const val FAST_SPEED_MPS = 8f
+
+    fun infer(snapshot: DeviceStatusSnapshot): PeerBehaviorInference {
+        val s = snapshot
+        if (!s.screenOn && s.detailVersion >= 1) {
+            val reasons = mutableListOf("屏幕已息屏")
+            if (s.charging) reasons += "正在充电"
+            return PeerBehaviorInference(
+                "可能没在用手机", "较高", reasons,
+            )
+        }
+        if (s.keyguardLocked) {
+            return PeerBehaviorInference(
+                "可能在看锁屏或刚拿起手机", "中等",
+                listOf("亮屏但已锁屏"),
+            )
+        }
+        val still = s.motionState == PeerStatusWire.MOTION_STILL
+        val moving = s.motionState == PeerStatusWire.MOTION_MOVING
+        val fast = moving && (s.speedMps ?: 0f) >= FAST_SPEED_MPS
+        val landscape =
+            s.screenOrientation == PeerStatusWire.ORIENTATION_LANDSCAPE
+        val mediaAudio = s.mediaAudioActive == true
+        val category = s.foregroundAppCategory
+        val foregroundKnown =
+            s.foregroundState == PeerStatusWire.FOREGROUND_PROVIDED
+        val missingForeground = foregroundMissingReason(s)
+
+        fun withMissing(reasons: List<String>): List<String> =
+            if (missingForeground == null) reasons
+            else reasons + missingForeground
+
+        return when {
+            category == PeerStatusWire.CATEGORY_VIDEO &&
+                still && landscape -> PeerBehaviorInference(
+                "可能在看视频",
+                if (mediaAudio) "较高" else "中等",
+                listOfNotNull(
+                    "视频类应用在前台", "手机静止", "横屏",
+                    if (mediaAudio) "媒体声音播放中" else null,
+                ),
+            )
+            category == PeerStatusWire.CATEGORY_VIDEO && still ->
+                PeerBehaviorInference(
+                    "可能在刷短视频或看视频",
+                    if (mediaAudio) "较高" else "中等",
+                    listOfNotNull(
+                        "视频类应用在前台", "手机静止",
+                        if (mediaAudio) "媒体声音播放中" else null,
+                    ),
+                )
+            category == PeerStatusWire.CATEGORY_VIDEO && fast ->
+                PeerBehaviorInference(
+                    "可能在乘车途中看视频", "中等",
+                    listOf("视频类应用在前台", "快速移动中"),
+                )
+            category == PeerStatusWire.CATEGORY_VIDEO && moving ->
+                PeerBehaviorInference(
+                    "可能在移动时使用视频应用", "较低",
+                    listOf("视频类应用在前台", "移动中"),
+                )
+            category == PeerStatusWire.CATEGORY_VIDEO ->
+                PeerBehaviorInference(
+                    "可能在用视频应用", "较低",
+                    listOf("视频类应用在前台", "移动状态未知"),
+                )
+            category == PeerStatusWire.CATEGORY_GAME &&
+                still && landscape -> PeerBehaviorInference(
+                "可能在玩游戏", "中等",
+                listOf("游戏类应用在前台", "手机静止", "横屏"),
+            )
+            category == PeerStatusWire.CATEGORY_GAME ->
+                PeerBehaviorInference(
+                    "可能在玩游戏", "较低",
+                    listOf("游戏类应用在前台"),
+                )
+            category == PeerStatusWire.CATEGORY_SOCIAL && still ->
+                PeerBehaviorInference(
+                    "可能在聊天或刷社交动态", "中等",
+                    listOf("社交/聊天类应用在前台", "手机静止"),
+                )
+            category == PeerStatusWire.CATEGORY_SOCIAL && moving ->
+                PeerBehaviorInference(
+                    "可能在移动时看消息或社交应用", "较低",
+                    listOf("社交/聊天类应用在前台", "移动中"),
+                )
+            category == PeerStatusWire.CATEGORY_MAPS && moving ->
+                PeerBehaviorInference(
+                    "可能在导航或出行中", "中等",
+                    listOf("地图导航类应用在前台", "移动中"),
+                )
+            category == PeerStatusWire.CATEGORY_MUSIC || mediaAudio ->
+                PeerBehaviorInference(
+                    "可能在听音乐或播放媒体音频",
+                    if (mediaAudio) "中等" else "较低",
+                    listOfNotNull(
+                        if (category == PeerStatusWire.CATEGORY_MUSIC) {
+                            "音乐类应用在前台"
+                        } else {
+                            null
+                        },
+                        if (mediaAudio) "媒体声音播放中" else null,
+                    ),
+                )
+            category == PeerStatusWire.CATEGORY_SHOPPING && still ->
+                PeerBehaviorInference(
+                    "可能在逛购物应用", "较低",
+                    listOf("购物类应用在前台", "手机静止"),
+                )
+            category == PeerStatusWire.CATEGORY_NEWS && still ->
+                PeerBehaviorInference(
+                    "可能在看新闻或资讯", "较低",
+                    listOf("新闻资讯类应用在前台", "手机静止"),
+                )
+            fast -> PeerBehaviorInference(
+                "可能在乘车或快速移动中", "中等",
+                withMissing(
+                    listOf(
+                        s.activityText.ifBlank { "快速移动中" },
+                    ),
+                ),
+            )
+            moving -> PeerBehaviorInference(
+                if (s.activityText.isNotBlank()) {
+                    "可能在${s.activityText}"
+                } else {
+                    "可能在走路或移动中使用手机"
+                },
+                "较低",
+                withMissing(listOf("移动中")),
+            )
+            still && !foregroundKnown -> PeerBehaviorInference(
+                "可能静止休息或把手机放在一边，无法判断在用什么",
+                "较低",
+                withMissing(listOf("手机静止")),
+            )
+            still -> PeerBehaviorInference(
+                "可能在静止使用手机", "较低",
+                listOf(
+                    "手机静止",
+                    "前台是" +
+                        ForegroundAppCategories.categoryText(category),
+                ),
+            )
+            else -> PeerBehaviorInference(
+                "暂时无法判断对方在做什么", "较低",
+                withMissing(listOf("移动状态未知")),
+            )
+        }
+    }
+
+    /** 前台类别缺失原因；已提供返回 null。 */
+    private fun foregroundMissingReason(
+        s: DeviceStatusSnapshot,
+    ): String? = when {
+        s.detailVersion < 2 -> "前台应用类别未提供（对方旧版本）"
+        s.foregroundState ==
+            PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT ->
+            "前台应用类别未提供（未获应用情况同意）"
+        s.foregroundState ==
+            PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS ->
+            "前台应用类别未提供（对方未开启使用情况访问）"
+        s.foregroundState == PeerStatusWire.FOREGROUND_UNKNOWN ->
+            "前台应用类别未知"
+        else -> null
+    }
+}
+
+/**
  * 对方手机详细信息快照（device.status 回传，任务4扩展）。
  *
- * 门禁不变：仍走 ConsentScope.DEVICE_STATUS 一项——对方弹窗同意
- * 或常设授权命中后才采集回传（ECDH 会话密文），设置逐项关即停，
+ * 门禁：品牌/电量/网络/屏幕方向/媒体声音走
+ * ConsentScope.DEVICE_STATUS 一项——对方弹窗同意或常设
+ * 授权命中后才采集回传（ECDH 会话密文），设置逐项关即停。
+ * 移动/海拔与前台应用类别不由 device.status 解锁，分别
+ * 需定位同意信号传入、APPS_USAGE 同意 + 使用情况访问
+ * 授权（见 [PeerStatusWire]），缺任一明示未提供。
  * 不新增 scope、不新增系统权限。只读系统公开状态，不采集
- * IMEI/序列号/MAC/BSSID 等硬件标识。
+ * IMEI/序列号/MAC/BSSID 等硬件标识，不回传前台包名/应用名。
  *
  * 兼容：新字段全部带默认值。旧版对端回传的 JSON 缺新字段时
  * [detailVersion] 为 0，查看页明示旧版只回传电量/网络；
+ * detailVersion=1 无对方状态信号，相关行明示旧版本未回传；
  * 新版回传给旧版查看端时未知键被 Json ignoreUnknownKeys 忽略。
  */
 @Serializable
@@ -68,7 +576,7 @@ val metered: Boolean = false,
 val downstreamKbps: Int = 0,
 val capturedAtMs: Long = 0L,
 // ---- 任务4 详细信息扩展（detailVersion>=1 才有） ----
-/** 详细信息版本：0=旧版仅电量/网络，1=本版全量。 */
+/** 详细信息版本：0=旧版仅电量/网络，1=手机详细信息，2=加对方状态信号。 */
 val detailVersion: Int = 0,
 val manufacturer: String = "",
 val brand: String = "",
@@ -119,6 +627,49 @@ val cpuAbi: String = "",
 val cpuCores: Int = 0,
 val localeText: String = "",
 val timeZoneId: String = "",
+// ---- 对方状态信号扩展（detailVersion>=2 才有） ----
+/** 品牌 logo 映射 key（见 BrandLogoMapping，未知=unknown）。 */
+val brandLogoKey: String = "",
+/** 品牌中文显示名（三星/小米等，未知回退原始品牌）。 */
+val brandDisplayName: String = "",
+/**
+ * 移动状态（PeerStatusWire.MOTION_*）：定位同意门禁内由
+ * 调用方传入信号归一化；not_provided=未提供（无定位同意
+ * 或调用方未传），unknown=信号缺失/过期，不冒充静止。
+ */
+val motionState: String = PeerStatusWire.MOTION_NOT_PROVIDED,
+/** 速度米/秒（null=未提供/未知）。 */
+val speedMps: Float? = null,
+/** 海拔米（null=未提供/定位未给海拔）。 */
+val altitudeMeters: Double? = null,
+/** 活动文案（走路/坐车等，调用方判定，可空）。 */
+val activityText: String = "",
+/** 移动/海拔样本时间（0=未提供）。 */
+val motionCapturedAtMs: Long = 0L,
+/**
+ * 前台应用采集状态（PeerStatusWire.FOREGROUND_*）：
+ * 无 APPS_USAGE 同意/无使用情况访问授权时明示未提供，
+ * 两种原因分开；只回类别不回包名/应用名。
+ */
+val foregroundState: String =
+    PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT,
+/** 前台应用类别（PeerStatusWire.CATEGORY_*）。 */
+val foregroundAppCategory: String = PeerStatusWire.CATEGORY_NOT_PROVIDED,
+/** 前台应用进入前台时间（0=未知/未提供）。 */
+val foregroundSinceMs: Long = 0L,
+/**
+ * 视频浏览迹象：true=视频类应用在前台，false=前台已
+ * 提供且不是视频类，null=未提供/无法判断。
+ */
+val videoBrowsingHint: Boolean? = null,
+/** 屏幕方向（PeerStatusWire.ORIENTATION_*）。 */
+val screenOrientation: String = PeerStatusWire.ORIENTATION_UNKNOWN,
+/** 媒体声音是否播放中（null=未知）。 */
+val mediaAudioActive: Boolean? = null,
+/** 音频输出（蓝牙耳机/音箱、有线耳机、扬声器，空=未知）。 */
+val audioOutputText: String = "",
+/** 响铃模式（响铃/振动/静音，空=未知）。 */
+val ringerModeText: String = "",
 ) {
 fun summaryText(): String {
 val battery = if (batteryPercent in 0..100) {
@@ -135,6 +686,56 @@ return "$battery$temp\n$net"
 
 /** 是否带任务4详细信息（旧版对端为 false）。 */
 val hasDetail: Boolean get() = detailVersion >= 1
+
+/** 是否带对方状态信号（detailVersion>=2）。 */
+val hasPeerStatusSignals: Boolean get() = detailVersion >= 2
+
+/** 移动状态人话：未提供/未知分开明示，不冒充静止。 */
+fun motionText(): String = when {
+    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    motionState == PeerStatusWire.MOTION_STILL ->
+        if (activityText.isNotBlank()) "静止（$activityText）" else "静止"
+    motionState == PeerStatusWire.MOTION_MOVING ->
+        activityText.ifBlank { "移动中" }
+    motionState == PeerStatusWire.MOTION_UNKNOWN ->
+        "未知（定位信号缺失或已过期）"
+    else -> "未提供（对方未同意定位共享或暂无定位信号）"
+}
+
+/** 海拔人话：未提供与定位未给海拔分开明示。 */
+fun altitudeText(): String = when {
+    altitudeMeters != null -> "约 %.0f 米".format(altitudeMeters)
+    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    motionState == PeerStatusWire.MOTION_NOT_PROVIDED ->
+        "未提供（对方未同意定位共享或暂无定位信号）"
+    else -> "未知（定位未提供海拔）"
+}
+
+/** 前台应用类别人话：无同意/无系统授权/旧版分开明示。 */
+fun foregroundCategoryText(): String = when {
+    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    foregroundState ==
+        PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT ->
+        "未提供（未获应用情况同意）"
+    foregroundState ==
+        PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS ->
+        "未提供（对方未开启使用情况访问）"
+    foregroundState == PeerStatusWire.FOREGROUND_UNKNOWN ->
+        "未知（推断不出当前前台应用）"
+    else -> ForegroundAppCategories.categoryText(foregroundAppCategory)
+}
+
+/** 视频浏览迹象人话。 */
+fun videoBrowsingHintText(): String = when {
+    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    videoBrowsingHint == true -> "有（视频类应用在前台）"
+    videoBrowsingHint == false -> "无明显迹象（前台不是视频类应用）"
+    else -> "未提供/无法判断"
+}
+
+/** 行为推测（纯函数，见 PeerBehaviorInferer）。 */
+fun behaviorInference(): PeerBehaviorInference =
+    PeerBehaviorInferer.infer(this)
 
 /**
  * 详细信息分组行（查看页逐组渲染）：组名 -> (标签, 值)。
@@ -243,10 +844,43 @@ batteryCurrentMa?.let { batteryRows += "瞬时电流" to "$it mA（参考）" }
 if (batteryTechnology.isNotBlank()) batteryRows += "电池类型" to batteryTechnology
 if (powerSaveMode) batteryRows += "省电模式" to "已开启"
 if (thermalText.isNotBlank()) batteryRows += "发热状态" to thermalText
+val statusRows = mutableListOf<Pair<String, String>>()
+statusRows += "移动状态" to motionText()
+speedMps?.let {
+    statusRows += "速度" to "约 %.1f km/h".format(it * 3.6f)
+}
+statusRows += "海拔" to altitudeText()
+statusRows += "前台应用类别" to foregroundCategoryText()
+statusRows += "视频浏览迹象" to videoBrowsingHintText()
+statusRows += "屏幕方向" to when (screenOrientation) {
+    PeerStatusWire.ORIENTATION_LANDSCAPE -> "横屏"
+    PeerStatusWire.ORIENTATION_PORTRAIT -> "竖屏"
+    else -> if (hasPeerStatusSignals) unknown else "未提供（对方旧版本未回传）"
+}
+statusRows += "媒体声音" to when (mediaAudioActive) {
+    true -> "播放中"
+    false -> "未播放"
+    null -> if (hasPeerStatusSignals) unknown else "未提供（对方旧版本未回传）"
+}
+if (audioOutputText.isNotBlank()) {
+    statusRows += "音频输出" to audioOutputText
+}
+if (ringerModeText.isNotBlank()) {
+    statusRows += "响铃模式" to ringerModeText
+}
+statusRows += "行为推测" to behaviorInference().displayText()
 return listOf(
     "手机" to listOf(
         "型号" to modelLine,
-        "品牌" to textOrUnknown(brand),
+        "品牌" to brandDisplayName.ifBlank { brand }
+            .ifBlank { unknown } +
+            if (brandLogoKey.isNotBlank() &&
+                brandLogoKey != "unknown"
+            ) {
+                "（logo: $brandLogoKey）"
+            } else {
+                ""
+            },
         "设备代号" to textOrUnknown(deviceCodename),
         "系统版本" to systemLine,
         "安全补丁" to textOrUnknown(securityPatch),
@@ -257,6 +891,7 @@ return listOf(
         "开机时长" to uptimeLine,
         "语言 / 时区" to localeLine,
     ),
+    "当前状态" to statusRows,
     "电量" to batteryRows,
     "网络" to (listOf(
         "连接" to connectionLine,

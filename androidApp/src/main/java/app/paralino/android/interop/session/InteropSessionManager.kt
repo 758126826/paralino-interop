@@ -47,13 +47,18 @@ import app.paralino.android.interop.extras.DeviceStatusProvider
 import app.paralino.android.interop.extras.DeviceStatusSnapshot
 import app.paralino.android.interop.extras.ExtrasLimits
 import app.paralino.android.interop.extras.FileMeta
+import app.paralino.android.interop.extras.PeerMotionSignalInput
 import app.paralino.android.interop.extras.ReceivedFileStore
 import app.paralino.android.interop.extras.SpeedPolicy
 import app.paralino.android.interop.extras.VoiceMeta
+import app.paralino.android.interop.call.CallPolicy
+import app.paralino.android.interop.call.isCall
 import app.paralino.android.interop.camera.CameraShareController
 import app.paralino.android.interop.camera.CameraShareRuntime
+import app.paralino.android.interop.camera.CameraShareService
 import app.paralino.android.interop.audio.MicShareController
 import app.paralino.android.interop.audio.MicShareRuntime
+import app.paralino.android.interop.audio.MicShareService
 import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.group.DeviceIdentityStore
 import app.paralino.android.interop.friend.FriendPeer
@@ -280,6 +285,15 @@ data class InteropUiState(
      * 主人明明刚同意却像没反应。
      */
     val consentProcessing: Boolean = false,
+    /** 通话本机静音（拨打/接听任一侧，通话界面按钮状态）。 */
+    val callMuted: Boolean = false,
+    /** 视频通话本机摄像头已关闭（关轨不挂断）。 */
+    val callCameraOff: Boolean = false,
+    /** 对方静音/关摄像头（经加密会话消息 call.state 同步明示）。 */
+    val callPeerMuted: Boolean = false,
+    val callPeerCameraOff: Boolean = false,
+    /** 通话真正接通时刻（ICE connected，0=未接通）；计时据此。 */
+    val callConnectedAtMs: Long = 0L,
 )
 
 /** 需要宿主 Activity 承接的系统动作（系统弹窗/权限申请不能绕过）。 */
@@ -288,6 +302,10 @@ enum class SystemAction {
     PROJECTION_LIVE,
     CAMERA_PERMISSION,
     MIC_PERMISSION,
+    /** 语音通话接听后申请录音权限。 */
+    CALL_AUDIO_PERMISSION,
+    /** 视频通话接听后一并申请录音+摄像头权限。 */
+    CALL_VIDEO_PERMISSION,
     ALBUM_PERMISSION,
     LOCATION_PERMISSION,
     /** 拉起系统「使用情况访问」设置页（只能引导本人手动开启）。 */
@@ -666,6 +684,9 @@ object InteropSessionManager {
         val stopped: AtomicBoolean = AtomicBoolean(false),
         /** 观看端 ICE 重启已尝试轮数（连上后清零，上限 2）。 */
         @Volatile var iceRestartAttempts: Int = 0,
+        /** 通话本机静音/关摄像头（与界面状态同步）。 */
+        @Volatile var callMuted: Boolean = false,
+        @Volatile var callCameraOff: Boolean = false,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -683,6 +704,10 @@ object InteropSessionManager {
      * 时取用；观看页退出 detach（身份核对）才清除。
      */
     private val pendingRemoteSinks =
+        ConcurrentHashMap<String, org.webrtc.VideoSink>()
+
+    /** 视频通话本地预览渲染器暂存（同远端 sink 口径，Peer 未建先存）。 */
+    private val pendingLocalSinks =
         ConcurrentHashMap<String, org.webrtc.VideoSink>()
     private val signalingByPeer = ConcurrentHashMap<String, RelaySignalingClient>()
     private val connectedPeers = ConcurrentHashMap.newKeySet<String>()
@@ -812,8 +837,9 @@ object InteropSessionManager {
     private fun videoQualityGroup(scope: ConsentScope): VideoQualityGroup? =
         when (scope) {
             ConsentScope.SCREEN_LIVE -> VideoQualityGroup.SCREEN
-            ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK ->
-                VideoQualityGroup.CAMERA
+            ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,
+            ConsentScope.CALL_VIDEO,
+            -> VideoQualityGroup.CAMERA
             else -> null
         }
 
@@ -1654,6 +1680,62 @@ object InteropSessionManager {
      * 关掉保存后，常设判定按只看不存执行（票据 saveAllowed 取交集），
      * 申请保存不等于强行保存。
      */
+    /**
+     * 好友语音/视频通话拨打入口（好友列表按钮）：复用互通
+     * 请求/同意/信令全链路——命令经 relay 送达对方响铃弹窗，
+     * 对方亲手点接听才签发票据建立 WebRTC 双向音视频；
+     * 长期授权不自动接听，接听不开通长期授权/互惠授权，
+     * 不申请保存。系统录音（视频另加摄像头）权限须拨打前
+     * 已授予（界面先申请），缺失在此明示不发出请求，
+     * 不让对方接听后才发现本机没权限。
+     */
+    fun startCall(peerDeviceId: String, peerName: String, video: Boolean) {
+        val scope = CallPolicy.scopeFor(video)
+        if (callConflictSession() != null) {
+            notice("正在通话或摄像头/麦克风共享中，先挂断/停止后再拨打")
+            return
+        }
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO) ||
+            (video && !hasPermission(Manifest.permission.CAMERA))
+        ) {
+            notice(
+                if (video) {
+                    "请先允许麦克风和摄像头权限再拨打视频通话"
+                } else {
+                    "请先允许麦克风权限再拨打语音通话"
+                },
+            )
+            return
+        }
+        sendRequest(
+            peerDeviceId = peerDeviceId,
+            peerName = peerName,
+            scope = scope,
+            reason = if (video) "视频通话" else "语音通话",
+            saveRequested = false,
+            reciprocalConsent = false,
+        )
+    }
+
+    /**
+     * 与通话冲突的既有会话：已有通话（拨打中/通话中/来电
+     * 未处理）或摄像头/麦克风共享占用同一前台服务与采集
+     * 设备时，新通话一律忙线/拦截，不双开采集。
+     */
+    private fun callConflictSession(exceptCommandId: String? = null): Session? =
+        sessions.values.firstOrNull { session ->
+            session.commandId != exceptCommandId &&
+                !session.stopped.get() &&
+                (session.scope.isCall ||
+                    session.scope == ConsentScope.CAMERA_FRONT ||
+                    session.scope == ConsentScope.CAMERA_BACK ||
+                    session.scope == ConsentScope.MIC_LIVE) &&
+                // 已结束的发起会话（拒绝/过期/停止）不算占用。
+                (!session.outgoing ||
+                    _state.value.outgoing[session.key]?.phase in
+                    setOf(OutgoingPhase.WAITING, OutgoingPhase.ACTIVE))
+        }
+
     fun sendRequest(
         peerDeviceId: String,
         peerName: String,
@@ -1669,8 +1751,11 @@ object InteropSessionManager {
                     peerName,
                     scope,
                     reason,
-                    saveRequested = true,
-                    reciprocalConsent = reciprocalConsent,
+                    // 通话不保存、不互惠：入参一律钳制，
+                    // 防调用方误传把通话变成保存/授权申请。
+                    saveRequested = if (scope.isCall) false else true,
+                    reciprocalConsent =
+                        if (scope.isCall) false else reciprocalConsent,
                 )
             } catch (error: Throwable) {
                 val key = sessionKey(peerDeviceId, scope)
@@ -1742,7 +1827,12 @@ object InteropSessionManager {
             scope = scope,
             reason = reason.ifBlank { "查看一下" },
             requestedAt = now,
-            expiresAt = now + REQUEST_TTL_MS,
+            // 通话响铃 60 秒未接听按未接听结束，不挂 5 分钟。
+            expiresAt = now + if (scope.isCall) {
+                CallPolicy.RING_TIMEOUT_MS
+            } else {
+                REQUEST_TTL_MS
+            },
             saveRequested = saveRequested,
         )
         val ephemeral = InteropSessionCrypto.generateEphemeralKeyPair()
@@ -1803,10 +1893,12 @@ object InteropSessionManager {
                     scope = scope,
                     phase = OutgoingPhase.WAITING,
                     commandId = commandId,
-                    detail = if (scope in _state.value.peerStanding[peerDeviceId].orEmpty()) {
-                        "对方已长期授权，正在自动开始（免对方确认）…"
-                    } else {
-                        "正在发送请求到服务器…"
+                    detail = when {
+                        scope.isCall -> "正在呼叫对方…"
+                        scope in _state.value.peerStanding[peerDeviceId]
+                            .orEmpty() ->
+                            "对方已长期授权，正在自动开始（免对方确认）…"
+                        else -> "正在发送请求到服务器…"
                     },
                     expiresAtMs = request.expiresAt,
                 )),
@@ -1873,12 +1965,18 @@ object InteropSessionManager {
         updateOutgoing(key) {
             it.copy(
                 detail = timingText + "。" + when {
+                    scope.isCall && (deliveryHint == "ws" || targetOnline) ->
+                        "对方手机在线，正在响铃等待对方接听…"
                     deliveryHint == "ws" || targetOnline ->
                         "对方手机在线，请求已发出，正在等对方手机" +
                             "确认收到（还不等于对方已看到）"
                     deliveryHint == "webhook" ->
                         "请求已发出并已推送提醒对方，正在等对方手机" +
                             "确认收到（还不等于对方已看到）"
+                    scope.isCall ->
+                        "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
+                            "呼叫已在服务器排队，对方打开应用后会响铃；" +
+                            "60 秒内没接听将按未接听结束"
                     else ->
                         "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
                             "请求已在服务器排队，对方打开应用后会收到；" +
@@ -2037,7 +2135,11 @@ object InteropSessionManager {
         updateOutgoing(session.key) {
             it.copy(
                 phase = OutgoingPhase.ACTIVE,
-                detail = "对方已同意，正在建立会话…" +
+                detail = (if (session.scope.isCall) {
+                    "对方已接听，正在建立通话…"
+                } else {
+                    "对方已同意，正在建立会话…"
+                }) +
                     (if (grant.standingHit) "（长期授权命中）" else "") +
                     if (grantArrivedMs > 0L) {
                         " 耗时：点发起至对方同意到达约 ${grantArrivedMs}ms" +
@@ -2109,6 +2211,7 @@ object InteropSessionManager {
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.CAMERA_FRONT,
             ConsentScope.CAMERA_BACK, ConsentScope.MIC_LIVE,
+            ConsentScope.CALL_AUDIO, ConsentScope.CALL_VIDEO,
             -> {
                 // ready 先行：共享方收到才开始采集（进入功能项才
                 // 共享），随后 offer 接通画面。等待同意期间改过
@@ -2270,7 +2373,32 @@ object InteropSessionManager {
     private fun checkViewerPresence() {
         val now = System.currentTimeMillis()
         for (session in sessions.values.toList()) {
-            if (session.outgoing) continue
+            if (session.outgoing) {
+                // 拨打方：接听方心跳消失 90 秒（对方应用被杀/
+                // 断网且挂断信令没送达）自动挂断明示，
+                // 不无限停在通话界面。
+                if (session.scope.isCall &&
+                    session.lastViewerSeenMs > 0L &&
+                    now - session.lastViewerSeenMs > 90_000L &&
+                    _state.value.outgoing[session.key]?.phase ==
+                    OutgoingPhase.ACTIVE
+                ) {
+                    managerScope.launch {
+                        if (sessions[session.key] !== session) {
+                            return@launch
+                        }
+                        notice("对方已离开通话（心跳消失），已自动挂断")
+                        runCatching {
+                            sendStop(session, "对方心跳消失，已自动挂断")
+                        }
+                        closeOutgoing(
+                            session, OutgoingPhase.STOPPED,
+                            "对方已离开通话，已自动挂断",
+                        )
+                    }
+                }
+                continue
+            }
             if (session.scope == ConsentScope.FILE_SEND ||
                 session.scope == ConsentScope.VOICE_MESSAGE
             ) {
@@ -2418,6 +2546,105 @@ object InteropSessionManager {
             }
         }
         audit(fromDeviceId, scope, AuditAction.REQUESTED, "收到${scopeTitle(scope)}请求")
+        // 好友通话来电：完全绕开长期授权判定——永不自动接听、
+        // 永不静默拒绝（已授权/已关闭项都照常响铃），每次都
+        // 必须主人亲手点接听；接听也不开通长期授权/互惠授权。
+        // 忙线（已在通话或摄像头/麦克风共享占用）直接回忙线
+        // 明示拨打方，不响铃打扰；双方同时互拨按 deviceId
+        // 大小裁决（见 CallPolicy.rejectIncomingOnGlare），
+        // 一边保留拨打、一边取消拨打改接听。
+        if (scope.isCall) {
+            val glareOutgoing = sessions.values.firstOrNull {
+                it.outgoing && it.scope.isCall &&
+                    it.peerDeviceId == fromDeviceId &&
+                    _state.value.outgoing[it.key]?.phase ==
+                    OutgoingPhase.WAITING
+            }
+            if (glareOutgoing != null &&
+                !CallPolicy.rejectIncomingOnGlare(myId, fromDeviceId)
+            ) {
+                // 本机取消自己的拨打，改呈现对方来电。
+                stopSession(
+                    glareOutgoing.peerDeviceId, glareOutgoing.scope,
+                )
+            } else if (callConflictSession(exceptCommandId = commandId)
+                != null
+            ) {
+                sessions.remove(key)
+                peerEphemeralKeys.remove(key)
+                managerScope.launch {
+                    reportReceipt(commandId, "WOKEN", "call_busy")
+                    reportReceipt(
+                        commandId, "REJECTED",
+                        CallPolicy.REJECT_CALL_BUSY,
+                    )
+                    sendStopPayload(
+                        peerDeviceId = fromDeviceId,
+                        commandId = commandId,
+                        scope = scope,
+                        reason = "对方忙线中，通话未接通",
+                    )
+                }
+                audit(
+                    fromDeviceId, scope, AuditAction.REJECTED,
+                    "忙线拒绝${scopeTitle(scope)}（已在通话/共享中）",
+                )
+                return
+            }
+            // 响铃呈现与首次同意同路：前台应用内来电界面，
+            // 后台/锁屏高优先级通知+全屏意图拉同意页显示
+            // 来电界面（解锁用其他软件改横幅，点横幅接听）。
+            val queuedBehindOther = _state.value.incoming != null
+            val presentation = if (isAppInForeground()) {
+                CategoryNotifiers.InteropRequestPresentation
+                    .IN_APP_FOREGROUND
+            } else {
+                runCatching {
+                    CategoryNotifiers.notifyInteropRequest(
+                        context(), commandId, request.expiresAt,
+                    )
+                }.getOrElse {
+                    CategoryNotifiers.InteropRequestPresentation
+                        .SHOW_FAILED
+                }
+            }
+            val presentationDetail = if (queuedBehindOther) {
+                "prompt_queued"
+            } else {
+                presentation.receiptDetail
+            }
+            val incomingUi = IncomingRequestUi(
+                commandId = commandId,
+                peerDeviceId = fromDeviceId,
+                peerName = peerName,
+                scope = scope,
+                reason = request.reason,
+                // 通话不保存：对方请求即使带 saveRequested
+                // 也一律按不保存呈现与签发。
+                saveRequested = false,
+                expiresAtMs = request.expiresAt,
+                grantsAllStanding = false,
+                standingDiag = "通话每次须本人接听，" +
+                    "不走长期授权自动接听，接听不开通任何授权",
+                presentedAtMs = System.currentTimeMillis(),
+                presentationDetail = presentationDetail,
+                reciprocalConsent = false,
+            )
+            synchronized(incomingQueue) {
+                if (_state.value.incoming == null) {
+                    _state.update { it.copy(incoming = incomingUi) }
+                } else {
+                    // 来电响铃只有 60 秒：排到队首，
+                    // 当前弹窗处理完立刻响铃，不被普通
+                    // 请求排队拖到超时。
+                    incomingQueue.add(0, incomingUi)
+                }
+            }
+            managerScope.launch {
+                reportReceipt(commandId, "WOKEN", presentationDetail)
+            }
+            return
+        }
         // WOKEN 不在此提前上报（阶段44-1）：等判定走哪条路后带
         // 真实呈现方式上报（长期授权自动/静默拒绝/提醒已弹出/
         // 提醒没能弹出），申请方才能明示对方是否可能没看到。
@@ -2763,6 +2990,23 @@ object InteropSessionManager {
         managerScope.launch {
             try {
             runCatching {
+                if (session.scope.isCall) {
+                    // 接听通话：只签发本次通话票据（最长 4 小时、
+                    // 不保存），不开通/补齐长期授权、不互惠；
+                    // 入参 durationMs/saveAllowed 一律不认，
+                    // 防界面误传把接听变成授权开通。
+                    approveIncoming(
+                        session = session,
+                        durationMs = CallPolicy.CALL_TICKET_MS,
+                        saveAllowed = false,
+                        standingTicket = null,
+                        standingGrant = null,
+                        standingHit = false,
+                        standingDiag = "已接听通话（每次亲手接听，" +
+                            "不开通长期授权，不保存通话内容）",
+                    )
+                    return@runCatching
+                }
                 val existingGrant = rawStandingGrant(session.peerDeviceId)
                 if (SharingFeatureSwitches.hasExplicitClosures(existingGrant)) {
                     // 防御：弹窗期间主人在共享设置关了项（或已有
@@ -3206,7 +3450,7 @@ object InteropSessionManager {
         // - 麦克风硬门禁：请求方未付费直接拒绝，不开始采集；
         // - 摄像头/实时屏幕：未付费不拒绝，但档位钳到流畅档，
         //   请求载荷带高档也不生效；付费后按请求档位（默认起）。
-        // 相册 10 张上限在 sendAlbumIndex 源头执行；截屏阶段45-A
+        // 相册 6 张上限在 sendAlbumIndex 源头执行；截屏阶段45-A
         // 起不收费、完整显示。以上都不替代对方同意：
         // 本函数只在已同意/长期授权命中后调用。
         if (BillingFeatureSwitch.ENABLED &&
@@ -3268,8 +3512,15 @@ object InteropSessionManager {
         }
         audit(
             session.peerDeviceId, session.scope, AuditAction.GRANTED,
-            "同意${scopeTitle(session.scope)}，保存${if (ticket.saveAllowed) "已获准" else "未获准（只看不存）"}" +
-                if (session.reciprocalConsent) {
+            if (session.scope.isCall) {
+                "接听${scopeTitle(session.scope)}（不保存通话内容，" +
+                    "不开通长期授权）"
+            } else {
+                "同意${scopeTitle(session.scope)}，保存${if (ticket.saveAllowed) "已获准" else "未获准（只看不存）"}"
+            } +
+                if (session.scope.isCall) {
+                    ""
+                } else if (session.reciprocalConsent) {
                     "；互惠共享：我也有权查看申请方全部已授权功能" +
                         "（互惠授权由申请方手机本机自动签发）"
                 } else {
@@ -3390,7 +3641,11 @@ object InteropSessionManager {
         // 其余功能等申请方进入功能项（ready/心跳/offer）才开始
         // 采集，申请方没进入时本机不共享、不计时采集。
         if (session.scope == ConsentScope.FILE_SEND ||
-            session.scope == ConsentScope.VOICE_MESSAGE
+            session.scope == ConsentScope.VOICE_MESSAGE ||
+            // 通话接听后立即开本机采集（权限弹窗紧跟接听出现），
+            // 不等对方 ready/offer 才开始；offer 先到已暂存，
+            // 轨加好后 flushPendingOffer 接通。
+            session.scope.isCall
         ) {
             maybeStartSharing(session)
         }
@@ -3625,6 +3880,7 @@ object InteropSessionManager {
             ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,
             ConsentScope.MIC_LIVE, ConsentScope.SCREEN_LIVE,
             ConsentScope.SCREEN_CAPTURE, ConsentScope.CLIPBOARD_SHARE,
+            ConsentScope.CALL_AUDIO, ConsentScope.CALL_VIDEO,
             -> true
             ConsentScope.ALBUM_READ ->
                 AlbumAccessManager(context()).permissionState() ==
@@ -3909,7 +4165,14 @@ object InteropSessionManager {
             reportReceipt(incoming.commandId, "REJECTED", "user rejected")
             audit(incoming.peerDeviceId, incoming.scope, AuditAction.REJECTED, "拒绝了${scopeTitle(incoming.scope)}请求")
             if (session != null) {
-                sendStop(session, "对方已拒绝")
+                sendStop(
+                    session,
+                    if (incoming.scope.isCall) {
+                        "对方已拒绝通话"
+                    } else {
+                        "对方已拒绝"
+                    },
+                )
             }
         }
     }
@@ -4095,6 +4358,35 @@ object InteropSessionManager {
                     session, DiagStage.CONSENTED,
                     detail = "已同意接收${scopeTitle(session.scope)}，等待对方发送",
                 )
+            }
+            ConsentScope.CALL_AUDIO, ConsentScope.CALL_VIDEO -> {
+                val video = session.scope == ConsentScope.CALL_VIDEO
+                val permissionsReady =
+                    hasPermission(Manifest.permission.RECORD_AUDIO) &&
+                        (!video || hasPermission(Manifest.permission.CAMERA))
+                if (permissionsReady) {
+                    startCallSharing(session)
+                } else {
+                    // 接听后缺系统权限：紧跟接听弹系统权限，
+                    // 授予后自动开轨接通；拒绝则挂断并明示对方。
+                    diag(
+                        session, DiagStage.COLLECTING,
+                        DiagCode.PERMISSION_PENDING,
+                        if (video) {
+                            "等待本机允许麦克风和摄像头权限"
+                        } else {
+                            "等待本机允许麦克风权限"
+                        },
+                    )
+                    enqueueSystemAction(
+                        session,
+                        if (video) {
+                            SystemAction.CALL_VIDEO_PERMISSION
+                        } else {
+                            SystemAction.CALL_AUDIO_PERMISSION
+                        },
+                    )
+                }
             }
             ConsentScope.VAULT_SAVE -> Unit
         }
@@ -4336,6 +4628,8 @@ object InteropSessionManager {
             setOf(
                 SystemAction.CAMERA_PERMISSION,
                 SystemAction.MIC_PERMISSION,
+                SystemAction.CALL_AUDIO_PERMISSION,
+                SystemAction.CALL_VIDEO_PERMISSION,
                 SystemAction.ALBUM_PERMISSION,
                 SystemAction.LOCATION_PERMISSION,
             ),
@@ -4349,8 +4643,13 @@ object InteropSessionManager {
                 val reallyGranted = granted && when (action) {
                     SystemAction.CAMERA_PERMISSION ->
                         hasPermission(Manifest.permission.CAMERA)
-                    SystemAction.MIC_PERMISSION ->
+                    SystemAction.MIC_PERMISSION,
+                    SystemAction.CALL_AUDIO_PERMISSION,
+                    ->
                         hasPermission(Manifest.permission.RECORD_AUDIO)
+                    SystemAction.CALL_VIDEO_PERMISSION ->
+                        hasPermission(Manifest.permission.RECORD_AUDIO) &&
+                            hasPermission(Manifest.permission.CAMERA)
                     SystemAction.ALBUM_PERMISSION ->
                         AlbumAccessManager(context()).permissionState() !=
                             AlbumPermissionState.NONE
@@ -4382,6 +4681,9 @@ object InteropSessionManager {
                 when (action) {
                     SystemAction.CAMERA_PERMISSION -> startCameraSharing(session)
                     SystemAction.MIC_PERMISSION -> startMicSharing(session)
+                    SystemAction.CALL_AUDIO_PERMISSION,
+                    SystemAction.CALL_VIDEO_PERMISSION,
+                    -> startCallSharing(session)
                     SystemAction.ALBUM_PERMISSION -> sendAlbumIndex(session)
                     SystemAction.LOCATION_PERMISSION -> startLocationSharing(session)
                     else -> Unit
@@ -4630,7 +4932,7 @@ object InteropSessionManager {
 
     /**
      * 相册源头分档（阶段44-2）：请求方未付费时，被查看手机只
-     * 回传前 10 张的索引/缩略图/原图，第 11 张起不发 id、不发图，
+     * 回传前 6 张的索引/缩略图/原图，第 7 张起不发 id、不发图，
      * 改观看端客户端也拿不到；付费后全量（仍受授权范围与
      * [MAX_ALBUM_PHOTOS] 索引上限约束）。对方同意门禁不变。
      */
@@ -4808,7 +5110,7 @@ object InteropSessionManager {
 
     private suspend fun sendAlbumPhotoLocked(session: Session, photoId: String) {
         val manager = AlbumAccessManager(context())
-        // 源头分档：第 11 张起未付费不回原图（与索引截断同口径，
+        // 源头分档：第 7 张起未付费不回原图（与索引截断同口径，
         // 防观看端凭猜测 id 直取）。位置按授权索引顺序计。
         val visible = albumEntriesForPeer(
             session,
@@ -5361,6 +5663,26 @@ object InteropSessionManager {
                 }
 
                 override fun onConnectionStateChanged(state: String) {
+                    if (session.scope.isCall && state == "connected") {
+                        // 双方都记接通时刻，通话界面据此计时；
+                        // 只记首次，ICE 重连不重置时长。
+                        _state.update { ui ->
+                            if (ui.callConnectedAtMs > 0L) {
+                                ui
+                            } else {
+                                ui.copy(
+                                    callConnectedAtMs =
+                                        System.currentTimeMillis(),
+                                )
+                            }
+                        }
+                        if (!session.outgoing) {
+                            diag(
+                                session, DiagStage.DISPLAYED,
+                                detail = "通话已接通",
+                            )
+                        }
+                    }
                     if (!session.outgoing) return
                     if (state == "connected") {
                         session.iceRestartAttempts = 0
@@ -5368,11 +5690,15 @@ object InteropSessionManager {
                     updateOutgoing(session.key) {
                         it.copy(
                             viewerState = state,
-                            detail = when (state) {
-                                "connected" -> "正在观看（对方同步可见，可随时停止）"
-                                "failed", "disconnected" ->
+                            detail = when {
+                                state == "connected" &&
+                                    session.scope.isCall -> "通话中"
+                                state == "connected" ->
+                                    "正在观看（对方同步可见，可随时停止）"
+                                state == "failed" ||
+                                    state == "disconnected" ->
                                     "连接中断（$state），正在自动重连…"
-                                "closed" ->
+                                state == "closed" ->
                                     "连接已断开（$state），可停止后重新请求"
                                 else -> "正在建立连接（$state）…"
                             },
@@ -5443,6 +5769,9 @@ object InteropSessionManager {
                 session.pendingRemoteSink = sink
                 runCatching { peer.remoteVideoSink = sink }
             }
+            pendingLocalSinks[session.key]?.let { sink ->
+                runCatching { peer.localVideoSink = sink }
+            }
             // 录制先于 Peer 创建时（观看页先点录制），新 Peer 接上录制 sink。
             session.vaultRecorder?.let { recorder ->
                 runCatching { peer.remoteVideoRecordingSink = recorder }
@@ -5454,17 +5783,199 @@ object InteropSessionManager {
     private suspend fun startWebRtcAsViewer(session: Session) {
         runCatching {
             val peer = ensureWebRtcPeer(session)
+            if (session.scope.isCall) {
+                // 通话拨打方：先开本机前台服务+本地轨再发 offer，
+                // offer 带 sendrecv 音/视频 m-line，对方接听开轨
+                // 后 answer 双向接通。权限拨打前已校验，这里
+                // 再复查，缺失明确失败并通知对方挂断，
+                // 不让接听方干等。
+                startCallCapture(session, peer)
+            }
             // 观看端不加本地轨，只收对方轨；offer 由观看端发起，
             // 对方同意并完成系统授权后 addTrack 再 answer。
             peer.createOffer()
             updateOutgoing(session.key) {
-                it.copy(detail = "对方已同意，正在建立连接（等待对方系统授权）…")
+                it.copy(
+                    detail = if (session.scope.isCall) {
+                        "对方已接听，正在建立通话连接…"
+                    } else {
+                        "对方已同意，正在建立连接（等待对方系统授权）…"
+                    },
+                )
             }
         }.onFailure { error ->
             val reason = "连接建立失败：${error.message ?: "视频组件初始化失败"}" +
                 "（请重启应用后重新请求）"
             setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
+            if (session.scope.isCall) {
+                // 拨打方本地启动失败必须通知接听方挂断，
+                // 否则对方一直停在通话界面等声音。
+                runCatching { sendSessionError(session, "对方$reason") }
+                runCatching { sendStop(session, "拨打方启动失败，通话已结束") }
+                stopCallForegroundService(session)
+            }
             failOutgoing(session, reason)
+        }
+    }
+
+    /**
+     * 通话本机采集启动（拨打/接听共用）：先起对应前台服务
+     * （语音=mic 服务，视频=camera|microphone 服务，常驻
+     * 通知明示通话中）并等服务真正进入前台，再开本地轨。
+     * 顺序与摄像头/麦克风共享一致：Android 14+ 服务未就绪
+     * 就开 Camera2/录音会被系统拒绝甚至 native 崩。
+     * 权限在此复查，缺失抛中文原因由调用方明示双方。
+     */
+    private suspend fun startCallCapture(
+        session: Session,
+        peer: WebRtcScreenPeer,
+    ) {
+        val video = session.scope == ConsentScope.CALL_VIDEO
+        if (!hasPermission(Manifest.permission.RECORD_AUDIO) ||
+            (video && !hasPermission(Manifest.permission.CAMERA))
+        ) {
+            throw IllegalStateException(
+                if (video) {
+                    "未授予麦克风/摄像头权限，未开始通话"
+                } else {
+                    "未授予麦克风权限，未开始通话"
+                },
+            )
+        }
+        val serviceStarted = if (video) {
+            CameraShareService.start(
+                context(), session.peerDeviceId,
+                CameraFacing.FRONT, includeMicrophone = true,
+                notificationTitle = "视频通话中 · 点击挂断",
+            )
+        } else {
+            MicShareService.start(
+                context(), session.peerDeviceId,
+                notificationTitle = "语音通话中 · 点击挂断",
+            )
+        }
+        if (!serviceStarted) {
+            throw IllegalStateException(
+                "通话服务启动被系统拒绝（请保持应用在前台后重试）",
+            )
+        }
+        // 服务运行中死亡（被系统杀/权限收回/通知停止）挂断
+        // 本通话并通知对方；身份守卫防旧会话迟到回调误杀。
+        val onServiceStopped: (Boolean, String?, String?) -> Unit =
+            { sharing, _, reason ->
+                if (!sharing && session.started &&
+                    sessions[session.key] === session
+                ) {
+                    managerScope.launch {
+                        notice(
+                            "通话已结束：${reason ?: "通话服务被系统停止"}" +
+                                "（已通知对方）",
+                        )
+                        runCatching { sendStop(session, "对方通话服务已停止") }
+                        if (session.outgoing) {
+                            closeOutgoing(
+                                session, OutgoingPhase.STOPPED,
+                                "通话服务被系统停止，已挂断",
+                            )
+                        } else {
+                            stopSharing(session, reason ?: "通话服务停止")
+                        }
+                    }
+                }
+            }
+        if (video) {
+            CameraShareRuntime.onSharingStateChanged = onServiceStopped
+        } else {
+            MicShareRuntime.onSharingStateChanged = onServiceStopped
+        }
+        val latch = if (video) {
+            CameraShareRuntime.foregroundLatch
+        } else {
+            MicShareRuntime.foregroundLatch
+        }
+        val foregroundReady = withTimeoutOrNull(5_000) {
+            latch?.await()
+        } ?: false
+        if (sessions[session.key] !== session || session.stopped.get()) {
+            stopCallForegroundService(session)
+            throw IllegalStateException("通话已结束")
+        }
+        if (!foregroundReady) {
+            stopCallForegroundService(session)
+            throw IllegalStateException(
+                "通话启动被系统拒绝（请保持应用在前台、" +
+                    "确认权限已允许后重新拨打）",
+            )
+        }
+        // 本地预览渲染器先就绪时接上（视频通话小窗）。
+        pendingLocalSinks[session.key]?.let { sink ->
+            runCatching { peer.localVideoSink = sink }
+        }
+        peer.addMicrophoneTrack()
+        if (video) {
+            peer.addCameraVideoTrack(
+                CameraFacing.FRONT, session.videoQuality.cameraSpec,
+            )
+        }
+        if (session.callMuted) peer.setMicrophoneMuted(true)
+        if (session.callCameraOff) peer.setCameraEnabled(false)
+        session.started = true
+        session.lastViewerSeenMs = System.currentTimeMillis()
+    }
+
+    /** 停通话前台服务（身份守卫：同 key 已是新会话不误停）。 */
+    private fun stopCallForegroundService(session: Session) {
+        val owner = sessions[session.key]
+        if (owner != null && owner !== session) return
+        if (session.scope == ConsentScope.CALL_VIDEO) {
+            runCatching { CameraShareService.stop(context()) }
+        } else if (session.scope == ConsentScope.CALL_AUDIO) {
+            runCatching { MicShareService.stop(context()) }
+        }
+    }
+
+    /**
+     * 接听方开本机采集：权限齐全才开，失败明示双方并挂断。
+     * offer 可能已先到暂存，轨加好后 flushPendingOffer 接通；
+     * 同时启动心跳让拨打方能判定本机仍在通话（被杀/断网
+     * 90 秒无心跳对方自动挂断，不无限等待）。
+     */
+    private suspend fun startCallSharing(session: Session) {
+        if (session.started) return
+        runCatching {
+            val peer = ensureWebRtcPeer(session)
+            startCallCapture(session, peer)
+            diag(
+                session, DiagStage.COLLECTING,
+                detail = "已接听，正在与对方建立通话连接",
+            )
+            session.viewerHeartbeatJob?.cancel()
+            session.viewerHeartbeatJob = managerScope.launch {
+                while (sessions[session.key] === session &&
+                    !session.stopped.get()
+                ) {
+                    runCatching {
+                        sendSessionData(
+                            session,
+                            SessionDataMessage(
+                                kind = "viewer.heartbeat",
+                                sessionKey = session.commandId,
+                            ),
+                            quiet = true,
+                        )
+                    }
+                    delay(10_000)
+                }
+            }
+            flushPendingOffer(session)
+        }.onFailure { error ->
+            if (session.stopped.get()) return@onFailure
+            val reason = "通话启动失败：${error.message ?: "未知错误"}"
+            diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
+            runCatching { sendStop(session, "对方通话启动失败，已挂断") }
+            stopSharing(session, "通话启动失败")
         }
     }
 
@@ -5510,6 +6021,35 @@ object InteropSessionManager {
         val peer = session.webRtcPeer
         if (peer != null && peer.remoteVideoSink === sink) {
             runCatching { peer.remoteVideoSink = null }
+        }
+    }
+
+    /** 视频通话本地预览渲染注入（同远端 sink 暂存口径）。 */
+    fun attachLocalVideoSink(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        sink: org.webrtc.VideoSink?,
+    ) {
+        val key = sessionKey(peerDeviceId, scope)
+        if (sink == null) {
+            pendingLocalSinks.remove(key)
+        } else {
+            pendingLocalSinks[key] = sink
+        }
+        val session = sessions[key] ?: return
+        runCatching { session.webRtcPeer?.localVideoSink = sink }
+    }
+
+    fun detachLocalVideoSink(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        sink: org.webrtc.VideoSink,
+    ) {
+        val key = sessionKey(peerDeviceId, scope)
+        pendingLocalSinks.remove(key, sink)
+        val peer = sessions[key]?.webRtcPeer
+        if (peer != null && peer.localVideoSink === sink) {
+            runCatching { peer.localVideoSink = null }
         }
     }
 
@@ -5711,7 +6251,27 @@ object InteropSessionManager {
             "viewer.heartbeat" -> {
                 // 申请方还在功能项里：更新在场并确保采集已开始
                 // （ready 丢失时心跳也能触发开始）。
-                if (!session.outgoing) maybeStartSharing(session)
+                if (!session.outgoing) {
+                    maybeStartSharing(session)
+                } else if (session.scope.isCall) {
+                    // 接听方心跳：拨打方据此判定对方仍在通话，
+                    // 对方被杀/断网 90 秒无心跳自动挂断。
+                    session.lastViewerSeenMs = System.currentTimeMillis()
+                }
+            }
+            "call.state" -> {
+                // 对方静音/关摄像头状态（加密会话消息同步）：
+                // 界面明示「对方已静音/已关闭摄像头」。
+                if (session.scope.isCall) {
+                    val parts = message.text.split("|")
+                    _state.update {
+                        it.copy(
+                            callPeerMuted = parts.getOrNull(0) == "1",
+                            callPeerCameraOff =
+                                parts.getOrNull(1) == "1",
+                        )
+                    }
+                }
             }
             "ready" -> {
                 // 发起方会话密钥就绪。旧实现此处无动作：同意时若数据
@@ -5825,6 +6385,11 @@ object InteropSessionManager {
                         DiagCode.PEER_ERROR, message.text,
                     )
                     notice(message.text)
+                    // 通话对方启动失败：本机同步挂断，
+                    // 不停在通话界面等声音。
+                    if (session.scope.isCall) {
+                        stopSharing(session, "对方通话启动失败")
+                    }
                 }
             }
             "album.index" -> {
@@ -5845,8 +6410,8 @@ object InteropSessionManager {
                     val existing = ui.albumPhotos.associateBy { it.id }
                     ui.copy(
                         albumLoading = false,
-                        // 阶段45-A 文案：未付费源头只回传前10张，
-                        // 不得写成对方只授权了10张；提示解锁后
+                        // 阶段45-A 文案：未付费源头只回传前6张，
+                        // 不得写成对方只授权了6张；提示解锁后
                         // 显示全部照片。付费后不提张数限制。
                         detail = if (paidFeaturesUnlocked() ||
                             entries.size < app.paralino.android.interop
@@ -6503,7 +7068,7 @@ object InteropSessionManager {
             ?.albumPhotos.orEmpty()
         val current = albumPhotos.firstOrNull { it.id == photoId }
         if (current?.fullJpeg != null) return
-        // 阶段44-2：未付费第 11 张起不请求原图（对方手机源头
+        // 阶段44-2：未付费第 7 张起不请求原图（对方手机源头
         // 同样截断）；付费后不限。付费不等于对方同意，授权照常。
         val limit = if (appContext != null) {
             paywallGate().albumPhotoLimit()
@@ -7004,9 +7569,105 @@ object InteropSessionManager {
         }
     }
 
+    /**
+     * 按 peer 判定某项同意此刻是否有效（设备状态信号门禁）：
+     * 该项正在共享中（对方已同意、本机正在回传）或常设授权
+     * 生效中（记录完整、验签通过、未撤销/未过期、该项已开、
+     * 在允许时间段内，与 StandingAuthorizer 判定口径一致；
+     * 只读判定，不签票、不写审计，避免每 15 秒一帧刷审计）。
+     * 任一不满足按未同意处理（fail-closed）：device.status
+     * 同意本身不解锁定位/应用情况，两项逐项判定、互不推导。
+     */
+    private fun peerScopeConsentValid(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        now: Long,
+    ): Boolean {
+        val active = sessions[sessionKey(peerDeviceId, scope)]
+        if (active != null && !active.outgoing &&
+            !active.stopped.get() && active.sharingStarted
+        ) {
+            return true
+        }
+        val grant = rawStandingGrant(peerDeviceId) ?: return false
+        return grant.validate(requireSignature = true).isEmpty() &&
+            runCatching {
+                StandingGrantRepository(context()).verify(grant)
+            }.getOrDefault(false) &&
+            SharingFeatureSwitches.isChecked(grant, scope, now) &&
+            (grant.allowedTimeWindow?.contains(now) ?: true)
+    }
+
+    /**
+     * 本机移动/海拔信号（仅定位同意有效时调用）：优先取该
+     * peer 位置共享会话的最新样本（正在采集、最鲜）；无位置
+     * 会话时取系统 lastKnown（须本机已授予定位权限，不申请
+     * 新权限、不主动定位）。样本时间原样传入，过期由
+     * PeerMotionSignals 归一化丢弃并明示未知；无样本返回
+     * null（明示未提供）。活动文案暂不传（无常驻分类器
+     * 实例），查看端按静止/移动二分显示。
+     */
+    private fun ownMotionSignal(peerDeviceId: String): PeerMotionSignalInput? {
+        val locationSession =
+            sessions[sessionKey(peerDeviceId, ConsentScope.LOCATION_SHARE)]
+        val shared = locationSession
+            ?.takeIf { !it.outgoing && !it.stopped.get() }
+            ?.lastLocation
+        if (shared != null) {
+            return PeerMotionSignalInput(
+                speedMps = shared.speedMps,
+                altitudeMeters = shared.altitudeMeters,
+                capturedAtMs = shared.capturedAtMs,
+            )
+        }
+        if (!hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
+            !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+        ) {
+            return null
+        }
+        val manager = runCatching {
+            context().getSystemService(LocationManager::class.java)
+        }.getOrNull() ?: return null
+        val lastKnown = lastKnownLocation(manager) ?: return null
+        return PeerMotionSignalInput(
+            speedMps = if (lastKnown.hasSpeed()) lastKnown.speed else null,
+            altitudeMeters = if (lastKnown.hasAltitude()) {
+                lastKnown.altitude
+            } else {
+                null
+            },
+            capturedAtMs = lastKnown.time,
+        )
+    }
+
     private suspend fun sendDeviceStatusOnce(session: Session) {
         val snapshot = withContext(Dispatchers.IO) {
-            DeviceStatusProvider.snapshot(context())
+            val now = System.currentTimeMillis()
+            // 对方状态信号逐项门禁（见 PeerStatusWire）：定位
+            // 同意有效才传移动/海拔，应用情况同意有效才允许
+            // 回前台应用类别（只回类别，不回应用名/包名）；
+            // 未同意分别明示未提供，不因设备状态已同意而解锁。
+            val motionSignal = if (
+                peerScopeConsentValid(
+                    session.peerDeviceId,
+                    ConsentScope.LOCATION_SHARE,
+                    now,
+                )
+            ) {
+                ownMotionSignal(session.peerDeviceId)
+            } else {
+                null
+            }
+            DeviceStatusProvider.snapshot(
+                context(),
+                motionSignal = motionSignal,
+                foregroundCategoryConsentGranted =
+                    peerScopeConsentValid(
+                        session.peerDeviceId,
+                        ConsentScope.APPS_USAGE,
+                        now,
+                    ),
+            )
         }
         val sent = sendSessionData(
             session,
@@ -7323,7 +7984,11 @@ object InteropSessionManager {
             // 不因切后台自动关闭；其余互通会话都算实时共享。
             if (session.scope == ConsentScope.FILE_SEND ||
                 session.scope == ConsentScope.VOICE_MESSAGE ||
-                session.scope == ConsentScope.VAULT_SAVE
+                session.scope == ConsentScope.VAULT_SAVE ||
+                // 通话是双方明确接通的实时通话，前台服务常驻
+                // 通知明示，切后台用其他软件不自动挂断；
+                // 挂断靠任一方点挂断/通知停止/心跳消失治理。
+                session.scope.isCall
             ) {
                 return@filter false
             }
@@ -7676,12 +8341,99 @@ object InteropSessionManager {
      * 共享方收到停止后 stopSharing 停采集/停前台服务/关 Peer/停
      * 位置与状态轮询（无 WakeLock 持有，见各 ShareService）。
      */
+    /** 当前通话会话（拨打或接听任一侧）；无通话返回 null。 */
+    private fun activeCallSession(): Session? =
+        sessions.values.firstOrNull { session ->
+            session.scope.isCall && !session.stopped.get() &&
+                (!session.outgoing ||
+                    _state.value.outgoing[session.key]?.phase in
+                    setOf(OutgoingPhase.WAITING, OutgoingPhase.ACTIVE))
+        }
+
+    /** 通话结束清界面通话状态（静音/关摄像头/接通计时）。 */
+    private fun resetCallUiState() {
+        _state.update {
+            it.copy(
+                callMuted = false,
+                callCameraOff = false,
+                callPeerMuted = false,
+                callPeerCameraOff = false,
+                callConnectedAtMs = 0L,
+            )
+        }
+    }
+
+    /** 挂断当前通话（拨打中取消呼叫/通话中挂断，通知对方）。 */
+    fun hangUpCall() {
+        val session = activeCallSession() ?: return
+        stopSession(session.peerDeviceId, session.scope)
+    }
+
+    /** 通话静音开关：关本机麦克风轨并同步对方界面明示。 */
+    fun toggleCallMute() {
+        val session = activeCallSession() ?: return
+        session.callMuted = !session.callMuted
+        runCatching {
+            session.webRtcPeer?.setMicrophoneMuted(session.callMuted)
+        }
+        _state.update { it.copy(callMuted = session.callMuted) }
+        sendCallState(session)
+    }
+
+    /** 视频通话关/开本机摄像头画面（不挂断，同步对方明示）。 */
+    fun toggleCallCamera() {
+        val session = activeCallSession() ?: return
+        if (session.scope != ConsentScope.CALL_VIDEO) return
+        session.callCameraOff = !session.callCameraOff
+        runCatching {
+            session.webRtcPeer?.setCameraEnabled(!session.callCameraOff)
+        }
+        _state.update { it.copy(callCameraOff = session.callCameraOff) }
+        sendCallState(session)
+    }
+
+    /** 视频通话切换前/后摄像头（通话票据覆盖双朝向，无需再授权）。 */
+    fun switchCallCamera() {
+        val session = activeCallSession() ?: return
+        if (session.scope != ConsentScope.CALL_VIDEO) return
+        val peer = session.webRtcPeer
+        if (peer == null) {
+            notice("摄像头还没启动，稍后再切换")
+            return
+        }
+        peer.switchCamera { message -> notice(message) }
+    }
+
+    private fun sendCallState(session: Session) {
+        if (session.sessionKey == null) return
+        managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "call.state",
+                        sessionKey = session.commandId,
+                        text = (if (session.callMuted) "1" else "0") +
+                            "|" +
+                            (if (session.callCameraOff) "1" else "0"),
+                    ),
+                    quiet = true,
+                )
+            }
+        }
+    }
+
     fun stopSession(peerDeviceId: String, scope: ConsentScope) {
         val key = sessionKey(peerDeviceId, scope)
         val session = sessions[key] ?: return
         stopSessionInternal(
-            session, "已停止",
-            if (session.outgoing) "已停止查看" else "本机停止",
+            session,
+            if (session.scope.isCall) "对方已挂断" else "已停止",
+            when {
+                session.scope.isCall -> "已挂断"
+                session.outgoing -> "已停止查看"
+                else -> "本机停止"
+            },
         )
     }
 
@@ -7816,7 +8568,9 @@ object InteropSessionManager {
             }
         }
         if (session.outgoing) {
-            val phase = if (payload.reason.contains("拒绝")) {
+            val phase = if (payload.reason.contains("拒绝") ||
+                payload.reason.contains("忙线")
+            ) {
                 OutgoingPhase.REJECTED
             } else {
                 OutgoingPhase.STOPPED
@@ -7852,6 +8606,10 @@ object InteropSessionManager {
         // 停止/失败收尾每步兜底：任一释放抛错都不能阻断会话清理或闪退。
         // 正在录制时先停录入库（已录部分不丢），再关 Peer 摘 sink。
         runCatching { finishVaultRecording(session, "会话结束自动保存") }
+        if (session.scope.isCall) {
+            stopCallForegroundService(session)
+            resetCallUiState()
+        }
         session.pendingRemoteSink = null
         runCatching { session.webRtcPeer?.close() }
         session.webRtcPeer = null
@@ -7950,8 +8708,11 @@ object InteropSessionManager {
                         micControllers.remove(session.key)?.stop(reason)
                     }
                 }
+            ConsentScope.CALL_AUDIO, ConsentScope.CALL_VIDEO ->
+                stopCallForegroundService(session)
             else -> Unit
         }
+        if (session.scope.isCall) resetCallUiState()
         runCatching { session.webRtcPeer?.close() }
         session.webRtcPeer = null
         session.pendingOffer = null
@@ -7981,6 +8742,9 @@ object InteropSessionManager {
         incoming: IncomingRequestUi,
         now: Long,
     ) {
+        // 来电响铃只有 60 秒，60/180 秒再次提醒无意义，
+        // 到期按未接听处理即可。
+        if (incoming.scope.isCall) return
         if (incoming.presentedAtMs <= 0L) return
         val ageMs = now - incoming.presentedAtMs
         val stage = when {
@@ -8075,7 +8839,14 @@ object InteropSessionManager {
             val ui = _state.value.outgoing[session.key] ?: continue
             if (ui.phase != OutgoingPhase.WAITING) continue
             if (now >= session.requestExpiresAtMs) {
-                closeOutgoing(session, OutgoingPhase.EXPIRED, "请求已过期，对方没有在有效期内同意")
+                closeOutgoing(
+                    session, OutgoingPhase.EXPIRED,
+                    if (session.scope.isCall) {
+                        "对方未接听（响铃超时）"
+                    } else {
+                        "请求已过期，对方没有在有效期内同意"
+                    },
+                )
                 audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求过期")
                 continue
             }
@@ -8208,8 +8979,18 @@ object InteropSessionManager {
                 managerScope.launch {
                     sendStop(session, "授权已过期")
                     if (session.outgoing) {
-                        closeOutgoing(session, OutgoingPhase.EXPIRED, "授权已过期，查看已自动停止")
+                        closeOutgoing(
+                            session, OutgoingPhase.EXPIRED,
+                            if (session.scope.isCall) {
+                                "通话已达最长 4 小时，已自动挂断"
+                            } else {
+                                "授权已过期，查看已自动停止"
+                            },
+                        )
                     } else {
+                        if (session.scope.isCall) {
+                            notice("通话已达最长 4 小时，已自动挂断")
+                        }
                         stopSharing(session, "授权过期")
                     }
                     audit(session.peerDeviceId, session.scope, AuditAction.STOPPED, "授权过期自动停止")
@@ -8282,6 +9063,8 @@ object InteropSessionManager {
      */
     private fun rejectedDetail(detail: String?, scope: ConsentScope): String =
         when (detail) {
+            CallPolicy.REJECT_CALL_BUSY ->
+                "对方忙线中（正在通话或共享中），通话未接通，稍后再拨"
             SharingFeatureSwitches.REJECT_FEATURE_CLOSED ->
                 "对方已在共享设置关闭「${scopeTitle(scope)}」，" +
                     "请求已被直接拒绝（对方不会弹窗）。" +
@@ -8341,6 +9124,8 @@ object InteropSessionManager {
         ConsentScope.CLIPBOARD_SHARE -> "剪贴板同步"
         ConsentScope.FILE_SEND -> "文件发送"
         ConsentScope.VOICE_MESSAGE -> "语音消息"
+        ConsentScope.CALL_AUDIO -> "语音通话"
+        ConsentScope.CALL_VIDEO -> "视频通话"
         ConsentScope.VAULT_SAVE -> "保存"
     }
 }

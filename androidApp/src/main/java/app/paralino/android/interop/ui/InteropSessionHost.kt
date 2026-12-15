@@ -40,7 +40,9 @@ import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.extras.ClipboardGuard
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.PendingSystemAction
+import app.paralino.android.interop.call.isCall
 import app.paralino.android.interop.session.SystemAction
+import app.paralino.android.interop.ui.call.CallOverlay
 import app.paralino.android.interop.ui.vault.VaultFullScreenDialog
 import app.paralino.android.interop.ui.vault.vaultSavedLocationText
 import app.paralino.android.interop.ui.vault.vaultSavedTypeOfNotice
@@ -242,6 +244,19 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 permissionSessionKey = pending.sessionKey
                 permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
             }
+            SystemAction.CALL_AUDIO_PERMISSION -> {
+                permissionSessionKey = pending.sessionKey
+                permissionLauncher.launch(arrayOf(Manifest.permission.RECORD_AUDIO))
+            }
+            SystemAction.CALL_VIDEO_PERMISSION -> {
+                permissionSessionKey = pending.sessionKey
+                permissionLauncher.launch(
+                    arrayOf(
+                        Manifest.permission.RECORD_AUDIO,
+                        Manifest.permission.CAMERA,
+                    ),
+                )
+            }
             SystemAction.ALBUM_PERMISSION -> {
                 permissionSessionKey = pending.sessionKey
                 permissionLauncher.launch(
@@ -299,7 +314,9 @@ fun InteropSessionHost(loggedIn: Boolean) {
                     .navigationBarsPadding()
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                state.sharing.forEachIndexed { index, sharing ->
+                state.sharing
+                    .filterNot { it.scope.isCall }
+                    .forEachIndexed { index, sharing ->
                     val feature = InteropFeature.fromWireName(sharing.scope.wireName)
                         ?: return@forEachIndexed
                     if (index > 0) {
@@ -323,8 +340,12 @@ fun InteropSessionHost(loggedIn: Boolean) {
         }
     }
 
-    // ---- 对方请求同意/拒绝弹窗（任意界面弹出）----
-    state.incoming?.let { incoming ->
+    // ---- 好友通话全屏界面（来电/拨打中/通话中，任意界面覆盖）----
+    CallOverlay()
+
+    // ---- 对方请求同意/拒绝弹窗（任意界面弹出；通话来电走上方
+    // 通话界面接听/拒绝，不进首次同意弹窗、不开通长期授权）----
+    state.incoming?.takeIf { !it.scope.isCall }?.let { incoming ->
         val feature = InteropFeature.fromWireName(incoming.scope.wireName)
         if (feature != null) {
             var nowMs by remember(incoming.commandId) {

@@ -18,7 +18,7 @@ import app.paralino.android.interop.ui.InteropFeature
  * - [PaywallConfig.officialPaymentEnabled] 与核心组
  *   `BillingConfig.officialPaymentEnabled` 同名同义，默认关；
  * - 硬锁定只有麦克风（与核心组 `DEFAULT_PAID_SCOPES` 一致）；
- *   相册前10张、摄像头/屏幕流畅档为分档限制；截屏完整显示不收费。
+ *   相册前6张、摄像头/屏幕流畅档为分档限制；截屏完整显示不收费。
  *
  * 铁律（文案与逻辑都不得违背）：
  * - 付费解锁的是「功能使用权」，不等于对方同意查看；对方授权 / 屏蔽规则不变，
@@ -155,7 +155,7 @@ sealed interface FreeActivateUiState {
 
 /**
  * 硬锁定项（阶段44-2）：只有麦克风未付费不能发起、面板显示锁。
- * 相册（前10张）、摄像头/实时屏幕（流畅档）是分档限制不锁定，
+ * 相册（前6张）、摄像头/实时屏幕（流畅档）是分档限制不锁定，
  * 只在受限处小字提示，入口保持低调；截屏完整显示不收费。
  */
 val PAID_FEATURES: List<InteropFeature> = listOf(

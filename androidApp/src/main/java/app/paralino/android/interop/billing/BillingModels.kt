@@ -65,7 +65,7 @@ data class PaidFeatureConfig(
         )
 
         /** 未付费相册最多显示张数；付费后不限（仍受授权范围与索引上限约束）。 */
-        const val FREE_ALBUM_PHOTO_LIMIT: Int = 10
+        const val FREE_ALBUM_PHOTO_LIMIT: Int = 6
 
         /**
          * 权益令牌 features 全集（与 relay PRODUCTS 同步，排序后签发）：

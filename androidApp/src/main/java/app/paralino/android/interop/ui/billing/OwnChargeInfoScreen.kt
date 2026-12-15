@@ -100,7 +100,8 @@ fun OwnChargeInfoScreen(
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "未付费可用：相册解锁后显示全部照片、摄像头/屏幕" +
+                text = "未付费可用：相册只显示前6张、解锁后显示全部照片，" +
+                    "摄像头/屏幕" +
                     "流畅档、截屏完整显示；位置、群组、地点等其它功能免费。",
                 style = MaterialTheme.typography.body1,
             )
