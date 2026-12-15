@@ -17,6 +17,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
@@ -25,8 +26,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *
  * 页面把 [effectiveLayer] 与 [source] 传给 rememberMapLibreMapState，
  * 并把二者加 reloadNonce 作为 loadAttemptKey 传给
- * GenericMapLibreMapWrapper：每次切源/切图层都重新武装 10 秒
- * Idle 超时。此前超时只武装一次且页面 isMapLoaded 首次 Idle 后
+ * GenericMapLibreMapWrapper：每次切源/切图层都重新武装 Idle
+ * 超时（高德 10 秒、谷歌慢源 25 秒，见 AmapMapStyle.loadTimeoutMs，
+ * 加载中只显示加载态，全部源真失败才报失败）。此前超时只武装一次
+ * 且页面 isMapLoaded 首次 Idle 后
  * 永远为 true，切到备用源后备用源再挂死也不会继续切标准图、
  * 不会报失败、没有重试，地图就一直灰空白（2026-12-15 真机）。
  *
@@ -86,10 +89,15 @@ class MapTileFallbackState internal constructor() {
     internal fun isLoadedFor(generation: Int): Boolean =
         loadedGeneration == generation
 
+    /** 当前图层/源等 Idle 的上限，页面传给 Wrapper 并回传超时回调。 */
+    fun loadTimeoutMs(): Long =
+        AmapMapStyle.loadTimeoutMs(effectiveLayer, source)
+
     /**
      * 等 Idle 超时（本轮瓦片慢或失败）时由页面调用：还没切过
      * 备用源就立即切，卫星备用源也超时就落标准图，标准图也
-     * 超时才报失败。Wrapper 只在本轮 10 秒内没等到 Idle 时才
+     * 超时才报失败。Wrapper 只在本轮上限（谷歌 25 秒、高德
+     * 10 秒）内没等到 Idle 时才
      * 回调，故这里不再用页面 isMapLoaded 拦截——那会让首次
      * 加载成功后所有后续切源的超时都被吞掉。
      *
@@ -97,7 +105,7 @@ class MapTileFallbackState internal constructor() {
      * 置 mapLoaded，相机定位不再干等 Idle）；false 表示已切源
      * 或已报失败，继续等下一轮。
      */
-    fun onLoadTimeout(): Boolean {
+    fun onLoadTimeout(timeoutMs: Long = loadTimeoutMs()): Boolean {
         if (failed) return false
         if (isProbeVerifiedCurrent()) {
             // 当前源探活已通、地图已能显示，只是 Idle 没等到
@@ -106,27 +114,28 @@ class MapTileFallbackState internal constructor() {
             loadedGeneration = generation
             failureReason = null
             val text = statusText
-            if (text == null || !text.contains("切换标准图")) {
+            if (text == null || !text.contains("已自动切换标准图")) {
                 statusText = null
             }
             return true
         }
         val reason = AmapMapStyle.sourceLabel(effectiveLayer, source) +
-            "瓦片 10 秒内未加载完成"
+            "瓦片 " + (timeoutMs / 1000) + " 秒内未加载完成"
         generation += 1
         clearProbeVerified()
         when {
             source == TileSource.PRIMARY -> {
                 source = TileSource.BACKUP
                 failureReason = reason
-                statusText = reason + "，已自动切换" +
-                    AmapMapStyle.sourceLabel(effectiveLayer, source) + "…"
+                statusText = "正在自动切换" +
+                    AmapMapStyle.sourceLabel(effectiveLayer, source) +
+                    "加载，请稍候…"
             }
             effectiveLayer.isSatellite -> {
                 effectiveLayer = MapLayer.STANDARD
                 source = TileSource.PRIMARY
                 failureReason = reason
-                statusText = reason + "，已自动切换标准图。"
+                statusText = "正在自动切换标准图加载，请稍候…"
             }
             else -> {
                 failed = true
@@ -149,8 +158,11 @@ class MapTileFallbackState internal constructor() {
         failed = false
         failureReason = null
         val text = statusText ?: return
-        if (!text.contains("切换标准图")) {
-            statusText = null
+        when {
+            // 超时落标准图后真加载好了：加载态文案转成图层说明保留。
+            text.contains("正在自动切换标准图") ->
+                statusText = "已自动切换标准图。"
+            !text.contains("已自动切换标准图") -> statusText = null
         }
     }
 
@@ -193,60 +205,84 @@ fun rememberMapTileFallback(
         fun stale(): Boolean =
             generation != state.generation || state.isLoadedFor(generation)
 
-        // 先探当前源，不通再探另一源；切图层时沿用已验证能通的源，
-        // 避免首选源已死时每次切图层都先空白几秒。探活要求模板
-        // 用的每个域名都通（见 AmapMapStyle.probeTileUrls）。
-        val reasons = mutableListOf<String>()
-        val firstSource = state.source
-        val first = probeSource(requestedLayer, firstSource)
-        if (first == null) {
-            if (stale()) return@LaunchedEffect
-            state.source = firstSource
-            state.markProbeVerified(requestedLayer, firstSource)
-            state.statusText = trafficStatusOrNull(requestedLayer, ::stale)
-            return@LaunchedEffect
-        }
-        reasons += first
-        if (stale()) return@LaunchedEffect
-
-        val secondSource = firstSource.other()
-        val second = probeSource(requestedLayer, secondSource)
-        if (second == null) {
-            if (stale()) return@LaunchedEffect
-            state.source = secondSource
-            state.markProbeVerified(requestedLayer, secondSource)
-            state.failureReason = first
-            state.statusText = first + "，已自动切换" +
-                AmapMapStyle.sourceLabel(requestedLayer, secondSource) + "。"
-            return@LaunchedEffect
-        }
-        reasons += second
-        if (stale()) return@LaunchedEffect
-
-        // 卫星两个源都不通：落标准图兜底（标准图走另一组域名，可能通）。
-        if (requestedLayer.isSatellite) {
-            for (candidate in listOf(TileSource.PRIMARY, TileSource.BACKUP)) {
-                val standardReason = probeSource(MapLayer.STANDARD, candidate)
-                if (standardReason == null) {
-                    if (stale()) return@LaunchedEffect
-                    state.effectiveLayer = MapLayer.STANDARD
-                    state.source = candidate
-                    state.markProbeVerified(MapLayer.STANDARD, candidate)
-                    state.failureReason = reasons.joinToString("；")
-                    state.statusText = "卫星图加载失败（" +
-                        reasons.joinToString("；") + "），已自动切换标准图。"
-                    return@LaunchedEffect
-                }
-                reasons += standardReason
-                if (stale()) return@LaunchedEffect
+        // 慢加载先显示加载态，不等探活/切源出结果才有提示，更不
+        // 提前报失败：3 秒还没探通才显示（快源不闪提示），探活
+        // 一出结果（成功/切源/真失败）即被对应文案覆盖或清掉。
+        val slowHint = launch {
+            delay(3_000L)
+            val text = state.statusText
+            if (!stale() &&
+                (text.isNullOrBlank() || text.startsWith("正在重新加载"))
+            ) {
+                state.statusText = "正在加载" +
+                    AmapMapStyle.sourceLabel(requestedLayer, state.source) +
+                    "，网络较慢时请稍候…"
             }
         }
+        try {
+            // 先探当前源，不通再探另一源；切图层时沿用已验证能通的源，
+            // 避免首选源已死时每次切图层都先空白几秒。探活要求模板
+            // 用的每个域名都通（见 AmapMapStyle.probeTileUrls）。
+            val reasons = mutableListOf<String>()
+            val firstSource = state.source
+            val first = probeSource(requestedLayer, firstSource)
+            if (first == null) {
+                if (stale()) return@LaunchedEffect
+                state.source = firstSource
+                state.markProbeVerified(requestedLayer, firstSource)
+                state.statusText = trafficStatusOrNull(requestedLayer, ::stale)
+                return@LaunchedEffect
+            }
+            reasons += first
+            if (stale()) return@LaunchedEffect
 
-        // 置失败前再确认本轮没已加载：地图已显示时绝不误报。
-        if (stale()) return@LaunchedEffect
-        state.failed = true
-        state.failureReason = reasons.joinToString("；")
-        state.statusText = "地图还没加载出来：" + state.failureReason + "。"
+            val secondSource = firstSource.other()
+            // 自动切备源期间只显示加载态，备源通了不误报失败原因。
+            state.statusText = "正在自动切换" +
+                AmapMapStyle.sourceLabel(requestedLayer, secondSource) +
+                "加载，请稍候…"
+            val second = probeSource(requestedLayer, secondSource)
+            if (second == null) {
+                if (stale()) return@LaunchedEffect
+                state.source = secondSource
+                state.markProbeVerified(requestedLayer, secondSource)
+                state.failureReason = first
+                state.statusText =
+                    AmapMapStyle.sourceLabel(requestedLayer, firstSource) +
+                        "加载较慢，已自动切换" +
+                        AmapMapStyle.sourceLabel(requestedLayer, secondSource) + "。"
+                return@LaunchedEffect
+            }
+            reasons += second
+            if (stale()) return@LaunchedEffect
+
+            // 卫星两个源都不通：落标准图兜底（标准图走另一组域名，可能通）。
+            if (requestedLayer.isSatellite) {
+                state.statusText = "正在自动切换标准图加载，请稍候…"
+                for (candidate in listOf(TileSource.PRIMARY, TileSource.BACKUP)) {
+                    val standardReason = probeSource(MapLayer.STANDARD, candidate)
+                    if (standardReason == null) {
+                        if (stale()) return@LaunchedEffect
+                        state.effectiveLayer = MapLayer.STANDARD
+                        state.source = candidate
+                        state.markProbeVerified(MapLayer.STANDARD, candidate)
+                        state.failureReason = reasons.joinToString("；")
+                        state.statusText = "卫星图暂时连不上，已自动切换标准图。"
+                        return@LaunchedEffect
+                    }
+                    reasons += standardReason
+                    if (stale()) return@LaunchedEffect
+                }
+            }
+
+            // 置失败前再确认本轮没已加载：地图已显示时绝不误报。
+            if (stale()) return@LaunchedEffect
+            state.failed = true
+            state.failureReason = reasons.joinToString("；")
+            state.statusText = "地图还没加载出来：" + state.failureReason + "。"
+        } finally {
+            slowHint.cancel()
+        }
     }
 
     return state

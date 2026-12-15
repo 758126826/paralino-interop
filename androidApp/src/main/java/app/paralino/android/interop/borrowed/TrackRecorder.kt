@@ -12,6 +12,7 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Build
 import android.os.Bundle
+import android.os.Looper
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import app.paralino.android.interop.extras.DeviceStatusProvider
@@ -318,8 +319,13 @@ object TrackRecorder {
                     hasLocationPermission()
                 ) {
                     @Suppress("MissingPermission")
+                    // 显式传主线程 Looper：本记录器跑在
+                    // Dispatchers.Default（无 Looper），不传
+                    // 会抛错被 runCatching 吞掉、轨迹永不更新
+                    // （与位置共享同一根因，阶段50-4）。
                     manager.requestLocationUpdates(
                         provider, intervalMs, 5f, locationListener,
+                        Looper.getMainLooper(),
                     )
                 }
             }

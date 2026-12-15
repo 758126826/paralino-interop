@@ -271,6 +271,16 @@ object AmapMapStyle {
     fun probeTimeoutMs(layer: MapLayer, source: TileSource): Long =
         if (isGoogle(layer, source)) 12_000L else 6_000L
 
+    /**
+     * 等地图 Idle 的上限（GenericMapLibreMapWrapper 超时回调口径）：
+     * 谷歌镜像瓦片慢，探活本身就放宽到 12 秒，Idle 上限必须明显
+     * 大于探活超时（25 秒），否则探活还没返回、瓦片还在加载就先
+     * 触发超时切源/报失败，慢加载被误报成加载失败。高德源保持
+     * 10 秒，死源仍能较快切备用。
+     */
+    fun loadTimeoutMs(layer: MapLayer, source: TileSource): Long =
+        if (isGoogle(layer, source)) 25_000L else 10_000L
+
     /** 路况层探活瓦片（北京 z12，z6 以下路况瓦片 404 故不用低 zoom）。 */
     fun trafficProbeTileUrl(timestampMs: Long): String =
         "https://tm.amap.com/trafficengine/mapabc/traffictile" +

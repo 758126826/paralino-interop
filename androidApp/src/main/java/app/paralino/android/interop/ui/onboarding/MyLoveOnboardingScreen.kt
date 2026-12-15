@@ -34,6 +34,7 @@ import androidx.compose.ui.graphics.painter.Painter
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.paralino.android.R
@@ -115,10 +116,13 @@ fun MyLoveOnboardingScreen(
                 .weight(1f)
                 .fillMaxWidth(),
         order = pageIndex,
-        title = page.title,
-        info = page.info,
-        buttonText = page.buttonText,
-        skipButtonText = "跳过",
+        title = stringResource(page.titleRes),
+        info = stringResource(page.infoRes),
+        buttonText = stringResource(
+            if (isLastPage) R.string.mylove_guide_start
+            else R.string.mylove_guide_next
+        ),
+        skipButtonText = stringResource(R.string.mylove_guide_skip),
         contentSizeRatio = 0.30f,
         minHeaderSize = 520.dp,
         onSkip = if (isLastPage) null else finish,
@@ -143,7 +147,7 @@ fun MyLoveOnboardingScreen(
                     ) {
                         Spacer(Modifier.height(4.dp))
                         Text(
-                            text = page.tag,
+                            text = stringResource(page.tagRes),
                             style = MaterialTheme.typography.body2.copy(
                                 fontWeight = FontWeight.Bold,
                             ),
@@ -167,97 +171,105 @@ fun MyLoveOnboardingScreen(
 }
 
 /**
- * 8 页详细操作流程（中文默认）：注册登录、建群加好友、
+ * 8 页详细操作流程（中文默认，文案在 strings_mylove.xml，
+ * 中文/英文随语言切换，其他语言回退英文）：注册登录、建群加好友、
  * 位置地图、发起功能、对方同意、查看内容、安全提醒、
  * 保险库与设置。每页配一张真实界面/航拍/地图图片，
  * 按 1、2、3 写清点哪里、对方要做什么、怎样停止。
  */
 private enum class MyLoveOnboardingPage(
-    val tag: String,
-    val title: String,
-    val info: String,
-    val buttonText: String,
-    val chips: List<String>,
+    val tagRes: Int,
+    val titleRes: Int,
+    val infoRes: Int,
+    val chipRes: List<Int>,
     val imageRes: Int,
 ) {
     START(
-        tag = "第 1 步 · 注册登录",
-        title = "先注册或登录",
-        info = "1. 优先用邮箱注册：填邮箱，点获取验证码，再填邮箱收到的 6 位数字和密码。\n" +
-            "2. 也可以切换手机号注册，手机号不需要验证码。\n" +
-            "3. 只想先看看可点游客进入，但建群、加好友和共享前必须注册登录。",
-        buttonText = "下一步",
-        chips = listOf("邮箱优先", "记住密码", "游客先看"),
+        tagRes = R.string.mylove_guide_p1_tag,
+        titleRes = R.string.mylove_guide_p1_title,
+        infoRes = R.string.mylove_guide_p1_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p1_chip1,
+            R.string.mylove_guide_p1_chip2,
+            R.string.mylove_guide_p1_chip3,
+        ),
         imageRes = R.drawable.onboarding_start,
     ),
     GROUP(
-        tag = "第 2 步 · 建群加好友",
-        title = "先把家人加进来",
-        info = "1. 进群组页点创建新群组，把邀请码发给家人；家人点加入群组填邀请码。\n" +
-            "2. 也可以点好友，搜索对方注册用的手机号或邮箱，发送申请。\n" +
-            "3. 对方同意后，就能从群成员或好友里选择这个人。",
-        buttonText = "下一步",
-        chips = listOf("创建群组", "邀请码", "搜索好友"),
+        tagRes = R.string.mylove_guide_p2_tag,
+        titleRes = R.string.mylove_guide_p2_title,
+        infoRes = R.string.mylove_guide_p2_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p2_chip1,
+            R.string.mylove_guide_p2_chip2,
+            R.string.mylove_guide_p2_chip3,
+        ),
         imageRes = R.drawable.onboarding_group,
     ),
     LOCATION(
-        tag = "第 3 步 · 位置地图",
-        title = "在地图上看位置",
-        info = "1. 回地图主页，点我的位置可回到自己所在处。\n" +
-            "2. 点图层可切换标准、卫星、谷歌、路况地图。\n" +
-            "3. 对方同意共享位置后，地图会出现对方小人；点导航可跳高德地图找他。",
-        buttonText = "下一步",
-        chips = listOf("我的位置", "切换图层", "一键导航"),
+        tagRes = R.string.mylove_guide_p3_tag,
+        titleRes = R.string.mylove_guide_p3_title,
+        infoRes = R.string.mylove_guide_p3_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p3_chip1,
+            R.string.mylove_guide_p3_chip2,
+            R.string.mylove_guide_p3_chip3,
+        ),
         imageRes = R.drawable.onboarding_location,
     ),
     REQUEST(
-        tag = "第 4 步 · 发起功能",
-        title = "点功能，再选人",
-        info = "1. 在创建新群组下方找到功能项目：位置、相册、截屏、实时屏幕、摄像头、麦克风等。\n" +
-            "2. 点要用的功能，再点家人或好友，申请会直接发过去。\n" +
-            "3. 图标变深表示正在使用；退出查看页会自动停止共享。",
-        buttonText = "下一步",
-        chips = listOf("点功能", "选家人", "退出即停"),
+        tagRes = R.string.mylove_guide_p4_tag,
+        titleRes = R.string.mylove_guide_p4_title,
+        infoRes = R.string.mylove_guide_p4_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p4_chip1,
+            R.string.mylove_guide_p4_chip2,
+            R.string.mylove_guide_p4_chip3,
+        ),
         imageRes = R.drawable.onboarding_request,
     ),
     CONSENT(
-        tag = "第 5 步 · 对方同意",
-        title = "第一次要对方同意",
-        info = "1. 对方手机会弹窗或通知，点同意后全部功能和保存权限一次开通，以后不再反复弹窗。\n" +
-            "2. 不想开的项目，去设置里的共享设置逐项关闭；关闭后对方不能再看该项。\n" +
-            "3. 屏幕共享时安卓还会弹系统确认，这是系统规定，必须由手机主人点。",
-        buttonText = "下一步",
-        chips = listOf("一次同意", "逐项关闭", "系统确认"),
+        tagRes = R.string.mylove_guide_p5_tag,
+        titleRes = R.string.mylove_guide_p5_title,
+        infoRes = R.string.mylove_guide_p5_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p5_chip1,
+            R.string.mylove_guide_p5_chip2,
+            R.string.mylove_guide_p5_chip3,
+        ),
         imageRes = R.drawable.onboarding_consent,
     ),
     VIEW(
-        tag = "第 6 步 · 查看内容",
-        title = "相册屏幕这样看",
-        info = "1. 相册点照片可全屏，左右滑换照片，上下滑退出，双指可放大。\n" +
-            "2. 实时屏幕和摄像头下方可选流畅、默认、高清、超清清晰度。\n" +
-            "3. 麦克风接通后从扬声器出声；点停止或返回即可结束。",
-        buttonText = "下一步",
-        chips = listOf("全屏相册", "选清晰度", "随时停止"),
+        tagRes = R.string.mylove_guide_p6_tag,
+        titleRes = R.string.mylove_guide_p6_title,
+        infoRes = R.string.mylove_guide_p6_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p6_chip1,
+            R.string.mylove_guide_p6_chip2,
+            R.string.mylove_guide_p6_chip3,
+        ),
         imageRes = R.drawable.onboarding_view,
     ),
     SAFETY(
-        tag = "第 7 步 · 安全提醒",
-        title = "SOS、围栏和群聊",
-        info = "1. 遇到急事点 SOS，选全部群组或指定群组确认，家人主页会收到并能看实时轨迹。\n" +
-            "2. 地点围栏可在地图标记或手画，选监测的人，出圈会提醒并响警报。\n" +
-            "3. 顶部聊天图标进群聊，看过消息后未读数字会清掉。",
-        buttonText = "下一步",
-        chips = listOf("SOS求助", "出圈警报", "群聊"),
+        tagRes = R.string.mylove_guide_p7_tag,
+        titleRes = R.string.mylove_guide_p7_title,
+        infoRes = R.string.mylove_guide_p7_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p7_chip1,
+            R.string.mylove_guide_p7_chip2,
+            R.string.mylove_guide_p7_chip3,
+        ),
         imageRes = R.drawable.onboarding_safety,
     ),
     VAULT(
-        tag = "第 8 步 · 保险库设置",
-        title = "保存内容在保险库",
-        info = "1. 对方同意保存后，截屏、录制屏幕、摄像头录像等按文件夹存在设置里的保险库。\n" +
-            "2. 验证码、手机号、银行卡、存款和敏感软件会自动打码。\n" +
-            "3. 忘了操作：设置 → 关于 → 重看引导，随时再看一遍。",
-        buttonText = "开始使用",
-        chips = listOf("保险库", "自动打码", "设置重看"),
+        tagRes = R.string.mylove_guide_p8_tag,
+        titleRes = R.string.mylove_guide_p8_title,
+        infoRes = R.string.mylove_guide_p8_info,
+        chipRes = listOf(
+            R.string.mylove_guide_p8_chip1,
+            R.string.mylove_guide_p8_chip2,
+            R.string.mylove_guide_p8_chip3,
+        ),
         imageRes = R.drawable.onboarding_vault,
     ),
 }
@@ -292,7 +304,7 @@ private fun OnboardingPhoto(page: MyLoveOnboardingPage) {
     ) {
         Image(
             painter = painterResource(id = page.imageRes),
-            contentDescription = page.tag,
+            contentDescription = stringResource(page.tagRes),
             contentScale = ContentScale.Crop,
             modifier = Modifier.fillMaxSize(),
         )
@@ -320,9 +332,9 @@ private fun OnboardingPhoto(page: MyLoveOnboardingPage) {
             horizontalArrangement = Arrangement.Center,
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            page.chips.forEachIndexed { index, chip ->
+            page.chipRes.forEachIndexed { index, chipRes ->
                 if (index > 0) Spacer(Modifier.width(8.dp))
-                OnboardingChip(text = chip)
+                OnboardingChip(text = stringResource(chipRes))
             }
         }
     }

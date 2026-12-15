@@ -28,6 +28,8 @@ import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.stringResource
+import app.paralino.android.R
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
@@ -96,6 +98,27 @@ private fun ConsentIconBadge(feature: InteropFeature, modifier: Modifier = Modif
     }
 }
 
+
+/**
+ * 互通关闭说明（申请/同意/已同意弹窗共用，文案接
+ * strings_mylove.xml 中英随语言切换）：明示不想被对方
+ * 查看某些内容时，可在「设置 → 长期授权管理」或共享
+ * 设置里的「互通开关」逐项关闭，关后对方立即不能再看。
+ */
+@Composable
+private fun InteropOptOutNote() {
+    Spacer(Modifier.height(10.dp))
+    Text(
+        text = stringResource(R.string.mylove_interop_optout_note),
+        style = MaterialTheme.typography.body2.copy(
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+            fontWeight = FontWeight.SemiBold,
+            lineHeight = 20.sp,
+        ),
+        textAlign = TextAlign.Center,
+    )
+}
+
 /**
  * 发起请求底部弹窗内容。调用方把它放进 Dialog / ModalBottomSheet 均可；
  * 需要现成底部弹窗时用 [RequestConsentBottomSheet]。
@@ -161,6 +184,7 @@ fun RequestConsentSheetContent(
             ),
             textAlign = TextAlign.Center,
         )
+        InteropOptOutNote()
         Spacer(Modifier.height(18.dp))
 
         OutlinedTextField(
@@ -375,6 +399,7 @@ fun IncomingConsentDialogContent(
             ),
             textAlign = TextAlign.Center,
         )
+        InteropOptOutNote()
         if (reason.isNotBlank()) {
             Spacer(Modifier.height(14.dp))
             Text(
@@ -662,6 +687,7 @@ fun ConsentGrantedDialog(
                 ),
                 textAlign = TextAlign.Center,
             )
+            InteropOptOutNote()
             Spacer(Modifier.height(22.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 InteropSecondaryButton(

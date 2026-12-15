@@ -98,9 +98,9 @@ fun AlbumGridScreen(
     /** 手动继续加载缺失缩略图；非空且仍有缺失时底部显示按钮。 */
     onRetryMissingThumbnails: (() -> Unit)? = null,
     /**
-     * 未付费分档：true 时网格只含前10张，底部小字提示解锁
-     * 后显示全部照片（不写对方只授权了10张）；点提示才进
-     * 收费页，未达上限不显示收费提示。
+     * 未付费分档：true 时网格只含前10张，底部嫩粉按钮提示
+     * 解锁后显示全部照片（不写对方只授权了10张、不写金额）；
+     * 点按钮才进收费页，未达上限不显示收费提示。
      */
     freeLimitReached: Boolean = false,
     /** 点底部解锁提示时才进收费页；未达上限不显示收费提示。 */
@@ -335,26 +335,68 @@ fun AlbumGridScreen(
                     }
                     if (freeLimitReached) {
                         item(span = { GridItemSpan(maxLineSpan) }) {
-                            Text(
-                                text = "解锁后可显示全部照片 · 点此查看",
-                                style = MaterialTheme.typography.caption.copy(
-                                    color = MaterialTheme.colors.onSurface
-                                        .copy(alpha = 0.62f),
-                                ),
-                                textAlign = TextAlign.Center,
+                            // 适当醒目但不喧宾夺主：居中嫩粉胶囊按钮
+                            // （嫩粉底+玫红描边/字），不占满整行、
+                            // 不写金额；只有达上限才出现这一处。
+                            Box(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .then(
-                                        if (onUnlockClick != null) {
-                                            Modifier.clickable(
-                                                onClick = onUnlockClick,
-                                            )
-                                        } else {
-                                            Modifier
-                                        },
+                                    .padding(top = 6.dp, bottom = 2.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Box(
+                                    modifier = Modifier
+                                        .heightIn(min = 48.dp)
+                                        .clip(RoundedCornerShape(percent = 50))
+                                        .background(
+                                            AppColors.accentLight.copy(
+                                                alpha = if (
+                                                    MaterialTheme.colors.isLight
+                                                ) {
+                                                    0.55f
+                                                } else {
+                                                    0.28f
+                                                },
+                                            ),
+                                        )
+                                        .border(
+                                            1.dp,
+                                            AppColors.accent.copy(alpha = 0.8f),
+                                            RoundedCornerShape(percent = 50),
+                                        )
+                                        .then(
+                                            if (onUnlockClick != null) {
+                                                Modifier.clickable(
+                                                    onClick = onUnlockClick,
+                                                )
+                                            } else {
+                                                Modifier
+                                            },
+                                        )
+                                        .padding(
+                                            horizontal = 20.dp,
+                                            vertical = 12.dp,
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        text = "解锁后可显示全部照片 · 点此查看",
+                                        style = MaterialTheme.typography.body2
+                                            .copy(
+                                                color = if (
+                                                    MaterialTheme.colors.isLight
+                                                ) {
+                                                    AppColors.accentDark
+                                                } else {
+                                                    AppColors.accentLight
+                                                },
+                                                fontWeight = FontWeight.SemiBold,
+                                                fontSize = 14.sp,
+                                            ),
+                                        textAlign = TextAlign.Center,
                                     )
-                                    .padding(top = 8.dp, bottom = 8.dp),
-                            )
+                                }
+                            }
                         }
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {

@@ -46,8 +46,13 @@ class LegalConsentStore(context: Context) {
          * 对方同意后双方可互相查看全部已授权功能并保存，
          * 申请方手机自动签发互惠授权；双方可逐项关闭或撤销，
          * 关闭后对方不能看，系统弹窗仍保留。
+         * v5：明示不想被对方查看某些内容时，可在「设置 →
+         * 长期授权管理」或共享设置里的「互通开关」逐项关闭
+         * 对应功能，关闭后对方立即不能再看该项、全部关闭即
+         * 撤销全部授权，关闭不需对方同意或说明理由；法律
+         * 正文同时接语言资源（中文/英文随切换）。
          */
-        const val CURRENT_VERSION = 4
+        const val CURRENT_VERSION = 5
         private const val PREFS_NAME = "interop_legal_consent"
         private const val KEY_VERSION = "legal_consent_version"
         private const val KEY_TIME = "legal_consent_time"

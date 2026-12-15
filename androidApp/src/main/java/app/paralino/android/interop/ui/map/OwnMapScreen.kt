@@ -550,10 +550,12 @@ fun OwnMapScreen(
             onMapAttributionExpanded = {},
             onMapLoadTimeout = {
                 // 探活已通只是 Idle 没等到：按已加载处理，不误报。
-                if (tileFallback.onLoadTimeout()) mapLoaded = true
+                if (tileFallback.onLoadTimeout(tileFallback.loadTimeoutMs())) mapLoaded = true
             },
             loadAttemptKey = tileFallback.effectiveLayer.name +
                 tileFallback.source.name + reloadNonce + trafficTimestampMs,
+            // 谷歌慢源延长 Idle 超时，加载中不误报失败。
+            loadTimeoutMs = tileFallback.loadTimeoutMs(),
         )
 
         // 顶部栏：返回 + 标题

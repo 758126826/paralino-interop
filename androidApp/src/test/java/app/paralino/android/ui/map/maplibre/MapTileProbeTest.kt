@@ -39,6 +39,23 @@ class MapTileProbeTest {
         assertEquals(TileSource.BACKUP, state.source)
     }
 
+    @Test fun googleTimeoutSwitchShowsLoadingNotFailure() {
+        // 谷歌源 25 秒仍未 Idle 才切备源，切源期间只显示加载态，
+        // 不报「连接失败/还没加载出来」；真失败原因只进 failureReason。
+        val state = MapTileFallbackState()
+        state.effectiveLayer = MapLayer.GOOGLE_SATELLITE
+        state.source = TileSource.PRIMARY
+
+        val treatedAsLoaded = state.onLoadTimeout(state.loadTimeoutMs())
+
+        assertFalse(treatedAsLoaded)
+        assertFalse(state.failed)
+        assertEquals(TileSource.BACKUP, state.source)
+        assertTrue(state.statusText!!.contains("正在自动切换高德卫星图加载"))
+        assertFalse(state.statusText!!.contains("失败"))
+        assertTrue(state.failureReason!!.contains("25 秒"))
+    }
+
     @Test fun lateIdleClearsFailure() {
         // 探活/超时先置失败、地图随后 Idle 显示：失败卡必须撤掉，
         // 不能压在已显示的地图上。

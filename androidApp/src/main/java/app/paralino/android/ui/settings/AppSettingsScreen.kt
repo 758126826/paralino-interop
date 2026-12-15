@@ -29,7 +29,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.res.stringResource as androidStringResource
+import app.paralino.android.R
 import app.paralino.android.interop.ui.standing.StandingManageHostScreen
+import app.paralino.android.interop.ui.vault.VaultEntryCard
 import app.paralino.android.interop.ui.vault.VaultHostScreen
 import app.paralino.android.ui.theme.AppBackgroundStore
 import app.paralino.core.ui.theme.glassCard
@@ -75,7 +78,7 @@ fun AppSettingsScreen(
             modifier = Modifier.safeDrawingPadding().fillMaxSize(),
             topBar = {
                 DefaultToolbar(
-                    title = "外观与更多",
+                    title = androidStringResource(R.string.mylove_settings_appearance_more),
                     navigationIcon = {
                         ToolbarButtons.Back { showAppearanceExtras = false }
                     },
@@ -126,48 +129,24 @@ fun AppSettingsScreen(
                 .fillMaxSize()
                 .padding(paddingValues)
         ) {
-            // 语言选择（简体中文/English/跟随系统）：Android 专属 per-app locale，
-            // 不进 common 的 AppSettingsScreenCore，避免影响 iOS。
-            Box(modifier = Modifier.padding(horizontal = 20.dp).padding(top = 20.dp)) {
-                LanguageSettingsItem()
-            }
-            // 保险库（阶段44-3）：设置内第一张卡、显眼好找。
-            // 录制/截屏/相册等按类型文件夹存放，点开先过应用锁。
-            Row(
+            // 保险库：设置页最顶部第一张卡（主页功能区也有同款
+            // 入口）。录制/截屏/相册等按类型文件夹存放，点开先
+            // 过应用锁；保存成功提示也可直达对应分类。
+            Box(
                 modifier = Modifier
                     .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp)
-                    .fillMaxWidth()
-                    .glassCard(RoundedCornerShape(16.dp))
-                    .clickable { showVault = true }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-                verticalAlignment = Alignment.CenterVertically,
+                    .padding(top = 20.dp),
             ) {
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = "保险库",
-                        style = MaterialTheme.typography.subtitle1.copy(
-                            fontWeight = FontWeight.Bold,
-                        ),
-                    )
-                    Spacer(modifier = Modifier.height(4.dp))
-                    Text(
-                        text = "屏幕录制 / 摄像头录制 / 录音 / 截屏 / 相册照片" +
-                            " · 按类型分文件夹 · 加密保存在本机，应用锁保护",
-                        style = MaterialTheme.typography.body2.copy(
-                            color = MaterialTheme.colors.onSurface
-                                .copy(alpha = 0.82f),
-                        ),
-                    )
-                }
-                Spacer(modifier = Modifier.width(8.dp))
-                Text(
-                    text = "›",
-                    style = MaterialTheme.typography.h6.copy(
-                        color = MaterialTheme.colors.onSurface
-                            .copy(alpha = 0.45f),
-                    ),
-                )
+                VaultEntryCard(onClick = { showVault = true })
+            }
+            // 语言选择（简体中文/English/跟随系统）：Android 专属 per-app locale，
+            // 不进 common 的 AppSettingsScreenCore，避免影响 iOS。
+            Box(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp),
+            ) {
+                LanguageSettingsItem()
             }
             // 长期授权管理（第二十七阶段 B）：原设置页内入口，
             // 一次授权、长期有效、随时可撤销；成员页也可逐人设置。
@@ -181,14 +160,14 @@ fun AppSettingsScreen(
                     .padding(horizontal = 16.dp, vertical = 14.dp),
             ) {
                 Text(
-                    text = "长期授权管理",
+                    text = androidStringResource(R.string.mylove_settings_standing),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "一次授权、长期有效、随时可撤销 · 命中后免频繁点确定",
+                    text = androidStringResource(R.string.mylove_settings_standing_desc),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),
@@ -210,15 +189,14 @@ fun AppSettingsScreen(
             ) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "外观与更多",
+                        text = androidStringResource(R.string.mylove_settings_appearance_more),
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                         ),
                     )
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "字体大小 · 深色模式 · 个人数据导出 · " +
-                            "桌面快捷方式 · 版本更新",
+                        text = androidStringResource(R.string.mylove_settings_appearance_more_desc),
                         style = MaterialTheme.typography.body2.copy(
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.82f),
@@ -284,7 +262,7 @@ private fun BackgroundImageSettingsCard() {
         if (uri != null) {
             scope.launch {
                 val ok = AppBackgroundStore.setFromUri(context, uri)
-                errorText = if (ok) null else "这张图片读取失败，换一张试试"
+                errorText = if (ok) null else context.getString(R.string.mylove_settings_background_error)
             }
         }
     }
@@ -316,18 +294,20 @@ private fun BackgroundImageSettingsCard() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "背景图片",
+                    text = androidStringResource(R.string.mylove_settings_background),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = if (hasCustom) {
-                        "正在使用相册图片作背景 · 卡片毛玻璃透出"
-                    } else {
-                        "默认白玉嫩粉背景 · 可换成相册里的图片"
-                    },
+                    text = androidStringResource(
+                        if (hasCustom) {
+                            R.string.mylove_settings_background_custom
+                        } else {
+                            R.string.mylove_settings_background_default
+                        }
+                    ),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),
@@ -338,7 +318,7 @@ private fun BackgroundImageSettingsCard() {
                 Spacer(modifier = Modifier.width(12.dp))
                 Image(
                     bitmap = currentPreview.asImageBitmap(),
-                    contentDescription = "当前背景图片预览",
+                    contentDescription = androidStringResource(R.string.mylove_settings_background_preview),
                     modifier = Modifier
                         .size(52.dp)
                         .clip(RoundedCornerShape(12.dp)),
@@ -365,11 +345,11 @@ private fun BackgroundImageSettingsCard() {
                     )
                 },
             ) {
-                Text(text = if (hasCustom) "换一张" else "从相册选择")
+                Text(text = androidStringResource(if (hasCustom) R.string.mylove_settings_background_change else R.string.mylove_settings_background_pick))
             }
             if (hasCustom) {
                 TextButton(onClick = { AppBackgroundStore.clear(context) }) {
-                    Text(text = "恢复默认")
+                    Text(text = androidStringResource(R.string.mylove_settings_background_restore))
                 }
             }
         }

@@ -145,6 +145,9 @@ fun GenericMapLibreMapWrapper(
     // 超时。此前超时只武装一次，切到备用源后备用源再挂死也不会
     // 继续切标准图/报失败，地图一直灰空白（2026-12-15 真机）。
     loadAttemptKey: Any? = null,
+    // 等 Idle 上限：谷歌等慢源由页面按 AmapMapStyle.loadTimeoutMs
+    // 传更长值，加载中不提前回调超时误报失败；默认 10 秒。
+    loadTimeoutMs: Long = MAP_LOAD_TIMEOUT_MS,
     placeholder: @Composable BoxScope.() -> Unit = {
         GenericMapLoadingStatePlaceholder(modifier = Modifier.fillMaxSize())
     },
@@ -181,8 +184,8 @@ fun GenericMapLibreMapWrapper(
     // (partially) loaded map indefinitely — the real-device blank-map bug.
     // After the timeout, drop the overlay, report the timeout so the page can
     // offer a retry, and still report loaded if Idle arrives later.
-    LaunchedEffect(mapData.mapState, loadAttemptKey) {
-        val loaded = withTimeoutOrNull(MAP_LOAD_TIMEOUT_MS) {
+    LaunchedEffect(mapData.mapState, loadAttemptKey, loadTimeoutMs) {
+        val loaded = withTimeoutOrNull(loadTimeoutMs) {
             mapData.mapState.events.first { it is MapEvent.Idle }
             true
         }
@@ -362,5 +365,5 @@ class MapLibreMapUiControlledData(
     val contentPadding: PaddingValues,
     val isCompactAttribution: Boolean
 )
-/** 等首个 Idle 的上限；超时撤遮罩并回调页面显示重试，不无限空白。 */
+/** 等首个 Idle 的默认上限；慢源页面传更长值，见 loadTimeoutMs 参数。 */
 private const val MAP_LOAD_TIMEOUT_MS = 10_000L

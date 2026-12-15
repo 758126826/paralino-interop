@@ -40,6 +40,10 @@ import app.paralino.android.interop.extras.ClipboardGuard
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.PendingSystemAction
 import app.paralino.android.interop.session.SystemAction
+import app.paralino.android.interop.ui.vault.VaultFullScreenDialog
+import app.paralino.android.interop.ui.vault.vaultSavedLocationText
+import app.paralino.android.interop.ui.vault.vaultSavedTypeOfNotice
+import app.paralino.android.interop.vault.VaultItemType
 import kotlinx.coroutines.delay
 
 /**
@@ -354,16 +358,52 @@ fun InteropSessionHost(loggedIn: Boolean) {
     }
 
     // ---- 结果提示（拒绝/过期/失败/已同意，如实告知）----
+    // 保存成功（相册/截屏/录制）额外明示查看位置，并可直达
+    // 保险库对应分类，不再存完找不到入口。
+    var vaultTypeToOpen by remember { mutableStateOf<VaultItemType?>(null) }
     state.notice?.let { notice ->
+        val savedType = vaultSavedTypeOfNotice(notice)
         AlertDialog(
             onDismissRequest = { InteropSessionManager.clearNotice() },
-            title = { Text("互通") },
-            text = { Text(notice) },
+            title = { Text(if (savedType != null) "已保存到保险库" else "互通") },
+            text = {
+                Text(
+                    if (savedType != null) {
+                        notice + "\n\n" + vaultSavedLocationText(savedType)
+                    } else {
+                        notice
+                    },
+                )
+            },
             confirmButton = {
-                TextButton(onClick = { InteropSessionManager.clearNotice() }) {
-                    Text("知道了")
+                if (savedType != null) {
+                    TextButton(
+                        onClick = {
+                            InteropSessionManager.clearNotice()
+                            vaultTypeToOpen = savedType
+                        },
+                    ) { Text("去保险库查看") }
+                } else {
+                    TextButton(
+                        onClick = { InteropSessionManager.clearNotice() },
+                    ) { Text("知道了") }
                 }
             },
+            dismissButton = if (savedType != null) {
+                {
+                    TextButton(
+                        onClick = { InteropSessionManager.clearNotice() },
+                    ) { Text("知道了") }
+                }
+            } else {
+                null
+            },
+        )
+    }
+    vaultTypeToOpen?.let { type ->
+        VaultFullScreenDialog(
+            initialType = type,
+            onDismiss = { vaultTypeToOpen = null },
         )
     }
 }

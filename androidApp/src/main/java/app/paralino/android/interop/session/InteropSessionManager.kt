@@ -397,6 +397,16 @@ object InteropSessionManager {
 
     private const val REQUEST_TTL_MS = 5 * 60 * 1000L
 
+    /**
+     * 后台等待主人打开应用的最长等待（阶段50-4）：与请求有效期
+     * 同口径 5 分钟。到期仍没打开就明示双方并结束会话，
+     * 不无限挂着共享条，也不冒充已开始。
+     */
+    private const val FOREGROUND_WAIT_MS = 5 * 60 * 1000L
+
+    /** 同一对方同一功能等待提醒的最小间隔，防自动监测反复轰炸。 */
+    private const val FOREGROUND_NOTIFY_MIN_INTERVAL_MS = 10 * 60 * 1000L
+
     /** 对方授权镜像 prefs（peerDeviceId → wireName 逗号串），仅图标显示用。 */
     private const val PEER_STANDING_PREFS = "interop_peer_standing_mirror"
     // 阶段 F：WS 长连接优先，轮询兜底——有未决/进行中会话 1.5s，空闲 4s。
@@ -566,6 +576,15 @@ object InteropSessionManager {
         @Volatile var vaultRecordingStartedAtMs: Long = 0L,
         /** 共享方：采集是否已真正开始（等申请方进入查看才开始）。 */
         @Volatile var sharingStarted: Boolean = false,
+        /**
+         * 共享方：已同意但应用在后台、系统不允许后台启动本功能，
+         * 正在等主人打开应用后自动继续（阶段50-4）。等待期间
+         * 不算正在共享（后台2分钟自动关闭不误杀它，另有
+         * [foregroundWaitDeadlineMs] 上限），申请方明示等待中。
+         */
+        @Volatile var waitingForForeground: Boolean = false,
+        @Volatile var foregroundWaitDeadlineMs: Long = 0L,
+        var foregroundWaitJob: Job? = null,
         /** 发起方：grant 是否已处理（WS 与邮箱双路到达去重）。 */
         @Volatile var grantHandled: Boolean = false,
         /** 共享方同意时刻（等待对方进入查看的超时判定）。 */
@@ -2601,6 +2620,9 @@ object InteropSessionManager {
     /** 未处理再次提醒已发阶段（commandId+阶段），防轮询重复轰炸。 */
     private val remindedStages = mutableSetOf<String>()
 
+    /** 等待打开应用提醒上次发出时刻（peer|scope → ms），防轰炸。 */
+    private val foregroundNotifyAtMs = ConcurrentHashMap<String, Long>()
+
     private val peerEphemeralKeys = ConcurrentHashMap<String, String>()
     private val incomingQueue = mutableListOf<IncomingRequestUi>()
 
@@ -3325,9 +3347,19 @@ object InteropSessionManager {
         if (session.sharingStarted) return
         session.sharingStarted = true
         session.grantResendJob?.cancel()
+        startSharingSessionGuarded(session)
+    }
+
+    /** 启动采集的统一兜底：失败明示双方并停会话（等待前台除外）。 */
+    private fun startSharingSessionGuarded(session: Session) {
         managerScope.launch {
             runCatching { startSharingSession(session) }
                 .onFailure { error ->
+                    // 等待主人打开应用不是失败：会话已挂起，
+                    // 回前台自动继续，绝不回错误打死申请方。
+                    if (session.waitingForForeground) {
+                        return@launch
+                    }
                     val reason = "${scopeTitle(session.scope)}启动失败：" +
                         (error.message ?: "未知错误")
                     diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
@@ -3335,6 +3367,257 @@ object InteropSessionManager {
                     runCatching { sendSessionError(session, "对方$reason") }
                     stopSharing(session, "启动失败")
                 }
+        }
+    }
+
+    /** 本机应用是否在前台（有可见界面）。 */
+    private fun isAppInForeground(): Boolean = runCatching {
+        ProcessLifecycleOwner.get().lifecycle.currentState
+            .isAtLeast(Lifecycle.State.STARTED)
+    }.getOrDefault(false)
+
+    /**
+     * 本功能开始采集是否必须应用在前台（阶段50-4，系统规则，
+     * 不能绕过）：
+     * - 摄像头/麦克风：Android 12+ 后台启动前台服务受限，
+     *   Android 14+「使用期间」权限在应用不可见时开不了采集，
+     *   camera/microphone 类型前台服务也会被系统拒绝——
+     *   常设授权免弹只免应用内同意，不免这条系统规则，
+     *   旧实现后台直接硬启动，失败回 PEER_ERROR 直接打死会话。
+     * - 屏幕/截屏：每次都要主人亲手点系统 MediaProjection
+     *   确认，后台拉不起系统弹窗。
+     * - 剪贴板：Android 10+ 后台应用读不到剪贴板。
+     * - 相册/位置/应用情况缺系统权限时要拉权限/设置界面，
+     *   同样需要前台；权限齐全时可在后台回传，不拦。
+     * 位置（权限齐全）/相册（权限齐全）/设备状态/文件/语音
+     * 不在此列，围栏自动定位等后台请求不被打扰。
+     */
+    private fun needsForegroundToStart(session: Session): Boolean =
+        when (session.scope) {
+            ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,
+            ConsentScope.MIC_LIVE, ConsentScope.SCREEN_LIVE,
+            ConsentScope.SCREEN_CAPTURE, ConsentScope.CLIPBOARD_SHARE,
+            -> true
+            ConsentScope.ALBUM_READ ->
+                AlbumAccessManager(context()).permissionState() ==
+                    AlbumPermissionState.NONE
+            ConsentScope.LOCATION_SHARE ->
+                !hasPermission(Manifest.permission.ACCESS_FINE_LOCATION) &&
+                    !hasPermission(Manifest.permission.ACCESS_COARSE_LOCATION)
+            ConsentScope.APPS_USAGE ->
+                !UsageStatsAppUsageProvider(context(), auditLog)
+                    .hasUsageAccessPermission()
+            else -> false
+        }
+
+    /**
+     * 应用在后台、系统不允许后台启动本功能时挂起会话等待主人
+     * 打开应用（阶段50-4 合规路径，不绕过系统）：
+     * - 不失败、不回 PEER_ERROR；申请方明示「等待对方打开
+     *   应用，打开后自动开始」，最长等 [FOREGROUND_WAIT_MS]；
+     * - 本机发高优先级/全屏通知唤起主人（尊重通知开关，
+     *   提醒没能弹出如实回告申请方）；
+     * - 主人打开应用（ON_START）自动继续开始，不用重新请求；
+     * - 60 秒仍没打开再提醒一次；到期明示双方并结束。
+     * 返回 true 表示已挂起（调用方不要再按失败处理）；
+     * 应用已在前台/会话已开始/已停止时返回 false，
+     * 调用方按原有成功/失败路径走。
+     */
+    private fun parkForForeground(session: Session): Boolean {
+        if (session.outgoing || session.started || session.stopped.get() ||
+            sessions[session.key] !== session
+        ) {
+            return false
+        }
+        if (isAppInForeground()) return false
+        if (session.waitingForForeground) return true
+        val now = System.currentTimeMillis()
+        session.waitingForForeground = true
+        // 截止时刻只定一次：前后台反复横跳不无限续期。
+        if (session.foregroundWaitDeadlineMs <= now) {
+            val ticketDeadline = session.expiresAtMs
+                .takeIf { it > now } ?: Long.MAX_VALUE
+            session.foregroundWaitDeadlineMs =
+                minOf(now + FOREGROUND_WAIT_MS, ticketDeadline)
+        }
+        val title = scopeTitle(session.scope)
+        diag(
+            session, DiagStage.COLLECTING,
+            DiagCode.WAITING_PEER_FOREGROUND,
+            "本机应用在后台，系统不允许后台启动$title，" +
+                "已提醒主人打开应用，打开后自动开始",
+        )
+        audit(
+            session.peerDeviceId, session.scope, AuditAction.REQUESTED,
+            "${title}等待主人打开应用后开始（后台系统限制，未开始采集）",
+        )
+        val presentation = notifyNeedsForeground(session, reminder = false)
+        managerScope.launch {
+            sendWaitingForForeground(session, presentation)
+        }
+        session.foregroundWaitJob?.cancel()
+        session.foregroundWaitJob = managerScope.launch {
+            // 60 秒仍没打开：再提醒一次并刷新申请方等待文案。
+            delay(60_000)
+            if (sessions[session.key] === session &&
+                session.waitingForForeground && !isAppInForeground()
+            ) {
+                val reminded = notifyNeedsForeground(
+                    session, reminder = true,
+                )
+                sendWaitingForForeground(session, reminded)
+            }
+            val remainMs = session.foregroundWaitDeadlineMs -
+                System.currentTimeMillis()
+            if (remainMs > 0) delay(remainMs)
+            if (sessions[session.key] !== session ||
+                !session.waitingForForeground
+            ) {
+                return@launch
+            }
+            session.waitingForForeground = false
+            runCatching {
+                CategoryNotifiers.cancelSharingNeedsForeground(
+                    context(), session.commandId,
+                )
+            }
+            val reason = "对方未在 ${FOREGROUND_WAIT_MS / 60_000} 分钟内" +
+                "打开应用，$title 未开始；请提醒对方打开应用后重新请求"
+            diag(
+                session, DiagStage.FAILED,
+                DiagCode.WAITING_PEER_FOREGROUND, reason,
+            )
+            notice(
+                "${session.peerName}等待查看你的$title，" +
+                    "因应用一直在后台未开始，已超时取消",
+            )
+            audit(
+                session.peerDeviceId, session.scope,
+                AuditAction.REJECTED, "${title}等待打开应用超时，未开始",
+            )
+            runCatching { sendSessionError(session, reason) }
+            stopSharing(session, "等待主人打开应用超时")
+        }
+        return true
+    }
+
+    /** 发等待提醒（同对方同功能节流，防自动请求轰炸主人）。 */
+    private fun notifyNeedsForeground(
+        session: Session,
+        reminder: Boolean,
+    ): CategoryNotifiers.InteropRequestPresentation {
+        val throttleKey = session.peerDeviceId + "|" + session.scope.wireName
+        val now = System.currentTimeMillis()
+        val lastAt = foregroundNotifyAtMs[throttleKey] ?: 0L
+        if (!reminder &&
+            now - lastAt < FOREGROUND_NOTIFY_MIN_INTERVAL_MS
+        ) {
+            // 刚提醒过：不再弹，但如实告诉申请方已提醒过。
+            return CategoryNotifiers.InteropRequestPresentation.HEADS_UP
+        }
+        foregroundNotifyAtMs[throttleKey] = now
+        return runCatching {
+            CategoryNotifiers.notifySharingNeedsForeground(
+                context = context(),
+                commandId = session.commandId,
+                scopeTitle = scopeTitle(session.scope),
+                expiresAtMs = session.foregroundWaitDeadlineMs,
+                reminder = reminder,
+            )
+        }.getOrElse {
+            CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+        }
+    }
+
+    /** 回告申请方：等待对方打开应用（明示状态，不直接失败）。 */
+    private suspend fun sendWaitingForForeground(
+        session: Session,
+        presentation: CategoryNotifiers.InteropRequestPresentation,
+    ) {
+        val title = scopeTitle(session.scope)
+        val text = when (presentation) {
+            CategoryNotifiers.InteropRequestPresentation
+                .FULL_SCREEN_INTENT,
+            CategoryNotifiers.InteropRequestPresentation.HEADS_UP,
+            ->
+                "对方应用在后台，已提醒对方打开应用；按系统规则" +
+                    "打开后才能开始$title，打开后自动开始，" +
+                    "请稍候（最长等约 ${FOREGROUND_WAIT_MS / 60_000} 分钟）"
+            CategoryNotifiers.InteropRequestPresentation
+                .SUPPRESSED_BY_SETTING ->
+                "对方应用在后台，且对方关了互通提醒、提醒没能弹出；" +
+                    "请提醒对方打开应用，打开后自动开始$title"
+            CategoryNotifiers.InteropRequestPresentation
+                .NO_NOTIFICATION_PERMISSION ->
+                "对方应用在后台，且对方没给通知权限、提醒没能弹出；" +
+                    "请提醒对方打开应用，打开后自动开始$title"
+            else ->
+                "对方应用在后台，提醒可能没弹出；" +
+                    "请提醒对方打开应用，打开后自动开始$title"
+        }
+        sendSessionData(
+            session,
+            SessionDataMessage(
+                kind = "session.waiting-foreground",
+                sessionKey = session.commandId,
+                text = text,
+            ),
+            quiet = true,
+        )
+    }
+
+    /**
+     * 主人打开应用（ON_START）：挂起等待的会话自动继续开始，
+     * 不用对方重新请求。等窗口真正可见再启动前台服务/系统
+     * 弹窗；期间又切后台则重新挂起（截止时刻不续期）。
+     */
+    private fun resumeWaitingForForegroundSessions() {
+        val waiting = sessions.values.filter {
+            !it.outgoing && it.waitingForForeground && !it.stopped.get()
+        }
+        if (waiting.isEmpty()) return
+        managerScope.launch {
+            delay(350)
+            for (session in waiting) {
+                if (sessions[session.key] !== session ||
+                    !session.waitingForForeground || session.stopped.get()
+                ) {
+                    continue
+                }
+                if (!isAppInForeground()) continue
+                session.waitingForForeground = false
+                session.foregroundWaitJob?.cancel()
+                session.foregroundWaitJob = null
+                runCatching {
+                    CategoryNotifiers.cancelSharingNeedsForeground(
+                        context(), session.commandId,
+                    )
+                }
+                session.lastViewerSeenMs = System.currentTimeMillis()
+                diag(
+                    session, DiagStage.COLLECTING,
+                    detail = "主人已打开应用，正在自动开始" +
+                        scopeTitle(session.scope),
+                )
+                audit(
+                    session.peerDeviceId, session.scope,
+                    AuditAction.STARTED,
+                    "主人打开应用，自动开始${scopeTitle(session.scope)}",
+                )
+                managerScope.launch {
+                    sendSessionData(
+                        session,
+                        SessionDataMessage(
+                            kind = "session.foreground-resumed",
+                            sessionKey = session.commandId,
+                            text = "对方已打开应用，正在自动开始" +
+                                scopeTitle(session.scope) + "…",
+                        ),
+                        quiet = true,
+                    )
+                }
+                startSharingSessionGuarded(session)
+            }
         }
     }
 
@@ -3441,6 +3724,18 @@ object InteropSessionManager {
     // ---------------------------------------------------------------- 共享方会话
 
     private suspend fun startSharingSession(session: Session) {
+        // 阶段50-4 前台门禁：常设授权免弹后应用在后台时，
+        // 摄像头/麦克风/屏幕/剪贴板（及缺权限的相册/位置/
+        // 应用情况）不能后台硬启动——旧实现直接 startForeground
+        // Service 被系统拒绝后回 PEER_ERROR 打死会话，或把系统
+        // 弹窗挂在后台界面上永远不出现。现挂起等待主人打开
+        // 应用（全屏/高优先级通知唤起），回前台自动继续；
+        // 申请方明示等待状态，不直接失败。
+        if (needsForegroundToStart(session) &&
+            parkForForeground(session)
+        ) {
+            return
+        }
         diag(
             session, DiagStage.COLLECTING,
             detail = "本机开始采集${scopeTitle(session.scope)}",
@@ -3819,6 +4114,9 @@ object InteropSessionManager {
             controller.start(session.peerDeviceId, facing, ticket)
         }.getOrElse { error -> Result.failure(error) }
         if (result.isFailure) {
+            // 竞态：门禁时还在前台、启动瞬间切了后台被系统
+            // 拒绝——转挂起等待打开应用，不直接失败。
+            if (parkForForeground(session)) return
             val reason = result.exceptionOrNull()?.message ?: "摄像头启动失败"
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
             notice("$reason（已通知对方）")
@@ -3858,6 +4156,12 @@ object InteropSessionManager {
             return
         }
         if (!cameraForegroundReady) {
+            // 先摘控制器再挂起：回前台重试时 startCameraSharing
+            // 的防重入守卫才不会把重试挡掉。
+            runCatching {
+                cameraControllers.remove(session.key)?.stop("等待打开应用")
+            }
+            if (parkForForeground(session)) return
             val reason = "摄像头共享启动被系统拒绝" +
                 "（请保持应用在前台、确认摄像头权限已允许后重新请求）"
             CrashLog.note("摄像头前台服务未就绪，未开 Camera2")
@@ -3912,6 +4216,7 @@ object InteropSessionManager {
             controller.start(session.peerDeviceId, ticket)
         }.getOrElse { error -> Result.failure(error) }
         if (result.isFailure) {
+            if (parkForForeground(session)) return
             val reason = result.exceptionOrNull()?.message ?: "麦克风启动失败"
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
             notice("$reason（已通知对方）")
@@ -3946,6 +4251,10 @@ object InteropSessionManager {
             return
         }
         if (!foregroundReady) {
+            runCatching {
+                micControllers.remove(session.key)?.stop("等待打开应用")
+            }
+            if (parkForForeground(session)) return
             val reason = "麦克风共享启动被系统拒绝" +
                 "（请保持应用在前台、确认麦克风权限已允许后重新请求）"
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
@@ -4492,10 +4801,41 @@ object InteropSessionManager {
                 )
             }
         }
+        // 阶段50-4 位置停滞根因：本函数跑在 managerScope
+        // （Dispatchers.Default，无 Looper 线程）上，旧实现
+        // requestLocationUpdates 不传 Looper，系统因当前线程
+        // 没有 Looper 直接抛错，又被 runCatching 静默吞掉——
+        // 实时定位监听从未注册成功，只剩 lastKnown 每 10 秒
+        // 重发同一份旧位置，年龄一路涨到几千秒。现显式传
+        // 主线程 Looper 注册，并核对注册结果：全失败明示
+        // 双方，不再假装在定位。
+        var registeredProviders = 0
         for (provider in providers) {
-            runCatching {
+            val registered = runCatching {
                 @Suppress("MissingPermission")
-                manager.requestLocationUpdates(provider, 5_000L, 0f, listener)
+                manager.requestLocationUpdates(
+                    provider, 5_000L, 0f, listener,
+                    Looper.getMainLooper(),
+                )
+            }.isSuccess
+            if (registered) registeredProviders += 1
+        }
+        if (providers.isNotEmpty() && registeredProviders == 0) {
+            diag(
+                session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
+                "本机定位监听启动失败，实时位置无法更新" +
+                    "（请检查定位权限与定位开关后重新请求）",
+            )
+            managerScope.launch {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "location.unavailable",
+                        sessionKey = session.commandId,
+                        text = "对方手机定位监听启动失败，实时位置" +
+                            "无法更新，请对方检查定位权限与开关",
+                    ),
+                )
             }
         }
         // 立即发一次最近位置（标明时刻，对方界面显示「x 秒前」），
@@ -4520,12 +4860,39 @@ object InteropSessionManager {
                     ),
                 )
             }
+            var staleNotifiedForMs = 0L
             while (sessions[session.key] === session &&
                 System.currentTimeMillis() < session.expiresAtMs
             ) {
                 delay(10_000)
                 val latest = session.lastLocation ?: continue
                 sendLocation(session, latest)
+                // 位置超过 2 分钟没新样本（后台被系统限流/
+                // 信号弱/进程被冻）：明示对方这是最后位置，
+                // 不让同一份旧位置每 10 秒重发冒充实时。
+                // 每个旧样本只提醒一次，新样本到达自动解除。
+                if (latest.ageSeconds() > 120 &&
+                    staleNotifiedForMs != latest.capturedAtMs
+                ) {
+                    staleNotifiedForMs = latest.capturedAtMs
+                    diag(
+                        session, DiagStage.COLLECTING, DiagCode.NO_FIX,
+                        "本机位置已 ${latest.ageSeconds()} 秒没更新" +
+                            "（后台限流或定位信号弱），对方看到的" +
+                            "是最后位置",
+                    )
+                    sendSessionData(
+                        session,
+                        SessionDataMessage(
+                            kind = "location.unavailable",
+                            sessionKey = session.commandId,
+                            text = "对方位置已超过 2 分钟没更新" +
+                                "（对方可能在后台或定位信号弱），" +
+                                "地图显示的是最后位置",
+                        ),
+                        quiet = true,
+                    )
+                }
             }
         }
         audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始位置共享")
@@ -5093,6 +5460,31 @@ object InteropSessionManager {
                     session.pendingScreenshot = null
                     session.pendingScreenshotCipher = null
                     stopSharing(session, "截屏完成")
+                }
+            }
+            "session.waiting-foreground" -> {
+                // 对方已授权但应用在后台，系统不允许后台开始：
+                // 明示等待对方打开应用（打开后自动开始），
+                // 不打成失败、不停会话（阶段50-4）。
+                if (session.outgoing) {
+                    setOutgoingDiag(
+                        session.key, DiagStage.COLLECTING,
+                        DiagCode.WAITING_PEER_FOREGROUND, message.text,
+                    )
+                    updateOutgoing(session.key) {
+                        it.copy(detail = message.text)
+                    }
+                }
+            }
+            "session.foreground-resumed" -> {
+                if (session.outgoing) {
+                    setOutgoingDiag(
+                        session.key, DiagStage.COLLECTING,
+                        detail = message.text,
+                    )
+                    updateOutgoing(session.key) {
+                        it.copy(detail = message.text)
+                    }
                 }
             }
             "error" -> {
@@ -6549,6 +6941,9 @@ object InteropSessionManager {
                                 backgroundAutoStopJob?.cancel()
                                 backgroundAutoStopJob = null
                                 backgroundSinceMs = 0L
+                                // 阶段50-4：主人打开应用，挂起等待
+                                // 的已授权共享自动继续开始。
+                                resumeWaitingForForegroundSessions()
                                 if (enabled) {
                                     ensurePresenceSignaling()
                                     managerScope.launch {
@@ -6616,7 +7011,11 @@ object InteropSessionManager {
             } else {
                 // 尚未同意的入站请求不是正在进行的共享，
                 // 留给请求有效期与再次提醒处理，不在此拒绝。
-                session.approvedAtMs > 0L
+                // 等待主人打开应用的已授权会话同理：还没开始
+                // 采集，等待本身就是后台状态，由它自己的
+                // 5 分钟等待上限治理，不被 2 分钟误杀。
+                session.approvedAtMs > 0L &&
+                    !session.waitingForForeground
             }
         }
         if (targets.isEmpty()) return
@@ -7179,6 +7578,15 @@ object InteropSessionManager {
         runCatching { session.ackTimeoutJob?.cancel() }
         runCatching { session.viewerHeartbeatJob?.cancel() }
         runCatching { session.grantResendJob?.cancel() }
+        runCatching { session.foregroundWaitJob?.cancel() }
+        if (session.waitingForForeground) {
+            session.waitingForForeground = false
+            runCatching {
+                CategoryNotifiers.cancelSharingNeedsForeground(
+                    context(), session.commandId,
+                )
+            }
+        }
         runCatching { stopClipboardListener(session) }
         runCatching { stopLocationUpdates(session) }
         when (session.scope) {

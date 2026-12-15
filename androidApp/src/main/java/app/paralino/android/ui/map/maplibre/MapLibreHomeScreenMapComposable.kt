@@ -304,12 +304,14 @@ fun HomeScreenMapLibreMapComposable(
             onMapLoadTimeout = {
                 // 探活已通只是 Idle 没等到：按已加载处理，不误报
                 // 「地图还没加载出来」，定位居中也不干等。
-                if (tileFallback.onLoadTimeout()) {
+                if (tileFallback.onLoadTimeout(tileFallback.loadTimeoutMs())) {
                     isMapLoaded = true
                 }
             },
             loadAttemptKey = tileFallback.effectiveLayer.name +
                 tileFallback.source.name + reloadNonce + trafficTimestampMs,
+            // 谷歌慢源延长 Idle 超时，加载中不误报失败。
+            loadTimeoutMs = tileFallback.loadTimeoutMs(),
             onMapAttributionExpanded = {
                 onMainEvent(MapHomeScreenUiEvent.OnMapAttributionExpanded(it))
             }

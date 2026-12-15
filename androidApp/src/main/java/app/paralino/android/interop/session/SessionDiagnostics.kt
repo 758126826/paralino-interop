@@ -80,6 +80,9 @@ object DiagCode {
     /** 前台服务启动被系统拒绝（后台限制/权限）。 */
     const val SERVICE_START_FAILED = "SERVICE_START_FAILED"
 
+    /** 对方应用在后台，系统不允许后台启动共享，已提醒对方打开应用等待自动开始。 */
+    const val WAITING_PEER_FOREGROUND = "WAITING_PEER_FOREGROUND"
+
     /** 观看端渲染器初始化失败。 */
     const val RENDER_FAILED = "RENDER_FAILED"
 }

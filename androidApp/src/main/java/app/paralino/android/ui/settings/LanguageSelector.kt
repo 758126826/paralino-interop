@@ -26,6 +26,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.res.stringResource
+import app.paralino.android.R
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.paralino.android.utils.AppLanguage
@@ -42,9 +44,9 @@ import app.paralino.core.ui.theme.AppColors
  *
  * 按钮文案用多语种并列（语言 / Language），任何当前语言下
  * 都能认出这是改语言的地方；列表每种语言用其本名展示。
- * 诚实边界：原界面字符串随语言切换；法律告知与引导页正文
- * 目前为中文硬编码，切换语言后这两页正文暂不翻译（待全量
- * 翻译），其余界面立即按所选语言显示。
+ * 法律告知与引导页正文已接 strings_mylove.xml（中文/英文），
+ * 切换后这两页正文随资源真切换；选其他语言时这两页回退
+ * 英文，原界面按所选语言的 moko 翻译显示。
  */
 @Composable
 fun LanguageSelectorButton(modifier: Modifier = Modifier) {
@@ -94,7 +96,7 @@ fun LanguagePickerDialog(
 ) {
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text(text = "选择语言 / Select language") },
+        title = { Text(text = stringResource(R.string.mylove_language_select)) },
         text = {
             Column(
                 modifier = Modifier
@@ -125,7 +127,7 @@ fun LanguagePickerDialog(
         confirmButton = {},
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text(text = "取消 / Cancel")
+                Text(text = stringResource(R.string.mylove_cancel))
             }
         },
     )

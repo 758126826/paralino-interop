@@ -181,6 +181,30 @@ class AmapMapStyleTest {
         )
     }
 
+    @Test fun googleLoadTimeoutExceedsProbeTimeout() {
+        // 谷歌慢源：Idle 上限 25 秒必须大于探活 12 秒，加载中
+        // 不提前超时误报失败；高德源保持 10 秒尽快切备用。
+        assertEquals(
+            25_000L,
+            AmapMapStyle.loadTimeoutMs(
+                MapLayer.GOOGLE_SATELLITE,
+                TileSource.PRIMARY,
+            ),
+        )
+        assertEquals(
+            25_000L,
+            AmapMapStyle.loadTimeoutMs(MapLayer.SATELLITE, TileSource.BACKUP),
+        )
+        assertEquals(
+            10_000L,
+            AmapMapStyle.loadTimeoutMs(MapLayer.SATELLITE, TileSource.PRIMARY),
+        )
+        assertEquals(
+            10_000L,
+            AmapMapStyle.loadTimeoutMs(MapLayer.STANDARD, TileSource.BACKUP),
+        )
+    }
+
     @Test fun defaultLayerIsAmapSatellite() {
         assertEquals(MapLayer.SATELLITE, MapLayer.fromStorage(null))
         assertEquals(MapLayer.SATELLITE, MapLayer.fromStorage("unknown"))

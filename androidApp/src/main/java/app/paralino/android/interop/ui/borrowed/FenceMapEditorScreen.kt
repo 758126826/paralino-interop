@@ -740,10 +740,12 @@ private fun FenceMapEditorScreen(
                 },
                 onMapAttributionExpanded = {},
                 onMapLoadTimeout = {
-                    if (tileFallback.onLoadTimeout()) mapLoaded = true
+                    if (tileFallback.onLoadTimeout(tileFallback.loadTimeoutMs())) mapLoaded = true
                 },
                 loadAttemptKey = tileFallback.effectiveLayer.name +
                     tileFallback.source.name + reloadNonce + trafficTimestampMs,
+                // 谷歌慢源延长 Idle 超时，加载中不误报失败。
+                loadTimeoutMs = tileFallback.loadTimeoutMs(),
             )
 
             // 手指描画层：描画模式下盖住地图接管拖动，屏幕点反算经纬度。

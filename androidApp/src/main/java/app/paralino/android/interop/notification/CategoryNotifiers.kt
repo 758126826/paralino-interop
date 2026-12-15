@@ -184,6 +184,84 @@ object CategoryNotifiers {
     }
 
     /**
+     * 已授权共享因应用在后台被系统拦下、请主人打开应用的提醒
+     * （阶段50-4）：常设授权免弹不等于能后台启动——Android 12+
+     * 后台启动前台服务受限，Android 14+ 摄像头/麦克风「使用期间」
+     * 权限在应用不可见时也不能开采集，屏幕/截屏更要主人亲手点
+     * 系统确认。这些都不能、也不绕过：发高优先级提醒（有全屏
+     * 通知权限时挂 fullScreenIntent，锁屏/息屏由系统拉起应用；
+     * 解锁用其他软件时系统改横幅），主人打开应用后会话自动
+     * 继续开始，不用对方重新请求。标题保持通用（锁屏可见），
+     * 功能名只写正文（VISIBILITY_PRIVATE 锁屏不露）。
+     * 尊重互通请求通知开关与系统通知权限：关了/没权限就如实
+     * 返回呈现方式，调用方回告申请方提醒没能弹出。
+     * [expiresAtMs] 为等待截止时刻，到期自动撤通知。
+     */
+    fun notifySharingNeedsForeground(
+        context: Context,
+        commandId: String,
+        scopeTitle: String,
+        expiresAtMs: Long,
+        reminder: Boolean = false,
+    ): InteropRequestPresentation {
+        if (!NotificationChannelPrefs.isEnabled(
+                context, NotificationCategory.INTEROP_REQUEST,
+            )
+        ) {
+            return InteropRequestPresentation.SUPPRESSED_BY_SETTING
+        }
+        if (!hasNotificationPermission(context)) {
+            return InteropRequestPresentation.NO_NOTIFICATION_PERMISSION
+        }
+        val timeoutMs = (expiresAtMs - System.currentTimeMillis())
+            .coerceAtLeast(1_000L)
+        val fullScreen = canUseFullScreenIntent(context)
+        val shown = show(
+            context = context,
+            channelId = CHANNEL_INTEROP_REQUEST,
+            channelName = "互通请求提醒",
+            channelDescription = "对方发起互通请求时提醒确认；" +
+                "同意前不会开始任何共享，可在通知设置逐项关闭",
+            notificationId = sharingNeedsForegroundNotificationId(commandId),
+            title = if (reminder) {
+                "互通共享 · 还在等你打开应用"
+            } else {
+                "互通共享 · 请打开应用开始"
+            },
+            body = "对方正在等待查看你的$scopeTitle。" +
+                "按系统规则，应用在后台时不能开始这类共享；" +
+                "打开 My Love 后会自动开始，不打开将超时取消",
+            timeoutMs = timeoutMs,
+            fullScreenIntent = fullScreen,
+            alertingChannel = true,
+        )
+        if (!shown) return InteropRequestPresentation.SHOW_FAILED
+        val importance = interopRequestChannelImportance(context)
+        if (importance != null &&
+            importance < NotificationManager.IMPORTANCE_HIGH
+        ) {
+            return InteropRequestPresentation.CHANNEL_LOW_IMPORTANCE
+        }
+        return if (fullScreen) {
+            InteropRequestPresentation.FULL_SCREEN_INTENT
+        } else {
+            InteropRequestPresentation.HEADS_UP
+        }
+    }
+
+    /** 主人已打开应用自动继续/会话已结束时撤掉等待提醒。 */
+    fun cancelSharingNeedsForeground(context: Context, commandId: String) {
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager ?: return
+        manager.cancel(sharingNeedsForegroundNotificationId(commandId))
+    }
+
+    private fun sharingNeedsForegroundNotificationId(
+        commandId: String,
+    ): Int = ("sharing_foreground_" + commandId).hashCode()
+
+    /**
      * 后台满 2 分钟自动关闭共享的系统通知（阶段46-B）：
      * 应用在后台时应用内提示看不到，靠系统通知告知已关闭、
      * 不会自动恢复。尊重互通请求通知开关（关了不弹，应用内

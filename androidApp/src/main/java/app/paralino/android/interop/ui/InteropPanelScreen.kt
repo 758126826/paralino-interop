@@ -569,7 +569,9 @@ fun InteropPanelScreen(
             Text(
                 text = "互惠共享：对方点一次「同意」即开通全部功能并允许保存，" +
                     "同时也有权查看你的全部已授权功能，之后双方不再逐项弹窗；" +
-                    "粉红图标 = 已授权。共享设置可逐项关闭，关后对方不能看该项。",
+                    "粉红图标 = 已授权。不想被对方查看某些内容，可在「设置 → " +
+                    "长期授权管理」或共享设置里的「互通开关」逐项关闭" +
+                    "对应功能，关后对方立即不能再看该项。",
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),

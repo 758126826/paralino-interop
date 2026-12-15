@@ -41,6 +41,8 @@ import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.iconPainter
 import app.paralino.android.interop.ui.parity.MoreSection
 import app.paralino.android.interop.ui.parity.MoreSettingsGridBox
+import app.paralino.android.interop.ui.vault.VaultEntryCard
+import app.paralino.android.interop.ui.vault.VaultFullScreenDialog
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -84,6 +86,8 @@ fun HomeFeatureGrid(
 ) {
     // 游客拦截提示（被点功能名），null 不弹窗。
     var guestBlockedLabel by remember { mutableStateOf<String?>(null) }
+    // 保险库入口（功能框与设置宫格之间）：全屏打开，先过应用锁。
+    var showVault by remember { mutableStateOf(false) }
 
     Column(
         modifier = modifier
@@ -148,6 +152,17 @@ fun HomeFeatureGrid(
                 }
             }
         }
+        // 保险库明显入口：功能框与设置宫格之间整行卡，存完
+        // 录制/截屏/相册不用再去设置里翻；游客先拦截注册/登录。
+        VaultEntryCard(
+            onClick = {
+                if (isGuest) {
+                    guestBlockedLabel = "保险库"
+                } else {
+                    showVault = true
+                }
+            },
+        )
         // 设置项目宫格：功能框正下方，同一组件与「更多功能」
         // 目录页一致；游客与功能项一样先拦截注册/登录。
         MoreSettingsGridBox(
@@ -160,6 +175,10 @@ fun HomeFeatureGrid(
                 }
             },
         )
+    }
+
+    if (showVault) {
+        VaultFullScreenDialog(onDismiss = { showVault = false })
     }
 
     guestBlockedLabel?.let { label ->

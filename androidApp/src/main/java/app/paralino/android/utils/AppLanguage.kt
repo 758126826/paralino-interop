@@ -1,6 +1,9 @@
 package app.paralino.android.utils
 
+import android.app.Activity
 import android.content.Context
+import android.content.ContextWrapper
+import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
 
@@ -27,6 +30,10 @@ import androidx.core.os.LocaleListCompat
  * 某条字符串在 zh 里缺失时，Android 资源系统回退 base（英文），
  * 不会崩溃、也不会空白。注意：androidApp 的 localeFilters 必须包含
  * "zh"，否则 zh 资源会被打包过滤掉（已加入）。
+ * My Love 自有界面（法律/引导/设置顶部卡片/互通关闭说明）文案在
+ * androidApp 的 strings_mylove.xml（base 英文 + values-zh 中文），
+ * 切换后随资源真切换；其余语言下这部分回退英文，原界面走 moko
+ * 对应语言翻译。
  */
 enum class AppLanguage(val tag: String?, val label: String) {
     ZH_CN(tag = "zh-CN", label = "简体中文"),
@@ -55,7 +62,7 @@ enum class AppLanguage(val tag: String?, val label: String) {
     SV(tag = "sv", label = "Svenska"),
     TR(tag = "tr", label = "Türkçe"),
     UK(tag = "uk", label = "Українська"),
-    SYSTEM(tag = null, label = "跟随系统"),
+    SYSTEM(tag = null, label = "跟随系统 / Follow system"),
 }
 
 object AppLanguageManager {
@@ -64,19 +71,61 @@ object AppLanguageManager {
     private const val KEY_LANGUAGE = "language_tag"
     private const val VALUE_SYSTEM = "system"
 
-    /** AppClass.onCreate 早期调用：无记录时默认中文。 */
+    /**
+     * AppClass.onCreate 早期调用：无记录时默认中文；有记录时
+     * 校验 AppCompat/系统实际 locale 与记录是否一致，不一致
+     * 时按下列口径修复，避免「选了语言、重建/重启后又变回
+     * 原样」（旧版只在无记录时写一次，AppCompat 存储丢失或
+     * 未生效后永不补写，是切换看似无效的原因之一）：
+     * - AppCompat locale 为空但记录是非系统语言：存储丢失，
+     *   按记录重新应用；
+     * - Android 12 及以下不一致：系统设置改不了 per-app
+     *   语言，只可能是未生效，按记录重新应用；
+     * - Android 13+ 不一致且非空：视为用户在系统设置里改的，
+     *   尊重系统并把记录同步为系统选择，不覆盖。
+     */
     fun applyDefaultIfNeeded(context: Context) {
         val prefs = prefs(context)
         if (!prefs.contains(KEY_LANGUAGE)) {
             set(context, AppLanguage.ZH_CN)
+            return
+        }
+        val saved = savedLanguage(context)
+        val applied = appliedLanguage()
+        if (applied == saved) return
+        // 跟随系统且实际为空 = 已生效，不必每次启动重写。
+        if (saved == AppLanguage.SYSTEM && applied == null) return
+        if (applied == null || Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) {
+            set(context, saved)
+        } else {
+            // Android 13+ 系统设置改过：同步记录，不覆盖系统。
+            prefs.edit()
+                .putString(KEY_LANGUAGE, applied.tag ?: VALUE_SYSTEM)
+                .commit()
         }
     }
 
-    /** 设置页改选时调用：持久化 + 立即生效（AppCompat 会重建 Activity）。 */
+    /**
+     * 改选时调用：同步落盘（commit，防重建/杀进程丢选择）+
+     * 立即生效。setApplicationLocales 本应触发 Activity 重建，
+     * 但个别机型/系统版本下重建不发生、界面停留在旧语言
+     * （用户实测「切换无效」）；故选择确有变化且当前在
+     * Activity 内时显式 recreate 兜底，资源按新 locale
+     * 重新加载。法律勾选/引导页码为 rememberSaveable，
+     * 重建不丢。系统已重建时对旧实例再 recreate 无副作用。
+     */
     fun set(context: Context, language: AppLanguage) {
+        // 以实际生效 locale 判断变化：记录与实际不一致时
+        // （旧版未生效），重选同一语言也要重建才看得见效果。
+        val applied = appliedLanguage()
+        val changed = if (language == AppLanguage.SYSTEM) {
+            applied != null
+        } else {
+            applied != language
+        }
         prefs(context).edit()
             .putString(KEY_LANGUAGE, language.tag ?: VALUE_SYSTEM)
-            .apply()
+            .commit()
         AppCompatDelegate.setApplicationLocales(
             if (language.tag == null) {
                 LocaleListCompat.getEmptyLocaleList()
@@ -84,26 +133,50 @@ object AppLanguageManager {
                 LocaleListCompat.forLanguageTags(language.tag)
             }
         )
+        if (changed) {
+            context.findActivity()?.recreate()
+        }
     }
 
     /**
-     * 当前生效选择（设置页展示用）。
-     * 以 AppCompat/系统实际 locale 为准（用户可能在系统设置里改过），
-     * 备份仅用于区分「未设置」与「跟随系统」。
+     * 当前生效选择（展示用）：以 AppCompat/系统实际 locale
+     * 为准；实际为空时回退到落盘记录（旧版此处误报「跟随
+     * 系统」，与用户实际选择不符），无记录才默认中文。
      */
     fun current(context: Context): AppLanguage {
-        val locales = AppCompatDelegate.getApplicationLocales()
-        if (locales.isEmpty) {
-            return if (prefs(context).contains(KEY_LANGUAGE)) {
-                AppLanguage.SYSTEM
-            } else {
-                AppLanguage.ZH_CN
-            }
+        appliedLanguage()?.let { return it }
+        return if (prefs(context).contains(KEY_LANGUAGE)) {
+            savedLanguage(context)
+        } else {
+            AppLanguage.ZH_CN
         }
-        val language = locales[0]?.language
+    }
+
+    /** AppCompat/系统实际 locale 对应的选择；空列表返回 null。 */
+    private fun appliedLanguage(): AppLanguage? {
+        val locales = AppCompatDelegate.getApplicationLocales()
+        if (locales.isEmpty) return null
+        val language = locales[0]?.language ?: return null
         return AppLanguage.entries.firstOrNull {
             it.tag?.substringBefore('-') == language
-        } ?: AppLanguage.SYSTEM
+        }
+    }
+
+    /** 落盘记录的选择；记录损坏/未知时回退中文默认。 */
+    private fun savedLanguage(context: Context): AppLanguage {
+        val tag = prefs(context).getString(KEY_LANGUAGE, null)
+        if (tag == VALUE_SYSTEM) return AppLanguage.SYSTEM
+        return AppLanguage.entries.firstOrNull { it.tag == tag }
+            ?: AppLanguage.ZH_CN
+    }
+
+    private fun Context.findActivity(): Activity? {
+        var ctx: Context? = this
+        while (ctx is ContextWrapper) {
+            if (ctx is Activity) return ctx
+            ctx = ctx.baseContext
+        }
+        return null
     }
 
     private fun prefs(context: Context) =

@@ -51,12 +51,18 @@ import kotlinx.coroutines.withContext
 import app.paralino.android.interop.applock.UnlockMethod as CoreUnlockMethod
 
 /**
- * 保险库宿主（设置入口）：应用锁门禁 → 列表 → 详情（图片解密显示/删除/导出分享）。
+ * 保险库宿主（主页/设置页顶部/保存成功直达共用）：应用锁门禁
+ * → 列表 → 详情（图片解密显示/删除/导出分享）。
+ * [initialType] 非空时打开即选中该分类（保存成功直达）。
  * 保存路径与 InteropSessionManager 一致：FileVaultRepository + KeystoreVaultCrypto
  * （IV 修复后：系统生成 IV），同一 filesDir/interop-vault 目录。
  */
 @Composable
-fun VaultHostScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
+fun VaultHostScreen(
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    initialType: VaultItemType? = null,
+) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val auditLog = remember {
@@ -146,7 +152,9 @@ fun VaultHostScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
     var items by remember { mutableStateOf<List<VaultItem>>(emptyList()) }
     var usedBytes by remember { mutableStateOf(0L) }
     var search by remember { mutableStateOf("") }
-    var selectedType by remember { mutableStateOf<VaultItemType?>(null) }
+    var selectedType by remember(initialType) {
+        mutableStateOf(initialType)
+    }
     var selectedPeer by remember { mutableStateOf<String?>(null) }
     var detail by remember { mutableStateOf<VaultItem?>(null) }
     var detailBytes by remember { mutableStateOf<ByteArray?>(null) }
