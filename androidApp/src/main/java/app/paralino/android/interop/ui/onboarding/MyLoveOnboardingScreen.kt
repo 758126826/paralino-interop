@@ -47,15 +47,15 @@ import app.paralino.core.ui.components.BaseOnboardingScreen
 import app.paralino.core.ui.theme.AppColors
 
 /**
- * My Love 功能说明页：6 页中文说明，复用分页说明骨架
+ * My Love 详细操作引导页：8 页中文说明，复用分页说明骨架
  * （[BaseOnboardingScreen] + [BaseOnboardingHeaderContent]，
  * 顶部双心品牌图标 + 「My Love」），白玉底、嫩粉/嫩红点缀、
  * 深玫红主按钮（主题色）。每页上半部为大插图（Compose Canvas
  * 自绘矢量场景，无图片资源），文案全部为 My Love 自己的功能
  * 口径；引导页不提价格。
  *
- * 展示时机由调用方决定：首次打开未看过时主门控先展示本页；
- * 主壳「功能说明」与设置/关于可随时重看。看完最后一页或点
+ * 展示时机由调用方决定：法律告知同意后，当前详细版未看过
+ * 时主门控展示一次；设置/关于可随时重看。看完最后一页或点
  * 「跳过」都会写入已看标记（[OnboardingSeenStore]），之后不
  * 再自动展示；中途杀进程未看完，下次打开仍会先展示。
  */
@@ -90,8 +90,8 @@ fun MyLoveOnboardingScreen(
         info = page.info,
         buttonText = page.buttonText,
         skipButtonText = "跳过",
-        contentSizeRatio = 0.30f,
-        minHeaderSize = 460.dp,
+        contentSizeRatio = 0.42f,
+        minHeaderSize = 390.dp,
         onSkip = if (isLastPage) null else finish,
         onNext = {
             if (isLastPage) {
@@ -137,9 +137,10 @@ fun MyLoveOnboardingScreen(
 }
 
 /**
- * 6 页文案（中文默认）：①欢迎与位置共享 ②互通必须同意
- * ③分档使用（截屏完整显示） ④隐私与打码 ⑤邀请好友与免费功能
- * ⑥开始使用。引导页不提价格。
+ * 8 页详细操作流程（中文默认）：注册登录、建群加好友、
+ * 位置地图、发起功能、首次同意、查看内容、安全提醒、
+ * 保险库与设置。插图为自绘场景，不使用原作者品牌图片；
+ * 每页按 1、2、3 写清点哪里、对方要做什么、怎样停止。
  */
 private enum class MyLoveOnboardingPage(
     val tag: String,
@@ -147,55 +148,87 @@ private enum class MyLoveOnboardingPage(
     val info: String,
     val buttonText: String,
     val chips: List<String>,
+    val scene: Int,
 ) {
-    WELCOME(
-        tag = "位置共享",
-        title = "欢迎使用 My Love",
-        info = "和家人互相确认后，就能在地图上看到彼此的位置。" +
-            "地图用的是高德地图，国内直接打开就能用，不用翻墙。",
+    START(
+        tag = "第 1 步 · 注册登录",
+        title = "先注册或登录",
+        info = "1. 优先用邮箱注册：填邮箱，点获取验证码，再填邮箱收到的 6 位数字和密码。\n" +
+            "2. 也可以切换手机号注册，手机号不需要验证码。\n" +
+            "3. 只想先看看可点游客进入，但建群、加好友和共享前必须注册登录。",
         buttonText = "下一步",
-        chips = listOf("高德地图", "国内直连", "互相确认"),
+        chips = listOf("邮箱优先", "记住密码", "游客先看"),
+        scene = 5,
+    ),
+    GROUP(
+        tag = "第 2 步 · 建群加好友",
+        title = "先把家人加进来",
+        info = "1. 进群组页点创建新群组，把邀请码发给家人；家人点加入群组填邀请码。\n" +
+            "2. 也可以点好友，搜索对方注册用的手机号或邮箱，发送申请。\n" +
+            "3. 对方同意后，就能从群成员或好友里选择这个人。",
+        buttonText = "下一步",
+        chips = listOf("创建群组", "邀请码", "搜索好友"),
+        scene = 4,
+    ),
+    LOCATION(
+        tag = "第 3 步 · 位置地图",
+        title = "在地图上看位置",
+        info = "1. 回地图主页，点我的位置可回到自己所在处。\n" +
+            "2. 点图层可切换标准、卫星、谷歌、路况地图。\n" +
+            "3. 对方同意共享位置后，地图会出现对方小人；点导航可跳高德地图找他。",
+        buttonText = "下一步",
+        chips = listOf("我的位置", "切换图层", "一键导航"),
+        scene = 0,
+    ),
+    REQUEST(
+        tag = "第 4 步 · 发起功能",
+        title = "点功能，再选人",
+        info = "1. 在创建新群组下方找到功能项目：位置、相册、截屏、实时屏幕、摄像头、麦克风等。\n" +
+            "2. 点要用的功能，再点家人或好友，申请会直接发过去。\n" +
+            "3. 图标变深表示正在使用；退出查看页会自动停止共享。",
+        buttonText = "下一步",
+        chips = listOf("点功能", "选家人", "退出即停"),
+        scene = 1,
     ),
     CONSENT(
-        tag = "互通同意",
-        title = "先同意，再互通",
-        info = "相册、屏幕、摄像头、麦克风这些互通功能，必须对方" +
-            "同意才能查看。对方随时可以停止，停止后立刻断开。",
+        tag = "第 5 步 · 对方同意",
+        title = "第一次要对方同意",
+        info = "1. 对方手机会弹窗或通知，点同意后全部功能和保存权限一次开通，以后不再反复弹窗。\n" +
+            "2. 不想开的项目，去设置里的共享设置逐项关闭；关闭后对方不能再看该项。\n" +
+            "3. 屏幕共享时安卓还会弹系统确认，这是系统规定，必须由手机主人点。",
         buttonText = "下一步",
-        chips = listOf("相册", "屏幕", "摄像头", "麦克风"),
+        chips = listOf("一次同意", "逐项关闭", "系统确认"),
+        scene = 1,
     ),
-    FREE_CAPTURE(
-        tag = "分档使用",
-        title = "先免费用起来",
-        info = "对方同意后，截屏完整显示，摄像头和屏幕流畅档；" +
-            "相册解锁完整功能后显示全部照片，同样要对方同意。",
+    VIEW(
+        tag = "第 6 步 · 查看内容",
+        title = "相册屏幕这样看",
+        info = "1. 相册点照片可全屏，左右滑换照片，上下滑退出，双指可放大。\n" +
+            "2. 实时屏幕和摄像头下方可选流畅、默认、高清、超清清晰度。\n" +
+            "3. 麦克风接通后从扬声器出声；点停止或返回即可结束。",
         buttonText = "下一步",
-        chips = listOf("截屏完整显示", "流畅档", "先同意"),
+        chips = listOf("全屏相册", "选清晰度", "随时停止"),
+        scene = 2,
     ),
-    PRIVACY(
-        tag = "隐私保护",
-        title = "隐私有加密保护",
-        info = "数据存在自己的服务器上，传输加密。验证码、银行卡号、" +
-            "身份证号会自动打码，短信、银行等敏感页面整屏遮挡。",
+    SAFETY(
+        tag = "第 7 步 · 安全提醒",
+        title = "SOS、围栏和群聊",
+        info = "1. 遇到急事点 SOS，选全部群组或指定群组确认，家人主页会收到并能看实时轨迹。\n" +
+            "2. 地点围栏可在地图标记或手画，选监测的人，出圈会提醒并响警报。\n" +
+            "3. 顶部聊天图标进群聊，看过消息后未读数字会清掉。",
         buttonText = "下一步",
-        chips = listOf("加密传输", "验证码打码", "自己服务器"),
+        chips = listOf("SOS求助", "出圈警报", "群聊"),
+        scene = 0,
     ),
-    INVITE(
-        tag = "邀请好友",
-        title = "邀请家人一起用",
-        info = "把邀请发给家人朋友，对方注册绑定后，就能一起共享" +
-            "位置、互通查看。位置共享免费，互通功能先免费用起来，" +
-            "完整功能可邀请减免。",
-        buttonText = "下一步",
-        chips = listOf("邀请绑定", "位置共享", "邀请减免"),
-    ),
-    START(
-        tag = "开始使用",
-        title = "准备好了吗？",
-        info = "推荐用邮箱注册，注册后就能绑定家人。也可以先以" +
-            "游客身份进入看地图和功能，绑定、邀请时再注册。",
+    VAULT(
+        tag = "第 8 步 · 保险库设置",
+        title = "保存内容在保险库",
+        info = "1. 对方同意保存后，截屏、录制屏幕、摄像头录像等按文件夹存在设置里的保险库。\n" +
+            "2. 验证码、手机号、银行卡、存款和敏感软件会自动打码。\n" +
+            "3. 忘了操作：设置 → 关于 → 重看引导，随时再看一遍。",
         buttonText = "开始使用",
-        chips = listOf("邮箱注册优先", "游客先看看"),
+        chips = listOf("保险库", "自动打码", "设置重看"),
+        scene = 3,
     ),
 }
 
@@ -209,13 +242,13 @@ private fun OnboardingIllustration(page: MyLoveOnboardingPage) {
     Box(
         modifier = Modifier
             .fillMaxWidth()
-            .height(308.dp)
+            .height(248.dp)
             .clip(RoundedCornerShape(28.dp))
             .background(AppColors.lightGlassSurface)
             .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(28.dp)),
     ) {
         Canvas(modifier = Modifier.fillMaxSize()) {
-            drawGuideScene(page.ordinal)
+            drawGuideScene(page.scene)
         }
         Row(
             modifier = Modifier

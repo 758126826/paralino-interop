@@ -36,6 +36,7 @@ import app.paralino.android.interop.ui.friend.FriendsScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
+import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.interop.ui.parity.FeatureParityScreen
 import app.paralino.android.interop.ui.parity.MoreSection
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
@@ -550,8 +551,14 @@ fun EntryProviderScope<NavKey>.settingsEntries(
     entry<AppScreen.Settings.GeneralInfo> {
         GeneralInfoScreen(appState)
     }
-    // 设置/关于重看法律告知（只看模式，不退出软件）。
+    // 设置/关于重看详细操作引导（可跳过，返回设置）。
     entry<AppScreen.Settings.WelcomeOnboarding> {
+        MyLoveOnboardingScreen(
+            onFinish = { appState.navController.popBackStack() },
+        )
+    }
+    // 设置/关于重看法律告知（只看模式，不退出软件）。
+    entry<AppScreen.Settings.LegalConsent> {
         LegalConsentScreen(
             reviewOnly = true,
             onConsented = { appState.navController.popBackStack() },

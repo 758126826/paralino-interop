@@ -46,6 +46,9 @@ fun GeneralInfoScreen(
             onShowOnboarding = {
                 appState.navController.navigate(AppScreen.Settings.WelcomeOnboarding)
             },
+            onShowLegalConsent = {
+                appState.navController.navigate(AppScreen.Settings.LegalConsent)
+            },
             onContactSupport = {
                 context.contactSupport()
             },

@@ -271,7 +271,7 @@
     <string name="setting_title_privacy">隐私政策</string>
     <string name="setting_title_terms">使用条款</string>
     <string name="setting_title_libraries">致谢</string>
-    <string name="setting_title_onboarding">重播介绍</string>
+    <string name="setting_title_onboarding">重看操作引导</string>
     <string name="setting_title_contactSupport">联系支持</string>
     <string name="setting_title_logout">退出登录</string>
     <string name="setting_title_delete_account">删除账户</string>

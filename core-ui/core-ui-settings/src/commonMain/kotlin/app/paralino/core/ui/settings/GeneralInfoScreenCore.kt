@@ -51,6 +51,7 @@ fun GeneralInfoScreenCore(
     paddingValues: PaddingValues,
     onLicencesClick: () -> Unit,
     onShowOnboarding: () -> Unit,
+    onShowLegalConsent: () -> Unit = {},
     onContactSupport: () -> Unit,
     // 联系微信可点击行插槽：common 层不引用安卓资源，由平台层注入（默认空，iOS 不受影响）
     contactWechatContent: @Composable () -> Unit = {},
@@ -103,6 +104,13 @@ fun GeneralInfoScreenCore(
             }
         ) {
             onShowOnboarding()
+        }
+        SettingsActionItem(
+            name = "法律告知",
+            description = "重看使用前法律告知",
+            icon = CoreAppIcons.LibraryBooks.asPainterResource(),
+        ) {
+            onShowLegalConsent()
         }
         SettingsActionItem(
             name = stringResource(MR.strings.setting_title_errorReporting),

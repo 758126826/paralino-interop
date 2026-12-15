@@ -270,6 +270,9 @@ sealed interface AppScreen : NavKey {
         data object WelcomeOnboarding : AppScreen
 
         @Serializable
+        data object LegalConsent : AppScreen
+
+        @Serializable
         data object AppSettings : AppScreen
 
         @Serializable

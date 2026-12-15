@@ -46,8 +46,10 @@ import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.GuestModeStore
 import app.paralino.android.interop.legal.LegalConsentStore
+import app.paralino.android.interop.onboarding.OnboardingSeenStore
 import app.paralino.android.interop.ui.InteropSessionHost
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
+import app.paralino.android.interop.ui.onboarding.MyLoveOnboardingScreen
 import app.paralino.android.ui.navigation.AppScreen
 import app.paralino.android.ui.settings.FontScaleStore
 import app.paralino.android.ui.settings.ShortcutRequestStore
@@ -159,12 +161,18 @@ fun RootApp(
         // 法律告知同意门控：未同意当前版本先展示法律告知页，
         // 必须勾选点同意才能进软件；不同意/返回直接退出。
         // 同意记录版本化落盘，版本更新后重新展示重新同意。
-        // 原功能说明引导页已取消。
+        // 同意后首次展示详细操作引导，可跳过，设置可重看。
         val legalConsentStore = remember(context) {
             LegalConsentStore(context.applicationContext)
         }
         var showLegalConsent by remember(legalConsentStore) {
             mutableStateOf(!legalConsentStore.hasConsentedCurrentVersion())
+        }
+        val onboardingSeenStore = remember(context) {
+            OnboardingSeenStore(context.applicationContext)
+        }
+        var showOnboarding by remember(onboardingSeenStore) {
+            mutableStateOf(!onboardingSeenStore.hasSeen())
         }
         var ownSession by remember(sessionStore) {
             // 冷启动判定（任务 D）：勾选「记住账号」（含旧版本
@@ -255,6 +263,10 @@ fun RootApp(
                 onConsented = { showLegalConsent = false },
                 onDeclineExit = onAppClose,
             )
+        } else if (showOnboarding) {
+            MyLoveOnboardingScreen(
+                onFinish = { showOnboarding = false },
+            )
         } else if (session == null && !(isGuest && !guestWantsAuth)) {
             AppStartScreen(
                 scaffoldState = scaffoldState,
@@ -286,7 +298,9 @@ fun RootApp(
         // 互通全局宿主（第 3 项）：已登录时覆盖主壳/面板/任意前台界面，
         // 对方发起请求即弹同意/拒绝，共享中常驻条与系统授权都在此承接；
         // 游客/未登录不启动，不拉命令。
-        InteropSessionHost(loggedIn = session != null && !showLegalConsent)
+        InteropSessionHost(
+            loggedIn = session != null && !showLegalConsent && !showOnboarding,
+        )
 
         // 单设备顶掉弹窗（任务 C）：已回登录页，弹窗明示原因，
         // 点「知道了」留在登录页重新登录（重新登录会顶掉对方）。
@@ -303,8 +317,8 @@ fun RootApp(
             )
         }
 
-        // 法律告知页展示期间不叠更新/加载弹窗，同意后进原门控再恢复。
-        if (!showLegalConsent) when (uiState.userState) {
+        // 法律告知/引导页展示期间不叠更新/加载弹窗，完成后恢复。
+        if (!showLegalConsent && !showOnboarding) when (uiState.userState) {
             is Resource.Ready -> {
                 uiState.appUpdateDialog?.let { dialog ->
                     dialog.Show {
@@ -315,7 +329,7 @@ fun RootApp(
             else -> {}
         }
 
-        if (!showLegalConsent) when (val finalState = uiState.appUpdateStatus) {
+        if (!showLegalConsent && !showOnboarding) when (val finalState = uiState.appUpdateStatus) {
             AppUpdateStatus.Idle -> {}
             is AppUpdateStatus.Downloading -> {
                 LoadingDialog(
@@ -330,7 +344,7 @@ fun RootApp(
             }
         }
 
-        if (!showLegalConsent && uiState.dataRefreshBlockingLoadingShown) {
+        if (!showLegalConsent && !showOnboarding && uiState.dataRefreshBlockingLoadingShown) {
             LoadingDialog(
                 text = stringResource(MR.strings.login_step_generic_loading),
                 progress = null
