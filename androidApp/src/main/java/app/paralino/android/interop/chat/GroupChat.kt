@@ -9,6 +9,7 @@ import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.notification.CategoryNotifiers
 import java.net.URLEncoder
 import java.util.UUID
 import kotlinx.serialization.Serializable
@@ -465,6 +466,13 @@ class GroupChatStore(context: Context) {
  * 群聊同步：一轮增量拉取（翻页到 hasMore 为假或游标不动），
  * 合并落盘并推进游标。入口卡与会话页共用；失败返回中文原因，
  * 不清本机已有消息。
+ *
+ * 新消息通知：非会话打开期间（[GroupChatSync.syncGroup] 的
+ * ackRead=false，如 WS 群聊提示/群组页同步）真有新到的他人
+ * 消息时弹一条群聊通知（通知设置「群聊新消息」关后不弹，
+ * 见 CategoryNotifiers）。去重靠合并前已存消息 id 集合：
+ * includeUnread 重投的旧未读已在本地，不重复弹；首次拉取
+ * （游标为 0）只建基线不弹，避免历史消息一次刷屏。
  */
 object GroupChatSync {
 
@@ -484,6 +492,10 @@ object GroupChatSync {
         val client = GroupChatClient(appContext)
         val store = GroupChatStore(appContext)
         var since = store.cursor(groupId)
+        // 通知去重基线：合并前已存 id + 首次拉取标记。
+        val knownIds = store.loadMessages(groupId).map { it.id }.toSet()
+        val firstPull = since <= 0L
+        val freshFromOthers = mutableListOf<GroupChatMessage>()
         var failure: String? = null
         var pages = 0
         while (pages < MAX_PAGES) {
@@ -491,8 +503,14 @@ object GroupChatSync {
             when (val result = client.pull(groupId, since)) {
                 is GroupChatResult.Success -> {
                     val page = result.data
+                    val myId = client.myDeviceId()
+                    freshFromOthers += page.messages.filter {
+                        it.id !in knownIds &&
+                            it.senderDeviceId != myId &&
+                            it.state == ChatSendState.SENT
+                    }
                     store.mergeIncoming(
-                        groupId, page.messages, client.myDeviceId(),
+                        groupId, page.messages, myId,
                     )
                     val next = page.nextAfter
                         ?: page.messages.maxOfOrNull { it.seq }
@@ -516,6 +534,26 @@ object GroupChatSync {
             val upToSeq = store.loadMessages(groupId)
                 .maxOfOrNull { it.seq } ?: 0L
             client.ack(groupId, upToSeq)
+        }
+        // 群聊新消息通知：会话打开期间不弹（人就在看），
+        // 首次拉取只建基线不弹；开关拦截在 CategoryNotifiers。
+        if (!ackRead && !firstPull && failure == null &&
+            freshFromOthers.isNotEmpty()
+        ) {
+            val latest = freshFromOthers.maxWithOrNull(
+                compareBy({ it.seq }, { it.createdAtMs }),
+            )
+            if (latest != null) {
+                CategoryNotifiers.notifyGroupChat(
+                    context = appContext,
+                    groupId = groupId,
+                    senderName = latest.senderName,
+                    text = latest.text,
+                    unreadCount = store.unreadCount(
+                        groupId, client.myDeviceId(),
+                    ),
+                )
+            }
         }
         return if (failure != null) {
             GroupChatResult.Failed(failure)

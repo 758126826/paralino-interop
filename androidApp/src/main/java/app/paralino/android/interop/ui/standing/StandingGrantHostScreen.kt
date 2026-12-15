@@ -20,6 +20,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.standing.AllowedTimeWindow
 import app.paralino.android.interop.standing.StandingGrant
 import app.paralino.android.interop.standing.StandingGrantRepository
@@ -36,7 +37,8 @@ import kotlinx.coroutines.withContext
  * 长期授权设置宿主（第二十七阶段 B 接线）：成员页/绑定页入口落点。
  *
  * 一次授权十二项功能开关 + 保存开关 + 有效期（+ 可选时间段），
- * 首次默认全开 + 保存开 + 直至撤销，逐项关掉的项回到逐次确认；
+ * 首次默认全开 + 保存开 + 直至撤销；关掉的项对方请求直接
+ * 静默拒绝不弹窗，申请方明示已关闭（首次同意后永不弹窗）；
  * 点确认即签名落盘本机并同步 relay /standing/；命中后对方请求
  * 免弹直接执行（屏幕/截屏系统弹窗仍每次必弹，表单内已明示）。
  * 已有生效授权时进编辑模式回填现值，底部有一键撤销（二次确认）。
@@ -145,6 +147,13 @@ fun StandingGrantHostScreen(
                             revoked to revoked?.let { repository.sync(it) }
                         }
                         result.onSuccess { (revoked, sync) ->
+                            // 全部关闭：正在共享的立刻停（与共享设置
+                            // 开关同一数据源、同一口径）。
+                            existing?.scopes?.forEach {
+                                InteropSessionManager.stopSession(
+                                    peerDeviceId, it,
+                                )
+                            }
                             refreshFrom(revoked)
                             notice = when {
                                 revoked == null ->
@@ -153,8 +162,9 @@ fun StandingGrantHostScreen(
                                     "已全部关闭，长期授权已在本机撤销" +
                                         "并立即生效。" + sync.message
                                 else ->
-                                    "已全部关闭并同步撤销。以后每次请求" +
-                                        "都回到逐次确认弹窗。"
+                                    "已全部关闭并同步撤销。以后对方请求" +
+                                        "直接静默拒绝、不弹窗打扰你，申请方" +
+                                        "会看到已关闭。"
                             }
                         }.onFailure { error ->
                             val reason = error.message
@@ -200,6 +210,13 @@ fun StandingGrantHostScreen(
                         grant to repository.sync(grant)
                     }
                     result.onSuccess { (grant, sync) ->
+                        // 本次关掉的项正在共享中：立刻停该项共享。
+                        ((existing?.scopes ?: emptySet()) - grant.scopes)
+                            .forEach {
+                                InteropSessionManager.stopSession(
+                                    peerDeviceId, it,
+                                )
+                            }
                         refreshFrom(grant)
                         retrySyncGrant = if (sync is StandingSyncResult.Failed) {
                             grant
@@ -270,10 +287,12 @@ fun StandingGrantHostScreen(
                             "即签名保存并同步；不想给的项逐项关掉，" +
                             "时间段不选默认全天。"
                     existing?.revoked == true ->
-                        "已撤销，当前每次请求都弹确认窗。重新打开开关" +
+                        "已撤销，当前对方请求直接静默拒绝、不弹窗。" +
+                            "重新打开开关" +
                             "点开通即可再次生效。"
                     existing?.isExpiredAt(System.currentTimeMillis()) == true ->
-                        "已过期，当前每次请求都弹确认窗。点保存修改" +
+                        "已过期，当前对方请求直接静默拒绝、不弹窗。" +
+                            "点保存修改" +
                             "即可重新生效。"
                     else ->
                         "生效中：已开 ${existing?.scopes?.size ?: 0} 项 · " +
@@ -316,8 +335,9 @@ fun StandingGrantHostScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "撤销后立即生效：以后每次请求都回到逐次确认弹窗。" +
-                        "正在进行的查看请在共享提示里点「停止」。",
+                    text = "撤销后立即生效：以后对方请求直接静默拒绝、" +
+                        "不弹窗打扰你，申请方明示已关闭；正在向对方" +
+                        "共享的会立刻停止。",
                 )
             }
         } else {
@@ -352,6 +372,11 @@ fun StandingGrantHostScreen(
                                 revoked to revoked?.let { repository.sync(it) }
                             }
                             result.onSuccess { (revoked, sync) ->
+                                existing?.scopes?.forEach {
+                                    InteropSessionManager.stopSession(
+                                        peerDeviceId, it,
+                                    )
+                                }
                                 refreshFrom(revoked)
                                 notice = when {
                                     revoked == null ->
@@ -359,8 +384,9 @@ fun StandingGrantHostScreen(
                                     sync is StandingSyncResult.Failed ->
                                         "长期授权已在本机撤销并立即生效。" + sync.message
                                     else ->
-                                        "长期授权已撤销并同步。以后每次请求都" +
-                                            "回到逐次确认弹窗。"
+                                        "长期授权已撤销并同步。以后对方请求" +
+                                            "直接静默拒绝、不弹窗，申请方" +
+                                            "明示已关闭。"
                                 }
                             }.onFailure { error ->
                                 val reason = error.message

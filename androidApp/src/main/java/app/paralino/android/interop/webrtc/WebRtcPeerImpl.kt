@@ -7,6 +7,8 @@ import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
 import android.media.Image
+import android.os.Handler
+import android.os.Looper
 import app.paralino.android.interop.camera.CameraFacing
 import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.masking.MaskSource
@@ -16,7 +18,10 @@ import app.paralino.android.interop.signaling.InteropMessageType
 import app.paralino.android.interop.signaling.InteropSignalingClient
 import java.io.ByteArrayOutputStream
 import java.nio.ByteBuffer
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -227,15 +232,62 @@ class WebRtcPeerConnectionFactory(
          * PeerConnectionFactory.initialize 全进程只跑一次且串行化：
          * 两条会话并发建工厂时重复 initialize / 并发加载 native 库
          * 都可能直接崩进程。失败不置位，允许下次重试并把原因抛给上层。
+         *
+         * 线程铁律：在主线程、用 applicationContext 加载 native 库。
+         * 会话链在 Dispatchers.Default 上跑（InteropSessionManager.
+         * managerScope），旧实现直接在该线程 initialize；JNI_OnLoad
+         * 的 FindClass 依赖加载方类加载器，非主线程/异常上下文类加载器
+         * 下找不到 org.webrtc/org.jni_zero 类时返回 null，native 拿
+         * null 调 GetStaticMethodID 直接 SIGABRT（SM-S9080 实测
+         * java_class==null，Java 层 catch 不住）。非主线程调用时
+         * 投递主线程同步等待；等待方不持任何锁，避免与主线程
+         * ensureWebRtcFactory 互等死锁。主线程 5 秒没响应（忙/被堵）
+         * 才在本线程兜底加载并记日志，绝不无限等。
          */
         fun ensureInitialized(context: Context) {
+            if (initialized) return
+            val appContext = context.applicationContext
+            preflightNativeClasses()
+            if (Looper.myLooper() == Looper.getMainLooper()) {
+                initializeOnce(appContext)
+                return
+            }
+            val latch = CountDownLatch(1)
+            val failure = AtomicReference<Throwable?>(null)
+            Handler(Looper.getMainLooper()).post {
+                try {
+                    initializeOnce(appContext)
+                } catch (error: Throwable) {
+                    failure.set(error)
+                } finally {
+                    latch.countDown()
+                }
+            }
+            val finished = try {
+                latch.await(5, TimeUnit.SECONDS)
+            } catch (error: InterruptedException) {
+                Thread.currentThread().interrupt()
+                false
+            }
+            if (!finished && !initialized) {
+                CrashLog.note(
+                    "WebRTC 主线程初始化等待超时，改在本线程加载（请看崩溃日志）",
+                )
+                initializeOnce(appContext)
+                return
+            }
+            failure.get()?.let { throw it }
+        }
+
+        /** 真正加载 native 库：串行、只成功一次、失败抛中文原因。 */
+        private fun initializeOnce(appContext: Context) {
             if (initialized) return
             synchronized(WebRtcPeerConnectionFactory::class.java) {
                 if (initialized) return
                 try {
                     PeerConnectionFactory.initialize(
                         PeerConnectionFactory.InitializationOptions
-                            .builder(context.applicationContext)
+                            .builder(appContext)
                             .createInitializationOptions(),
                     )
                 } catch (error: Throwable) {
@@ -246,6 +298,39 @@ class WebRtcPeerConnectionFactory(
                     )
                 }
                 initialized = true
+            }
+        }
+
+        /**
+         * 加载 native 库前的 Java 层预检（防 SIGABRT 降级）：
+         * JNI_OnLoad 按名 FindClass org.jni_zero.JniInit 等类，
+         * 若 R8 keep 规则回归（类被改名/删除），FindClass 返回
+         * null 后 native 直接 abort，任何 try/catch 都兜不住。
+         * 先用本类类加载器逐个 Class.forName（不触发静态初始化、
+         * 不加载 native 库）确认类名原样存在；缺任何一个就抛
+         * 中文错误明示、绝不调用 initialize，应用不闪退，
+         * 屏幕/摄像头/麦克风会话以失败收场并提示看崩溃日志。
+         */
+        private fun preflightNativeClasses() {
+            val loader = WebRtcPeerConnectionFactory::class.java.classLoader
+            val required = listOf(
+                "org.jni_zero.JniInit",
+                "org.webrtc.PeerConnectionFactory",
+                "org.webrtc.SurfaceViewRenderer",
+                "org.webrtc.EglBase",
+                "org.webrtc.audio.JavaAudioDeviceModule",
+            )
+            val missing = required.filter { name ->
+                runCatching { Class.forName(name, false, loader) }.isFailure
+            }
+            if (missing.isNotEmpty()) {
+                CrashLog.note(
+                    "WebRTC native 预检失败，缺失类：${missing.joinToString()}",
+                )
+                throw IllegalStateException(
+                    "视频组件不完整，屏幕/摄像头/麦克风暂时不能用" +
+                        "（请更新或重装应用，仍失败请看「崩溃日志」）",
+                )
             }
         }
 

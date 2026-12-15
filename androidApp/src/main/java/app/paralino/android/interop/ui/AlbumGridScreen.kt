@@ -67,6 +67,10 @@ data class AlbumPhotoItem(
     /** 拍摄时间文案，如「今天 09:41」，可空。 */
     val takenAtText: String? = null,
     val isVideo: Boolean = false,
+    /** 缩略图是否已到达；未到达显示加载中，不再只是粉红占位。 */
+    val hasThumbnail: Boolean = true,
+    /** 对方明确回传缩略图读取失败。 */
+    val thumbnailFailed: Boolean = false,
     /** 视频时长文案，如「0:42」，仅 isVideo 时显示。 */
     val durationText: String? = null,
 )
@@ -91,6 +95,8 @@ fun AlbumGridScreen(
     errorText: String? = null,
     onRetry: (() -> Unit)? = null,
     onBack: (() -> Unit)? = null,
+    /** 手动继续加载缺失缩略图；非空且仍有缺失时底部显示按钮。 */
+    onRetryMissingThumbnails: (() -> Unit)? = null,
     thumbnailContent: (@Composable (AlbumPhotoItem) -> Unit)? = null,
 ) {
     Column(
@@ -131,8 +137,16 @@ fun AlbumGridScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                val loadedThumbs = photos.count { it.hasThumbnail }
                 Text(
-                    text = "共 ${photos.size} 项 · 仅授权范围内",
+                    text = if (photos.isNotEmpty() &&
+                        loadedThumbs < photos.size
+                    ) {
+                        "共 ${photos.size} 项 · 缩略图已加载 " +
+                            "$loadedThumbs/${photos.size} · 仅授权范围内"
+                    } else {
+                        "共 ${photos.size} 项 · 仅授权范围内"
+                    },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -270,6 +284,38 @@ fun AlbumGridScreen(
                             thumbnailContent = thumbnailContent,
                         )
                     }
+                    val missingThumbs = photos.count {
+                        !it.hasThumbnail && !it.thumbnailFailed
+                    }
+                    if (missingThumbs > 0 &&
+                        onRetryMissingThumbnails != null
+                    ) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .heightIn(min = 48.dp)
+                                    .clip(RoundedCornerShape(percent = 50))
+                                    .background(AppColors.accentDark)
+                                    .clickable(
+                                        onClick = onRetryMissingThumbnails,
+                                    )
+                                    .padding(horizontal = 16.dp),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    text = "继续加载未显示的缩略图" +
+                                        "（还剩 $missingThumbs 张）",
+                                    style = MaterialTheme.typography.button
+                                        .copy(
+                                            color = Color.White,
+                                            fontWeight = FontWeight.SemiBold,
+                                            fontSize = 13.sp,
+                                        ),
+                                )
+                            }
+                        }
+                    }
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
                             text = "每次打开照片都会留下查看记录，对方可以随时收回授权",
@@ -303,6 +349,43 @@ private fun AlbumThumbnailTile(
     ) {
         if (thumbnailContent != null) {
             Box(modifier = Modifier.fillMaxSize()) { thumbnailContent(photo) }
+            if (!photo.hasThumbnail) {
+                Column(
+                    modifier = Modifier.align(Alignment.Center),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                ) {
+                    if (photo.thumbnailFailed) {
+                        Text(
+                            text = "加载失败",
+                            style = MaterialTheme.typography.caption.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                        Text(
+                            text = "点开可看原图",
+                            style = MaterialTheme.typography.caption.copy(
+                                color = Color.White.copy(alpha = 0.85f),
+                                fontSize = 10.sp,
+                            ),
+                        )
+                    } else {
+                        CircularProgressIndicator(
+                            color = Color.White,
+                            strokeWidth = 2.dp,
+                            modifier = Modifier.size(22.dp),
+                        )
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = "加载中…",
+                            style = MaterialTheme.typography.caption.copy(
+                                color = Color.White,
+                                fontSize = 10.sp,
+                            ),
+                        )
+                    }
+                }
+            }
         } else {
             Icon(
                 painter = InteropFeature.ALBUM.iconPainter(),

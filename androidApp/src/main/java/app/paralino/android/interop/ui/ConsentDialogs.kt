@@ -272,10 +272,13 @@ fun RequestConsentBottomSheet(
 }
 
 /**
- * 收到请求的确认弹窗内容（被请求方一侧），文案精简：
- * 一次同意全部十二项功能 + 保存，设置里可逐项关闭或撤销，之后不再逐项弹窗。
- * 已有部分旧授权时同意一并补齐全部。同意/拒绝同等醒目；点弹窗外/返回键按拒绝，
- * 绝不能默认同意。安卓系统弹窗仍按系统规则，一句小字说明。
+ * 首次同意弹窗内容（被请求方一侧，只在从未授权过时出现一次）：
+ * 点同意一次开通全部十二项功能 + 保存，之后对方请求直接查看、
+ * 永不弹窗；不想授权在共享设置逐项关闭，关后对方请求直接
+ * 静默拒绝、不弹窗打扰本机，申请方明示已关闭。同意/拒绝同等
+ * 醒目；点弹窗外/返回键按拒绝，绝不能默认同意。
+ * 唯一保留：截屏/屏幕的安卓系统确认每次必弹（系统规则），
+ * 弹窗内小字明示，不假装能免。
  *
  * [selectedDuration]/[onDurationChange]/[durationOptions]/[saveAllowed]/
  * [onSaveAllowedChange] 保留兼容旧调用方，界面不再展示选择。
@@ -322,15 +325,18 @@ fun IncomingConsentDialogContent(
         Text(
             text = when {
                 grantsAllStanding && saveRequestedByRequester ->
-                    "点「同意」即一次同意全部功能并允许对方保存，之后不再逐项弹窗；" +
-                        "设置里可逐项关闭或撤销，共享中常驻提示、可随时停止。"
+                    "这是首次同意：点「同意」即一次同意全部功能并允许" +
+                        "对方保存，之后对方请求直接查看、永不弹窗。" +
+                        "不想授权哪项，在共享设置关闭即可，关后对方" +
+                        "请求直接拒绝、不弹窗打扰你。共享中常驻提示、" +
+                        "可随时停止。"
                 grantsAllStanding ->
-                    "点「同意」即一次同意全部功能，之后不再逐项弹窗；" +
-                        "设置里可逐项关闭或撤销。本次对方未申请保存，只看不存。"
+                    "这是首次同意：点「同意」即一次同意全部功能，" +
+                        "之后对方请求直接查看、永不弹窗。不想授权哪项，" +
+                        "在共享设置关闭即可，关后直接拒绝不弹窗。" +
+                        "本次对方未申请保存，只看不存。"
                 else ->
-                    "点「同意」只同意本次${feature.title}" +
-                        (if (saveRequestedByRequester) "并允许保存" else "（只看不存）") +
-                        "。"
+                    "点「同意」只同意本次${feature.title}。"
             },
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
@@ -351,7 +357,8 @@ fun IncomingConsentDialogContent(
         Text(
             text = when (feature) {
                 InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE ->
-                    "截屏/屏幕每次还会弹安卓系统确认，这是系统规则。"
+                    "例外：截屏/屏幕每次还会弹安卓系统确认（系统规则，" +
+                        "无法免除），点系统弹窗的允许才开始。"
                 InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK ->
                     "摄像头首次还会弹安卓系统权限，这是系统规则。"
                 InteropFeature.MIC, InteropFeature.VOICE_MESSAGE ->

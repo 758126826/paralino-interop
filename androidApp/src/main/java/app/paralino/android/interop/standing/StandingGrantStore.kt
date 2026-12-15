@@ -329,7 +329,9 @@ class FileStandingGrantStore(
                     file.parentFile,
                     file.name + ".corrupt-" + System.currentTimeMillis(),
                 )
-                check(file.renameTo(quarantine)) {
+                // rename 失败（个别 OEM 文件系统）时复制留证再删原
+                // 文件兜底，不让损坏文件把保存永久堵死。
+                check(moveFile(file, quarantine)) {
                     "长期授权文件损坏且隔离失败，请重启应用后再试"
                 }
             }
@@ -348,10 +350,11 @@ class FileStandingGrantStore(
             out.flush()
             out.fd.sync()
         }
-        if (!tmpFile.renameTo(file)) {
-            // 个别文件系统 rename 不能覆盖已存在目标：删目标再 rename（仍同目录）。
-            file.delete()
-            check(tmpFile.renameTo(file)) { "standing grant store write failed" }
+        if (!moveFile(tmpFile, file)) {
+            tmpFile.delete()
+            throw IllegalStateException(
+                "长期授权文件写入失败（rename/复制均失败），请检查手机存储空间后重试",
+            )
         }
         // fsync 父目录，保证 rename 本身落盘（进程被杀/断电不丢授权）。
         runCatching {
@@ -359,5 +362,28 @@ class FileStandingGrantStore(
                 RandomAccessFile(dir, "r").use { it.fd.sync() }
             }
         }
+    }
+
+    /**
+     * 同目录移动：先 rename（原子），失败则复制 + 删源兜底
+     * （个别文件系统 rename 不能覆盖已存在目标）。目标已存在时
+     * 先删目标再试。成功返回 true。
+     */
+    private fun moveFile(source: File, target: File): Boolean {
+        if (source.renameTo(target)) return true
+        if (target.exists()) target.delete()
+        if (source.renameTo(target)) return true
+        return runCatching {
+            source.inputStream().use { input ->
+                FileOutputStream(target).use { out ->
+                    input.copyTo(out)
+                    out.flush()
+                    out.fd.sync()
+                }
+            }
+            check(target.length() == source.length()) { "copy size mismatch" }
+            source.delete()
+            true
+        }.getOrDefault(false)
     }
 }

@@ -106,72 +106,104 @@ class StandingGrantRepository(context: Context) {
         val window = timeWindow?.also {
             require(it.validate().isEmpty()) { "时间段不正确：开始和结束不能相同" }
         }
-        val existing = load(peerDeviceId)
-        val draft = when {
-            existing == null -> StandingGrant.createDraft(
-                grantId = "sg-" + UUID.randomUUID().toString().replace("-", ""),
-                ownerDeviceId = myId,
-                granteeDeviceId = peerDeviceId,
-                scopes = scopes,
-                saveAllowed = saveAllowed,
-                validity = validity,
-                allowedTimeWindow = window,
-                now = now,
+        // 自愈重试（根治「未保存成功」死循环）：版本冲突/授权编号
+        // 对不上时重读现行记录改版重签再落盘，不再把「退出重进
+        // 再保存」甩给主人；落盘读回验签不过（公私钥对不一致等
+        // 身份半损坏）时主人本机重置身份重签新版本一次。最多三轮，
+        // 仍失败才抛具体原因供界面明示 + 手动重试。
+        var identityResetDone = false
+        var lastRejection: StandingPutResult? = null
+        repeat(MAX_SAVE_ATTEMPTS) { attempt ->
+            val existing = load(peerDeviceId)
+            val draft = when {
+                existing == null -> StandingGrant.createDraft(
+                    grantId = "sg-" + UUID.randomUUID().toString().replace("-", ""),
+                    ownerDeviceId = myId,
+                    granteeDeviceId = peerDeviceId,
+                    scopes = scopes,
+                    saveAllowed = saveAllowed,
+                    validity = validity,
+                    allowedTimeWindow = window,
+                    now = now,
+                )
+                existing.revoked -> StandingGrant(
+                    grantId = existing.grantId,
+                    ownerDeviceId = myId,
+                    granteeDeviceId = peerDeviceId,
+                    scopes = scopes.sortedBy { it.ordinal }.toSet(),
+                    saveAllowed = saveAllowed,
+                    validity = validity,
+                    issuedAt = now,
+                    expiresAt = validity.durationMs?.let { now + it },
+                    allowedTimeWindow = window,
+                    version = existing.version + 1,
+                    revoked = false,
+                    revokedAt = null,
+                    signatureBase64 = "",
+                )
+                else -> existing.revisedDraft(
+                    now = now,
+                    scopes = scopes,
+                    saveAllowed = saveAllowed,
+                    validity = validity,
+                    allowedTimeWindow = window,
+                    clearTimeWindow = window == null,
+                    // 已过期再保存 = 重新生效，必须重算到期；未过期仅改开关不顺带续期。
+                    renew = forceRenew || existing.isExpiredAt(now),
+                )
+            }
+            val signed = draft.copy(
+                signatureBase64 = signWithIdentityRecovery(draft),
             )
-            existing.revoked -> StandingGrant(
-                grantId = existing.grantId,
-                ownerDeviceId = myId,
-                granteeDeviceId = peerDeviceId,
-                scopes = scopes.sortedBy { it.ordinal }.toSet(),
-                saveAllowed = saveAllowed,
-                validity = validity,
-                issuedAt = now,
-                expiresAt = validity.durationMs?.let { now + it },
-                allowedTimeWindow = window,
-                version = existing.version + 1,
-                revoked = false,
-                revokedAt = null,
-                signatureBase64 = "",
-            )
-            else -> existing.revisedDraft(
-                now = now,
-                scopes = scopes,
-                saveAllowed = saveAllowed,
-                validity = validity,
-                allowedTimeWindow = window,
-                clearTimeWindow = window == null,
-                // 已过期再保存 = 重新生效，必须重算到期；未过期仅改开关不顺带续期。
-                renew = forceRenew || existing.isExpiredAt(now),
-            )
+            val result = try {
+                store().putLocalAuthoritative(signed)
+            } catch (error: Exception) {
+                throw IllegalStateException(
+                    "落盘这一步失败，授权没有保存："
+                        + (error.message ?: error.javaClass.simpleName),
+                    error,
+                )
+            }
+            when (result) {
+                is StandingPutResult.Accepted -> {
+                    val accepted = result.grant
+                    // 落盘后立即读回 + 验签：读不回或验不过绝不报成功，
+                    // 避免「点了开通以为好了、对方请求还是弹确认窗」。
+                    val readBack = load(peerDeviceId)
+                    check(
+                        readBack != null && readBack.grantId == accepted.grantId
+                            && readBack.version == accepted.version,
+                    ) { "授权已写入但读回不一致，请点重试；若反复出现请重启应用再试" }
+                    if (standingIdentity.verify(readBack)) return accepted
+                    // 验签不过且还没重置过身份：多半公私钥对不一致
+                    // （旧版并发建身份残留），重置后下一轮以新身份
+                    // 改版重签；已重置仍不过才如实报错。
+                    if (!identityResetDone && attempt < MAX_SAVE_ATTEMPTS - 1) {
+                        identityResetDone = true
+                        standingIdentity.resetIdentity()
+                    } else {
+                        throw IllegalStateException(
+                            "授权已保存但签名校验不过，请点重试重新开通；" +
+                                "若反复出现请重启应用再试",
+                        )
+                    }
+                }
+                is StandingPutResult.RejectedStaleVersion,
+                is StandingPutResult.RejectedGrantIdMismatch -> {
+                    // 并发改版抢先落盘：下一轮重读现行版本再改版，
+                    // 不让主人退出重进。
+                    lastRejection = result
+                }
+                else -> throw IllegalStateException(
+                    "长期授权保存被拒绝：" + describePutRejection(result),
+                )
+            }
         }
-        val signed = draft.copy(
-            signatureBase64 = signWithIdentityRecovery(draft),
+        throw IllegalStateException(
+            "长期授权保存被拒绝：" +
+                (lastRejection?.let { describePutRejection(it) }
+                    ?: "重试多次仍未保存成功，请点重试"),
         )
-        val accepted = when (val result = try {
-            store().putLocalAuthoritative(signed)
-        } catch (error: Exception) {
-            throw IllegalStateException(
-                "落盘这一步失败，授权没有保存："
-                    + (error.message ?: error.javaClass.simpleName),
-                error,
-            )
-        }) {
-            is StandingPutResult.Accepted -> result.grant
-            else -> throw IllegalStateException(
-                "长期授权保存被拒绝：" + describePutRejection(result),
-            )
-        }
-        // 落盘后立即读回 + 验签：读不回或验不过绝不报成功，
-        // 避免「点了开通以为好了、对方请求还是弹确认窗」。
-        val readBack = load(peerDeviceId)
-        check(
-            readBack != null && readBack.grantId == accepted.grantId
-                && readBack.version == accepted.version,
-        ) { "授权已写入但读回不一致，请重新开通；若反复出现请重启应用再试" }
-        check(standingIdentity.verify(readBack)) {
-            "授权已保存但签名校验不过，请重新开通；若反复出现请重启应用再试"
-        }
-        return accepted
     }
 
     /**
@@ -208,17 +240,19 @@ class StandingGrantRepository(context: Context) {
      * 签名；身份损坏时主人本机重置身份后重签一次（新版本授权以新
      * 身份为准，旧签名授权随本次改版被取代）。其他签名错误如实抛。
      */
-    private fun signWithIdentityRecovery(draft: StandingGrant): String =
-        try {
-            standingIdentity.signBase64(
-                StandingCanonical.standingGrantBytes(draft),
-            )
+    private fun signWithIdentityRecovery(draft: StandingGrant): String {
+        fun signOnce(): String = standingIdentity.signBase64(
+            StandingCanonical.standingGrantBytes(draft),
+        )
+        fun verifies(signature: String): Boolean =
+            standingIdentity.verify(draft.copy(signatureBase64 = signature))
+        val first = try {
+            signOnce()
         } catch (error: StandingIdentityCorruptException) {
+            // 身份损坏：主人本机重置后重签（新版本以新身份为准）。
             standingIdentity.resetIdentity()
-            try {
-                standingIdentity.signBase64(
-                    StandingCanonical.standingGrantBytes(draft),
-                )
+            return try {
+                signOnce()
             } catch (retryError: Exception) {
                 throw IllegalStateException(
                     "签名这一步失败，授权没有保存：" +
@@ -233,6 +267,26 @@ class StandingGrantRepository(context: Context) {
                 error,
             )
         }
+        if (verifies(first)) return first
+        // 签得出但验不过 = 公私钥对不一致（半损坏）：旧代码把这种
+        // 授权落盘后读回验签必失败、每次同意都「未保存成功」死
+        // 循环。现在落盘前就发现，主人本机重置身份重签一次，
+        // 重签仍验不过才如实报错。
+        standingIdentity.resetIdentity()
+        val second = try {
+            signOnce()
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "签名这一步失败，授权没有保存：" +
+                    (error.message ?: error.javaClass.simpleName),
+                error,
+            )
+        }
+        check(verifies(second)) {
+            "签名校验不过，授权没有保存，请点重试；若反复出现请重启应用再试"
+        }
+        return second
+    }
 
     /**
      * 同步到 relay：未撤销走 /standing/verify 登记现行版本，
@@ -551,6 +605,9 @@ class StandingGrantRepository(context: Context) {
         const val SYNC_TIMEOUT_MS: Long = 15_000
 
         private const val SYNC_PREFS_NAME = "interop_standing_sync"
+
+        /** 保存自愈重试轮数（版本冲突重读改版 / 身份重置重签）。 */
+        private const val MAX_SAVE_ATTEMPTS = 3
 
         /** 保存/撤销进程级锁（多仓储实例共用，防版本冲突互相覆盖）。 */
         private val SAVE_LOCK = Any()

@@ -13,9 +13,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
@@ -25,6 +27,7 @@ import app.paralino.android.interop.presence.Gender
 import app.paralino.android.interop.presence.MotionState
 import app.paralino.android.interop.presence.TransportMode
 import app.paralino.android.interop.presence.VerticalMode
+import app.paralino.android.ui.map.maplibre.MAP_MARKER_ICON_SIZE_DP
 import app.paralino.android.ui.map.maplibre.rememberComposeImageBitmap
 import app.paralino.core.ui.theme.AppColors
 import kotlinx.coroutines.delay
@@ -190,7 +193,7 @@ private data class PersonPalette(
 
 private fun paletteOf(gender: Gender): PersonPalette = when (gender.name.uppercase()) {
     "FEMALE" -> PersonPalette(
-        hair = Color(0xFF6D3B2A),
+        hair = Color(0xFF7A4A2B),
         top = AppColors.rose,
         bottom = AppColors.roseStrong,
         skin = Color(0xFFFFD9C4),
@@ -207,8 +210,8 @@ private fun paletteOf(gender: Gender): PersonPalette = when (gender.name.upperca
     )
     else -> PersonPalette(
         hair = Color(0xFF9E9E9E),
-        top = Color(0xFFBDBDBD),
-        bottom = Color(0xFF8D8D8D),
+        top = Color(0xFFCFD8DC),
+        bottom = Color(0xFF90A4AE),
         skin = Color(0xFFE8E0D8),
         shoes = Color(0xFF757575),
         isFemale = false,
@@ -216,9 +219,13 @@ private fun paletteOf(gender: Gender): PersonPalette = when (gender.name.upperca
 }
 
 /**
- * 小人本体（自绘 Canvas）。画布 88x98（逻辑单位，内部按实际
- * 像素缩放）：上部小人、右下交通徽章、左上上下箭头、底部
- * 状态小字药丸。[phase] 0..1 驱动摆动一整周期。
+ * 小人本体（自绘 Canvas）。图标本体与本人导航箭头同尺寸：
+ * 箭头画布 [MAP_MARKER_ICON_SIZE_DP]dp，小人物头顶到脚底
+ * 约 47dp（内部设计稿高约 63 单位 × 0.75 缩放），同图出现
+ * 大小一致；下方状态小字是文字标注，不计入图标本体。
+ * 画布 72x76：白玉圆底小人居中（圆心压坐标点）、右下交通
+ * 徽章、左上上下箭头、底部状态小字药丸。[phase] 0..1 驱动
+ * 摆动一整周期。
  */
 @Composable
 internal fun PersonPresenceContent(
@@ -230,11 +237,19 @@ internal fun PersonPresenceContent(
     stale: Boolean,
 ) {
     val palette = paletteOf(gender)
-    Canvas(modifier = Modifier.size(88.dp, 98.dp)) {
-        val scale = size.width / 88f
+    Canvas(modifier = Modifier.size(72.dp, 76.dp)) {
+        val scale = size.width / 72f
         withTransform({ scale(scale, scale, Offset.Zero) }) {
-            // 过期时各元素整体压淡（alpha），与新鲜位置一眼区分。
-            drawPerson(palette, pose, phase, stale)
+            // 设计稿坐标（cx=42、脚底 y=76）整体缩到箭头同高：
+            // 绕轴点 (18,0) 缩放 0.75 恰把 cx 映到画布中心 36、
+            // 脚底映到 y=57（单次变换，不依赖变换复合顺序），
+            // 白玉圆心随之落在画布中心附近压坐标点。
+            withTransform({
+                scale(PERSON_SCALE, PERSON_SCALE, Offset(18f, 0f))
+            }) {
+                // 过期时各元素整体压淡（alpha），与新鲜位置一眼区分。
+                drawPerson(palette, pose, phase, stale)
+            }
             if (pose == PersonPose.CYCLING || pose == PersonPose.DRIVING ||
                 pose == PersonPose.TRAIN || pose == PersonPose.FLIGHT
             ) {
@@ -247,6 +262,9 @@ internal fun PersonPresenceContent(
         }
     }
 }
+
+/** 小人物缩放：设计稿高约 63 单位 ×0.75 ≈ 47dp，与箭头 48dp 一致。 */
+private const val PERSON_SCALE = 0.75f
 
 private fun DrawScope.drawPerson(
     palette: PersonPalette,
@@ -288,16 +306,35 @@ private fun DrawScope.drawPerson(
         else -> sin(angle) * 1.2f // 交通工具轻轻浮动
     }
 
-    // 卫星图上看得清：柔白光晕 + 脚下影子
+    // 白玉嫩粉圆底：卫星图（深绿/灰褐）上靠白玉底 + 嫩粉描边
+    // 一眼可辨，占地与箭头的白圈+粉晕同量级；外圈柔影
+    // 把标记从底图上「抬」起来，脚下小影子定位置。
     drawCircle(
-        color = Color.White.copy(alpha = 0.45f * alpha),
+        color = Color.Black.copy(alpha = 0.22f * alpha),
+        radius = 30f,
+        center = Offset(cx, 48.5f),
+    )
+    drawCircle(
+        color = Color(0xFFFAF7F2).copy(alpha = 0.96f * alpha),
         radius = 29f,
         center = Offset(cx, 47f),
     )
+    drawCircle(
+        color = AppColors.accent.copy(alpha = alpha),
+        radius = 29f,
+        center = Offset(cx, 47f),
+        style = Stroke(width = 2.6f),
+    )
+    drawCircle(
+        color = AppColors.roseLight.copy(alpha = 0.8f * alpha),
+        radius = 25.5f,
+        center = Offset(cx, 47f),
+        style = Stroke(width = 1.2f),
+    )
     drawOval(
-        color = Color.Black.copy(alpha = 0.18f * alpha),
-        topLeft = Offset(cx - 14f, groundY - 2.5f),
-        size = Size(28f, 5f),
+        color = Color(0xFF8D6E63).copy(alpha = 0.25f * alpha),
+        topLeft = Offset(cx - 13f, groundY - 2.5f),
+        size = Size(26f, 5f),
     )
 
     withTransform({ translate(0f, bob) }) {
@@ -322,6 +359,9 @@ private fun DrawScope.drawPerson(
                 (hip.x + foot.x) / 2f + if (pose == PersonPose.RUNNING) 4f else 2f,
                 (hip.y + foot.y) / 2f,
             )
+            // 贴纸白边：先粗白线打底再压本色，卫星图上轮廓不糊。
+            drawLine(Color.White.copy(alpha = alpha), hip, knee, legWidth + 2.4f, StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = alpha), knee, foot, legWidth + 2.4f, StrokeCap.Round)
             drawLine(legColor.a(), hip, knee, legWidth, StrokeCap.Round)
             drawLine(legColor.a(), knee, foot, legWidth, StrokeCap.Round)
             // 鞋
@@ -344,11 +384,50 @@ private fun DrawScope.drawPerson(
                 lineTo(hip.x - 13f + sway, hipY + 12f)
                 close()
             }
-            drawPath(skirt, palette.bottom.a())
+            drawPath(
+                skirt,
+                Brush.verticalGradient(
+                    colors = listOf(
+                        AppColors.accent.copy(alpha = alpha),
+                        palette.bottom.a(),
+                    ),
+                    startY = hipY - 4f,
+                    endY = hipY + 12f,
+                ),
+            )
+            drawPath(
+                skirt,
+                Color.White.copy(alpha = alpha),
+                style = Stroke(width = 2f, join = StrokeJoin.Round),
+            )
+            // 裙摆白边小花边
+            drawLine(
+                Color.White.copy(alpha = 0.9f * alpha),
+                Offset(hip.x - 11.5f + sway, hipY + 10.5f),
+                Offset(hip.x + 11.5f + sway, hipY + 10.5f),
+                2f,
+                StrokeCap.Round,
+            )
         }
 
-        // 躯干
-        drawLine(palette.top.a(), hip, shoulder, 13f, StrokeCap.Round)
+        // 躯干：白边打底 + 上浅下深渐变（女嫩粉/男蓝/未设灰）
+        drawLine(Color.White.copy(alpha = alpha), hip, shoulder, 15.4f, StrokeCap.Round)
+        drawLine(
+            Brush.verticalGradient(
+                colors = listOf(
+                    palette.top.copy(alpha = alpha),
+                    palette.bottom.copy(alpha = alpha),
+                ),
+                startY = shoulderY,
+                endY = hipY,
+            ),
+            hip,
+            shoulder,
+            13f,
+            StrokeCap.Round,
+        )
+        // 白玉小领口
+        drawCircle(Color.White.copy(alpha = alpha), 3.4f, Offset(shoulder.x, shoulderY + 1f))
 
         // 手臂：与同侧腿反向摆；跑步屈肘抬高
         val armSwing = swing * 0.8f
@@ -360,6 +439,8 @@ private fun DrawScope.drawPerson(
                 (shoulder.x + hand.x) / 2f - if (pose == PersonPose.RUNNING) 3f else 1f,
                 (shoulder.y + hand.y) / 2f,
             )
+            drawLine(Color.White.copy(alpha = alpha), shoulder, elbow, 7.6f, StrokeCap.Round)
+            drawLine(Color.White.copy(alpha = alpha), elbow, hand, 6.6f, StrokeCap.Round)
             drawLine(palette.top.a(), shoulder, elbow, 5.5f, StrokeCap.Round)
             drawLine(palette.skin.a(), elbow, hand, 4.5f, StrokeCap.Round)
             drawCircle(palette.skin.a(), 3f, hand)
@@ -401,10 +482,37 @@ private fun DrawScope.drawPerson(
                 StrokeCap.Round,
             )
         }
+        // 发丝高光：左上小弧，头发不闷成一团
+        drawArc(
+            color = Color.White.copy(alpha = 0.35f * alpha),
+            startAngle = 200f,
+            sweepAngle = 70f,
+            useCenter = false,
+            topLeft = Offset(head.x - headR + 1.5f, head.y - headR + 0.5f),
+            size = Size(headR * 2f - 3f, headR * 2f - 3f),
+            style = Stroke(width = 2f, cap = StrokeCap.Round),
+        )
+        if (palette.isFemale) {
+            // 嫩粉蝴蝶结（右上发侧）：两瓣 + 中心结
+            val bow = Offset(head.x + headR - 1f, head.y - headR + 1f)
+            val bowColor = AppColors.roseStrong.a()
+            drawCircle(bowColor, 3.6f, Offset(bow.x - 3.4f, bow.y))
+            drawCircle(bowColor, 3.6f, Offset(bow.x + 3.4f, bow.y))
+            drawCircle(Color.White.copy(alpha = alpha), 2.1f, bow)
+            drawCircle(bowColor, 1.5f, bow)
+        }
+        // 腮红：女明显、男/未设淡淡一层，白玉嫩粉气
+        val blush = AppColors.accent.copy(
+            alpha = (if (palette.isFemale) 0.55f else 0.28f) * alpha,
+        )
+        drawCircle(blush, 2.6f, Offset(head.x - 5.6f, head.y + 3.4f))
+        drawCircle(blush, 2.6f, Offset(head.x + 5.6f, head.y + 3.4f))
         // 脸：眼睛 + 微笑（小尺寸下保持简单）
         val faceColor = Color(0xFF4E342E).copy(alpha = alpha)
         drawCircle(faceColor, 1.3f, Offset(head.x - 3.2f, head.y + 0.5f))
         drawCircle(faceColor, 1.3f, Offset(head.x + 3.2f, head.y + 0.5f))
+        drawCircle(Color.White.copy(alpha = alpha), 0.45f, Offset(head.x - 2.8f, head.y + 0.1f))
+        drawCircle(Color.White.copy(alpha = alpha), 0.45f, Offset(head.x + 3.6f, head.y + 0.1f))
         drawArc(
             color = faceColor,
             startAngle = 20f,
@@ -417,8 +525,18 @@ private fun DrawScope.drawPerson(
     }
 }
 
-/** 交通徽章：右下白圆 + 自绘小图标（骑车/坐车/高铁/飞机）。 */
+/** 交通徽章：右下白圆 + 自绘小图标（骑车/坐车/高铁/飞机），随小人同比例缩小。 */
 private fun DrawScope.drawTransportBadge(pose: PersonPose, stale: Boolean) {
+    // 设计稿徽章心 (68,60) 绕轴点 (13,-10) 缩 0.8 恰映到
+    // (57,46)，贴白玉圆右下缘（单次变换，顺序无关）。
+    withTransform({
+        scale(0.8f, 0.8f, Offset(13f, -10f))
+    }) {
+        drawTransportBadgeBody(pose, stale)
+    }
+}
+
+private fun DrawScope.drawTransportBadgeBody(pose: PersonPose, stale: Boolean) {
     val alpha = if (stale) 0.45f else 1f
     val center = Offset(68f, 60f)
     val ring = when (pose) {
@@ -526,22 +644,22 @@ private fun DrawScope.drawVerticalArrow(dir: VerticalDir, stale: Boolean) {
     } else {
         Color(0xFFEF7D1A)
     }).copy(alpha = alpha)
-    val x = 15f
-    val ys = listOf(28f, 38f)
+    val x = 11f
+    val ys = listOf(20f, 29f)
     ys.forEach { y ->
         val tipY = if (dir == VerticalDir.UP) y - 5f else y + 5f
         val baseY = if (dir == VerticalDir.UP) y + 3f else y - 3f
         // 白描边先行，卫星图上也看得清
         drawLine(
             Color.White.copy(alpha = 0.9f * alpha),
-            Offset(x - 6f, baseY), Offset(x, tipY), 6.5f, StrokeCap.Round,
+            Offset(x - 5f, baseY), Offset(x, tipY), 5.5f, StrokeCap.Round,
         )
         drawLine(
             Color.White.copy(alpha = 0.9f * alpha),
-            Offset(x + 6f, baseY), Offset(x, tipY), 6.5f, StrokeCap.Round,
+            Offset(x + 5f, baseY), Offset(x, tipY), 5.5f, StrokeCap.Round,
         )
-        drawLine(color, Offset(x - 6f, baseY), Offset(x, tipY), 3.5f, StrokeCap.Round)
-        drawLine(color, Offset(x + 6f, baseY), Offset(x, tipY), 3.5f, StrokeCap.Round)
+        drawLine(color, Offset(x - 5f, baseY), Offset(x, tipY), 3f, StrokeCap.Round)
+        drawLine(color, Offset(x + 5f, baseY), Offset(x, tipY), 3f, StrokeCap.Round)
     }
 }
 
@@ -551,7 +669,7 @@ private fun DrawScope.drawLabelPill(label: String, stale: Boolean) {
     val paint = Paint().apply {
         isAntiAlias = true
         textAlign = Paint.Align.CENTER
-        textSize = 11f
+        textSize = 10.5f
         color = android.graphics.Color.argb(
             (255 * alpha).toInt(), 0x33, 0x33, 0x33,
         )
@@ -560,28 +678,28 @@ private fun DrawScope.drawLabelPill(label: String, stale: Boolean) {
             android.graphics.Typeface.BOLD,
         )
     }
-    while (paint.measureText(label) > 70f && paint.textSize > 8f) {
+    while (paint.measureText(label) > 54f && paint.textSize > 8f) {
         paint.textSize -= 0.5f
     }
-    val pillWidth = (paint.measureText(label) + 16f).coerceAtMost(84f)
-    val pillTop = 80f
-    val pillHeight = 16f
+    val pillWidth = (paint.measureText(label) + 14f).coerceAtMost(68f)
+    val pillTop = 59f
+    val pillHeight = 15f
     drawRoundRect(
         color = Color.White.copy(alpha = 0.94f * alpha),
-        topLeft = Offset(44f - pillWidth / 2f, pillTop),
+        topLeft = Offset(36f - pillWidth / 2f, pillTop),
         size = Size(pillWidth, pillHeight),
         cornerRadius = CornerRadius(8f, 8f),
     )
     drawRoundRect(
         color = AppColors.rose.copy(alpha = alpha),
-        topLeft = Offset(44f - pillWidth / 2f, pillTop),
+        topLeft = Offset(36f - pillWidth / 2f, pillTop),
         size = Size(pillWidth, pillHeight),
         cornerRadius = CornerRadius(8f, 8f),
         style = Stroke(width = 1.2f),
     )
     drawContext.canvas.nativeCanvas.drawText(
         label,
-        44f,
+        36f,
         pillTop + pillHeight / 2f - (paint.descent() + paint.ascent()) / 2f,
         paint,
     )

@@ -5,6 +5,7 @@ import android.content.ContentUris
 import android.content.Context
 import android.content.pm.PackageManager
 import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.os.Build
 import android.os.CancellationSignal
@@ -174,6 +175,52 @@ class AlbumAccessManager(private val context: Context) {
         runCatching {
             context.contentResolver.loadThumbnail(uri, Size(width, height), CancellationSignal())
         }.getOrNull()
+            // loadThumbnail 对部分格式/Uri 直接失败时回退采样解码，
+            // 否则这张缩略图永远是占位块、对方补发多少次都没用。
+            ?: decodeSampled(uri, maxOf(width, height))
+
+    /**
+     * 采样解码到长边约 [maxLongSide] 的软件位图（可 compress JPEG）。
+     * 先读边界算 inSampleSize，避免整张原图进内存；采样后仍超限
+     * 再等比缩放。失败返回 null。调用方负责 recycle 返回的位图。
+     */
+    fun decodeSampled(uri: Uri, maxLongSide: Int): Bitmap? {
+        val resolver = context.contentResolver
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        runCatching {
+            resolver.openInputStream(uri)?.use {
+                BitmapFactory.decodeStream(it, null, bounds)
+            }
+        }
+        if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+        var sample = 1
+        while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >=
+            maxLongSide
+        ) {
+            sample *= 2
+        }
+        val decoded = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                BitmapFactory.decodeStream(
+                    input, null,
+                    BitmapFactory.Options().apply { inSampleSize = sample },
+                )
+            }
+        }.getOrNull() ?: return null
+        val longSide = maxOf(decoded.width, decoded.height)
+        if (longSide <= maxLongSide) return decoded
+        val scale = maxLongSide.toFloat() / longSide
+        val scaled = runCatching {
+            Bitmap.createScaledBitmap(
+                decoded,
+                (decoded.width * scale).toInt().coerceAtLeast(1),
+                (decoded.height * scale).toInt().coerceAtLeast(1),
+                true,
+            )
+        }.getOrNull()
+        if (scaled != null && scaled !== decoded) decoded.recycle()
+        return scaled ?: decoded
+    }
 }
 
 /**

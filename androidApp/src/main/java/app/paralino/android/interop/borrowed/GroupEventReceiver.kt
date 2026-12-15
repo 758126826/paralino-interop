@@ -36,8 +36,9 @@ import kotlin.coroutines.resume
  *   才弹通知并存入「家人动态」；随后回已读回执并推进游标。
  *   回执失败时游标不推进，下一轮重拉靠已见集合防重复弹、
  *   再重试回执。
- * - 发件箱：同一轮顺带把本机待投递事件省略 groupId 扇出到
- *   全部已加入群组（relay 定版契约）；recipientCount 大于 0
+ * - 发件箱：同一轮顺带把本机待投递事件投到各自的目标群组
+ *   （没指定 = 省略 groupId 扇出全部已加入群组，指定了 =
+ *   只投该群）；recipientCount 大于 0
  *   才标记已投递，等于 0（群里只有自己）明示没人能收到；
  *   没群组/没网时留在发件箱，下一轮自动重试。
  * - 拉取带 includeUnread=1：未 ack 事件无视各群独立游标
@@ -52,11 +53,16 @@ import kotlin.coroutines.resume
  *   本轮什么都没投，[failureMessage] 是原因；
  * - [totalGroups] 0 = 还没加入任何群组，事件无处可投；
  * - [deliveredEventIds] 本轮至少一个群组新确认的事件；
- * - [fullyDeliveredEventIds] 本轮后已确认全部群组的事件；
+ * - [fullyDeliveredEventIds] 本轮后已确认全部目标群组的事件
+ *   （指定群组事件只看该群，全部群组事件看全部已加入群组）；
  * - [partialFailures] 逐群失败明细（「群名：原因」），失败的
  *   群组留在发件箱下一轮补投（扇出重发幂等）；
  * - [recipientCountByEvent] relay 回执的去重收件人数，
- *   0 = 群里只有自己，不许显示已投递。
+ *   0 = 群里只有自己，不许显示已投递；
+ * - [targetGroupNameByEvent] 指定了目标群组的事件的群名
+ *   （没指定 = 全部群组，不在此表里）；
+ * - [deliveredGroupNamesByEvent] 已确认收下的群名清单，
+ *   上传后明示「上传到哪个群」用，不只报群组个数。
  */
 data class OutboxReport(
     val groupsKnown: Boolean,
@@ -66,41 +72,84 @@ data class OutboxReport(
     val partialFailures: List<String> = emptyList(),
     val failureMessage: String? = null,
     val recipientCountByEvent: Map<String, Int> = emptyMap(),
+    val targetGroupNameByEvent: Map<String, String> = emptyMap(),
+    val deliveredGroupNamesByEvent: Map<String, List<String>> = emptyMap(),
 ) {
     /**
-     * 给用户看的一句真实状态（SOS/到达共用口径）。
+     * 给用户看的一句真实状态（SOS/到达共用口径），上传到
+     * 哪个群明示群名：指定群组报该群名，全部群组报已确认
+     * 的群名清单。
      * [alreadyDelivered] = 本轮之前已至少一群确认（部分送达）。
      */
     fun userMessage(
         eventId: String,
         what: String,
         alreadyDelivered: Boolean = false,
-    ): String = when {
-        !groupsKnown ->
-            "$what 还没投递出去：${failureMessage ?: "群组列表没拉到"}" +
-                "，事件留在本机发件箱，联网后自动重试。"
-        totalGroups == 0 ->
-            "$what 还没投递出去：你还没加入任何群组，没人能收到。" +
-                "先创建或加入群组，加入后会自动补投（SOS 24 小时内有效）。"
-        recipientCountByEvent[eventId] == 0 ->
-            "$what 已存入全部 $totalGroups 个群组的信箱，但群里" +
-                "只有你一个人，没人能收到。把家人邀请进群后，" +
-                "对方打开应用就能看到；紧急情况请直接打电话。"
-        eventId in fullyDeliveredEventIds ->
-            "$what 已投递到全部 $totalGroups 个群组的信箱" +
-                (recipientCountByEvent[eventId]
-                    ?.let { "（共 $it 位收件人）" } ?: "") +
-                "，成员联网打开应用后会在主页看到提醒。"
-        eventId in deliveredEventIds || alreadyDelivered ->
-            "$what 已投递到部分群组，还有群组没确认" +
-                partialFailures.firstOrNull()
-                    ?.let { "（$it）" }.orEmpty() +
-                "，没确认的群组会自动重试。"
-        partialFailures.isNotEmpty() ->
-            "$what 还没投递成功：${partialFailures.first()}。" +
-                "事件留在本机发件箱，稍后自动重试。"
-        else ->
-            "$what 已记录在本机，正在投递给全部群组成员…"
+    ): String {
+        val targetName = targetGroupNameByEvent[eventId]
+        val deliveredNames = deliveredGroupNamesByEvent[eventId].orEmpty()
+        val deliveredText = deliveredNames
+            .joinToString("、") { "「$it」" }
+        return when {
+            !groupsKnown ->
+                "$what 还没上传出去：${failureMessage ?: "群组列表没拉到"}" +
+                    "，事件留在本机发件箱，联网后自动重试" +
+                    (targetName?.let { "（目标是指定群组「$it」）" }
+                        ?: "") + "。"
+            totalGroups == 0 && targetName != null ->
+                "$what 还没上传出去：指定群组「$targetName」已不在" +
+                    "你的群组里，没人能收到。重新加入该群后会自动" +
+                    "补投（SOS 24 小时内有效），不会改投其它群组。"
+            totalGroups == 0 ->
+                "$what 还没上传出去：你还没加入任何群组，没人能收到。" +
+                    "先创建或加入群组，加入后会自动补投（SOS 24 小时内有效）。"
+            recipientCountByEvent[eventId] == 0 && targetName != null ->
+                "$what 已上传到指定群组「$targetName」的信箱，但群里" +
+                    "只有你一个人，没人能收到。把家人邀请进这个群后，" +
+                    "对方打开应用就能看到；紧急情况请直接打电话。"
+            recipientCountByEvent[eventId] == 0 ->
+                "$what 已上传到全部 $totalGroups 个群组" +
+                    (if (deliveredText.isNotEmpty()) {
+                        "（$deliveredText）"
+                    } else {
+                        ""
+                    }) + "的信箱，但群里只有你一个人，没人能收到。" +
+                    "把家人邀请进群后，对方打开应用就能看到；" +
+                    "紧急情况请直接打电话。"
+            eventId in fullyDeliveredEventIds && targetName != null ->
+                "$what 已上传到指定群组「$targetName」" +
+                    (recipientCountByEvent[eventId]
+                        ?.let { "（共 $it 位收件人）" } ?: "") +
+                    "，该群成员联网打开应用后会在主页看到提醒；" +
+                    "其它群组没有收到。"
+            eventId in fullyDeliveredEventIds ->
+                "$what 已上传到全部 $totalGroups 个群组" +
+                    (if (deliveredText.isNotEmpty()) {
+                        "（$deliveredText）"
+                    } else {
+                        ""
+                    }) +
+                    (recipientCountByEvent[eventId]
+                        ?.let { "（共 $it 位收件人）" } ?: "") +
+                    "，成员联网打开应用后会在主页看到提醒。"
+            eventId in deliveredEventIds || alreadyDelivered ->
+                "$what 已上传到" +
+                    (if (deliveredText.isNotEmpty()) {
+                        deliveredText
+                    } else {
+                        "部分群组"
+                    }) + "，还有群组没确认" +
+                    partialFailures.firstOrNull()
+                        ?.let { "（$it）" }.orEmpty() +
+                    "，没确认的群组会自动重试。"
+            partialFailures.isNotEmpty() ->
+                "$what 还没上传成功：${partialFailures.first()}。" +
+                    "事件留在本机发件箱，稍后自动重试。"
+            targetName != null ->
+                "$what 已记录在本机，正在上传到指定群组「$targetName」…"
+            else ->
+                "$what 已记录在本机，正在上传到全部群组…"
+        }
     }
 }
 
@@ -156,11 +205,14 @@ object GroupEventReceiver {
     // ------------------------------------------------------------ 发件箱
 
     /**
-     * 默认投递全部已加入群组（不选群也发全部）：每条待投事件
-     * 一次扇出请求（省略 groupId），按回执 deliveries 逐群
-     * 记录确认；recipientCount 大于 0 才算已投递，等于 0
+     * 按每条事件自己的目标群组投递：没指定 = 省略 groupId
+     * 扇出全部已加入群组（默认全部）；指定了 = 只投该群，
+     * 其它群不投也不补投。按回执 deliveries 逐群记录确认
+     * 与群名；recipientCount 大于 0 才算已投递，等于 0
      * 明示没人能收到且不标已投递；SOS persisted=false 不算
-     * 确认、留在发件箱重试。失败逐群记原因供界面明示。
+     * 确认、留在发件箱重试。指定群组已不在已加入群组里时
+     * 不改投其它群，逐条明示原因、留在发件箱等重新加入。
+     * 失败逐群记原因供界面明示。
      */
     private suspend fun flushOutboxLocked(
         client: GroupEventClient,
@@ -172,25 +224,58 @@ object GroupEventReceiver {
                 groupsKnown = false,
                 totalGroups = 0,
                 failureMessage = r.message,
+                targetGroupNameByEvent = targetNamesOf(store),
+                deliveredGroupNamesByEvent = deliveredNamesOf(
+                    store, emptyMap(),
+                ),
             )
-        }
-        if (groups.isEmpty()) {
-            return OutboxReport(groupsKnown = true, totalGroups = 0)
         }
         val groupIds = groups.map { it.groupId }
         val nameById = groups.associate { it.groupId to it.name }
+        if (groups.isEmpty()) {
+            return OutboxReport(
+                groupsKnown = true,
+                totalGroups = 0,
+                targetGroupNameByEvent = targetNamesOf(store),
+                deliveredGroupNamesByEvent = deliveredNamesOf(
+                    store, nameById,
+                ),
+            )
+        }
         val pending = store.pendingEvents(groupIds)
         val delivered = mutableSetOf<String>()
         val fully = mutableSetOf<String>()
         val failures = mutableListOf<String>()
         val recipientCounts = mutableMapOf<String, Int>()
+        // 指定群组已退出/被解散：事件不改投其它群，明示卡住原因。
+        val nowMs = System.currentTimeMillis()
+        store.loadEvents()
+            .filter { event ->
+                !event.isReceived &&
+                    !event.targetGroupId.isNullOrBlank() &&
+                    groupIds.none { it == event.targetGroupId } &&
+                    event.deliveredGroupIds.none {
+                        it == event.targetGroupId
+                    } &&
+                    !EventOutboxPolicy.isExpired(event, nowMs)
+            }
+            .forEach { event ->
+                failures += "指定群组「${event.targetGroupName ?: "所选群组"}」" +
+                    "已不在你的群组里，事件留在本机，重新加入该群后" +
+                    "自动补投，不会改投其它群组"
+            }
         for (event in pending) {
-            when (val result = client.sendToAllGroups(event)) {
+            when (val result = client.sendEvent(event)) {
                 is GroupEventResult.Success -> {
                     val report = result.data
                     if (report.noGroups) {
                         return OutboxReport(
-                            groupsKnown = true, totalGroups = 0,
+                            groupsKnown = true,
+                            totalGroups = 0,
+                            targetGroupNameByEvent = targetNamesOf(store),
+                            deliveredGroupNamesByEvent = deliveredNamesOf(
+                                store, nameById,
+                            ),
                         )
                     }
                     if (event.kind == BorrowedEventKind.SOS &&
@@ -206,6 +291,12 @@ object GroupEventReceiver {
                         event.id,
                         report.deliveredGroupIds,
                         report.recipientCount,
+                        // 群名优先认回执，旧 relay 没给时按本机
+                        // 群组列表映射 id 兜底。
+                        report.deliveredGroupNames.ifEmpty {
+                            report.deliveredGroupIds
+                                .mapNotNull { nameById[it] }
+                        },
                     )
                     val hasRecipients =
                         (report.recipientCount ?: 0) > 0 ||
@@ -221,16 +312,32 @@ object GroupEventReceiver {
                             deliveryErrorText(error)
                     }
                 }
-                is GroupEventResult.Failed -> failures += result.message
+                is GroupEventResult.Failed -> failures +=
+                    if (!event.targetGroupId.isNullOrBlank()) {
+                        "指定群组「${event.targetGroupName ?: "所选群组"}」：" +
+                            result.message
+                    } else {
+                        result.message
+                    }
             }
         }
-        // 已全部确认且有人收的事件（本轮或之前）算全送达口径，
-        // 供界面重复同步时如实显示；recipientCount=0 的不算。
+        // 已确认全部目标群组且有人收的事件（本轮或之前）算
+        // 全送达口径，供界面重复同步时如实显示并明示群名；
+        // recipientCount=0 的不算。指定群组事件只看该群。
         store.loadEvents()
-            .filter {
-                !it.isReceived && it.delivered &&
-                    (it.deliveredGroupIds.isEmpty() ||
-                        it.deliveredGroupIds.toSet().containsAll(groupIds))
+            .filter { event ->
+                if (event.isReceived || !event.delivered) {
+                    false
+                } else if (event.deliveredGroupIds.isEmpty()) {
+                    true // 旧版本已投递、无逐群记录
+                } else {
+                    val targets = EventOutboxPolicy.targetGroups(
+                        event, groupIds,
+                    )
+                    targets.isNotEmpty() &&
+                        event.deliveredGroupIds.toSet()
+                            .containsAll(targets)
+                }
             }
             .forEach { event ->
                 fully += event.id
@@ -238,7 +345,7 @@ object GroupEventReceiver {
                     recipientCounts.putIfAbsent(event.id, it)
                 }
             }
-        // 已存入全部群组但没人能收的事件，人数口径也要带给界面。
+        // 已存入目标群组但没人能收的事件，人数口径也要带给界面。
         store.loadEvents()
             .filter { !it.isReceived && it.recipientCount == 0 }
             .forEach { recipientCounts.putIfAbsent(it.id, 0) }
@@ -249,8 +356,39 @@ object GroupEventReceiver {
             fullyDeliveredEventIds = fully,
             partialFailures = failures,
             recipientCountByEvent = recipientCounts,
+            targetGroupNameByEvent = targetNamesOf(store),
+            deliveredGroupNamesByEvent = deliveredNamesOf(
+                store, nameById,
+            ),
         )
     }
+
+    /** 本机事件里指定了目标群组的：事件 id -> 目标群名快照。 */
+    private fun targetNamesOf(
+        store: BorrowedStore,
+    ): Map<String, String> = store.loadEvents()
+        .filter { !it.isReceived && !it.targetGroupId.isNullOrBlank() }
+        .associate {
+            it.id to (it.targetGroupName?.takeIf { name ->
+                name.isNotBlank()
+            } ?: "所选群组")
+        }
+
+    /**
+     * 本机事件已确认收下的群名清单：优先用落盘的群名，
+     * 旧事件没存群名时按当前群组列表映射 id。
+     */
+    private fun deliveredNamesOf(
+        store: BorrowedStore,
+        nameById: Map<String, String>,
+    ): Map<String, List<String>> = store.loadEvents()
+        .filter { !it.isReceived }
+        .associate { event ->
+            event.id to event.deliveredGroupNames.ifEmpty {
+                event.deliveredGroupIds.mapNotNull { nameById[it] }
+            }
+        }
+        .filterValues { it.isNotEmpty() }
 
     private fun deliveryErrorText(code: String): String = when (code) {
         "group_event_mailbox_full" -> "群组信箱满了，稍后自动重试"

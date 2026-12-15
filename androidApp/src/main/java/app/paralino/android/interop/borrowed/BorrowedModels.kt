@@ -204,6 +204,8 @@ data class BorrowedEvent(
     val senderDisplayName: String? = null,
     /** 收到的家人事件来源群组（本机事件为 null）。 */
     val groupId: String? = null,
+    /** 收到的家人事件来源群名快照（界面明示「来自哪个群」用）。 */
+    val groupName: String? = null,
     /**
      * SOS 事件才有：本次求助的标识，与事件 [id] 相同；SOS 实时
      * 轨迹点与结束通知都带同一个 sosId，接收方按事件 id 拉轨迹
@@ -225,11 +227,32 @@ data class BorrowedEvent(
      * null = 还没投递过/旧版本无此数据。
      */
     val recipientCount: Int? = null,
+    /**
+     * 本机事件的上传目标群组：null = 全部已加入群组（默认扇出），
+     * 非空 = 只投这一个指定群组。发出时快照落盘，之后改上传
+     * 目标设置不影响已排队事件的去向；[targetGroupName] 是发出
+     * 时的群名快照，上传后明示「上传到哪个群」用，群改名/退出
+     * 后仍能如实显示当时投的是哪个群。旧事件为 null（全部）。
+     */
+    val targetGroupId: String? = null,
+    val targetGroupName: String? = null,
+    /**
+     * 已被 relay 确认收下的群组名（与 [deliveredGroupIds] 对应，
+     * 投递回执时按群组列表/回执群名写入）。上传后界面明示
+     * 群名靠它，不只报「N 个群组」；旧事件为空，界面退回按
+     * 当前群组列表映射 id。
+     */
+    val deliveredGroupNames: List<String> = emptyList(),
 ) {
     /** 是否为从信箱收到的家人事件（而非本机发出）。 */
     @Transient
     val isReceived: Boolean
         get() = senderDeviceId != null
+
+    /** 上传目标的一句明示：指定群组带群名，全部群组直说全部。 */
+    fun uploadTargetText(): String =
+        targetGroupName?.takeIf { it.isNotBlank() }
+            ?.let { "指定群组「$it」" } ?: "全部群组"
 
     fun titleText(): String = when (kind) {
         BorrowedEventKind.FENCE_ENTER -> "已进入「${placeName ?: "地点"}」"
@@ -240,11 +263,36 @@ data class BorrowedEvent(
 }
 
 /**
- * 发件箱投递口径（纯逻辑，可单测）：省略 groupId 默认扇出
- * 全部已加入群组；recipientCount 大于 0 才算已投递（等于 0
- * 是群里只有自己，不冒充）；部分群失败补投；过期事件
- * 不再补投（relay SOS 信箱存 24 小时、其它 7 天，过期重发会
- * 变成一条新的假警报）。
+ * 「安全与轨迹」上传目标设置（本机记住上次选择，默认全部）：
+ * [groupId] 为 null = 上传到全部已加入群组；非空 = 只上传到
+ * 这一个指定群组（SOS 事件、SOS 实时轨迹、到达/离开事件
+ * 都按它投，指定群时其它群收不到）。[groupName] 是选择时的
+ * 群名快照，群组列表还没拉到时也能明示选的是哪个群。
+ */
+data class SafetyUploadTarget(
+    val groupId: String? = null,
+    val groupName: String? = null,
+) {
+    val isAllGroups: Boolean get() = groupId.isNullOrBlank()
+
+    fun text(): String = if (isAllGroups) {
+        "全部群组"
+    } else {
+        "指定群组「${groupName?.takeIf { it.isNotBlank() } ?: "所选群组"}」"
+    }
+
+    companion object {
+        val ALL = SafetyUploadTarget()
+    }
+}
+
+/**
+ * 发件箱投递口径（纯逻辑，可单测）：没选指定群组时省略
+ * groupId 默认扇出全部已加入群组；选了指定群组只投该群，
+ * 其它群永不补投（哪怕后来新加入别的群）。recipientCount
+ * 大于 0 才算已投递（等于 0 是群里只有自己，不冒充）；
+ * 部分群失败补投；过期事件不再补投（relay SOS 信箱存
+ * 24 小时、其它 7 天，过期重发会变成一条新的假警报）。
  */
 object EventOutboxPolicy {
 
@@ -258,8 +306,23 @@ object EventOutboxPolicy {
         nowMs - event.createdAtMs > ttlMs(event.kind)
 
     /**
+     * 这条事件的目标群组集合（在当前已加入群组里取交集）：
+     * 指定群组只含该群（已退出该群则为空集，事件留在发件箱
+     * 等重新加入，绝不改投其它群）；没指定 = 全部已加入群组。
+     */
+    fun targetGroups(
+        event: BorrowedEvent,
+        currentGroupIds: Collection<String>,
+    ): List<String> {
+        val target = event.targetGroupId?.takeIf { it.isNotBlank() }
+            ?: return currentGroupIds.toList()
+        return if (target in currentGroupIds) listOf(target) else emptyList()
+    }
+
+    /**
      * 这条本机事件还缺哪些群组没确认。空 = 不用再投：
      * 收到的事件、已过期、或旧版本已投递（无逐群记录）都不补投。
+     * 指定群组事件只看该群，其它群确认与否与它无关。
      */
     fun missingGroups(
         event: BorrowedEvent,
@@ -273,7 +336,7 @@ object EventOutboxPolicy {
             return emptyList()
         }
         val done = event.deliveredGroupIds.toSet()
-        return currentGroupIds.filter { it !in done }
+        return targetGroups(event, currentGroupIds).filter { it !in done }
     }
 
     fun needsDelivery(
@@ -297,6 +360,14 @@ data class SosTrackState(
     val sosId: String,
     /** 轨迹同步到的群组；发出时还没解析到群组时为空，同步循环里补解析。 */
     val groupIds: List<String> = emptyList(),
+    /**
+     * 发出 SOS 时选的上传目标：null = 全部群组（[groupIds] 随
+     * 群组列表展开），非空 = 只同步到这一个指定群组（轨迹、
+     * 结束通知都只投该群，其它群看不到这次 SOS 轨迹）。
+     * [targetGroupName] 为发出时群名快照，界面明示同步目标用。
+     */
+    val targetGroupId: String? = null,
+    val targetGroupName: String? = null,
     /** 当前记录段 id（TrackRecorder 的 SOS 段）；没定位权限时为 null。 */
     val sessionId: String? = null,
     val startedAtMs: Long,

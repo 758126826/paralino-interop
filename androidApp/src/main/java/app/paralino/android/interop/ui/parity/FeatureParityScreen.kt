@@ -63,13 +63,24 @@ import app.paralino.android.interop.parity.parityString
 import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.FencePayload
 import app.paralino.android.interop.borrowed.PlaceFence
+import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.notification.NotificationCategory
+import app.paralino.android.interop.notification.NotificationChannelPrefs
+import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.standing.SharingFeatureSwitches
+import app.paralino.android.interop.standing.StandingGrant
+import app.paralino.android.interop.standing.StandingGrantRepository
+import app.paralino.android.interop.standing.StandingSyncResult
+import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.borrowed.BorrowedSafetyCard
 import app.paralino.android.interop.ui.borrowed.FenceMapEditorDialog
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
@@ -163,6 +174,20 @@ fun FeatureParityScreen(
         }
         unwrap(client.listRecords(ParityKind.NOTIFICATION_SETTINGS, "personal")) {
             notificationSettings = it.firstOrNull()
+            // 通知开关播种：本机还没显式设置过的项用服务器保存值
+            // （换机/重装恢复）；本机已拨动的以本机为准不覆盖。
+            val payload = notificationSettings?.payload
+            if (payload != null) {
+                NotificationChannelPrefs.seedFromServer(
+                    context.applicationContext,
+                    NotificationCategory.entries
+                        .filter { payload.containsKey(it.key) }
+                        .associate { category ->
+                            category.key to
+                                payload.parityBoolean(category.key, true)
+                        },
+                )
+            }
         }
         unwrap(client.listRecords(ParityKind.PERSONAL_SPACE_SETTINGS, "personal")) {
             personalSettings = it.firstOrNull()
@@ -659,36 +684,68 @@ fun FeatureParityScreen(
         }
 
         // ---------------- 通知设置 ----------------
+        // 逐项渠道开关：SOS/群聊/互通请求/到达离开/低电量/
+        // 群组动态/隐私区/账号安全。拨动即落本机
+        // NotificationChannelPrefs 立刻生效（关后该类不弹），
+        // 「保存」再把同一份开关同步到自己的服务器作备份/换机种子。
         Spacer(Modifier.height(12.dp))
         SectionCard(title = "通知设置") {
             val p = notificationSettings?.payload
-            var placeNotice by remember(notificationSettings?.recordId) {
-                mutableStateOf(p.parityBoolean("placeEvents", true))
-            }
-            var batteryNotice by remember(notificationSettings?.recordId) {
-                mutableStateOf(p.parityBoolean("lowBattery", true))
-            }
-            var interopNotice by remember(notificationSettings?.recordId) {
-                mutableStateOf(p.parityBoolean("interopRequests", true))
-            }
-            var accountNotice by remember(notificationSettings?.recordId) {
-                mutableStateOf(p.parityBoolean("accountSecurity", true))
+            var noticeStates by remember(notificationSettings?.recordId) {
+                mutableStateOf(
+                    NotificationCategory.entries.associateWith { category ->
+                        // 本机显式值优先；没有再认服务器保存值；都没有默认开。
+                        if (NotificationChannelPrefs.hasExplicit(
+                                context.applicationContext, category,
+                            )
+                        ) {
+                            NotificationChannelPrefs.isEnabled(
+                                context.applicationContext, category,
+                            )
+                        } else {
+                            p.parityBoolean(category.key, true)
+                        }
+                    },
+                )
             }
             var grouping by remember(notificationSettings?.recordId) {
                 mutableStateOf(p.parityBoolean("grouping", false))
             }
-            SwitchRow("到达 / 离开地点提醒", placeNotice) { placeNotice = it }
-            SwitchRow("成员低电量提醒", batteryNotice) { batteryNotice = it }
-            SwitchRow("互通请求提醒（只提醒，不带内容）", interopNotice) { interopNotice = it }
-            SwitchRow("账号安全提醒", accountNotice) { accountNotice = it }
+            Text(
+                "逐项开关，拨动立刻生效：关掉哪类，哪类就不再弹通知" +
+                    "（事件仍进应用内列表）。共享进行中、自动执行、" +
+                    "轨迹记录的常驻提示是防静默共享的铁律，不在此关闭。",
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+            )
+            NotificationCategory.entries.forEach { category ->
+                SwitchRow(
+                    label = category.title,
+                    checked = noticeStates[category] ?: true,
+                    subtitle = category.subtitle,
+                ) { enabled ->
+                    noticeStates = noticeStates + (category to enabled)
+                    NotificationChannelPrefs.setEnabled(
+                        context.applicationContext, category, enabled,
+                    )
+                    show(
+                        if (enabled) {
+                            "「${category.title}」已打开，立刻生效；" +
+                                "点保存同步到服务器"
+                        } else {
+                            "「${category.title}」已关闭，立刻生效，" +
+                                "该类通知不再弹出；点保存同步到服务器"
+                        },
+                    )
+                }
+            }
             SwitchRow("通知分组合并", grouping) { grouping = it }
             PrimaryButton("保存通知设置", busy) {
                 runBusy {
                     val payload = buildJsonObject {
-                        put("placeEvents", placeNotice)
-                        put("lowBattery", batteryNotice)
-                        put("interopRequests", interopNotice)
-                        put("accountSecurity", accountNotice)
+                        NotificationCategory.entries.forEach { category ->
+                            put(category.key, noticeStates[category] ?: true)
+                        }
                         put("grouping", grouping)
                     }
                     unwrap(
@@ -723,6 +780,16 @@ fun FeatureParityScreen(
                     }
                 }
             },
+        )
+
+        // ---------------- 互通功能共享开关 ----------------
+        // 与长期授权同一数据源：开关直写 StandingGrantRepository，
+        // 长期授权管理读同一份记录，两处同步；关后对方请求该项
+        // 不再自动共享，直接静默拒绝不弹窗（见 SharingFeatureSwitches）。
+        Spacer(Modifier.height(12.dp))
+        FeatureSharingSection(
+            members = members,
+            onMessage = { text, isError -> show(text, isError) },
         )
 
         // ---------------- 群管理 + 拉黑 ----------------
@@ -1439,6 +1506,229 @@ private fun SharingSection(
     }
 }
 
+/**
+ * 互通功能共享开关（共享设置追加）：按人（对方设备）逐项开关
+ * 十二项互通功能 + 保存开关，与长期授权逐项关闭同一数据源——
+ * 开关直接读写 [StandingGrantRepository] 的长期授权记录，
+ * 长期授权管理读同一份，任一处改另一处同步，不另存偏好。
+ *
+ * 拨动即保存落盘并同步 relay（同步失败如实提示，本机已生效）：
+ * - 关掉一项：正在向对方共享的该项立刻停止；对方下次请求
+ *   该项直接静默拒绝、不弹窗打扰本机，申请方明示对方已关闭
+ *   （见 SharingFeatureSwitches）。已开的项对方请求直接查看，
+ *   首次同意一次后永不弹窗（截屏系统确认除外）。
+ * - 全部关掉 = 撤销该人的长期授权；已撤销/已过期时打开
+ *   一项 = 只开通这一项重新生效，不恢复旧的全部项。
+ * - 还没有授权记录的人不在此凭空创建：去长期授权管理/
+ *   成员页开通，或对方请求时点同意开通，之后这里逐项关。
+ * 「位置」项是互通位置查看授权；群位置共享另在上方按群设置。
+ */
+@Composable
+private fun FeatureSharingSection(
+    members: List<OwnGroupMember>,
+    onMessage: (String, Boolean) -> Unit,
+) {
+    val context = LocalContext.current
+    val repository = remember(context) {
+        StandingGrantRepository(context.applicationContext)
+    }
+    val scope = rememberCoroutineScope()
+    var grants by remember {
+        mutableStateOf(
+            runCatching { repository.listIssued() }.getOrDefault(emptyList()),
+        )
+    }
+    var savingPeerId by remember { mutableStateOf<String?>(null) }
+
+    fun refresh() {
+        grants = runCatching { repository.listIssued() }
+            .getOrDefault(emptyList())
+    }
+
+    fun memberName(grant: StandingGrant): String =
+        members.firstOrNull {
+            it.deviceId == grant.granteeDeviceId ||
+                grant.granteeDeviceId in it.deviceIds
+        }?.displayName?.takeIf { it.isNotBlank() }
+            ?: ("成员设备 ···" + grant.granteeDeviceId.takeLast(6))
+
+    fun applyToggle(
+        grant: StandingGrant,
+        consentScope: ConsentScope?,
+        enabled: Boolean,
+        featureTitle: String,
+    ) {
+        if (savingPeerId != null) return
+        val now = System.currentTimeMillis()
+        val nextScopes = if (consentScope == null) {
+            // 保存开关：功能集合不变（仅生效中可拨，见渲染处）。
+            grant.scopes
+        } else {
+            SharingFeatureSwitches.nextScopes(grant, consentScope, enabled, now)
+                ?: return
+        }
+        val wasActive = SharingFeatureSwitches.isActive(grant, now)
+        if (!wasActive && nextScopes.isEmpty()) return
+        savingPeerId = grant.granteeDeviceId
+        scope.launch {
+            val result = runCatching {
+                val saved = withContext(Dispatchers.IO) {
+                    if (nextScopes.isEmpty()) {
+                        repository.revoke(grant.granteeDeviceId)
+                    } else {
+                        repository.save(
+                            peerDeviceId = grant.granteeDeviceId,
+                            scopes = nextScopes,
+                            saveAllowed = if (consentScope == null) {
+                                enabled
+                            } else {
+                                SharingFeatureSwitches.nextSaveAllowed(
+                                    grant, now,
+                                )
+                            },
+                            validity = grant.validity,
+                            timeWindow = grant.allowedTimeWindow,
+                        )
+                    }
+                }
+                saved to saved?.let { repository.sync(it) }
+            }
+            savingPeerId = null
+            refresh()
+            result.onSuccess { (saved, sync) ->
+                // 关掉的功能正在共享中：立刻停，不等会话自然结束。
+                if (!enabled && consentScope != null) {
+                    InteropSessionManager.stopSession(
+                        grant.granteeDeviceId, consentScope,
+                    )
+                }
+                if (nextScopes.isEmpty()) {
+                    grant.scopes.forEach {
+                        InteropSessionManager.stopSession(
+                            grant.granteeDeviceId, it,
+                        )
+                    }
+                }
+                val syncFailMessage =
+                    (sync as? StandingSyncResult.Failed)?.message
+                onMessage(
+                    when {
+                        saved == null -> "当前没有生效中的长期授权。"
+                        nextScopes.isEmpty() ->
+                            "已全部关闭并撤销长期授权，立刻生效；" +
+                                "以后对方请求直接静默拒绝、不弹窗打扰你，" +
+                                "申请方会看到已关闭。" +
+                                (syncFailMessage?.let {
+                                    "本机已生效，" + it
+                                } ?: "")
+                        enabled ->
+                            "「$featureTitle」已打开并保存，长期授权管理" +
+                                "同步显示；对方请求该项直接开始、不弹窗" +
+                                "（截屏/屏幕仍弹安卓系统确认，系统规则）。" +
+                                (syncFailMessage?.let {
+                                    "本机已生效，" + it
+                                } ?: "")
+                        else ->
+                            "「$featureTitle」已关闭，立刻生效：正在共享" +
+                                "的已停止，对方下次请求直接静默拒绝、" +
+                                "不弹窗打扰你，申请方会看到已关闭。" +
+                                "长期授权管理同步显示。" +
+                                (syncFailMessage?.let {
+                                    "本机已生效，" + it
+                                } ?: "")
+                    },
+                    false,
+                )
+            }.onFailure { error ->
+                onMessage(
+                    "开关没保存成功，授权保持原样：" +
+                        (error.message ?: error.javaClass.simpleName),
+                    true,
+                )
+            }
+        }
+    }
+
+    SectionCard(title = "互通功能共享开关（与长期授权同步）") {
+        Text(
+            "首次同意一次后永不弹窗：已开的项对方请求直接查看。" +
+                "不想授权哪项就在这里关闭，关后对方请求直接静默" +
+                "拒绝、不弹窗打扰你，申请方明示已关闭；正在共享的" +
+                "立刻停止。开关与「长期授权管理」同一份记录、两处同步。" +
+                "例外：截屏/屏幕每次仍弹安卓系统确认（系统规则）。" +
+                "「位置」是互通位置查看授权，群位置共享在上方按群设置。",
+            style = MaterialTheme.typography.caption,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+        )
+        if (grants.isEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "还没有长期授权记录。先到「长期授权管理」或成员页" +
+                    "开通，或对方首次请求时点同意开通（只弹这一次），" +
+                    "之后就能在这里逐项关。",
+                style = MaterialTheme.typography.body2,
+            )
+        }
+        val now = System.currentTimeMillis()
+        grants.forEach { grant ->
+            val active = SharingFeatureSwitches.isActive(grant, now)
+            val statusText = when {
+                grant.revoked -> "已全部关闭（授权已撤销）"
+                grant.isExpiredAt(now) -> "已过期，全部按关闭显示"
+                else -> "生效中 · 已开 ${grant.scopes.size} 项"
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                text = "${memberName(grant)} · $statusText",
+                style = MaterialTheme.typography.subtitle2.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+            )
+            if (!active) {
+                Text(
+                    "打开任意一项只开通这一项重新生效，不会恢复" +
+                        "以前的全部项；保存开关重置为关。",
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                )
+            }
+            StandingGrant.STANDING_SCOPES.forEach { consentScope ->
+                val feature = InteropFeature.fromWireName(consentScope.wireName)
+                val title = feature?.title ?: consentScope.wireName
+                SwitchRow(
+                    label = title,
+                    checked = SharingFeatureSwitches.isChecked(
+                        grant, consentScope, now,
+                    ),
+                    subtitle = feature?.description,
+                    enabled = savingPeerId == null,
+                ) { enabled ->
+                    applyToggle(grant, consentScope, enabled, title)
+                }
+            }
+            SwitchRow(
+                label = "允许对方保存到其手机",
+                checked = active && grant.saveAllowed,
+                subtitle = if (active) {
+                    "与功能开关独立；关后对方只能看、不能保存。"
+                } else {
+                    "先打开任意一项功能生效后，才能开保存。"
+                },
+                enabled = active && savingPeerId == null,
+            ) { enabled ->
+                applyToggle(grant, null, enabled, "允许对方保存")
+            }
+            if (savingPeerId == grant.granteeDeviceId) {
+                Text(
+                    "保存中…",
+                    style = MaterialTheme.typography.caption,
+                    color = AppColors.accentDark,
+                )
+            }
+        }
+    }
+}
+
 @Composable
 private fun GroupManageSection(
     group: OwnGroup,
@@ -1584,13 +1874,28 @@ private fun PrimaryButton(
 }
 
 @Composable
-private fun SwitchRow(label: String, checked: Boolean, onChange: (Boolean) -> Unit) {
+private fun SwitchRow(
+    label: String,
+    checked: Boolean,
+    subtitle: String? = null,
+    enabled: Boolean = true,
+    onChange: (Boolean) -> Unit,
+) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
     ) {
-        Text(label, style = MaterialTheme.typography.body2, modifier = Modifier.weight(1f))
-        Switch(checked = checked, onCheckedChange = onChange)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(label, style = MaterialTheme.typography.body2)
+            if (!subtitle.isNullOrBlank()) {
+                Text(
+                    subtitle,
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                )
+            }
+        }
+        Switch(checked = checked, onCheckedChange = onChange, enabled = enabled)
     }
 }
 

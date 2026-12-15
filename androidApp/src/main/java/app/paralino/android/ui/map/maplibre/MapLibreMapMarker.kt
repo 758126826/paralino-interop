@@ -79,6 +79,13 @@ fun MapLibreMarkerComposable(
 }
 
 /**
+ * 地图标记图标统一尺寸（dp）：本人导航箭头与对方小人物本体同高，
+ * 两者同图出现时大小一致，不再一个大一个小。小人物下方状态小字
+ * 是文字标注，不计入图标本体尺寸。
+ */
+internal const val MAP_MARKER_ICON_SIZE_DP = 48
+
+/**
  * 「我的位置」导航箭头标记（自绘，替代旧无头像时的 ⚠ 感叹号占位图）：
  * 嫩红导航箭头（白描边）+ 嫩粉光晕，锚点居中压在精度圈中心。
  * 精度圈由 [MapLibreMapCircle]（MEMBER）单独绘制。
@@ -111,7 +118,7 @@ fun MapLibreMyLocationMarker(
 
 @Composable
 private fun MyLocationArrowContent() {
-    Canvas(modifier = Modifier.size(48.dp)) {
+    Canvas(modifier = Modifier.size(MAP_MARKER_ICON_SIZE_DP.dp)) {
         val center = Offset(size.width / 2f, size.height / 2f)
         // 嫩粉光晕 + 白底圈，卫星图上也看得清
         drawCircle(color = AppColors.accent.copy(alpha = 0.35f), radius = size.minDimension * 0.48f, center = center)

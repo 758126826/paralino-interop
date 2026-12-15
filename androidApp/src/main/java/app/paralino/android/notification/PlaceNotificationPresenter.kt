@@ -20,6 +20,8 @@ import app.paralino.core.logg
 import app.paralino.core.domain.notifications.IPlaceActivityNotificationPresenter
 import app.paralino.core.provider.InAppLogger
 import app.paralino.core.ui.theme.AppColors
+import app.paralino.android.interop.notification.NotificationCategory
+import app.paralino.android.interop.notification.NotificationChannelPrefs
 
 class PlaceNotificationPresenter(
     private val context: Context,
@@ -32,6 +34,13 @@ class PlaceNotificationPresenter(
     }
 
     override fun showPushNotification(payload: Payload) {
+        // 通知设置「到达/离开地点提醒」关后不弹（事件照常同步）。
+        if (!NotificationChannelPrefs.isEnabled(
+                context, NotificationCategory.PLACE_EVENTS,
+            )
+        ) {
+            return
+        }
 
         if (ActivityCompat.checkSelfPermission(
                 context,

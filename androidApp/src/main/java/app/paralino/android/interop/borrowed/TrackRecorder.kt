@@ -353,6 +353,9 @@ object TrackRecorder {
             DeviceStatusProvider.snapshot(ctx).batteryPercent
                 .takeIf { it in 0..100 }
         }.getOrNull()
+        // 后台检测产生的到达/离开事件同样按用户记住的上传
+        // 目标投（默认全部，指定群只投该群），发出时快照。
+        val uploadTarget = borrowedStore.safetyUploadTarget()
         transitions.forEach { transition ->
             if (transition.presence != GeofenceEngine.Presence.UNKNOWN) {
                 nextPresence[transition.fence.recordId] = transition.presence
@@ -363,6 +366,8 @@ object TrackRecorder {
                 batteryPercent = battery,
                 nowMs = System.currentTimeMillis(),
                 eventId = borrowedStore.newEventId(),
+                targetGroupId = uploadTarget.groupId,
+                targetGroupName = uploadTarget.groupName,
             )
             if (event != null) {
                 borrowedStore.appendEvent(event)

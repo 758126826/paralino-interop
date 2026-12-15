@@ -41,16 +41,34 @@ class DeviceIdentityStore(context: Context) {
     private val prefs = context.applicationContext
         .getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
-    /** 本机 deviceId；首次调用生成并持久化。 */
-    @Synchronized
-    fun deviceId(): String {
+    /**
+     * 本机 deviceId；首次调用生成并持久化。
+     *
+     * 根因修复（长期授权「未保存成功」）：旧代码 @Synchronized 只锁
+     * 单实例，本类被会话/群组/授权仓储各建一份，首次并发调用会各
+     * 生成一个 deviceId 互相覆盖；commit() 返回值也不校验，落盘
+     * 失败时每次调用都生成新 id——授权保存时 draft.owner 与落盘
+     * store 的 localDeviceId 对不上被 RejectedNotOwner 拒绝，
+     * 每次同意都保存失败。现在：进程级全局锁 + 进程内缓存 +
+     * commit 校验读回；即使落盘失败，本进程内也恒定同一 id，
+     * 授权保存/判定口径一致，下次进程启动再重试落盘。
+     */
+    fun deviceId(): String = synchronized(ID_LOCK) {
+        cachedDeviceId?.let { return@synchronized it }
         prefs.getString(KEY_DEVICE_ID, null)
             ?.takeIf { it.isNotBlank() }
-            ?.let { return it }
+            ?.let {
+                cachedDeviceId = it
+                return@synchronized it
+            }
         val created = "dev-" + UUID.randomUUID().toString().replace("-", "")
-        // 同步落盘：进程随即被杀/覆盖安装也不能丢 deviceId。
-        prefs.edit().putString(KEY_DEVICE_ID, created).commit()
-        return created
+        // 同步落盘并读回校验：进程随即被杀/覆盖安装也不能丢 deviceId。
+        val committed = prefs.edit().putString(KEY_DEVICE_ID, created).commit()
+        val persisted = prefs.getString(KEY_DEVICE_ID, null)
+            ?.takeIf { it.isNotBlank() }
+        val result = if (committed && persisted != null) persisted else created
+        cachedDeviceId = result
+        result
     }
 
     /**
@@ -60,14 +78,14 @@ class DeviceIdentityStore(context: Context) {
      * 本机现行密钥；已登录时新设备登记绑回账号，群组按账号恢复；
      * 未登录时旧群组需登录后恢复或重新输邀请码（上层明示）。
      */
-    @Synchronized
-    fun rotateDeviceId(): String {
+    fun rotateDeviceId(): String = synchronized(ID_LOCK) {
         val created = "dev-" + UUID.randomUUID().toString().replace("-", "")
         prefs.edit()
             .putString(KEY_DEVICE_ID, created)
             .remove(KEY_BOUND_ACCOUNT_ID)
             .commit()
-        return created
+        cachedDeviceId = created
+        created
     }
 
     /** 本机设备上次成功绑定的账号 id；未绑定过为 null。 */
@@ -161,6 +179,12 @@ class DeviceIdentityStore(context: Context) {
     }
 
     private companion object {
+        /** 进程级全局锁 + 缓存：多实例共用，deviceId 全进程恒定。 */
+        val ID_LOCK = Any()
+
+        @Volatile
+        var cachedDeviceId: String? = null
+
         const val PREFS_NAME = "interop_device_identity"
         const val KEY_DEVICE_ID = "device_id"
         const val KEY_BOUND_ACCOUNT_ID = "bound_account_id"

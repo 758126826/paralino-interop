@@ -146,8 +146,35 @@
 
 #create a merged proguard file of all modules and default proguard rules
 -printconfiguration proguard-merged-config.txt
-# 互通 WebRTC / ML Kit：native JNI 回调类名不可混淆（AAR 自带 consumer rules 为主，此处兜底）
+# 互通 WebRTC / ML Kit：native JNI 按名找类，类名/成员名不可混淆或删除。
+# 注意：io.github.webrtc-sdk:android（150 线）AAR 不自带 consumer rules，
+# 下面就是全部保障，删任何一条都可能真机闪退而编译不报错。
+# 根因（SM-S9080 / Android 13，Native SIGABRT，JNI DETECTED ERROR
+# java_class==null GetStaticMethodID，Runtime.nativeLoad 阶段）：
+# WebRTC 150 的 JNI_OnLoad 先按名 FindClass("org/jni_zero/JniInit") 等
+# org.jni_zero.* 胶水类（Java 代码从不直接引用，R8 看不到调用方），
+# 旧规则只保 org.webrtc.**，jni_zero 被改名/删除后 FindClass 返回 null，
+# native 拿 null 调 GetStaticMethodID 直接 abort，Java 层 catch 不住。
 -keep class org.webrtc.** { *; }
+# -keep class 不匹配 interface 声明：EglBase/VideoSink/PeerConnection$Observer
+# 等接口同样被 native 按名查找，必须单独保。
+-keep interface org.webrtc.** { *; }
+-keep class org.jni_zero.** { *; }
+-keep interface org.jni_zero.** { *; }
 -dontwarn org.webrtc.**
+-dontwarn org.jni_zero.**
+# @CalledByNative 是 native 回调标记：注解本身和被标记成员都不能丢/改名。
+-keepattributes *Annotation*
+-keepclassmembers class * {
+    @org.webrtc.CalledByNative <methods>;
+}
+-keepclassmembers class * {
+    @org.webrtc.CalledByNative <init>(...);
+}
+# native 方法按名绑定 JNI 符号，声明类与方法名不可改。
+-keepclasseswithmembernames class * {
+    native <methods>;
+}
 -keep class com.google.mlkit.** { *; }
+-keep interface com.google.mlkit.** { *; }
 -dontwarn com.google.mlkit.**

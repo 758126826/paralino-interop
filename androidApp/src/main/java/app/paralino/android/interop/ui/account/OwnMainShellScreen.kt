@@ -42,7 +42,6 @@ import app.paralino.android.interop.ui.billing.PaywallEntryCard
 import app.paralino.android.interop.ui.billing.PaywallRoute
 import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
 import app.paralino.android.interop.ui.borrowed.SosHomeSection
-import app.paralino.android.interop.ui.chat.GroupChatEntryCard
 import app.paralino.android.interop.ui.parity.FeatureParityScreen
 import app.paralino.core.ui.theme.AppColors
 
@@ -315,8 +314,8 @@ fun OwnMainShellScreen(
             // 第三十五阶段：接收方 SOS 红卡 + 主页轨迹入口，
             // 挂主页顶部（群组卡上方）；游客分支不挂。
             SosHomeSection()
-            Spacer(Modifier.height(12.dp))
-            GroupChatEntryCard()
+            // 群聊入口/对话框只挂地图主页，本页不显示、不挡操作；
+            // 新消息未读徽标在地图主页群聊入口与群组页对应群卡。
             Spacer(Modifier.height(12.dp))
 
             ClickableShellCard(

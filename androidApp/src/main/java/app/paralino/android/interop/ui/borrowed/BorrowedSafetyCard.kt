@@ -10,6 +10,7 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -18,6 +19,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.Button
@@ -25,6 +28,7 @@ import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
+import androidx.compose.material.RadioButton
 import androidx.compose.material.Switch
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
@@ -51,9 +55,14 @@ import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.FencePayload
 import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.GeofenceEngine
+import app.paralino.android.interop.borrowed.GroupEventClient
 import app.paralino.android.interop.borrowed.GroupEventReceiver
+import app.paralino.android.interop.borrowed.GroupEventResult
+import app.paralino.android.interop.borrowed.SafetyUploadTarget
+import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.borrowed.PlaceFence
 import app.paralino.android.interop.borrowed.SosTrackController
+import app.paralino.android.interop.borrowed.SosTrackState
 import app.paralino.android.interop.borrowed.TrackRecorder
 import app.paralino.android.interop.borrowed.TrackSession
 import app.paralino.android.interop.borrowed.TrackPoint
@@ -77,11 +86,15 @@ import kotlinx.coroutines.launch
  * 同意门禁：只用本机自己的位置；位置共享开启时自动记录轨迹
  * （默认开、本卡可关，常驻通知+本卡状态明示，共享没开不记），
  * 手动记录由本机用户点开；SOS 要二次确认，确认即同意自动开启
- * 实时轨迹记录并同步给群组成员，直到点「结束 SOS」才停止
+ * 实时轨迹记录并同步到选的上传目标群组（默认全部、可指定
+ * 一个群），直到点「结束 SOS」才停止
  * （SosTrackController，本卡明示进行中/已同步点数/结束按钮）。
  * 事件先落本机发件箱，再经
- * relay 群事件信箱投递给群组成员（GroupEventReceiver 轮询加
- * WebSocket 双通道收取）；服务器确认前文案如实写「待投递」。
+ * relay 群事件信箱投递到目标群组成员（GroupEventReceiver 轮询加
+ * WebSocket 双通道收取）；服务器确认前文案如实写「待上传」。
+ * 上传目标可选：默认全部群组，也可指定一个群组（SOS 事件、
+ * SOS 实时轨迹、到达/离开事件都只投该群），选择记住上次的；
+ * 上传后明示上传到了哪个群（群名），不只报群组个数。
  */
 @SuppressLint("MissingPermission")
 @Composable
@@ -122,6 +135,46 @@ fun BorrowedSafetyCard(
         mutableStateOf<List<ParityDeviceStatus>>(emptyList())
     }
     var pendingAction by remember { mutableStateOf<String?>(null) }
+    // 上传目标群组：默认全部，记住上次选择（BorrowedStore）。
+    var uploadTarget by remember {
+        mutableStateOf(store.safetyUploadTarget())
+    }
+    var joinedGroups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
+    var groupsLoaded by remember { mutableStateOf(false) }
+
+    fun chooseUploadTarget(target: SafetyUploadTarget) {
+        uploadTarget = target
+        store.setSafetyUploadTarget(target)
+    }
+
+    // 拉已加入群组供选择/明示群名；上次选的指定群已不在群组
+    // 里时明示并改回全部（SOS 不能卡在一个已退出的群上，
+    // 也不能悄悄改投——改回全部会写进提示文案）。
+    suspend fun loadJoinedGroups() {
+        val result = runCatching {
+            GroupEventClient(context.applicationContext).listGroups()
+        }.getOrNull() ?: return
+        if (result is GroupEventResult.Success) {
+            joinedGroups = result.data
+            groupsLoaded = true
+            val current = uploadTarget
+            if (!current.isAllGroups &&
+                result.data.none { it.groupId == current.groupId }
+            ) {
+                chooseUploadTarget(SafetyUploadTarget.ALL)
+                message = "上次选的上传目标群组「${current.groupName ?: "所选群组"}」" +
+                    "已不在你的群组里，上传目标已改回全部群组；" +
+                    "需要指定群组请在下面重新选。"
+            } else if (!current.isAllGroups) {
+                // 群改名后刷新记住的群名快照，显示以新名为准。
+                val freshName = result.data
+                    .firstOrNull { it.groupId == current.groupId }?.name
+                if (freshName != null && freshName != current.groupName) {
+                    chooseUploadTarget(current.copy(groupName = freshName))
+                }
+            }
+        }
+    }
 
     fun refreshLocal() {
         sessions = store.loadTrackSessions()
@@ -130,9 +183,10 @@ fun BorrowedSafetyCard(
         presence = store.loadFencePresence()
     }
 
-    // 把发件箱投递到全部已加入群组信箱并拉一轮家人动态，
-    // 完成后刷新列表。onDone 收到逐群投递报告，供 SOS/到达
-    // 文案如实汇报（全送达/部分/无群组/失败原因，不冒充）。
+    // 把发件箱按每条事件的目标群组投递（指定群只投该群、
+    // 没指定投全部）并拉一轮家人动态，完成后刷新列表。
+    // onDone 收到逐群投递报告，供 SOS/到达文案如实汇报
+    // 上传到了哪个群（群名/部分/无群组/失败原因，不冒充）。
     fun syncMailbox(
         onDone: ((app.paralino.android.interop.borrowed.OutboxReport) -> Unit)? = null,
     ) {
@@ -149,6 +203,7 @@ fun BorrowedSafetyCard(
             runCatching {
                 GroupEventReceiver.syncOnce(context.applicationContext)
             }
+            loadJoinedGroups()
             refreshLocal()
             onDone?.invoke(report)
         }
@@ -198,6 +253,8 @@ fun BorrowedSafetyCard(
                 batteryPercent = battery,
                 nowMs = System.currentTimeMillis(),
                 eventId = store.newEventId(),
+                targetGroupId = uploadTarget.groupId,
+                targetGroupName = uploadTarget.groupName,
             )
             if (event != null) {
                 store.appendEvent(event)
@@ -210,7 +267,8 @@ fun BorrowedSafetyCard(
         presence = nextPresence
         if (newEvents > 0) {
             events = store.loadEvents()
-            message = "检测到 $newEvents 条到达/离开事件，正在投递给群组成员…"
+            message = "检测到 $newEvents 条到达/离开事件，" +
+                "正在上传到${uploadTarget.text()}…"
             syncMailbox { report ->
                 val firstId = newEventIds.firstOrNull().orEmpty()
                 message = report.userMessage(firstId, "到达/离开事件")
@@ -252,6 +310,9 @@ fun BorrowedSafetyCard(
     }
 
     fun sendSos() {
+        // 发送前选的目标（默认全部、记住上次选择）：SOS 事件与
+        // 实时轨迹都只投这个目标，发出时快照进事件/轨迹状态。
+        val target = uploadTarget
         val point = lastKnownPoint()
         // sosId 与事件 id 相同：接收方按事件 id 拉轨迹
         // （GET /group/sos/track?sosId=<事件id>），两边天然对齐，
@@ -268,22 +329,25 @@ fun BorrowedSafetyCard(
                 ?.takeIf { it in 0..100 },
             createdAtMs = System.currentTimeMillis(),
             delivered = false,
+            targetGroupId = target.groupId,
+            targetGroupName = target.groupName,
         )
         store.appendEvent(event)
         BorrowedNotifier.notifyEvent(context, event)
-        // 确认发出即自动开启实时轨迹记录并同步（同意文案在确认框
-        // 与下方 SOS 区明示）；点「结束 SOS」才停止。
+        // 确认发出即自动开启实时轨迹记录并同步到同一目标
+        // （同意文案在确认框与下方 SOS 区明示）；点「结束 SOS」才停止。
         SosTrackController.start(
-            context.applicationContext, sosId, groupId,
+            context.applicationContext, sosId,
+            target.groupId, target.groupName,
         )
         events = store.loadEvents()
         message = if (point == null) {
-            "SOS 已记录在本机（没取到位置），正在投递给群组成员；" +
-                "实时轨迹记录已开启，取到位置后自动同步。" +
+            "SOS 已记录在本机（没取到位置），正在上传到${target.text()}；" +
+                "实时轨迹记录已开启，取到位置后自动同步到同一目标。" +
                 "请同时用电话或微信联系家人，不要只等这个按钮。"
         } else {
-            "SOS 已记录在本机（含当前位置），正在投递给群组成员；" +
-                "实时轨迹记录已开启并同步中，点下方「结束 SOS」停止。" +
+            "SOS 已记录在本机（含当前位置），正在上传到${target.text()}；" +
+                "实时轨迹记录已开启并同步到同一目标，点下方「结束 SOS」停止。" +
                 "请同时用电话或微信联系家人，不要只等这个按钮。"
         }
         syncMailbox { report ->
@@ -335,7 +399,9 @@ fun BorrowedSafetyCard(
         SosTrackController.resumeIfActive(context.applicationContext)
         autoTrack = store.autoTrackEnabled()
         sampleIntervalSec = store.trackSampleIntervalSec()
+        uploadTarget = store.safetyUploadTarget()
         refreshLocal()
+        loadJoinedGroups()
         syncMailbox()
         deviceStatus = runCatching {
             DeviceStatusProvider.snapshot(context.applicationContext)
@@ -373,21 +439,52 @@ fun BorrowedSafetyCard(
             onDismissRequest = { showSosConfirm = false },
             title = { Text("发出 SOS 求助？") },
             text = {
-                Text(
-                    "会把你当前的位置和电量发到你加入的全部群组的信箱，" +
-                        "通知全部群组成员（不用选群）。" +
-                        "确认发出即表示同意：从现在起自动记录你的实时轨迹" +
-                        "（位置、速度、海拔、电量）并同步给群组成员，" +
-                        "直到你点「结束 SOS」才停止记录和同步；" +
-                        "已同步出去的轨迹对方已经能看到，结束不会撤回。" +
-                        "紧急情况请同时打电话或发微信给家人，不要只等这个按钮。",
-                )
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "先选发到哪个群组（默认全部群组，会记住这次选择，" +
+                            "下次打开还是这个）：",
+                    )
+                    UploadTargetSelector(
+                        groups = joinedGroups,
+                        groupsLoaded = groupsLoaded,
+                        target = uploadTarget,
+                        onChoose = { chooseUploadTarget(it) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        if (uploadTarget.isAllGroups) {
+                            "会把你当前的位置和电量发到你加入的全部群组" +
+                                allGroupsNamesSuffix(joinedGroups) +
+                                "的信箱，通知全部群组成员。"
+                        } else {
+                            "会把你当前的位置和电量只发到指定群组" +
+                                "「${uploadTarget.groupName ?: "所选群组"}」" +
+                                "的信箱，只通知这个群的成员，" +
+                                "其它群组不会收到。"
+                        } +
+                            "确认发出即表示同意：从现在起自动记录你的实时轨迹" +
+                            "（位置、速度、海拔、电量）并同步到同一目标" +
+                            "（${uploadTarget.text()}），" +
+                            "直到你点「结束 SOS」才停止记录和同步；" +
+                            "已同步出去的轨迹对方已经能看到，结束不会撤回。" +
+                            "紧急情况请同时打电话或发微信给家人，不要只等这个按钮。",
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     showSosConfirm = false
                     sendSos()
-                }) { Text("确认发出 SOS", color = AppColors.roseStrong) }
+                }) {
+                    Text(
+                        "确认发出 SOS 到${uploadTarget.text()}",
+                        color = AppColors.roseStrong,
+                    )
+                }
             },
             dismissButton = {
                 TextButton(onClick = { showSosConfirm = false }) {
@@ -491,8 +588,10 @@ fun BorrowedSafetyCard(
                     "只用你自己的位置：位置共享开启时自动记录轨迹" +
                     "（默认开，下面可关；记录时通知栏常驻明示），" +
                     "轨迹只存本机，唯一例外是 SOS：确认发出后实时轨迹" +
-                    "同步给群组成员，点「结束 SOS」才停。到达/SOS 事件" +
-                    "经群组信箱通知成员，还没投递成功的会如实显示「待投递」。",
+                    "同步到下面选的上传目标群组，点「结束 SOS」才停。" +
+                    "到达/SOS 事件经群组信箱通知成员，上传前可选目标群组" +
+                    "（默认全部），上传后会明示上传到了哪个群；" +
+                    "还没上传成功的会如实显示「待上传」。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -502,6 +601,53 @@ fun BorrowedSafetyCard(
                     text,
                     style = MaterialTheme.typography.body2,
                     color = AppColors.accentDark,
+                )
+            }
+
+            // ---------------- 上传目标群组 ----------------
+            Spacer(Modifier.height(12.dp))
+            SectionTitle("上传目标群组")
+            Text(
+                "SOS、SOS 实时轨迹和到达/离开事件上传到哪里，先在这里选：" +
+                    "默认全部群组，也可以只上传到一个指定群组" +
+                    "（其它群组收不到）。选择会记住，下次打开还是这个；" +
+                    "SOS 确认框里发送前也能改。上传后会明示上传到了哪个群。",
+                style = MaterialTheme.typography.body2,
+            )
+            UploadTargetSelector(
+                groups = joinedGroups,
+                groupsLoaded = groupsLoaded,
+                target = uploadTarget,
+                onChoose = { chosen ->
+                    chooseUploadTarget(chosen)
+                    message = if (chosen.isAllGroups) {
+                        "上传目标已设为全部群组" +
+                            allGroupsNamesSuffix(joinedGroups) +
+                            "，之后的 SOS/轨迹/到达事件都上传到全部群组。"
+                    } else {
+                        "上传目标已设为指定群组「${chosen.groupName}」，" +
+                            "之后的 SOS/轨迹/到达事件只上传到这个群，" +
+                            "其它群组收不到。"
+                    }
+                },
+            )
+            Text(
+                "当前上传目标：" + uploadTarget.text() +
+                    if (uploadTarget.isAllGroups) {
+                        allGroupsNamesSuffix(joinedGroups)
+                    } else {
+                        "（只这个群能收到）"
+                    },
+                style = MaterialTheme.typography.body2
+                    .copy(fontWeight = FontWeight.Bold),
+                color = AppColors.accentDark,
+            )
+            if (groupsLoaded && joinedGroups.isEmpty()) {
+                Text(
+                    "你还没加入任何群组，上传无处可投；先创建或加入群组，" +
+                        "加入后待上传事件会自动补投。",
+                    style = MaterialTheme.typography.body2,
+                    color = AppColors.roseStrong,
                 )
             }
 
@@ -553,7 +699,10 @@ fun BorrowedSafetyCard(
                                 ) {
                                     is ParityResult.Success ->
                                         message = "设备状态已上报到自己的服务器，" +
-                                            "群组成员能看到电量和网络。"
+                                            "全部已加入群组" +
+                                            allGroupsNamesSuffix(joinedGroups) +
+                                            "的成员都能看到电量和网络" +
+                                            "（设备状态不按指定群组区分）。"
                                     is ParityResult.Failed ->
                                         message = result.message
                                 }
@@ -562,7 +711,7 @@ fun BorrowedSafetyCard(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("上报到群组") }
+                ) { Text("上报设备状态") }
             }
 
             // ---------------- 轨迹记录 ----------------
@@ -780,12 +929,25 @@ fun BorrowedSafetyCard(
             val activeSos = sosTrack
             if (activeSos == null) {
                 Text(
-                    "遇到紧急情况点下面按钮并确认，会把当前位置和电量" +
-                        "发到群组信箱通知成员，并自动开启实时轨迹记录、" +
-                        "同步给群组成员，直到你点「结束 SOS」才停止" +
-                        "记录和同步；已同步的轨迹结束不会撤回。" +
+                    "遇到紧急情况点下面按钮，发送前先选发到哪个群组" +
+                        "（默认全部群组、记住上次选择；选指定群组则只" +
+                        "通知那个群），确认后把当前位置和电量发到目标" +
+                        "群组信箱，并自动开启实时轨迹记录、同步到同一" +
+                        "目标，直到你点「结束 SOS」才停止记录和同步；" +
+                        "已同步的轨迹结束不会撤回。" +
                         "紧急情况请同时打电话或发微信给家人。",
                     style = MaterialTheme.typography.body2,
+                )
+                Text(
+                    "当前 SOS 发送目标：" + uploadTarget.text() +
+                        if (uploadTarget.isAllGroups) {
+                            allGroupsNamesSuffix(joinedGroups)
+                        } else {
+                            "（只这个群能收到）"
+                        },
+                    style = MaterialTheme.typography.body2
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = AppColors.roseStrong,
                 )
                 Spacer(Modifier.height(8.dp))
                 Button(
@@ -830,8 +992,15 @@ fun BorrowedSafetyCard(
                     0
                 }
                 Text(
+                    "同步目标：" + sosTargetText(activeSos, joinedGroups),
+                    style = MaterialTheme.typography.body2
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = AppColors.roseStrong,
+                )
+                Text(
                     "实时轨迹记录中：本段已记录 $sosSegmentPoints 个点，" +
-                        "已同步 ${activeSos.syncedPointCount} 个点给群组成员" +
+                        "已同步 ${activeSos.syncedPointCount} 个点到" +
+                        sosTargetText(activeSos, joinedGroups) +
                         if (sosUiState?.syncing == true) "（正在同步…）" else "。",
                     style = MaterialTheme.typography.body2,
                 )
@@ -855,7 +1024,8 @@ fun BorrowedSafetyCard(
                 }
                 Text(
                     "停止规则：点下面「结束 SOS」立即停止记录；" +
-                        "剩余轨迹点同步完后通知群组结束。" +
+                        "剩余轨迹点同步完后通知" +
+                        sosTargetText(activeSos, joinedGroups) + "结束。" +
                         "已同步出去的轨迹对方已经能看到，结束不会撤回。",
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
@@ -868,7 +1038,9 @@ fun BorrowedSafetyCard(
                             context.applicationContext,
                         )
                         message = "已停止 SOS 实时轨迹记录，正在把剩余" +
-                            "轨迹同步完并通知群组结束…"
+                            "轨迹同步完并通知" +
+                            sosTargetText(activeSos, joinedGroups) +
+                            "结束…"
                         refreshLocal()
                     },
                     modifier = Modifier
@@ -897,9 +1069,16 @@ fun BorrowedSafetyCard(
                     color = AppColors.accentDark,
                 )
                 Text(
-                    "已同步 ${activeSos.syncedPointCount} 个轨迹点" +
+                    "同步目标：" + sosTargetText(activeSos, joinedGroups),
+                    style = MaterialTheme.typography.body2
+                        .copy(fontWeight = FontWeight.Bold),
+                    color = AppColors.accentDark,
+                )
+                Text(
+                    "已同步 ${activeSos.syncedPointCount} 个轨迹点到" +
+                        sosTargetText(activeSos, joinedGroups) +
                         "（共记录约 ${activeSos.recordedPointCount} 个点）；" +
-                        "剩余点补传完并通知群组结束后，这里自动恢复。" +
+                        "剩余点补传完并通知目标群组结束后，这里自动恢复。" +
                         if (sosUiState?.syncing == true) "正在同步…" else "",
                     style = MaterialTheme.typography.body2,
                 )
@@ -937,18 +1116,26 @@ fun BorrowedSafetyCard(
                 receivedEvents.take(10).forEach { event ->
                     val sender = event.senderDisplayName
                         ?.takeIf { it.isNotBlank() } ?: "家人"
+                    val sourceGroup = event.groupName
+                        ?.takeIf { it.isNotBlank() }
+                        ?: joinedGroups.firstOrNull {
+                            it.groupId == event.groupId
+                        }?.name
                     Text(
                         "· ${formatTime(event.createdAtMs)} $sender " +
-                            event.titleText(),
+                            event.titleText() +
+                            (sourceGroup?.let { "（来自群组「$it」）" }
+                                ?: ""),
                         style = MaterialTheme.typography.body2,
                     )
                 }
             }
             OutlinedButton(
                 onClick = {
-                    message = "正在收取家人动态并投递发件箱…"
+                    message = "正在收取家人动态并上传发件箱事件…"
                     syncMailbox {
-                        message = "已同步：家人动态和待投递事件都处理完了。"
+                        message = "已同步：家人动态收完了，待上传事件" +
+                            "已按各自目标群组处理（结果看下面事件记录）。"
                     }
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -960,19 +1147,44 @@ fun BorrowedSafetyCard(
                 Spacer(Modifier.height(12.dp))
                 SectionTitle("事件记录")
                 events.take(10).forEach { event ->
+                    // 上传后明示群名：优先落盘的已确认群名，
+                    // 旧事件按当前群组列表映射 id。
+                    val deliveredNames = event.deliveredGroupNames
+                        .ifEmpty {
+                            event.deliveredGroupIds.mapNotNull { id ->
+                                joinedGroups.firstOrNull {
+                                    it.groupId == id
+                                }?.name
+                            }
+                        }
+                    val deliveredText = deliveredNames
+                        .joinToString("、") { "「$it」" }
                     Text(
                         "· ${formatTime(event.createdAtMs)} ${event.titleText()}" +
                             when {
                                 event.recipientCount == 0 ->
-                                    "（已存入信箱，群里只有你，没人能收到）"
+                                    "（已上传到" +
+                                        (deliveredText.ifEmpty {
+                                            event.uploadTargetText()
+                                        }) +
+                                        "的信箱，群里只有你，没人能收到）"
                                 event.delivered &&
-                                    event.deliveredGroupIds.isNotEmpty() ->
-                                    "（已投递到 ${event.deliveredGroupIds.size} 个群组" +
+                                    deliveredText.isNotEmpty() ->
+                                    "（已上传到$deliveredText" +
                                         (event.recipientCount
                                             ?.let { "，共 $it 位收件人" }
                                             ?: "") + "）"
-                                event.delivered -> "（已投递）"
-                                else -> "（待投递，联网后自动重试）"
+                                event.delivered &&
+                                    event.deliveredGroupIds.isNotEmpty() ->
+                                    "（已上传到 ${event.deliveredGroupIds.size} 个群组" +
+                                        (event.recipientCount
+                                            ?.let { "，共 $it 位收件人" }
+                                            ?: "") + "）"
+                                event.delivered ->
+                                    "（已上传到${event.uploadTargetText()}）"
+                                else ->
+                                    "（待上传到${event.uploadTargetText()}，" +
+                                        "联网后自动重试）"
                             },
                         style = MaterialTheme.typography.body2,
                     )
@@ -985,6 +1197,136 @@ fun BorrowedSafetyCard(
                 }) { Text("清除事件记录") }
             }
         }
+    }
+}
+
+
+/**
+ * 上传目标选择器：全部群组（默认）/ 指定一个群组单选。
+ * 群组列表还没拉到时只显示「全部群组」与上次记住的指定
+ * 群组（群名快照），不编造群名；拉到后逐群列出群名与人数。
+ */
+@Composable
+private fun UploadTargetSelector(
+    groups: List<OwnGroup>,
+    groupsLoaded: Boolean,
+    target: SafetyUploadTarget,
+    onChoose: (SafetyUploadTarget) -> Unit,
+) {
+    Column {
+        UploadTargetRow(
+            selected = target.isAllGroups,
+            title = "全部群组（默认）",
+            subtitle = when {
+                groups.isNotEmpty() ->
+                    "上传到全部 ${groups.size} 个群组：" +
+                        groups.joinToString("、") { "「${it.name}」" }
+                groupsLoaded -> "还没加入任何群组，加入后自动上传到全部群组"
+                else -> "上传到你加入的全部群组（群组列表读取中…）"
+            },
+            onClick = { onChoose(SafetyUploadTarget.ALL) },
+        )
+        groups.forEach { group ->
+            UploadTargetRow(
+                selected = target.groupId == group.groupId,
+                title = "只上传到「${group.name}」",
+                subtitle = "指定群组 · ${group.memberCount} 位成员，" +
+                    "其它群组收不到",
+                onClick = {
+                    onChoose(
+                        SafetyUploadTarget(
+                            groupId = group.groupId,
+                            groupName = group.name,
+                        ),
+                    )
+                },
+            )
+        }
+        // 群组列表没拉到/已退出时，上次记住的指定群组仍要
+        // 明示可选（选中状态不丢），不悄悄变成全部。
+        if (!target.isAllGroups &&
+            groups.none { it.groupId == target.groupId }
+        ) {
+            UploadTargetRow(
+                selected = true,
+                title = "只上传到「${target.groupName ?: "所选群组"}」",
+                subtitle = if (groupsLoaded) {
+                    "指定群组 · 这个群已不在你的群组里，上传会留在" +
+                        "本机等重新加入；改选上面其它选项可换目标"
+                } else {
+                    "指定群组 · 上次的选择（群组列表读取中…）"
+                },
+                onClick = { onChoose(target) },
+            )
+        }
+    }
+}
+
+@Composable
+private fun UploadTargetRow(
+    selected: Boolean,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        verticalAlignment = androidx.compose.ui.Alignment.CenterVertically,
+        modifier = Modifier
+            .fillMaxWidth()
+            .clickable { onClick() }
+            .padding(vertical = 4.dp),
+    ) {
+        RadioButton(selected = selected, onClick = onClick)
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                title,
+                style = MaterialTheme.typography.body2.copy(
+                    fontWeight = if (selected) {
+                        FontWeight.Bold
+                    } else {
+                        FontWeight.Normal
+                    },
+                ),
+            )
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+            )
+        }
+    }
+}
+
+/** 全部群组的群名后缀：「（「A」、「B」）」；没拉到列表时为空。 */
+private fun allGroupsNamesSuffix(groups: List<OwnGroup>): String =
+    if (groups.isEmpty()) {
+        ""
+    } else {
+        "（" + groups.joinToString("、") { "「${it.name}」" } + "）"
+    }
+
+/**
+ * 进行中 SOS 的同步目标明示：指定群组报群名；全部群组报
+ * 已解析到的群名清单（还没解析到时直说全部群组）。
+ */
+private fun sosTargetText(
+    activeSos: SosTrackState,
+    groups: List<OwnGroup>,
+): String {
+    val targetId = activeSos.targetGroupId?.takeIf { it.isNotBlank() }
+    if (targetId != null) {
+        val name = groups.firstOrNull { it.groupId == targetId }?.name
+            ?: activeSos.targetGroupName?.takeIf { it.isNotBlank() }
+            ?: "所选群组"
+        return "指定群组「$name」（只这个群能收到）"
+    }
+    val names = activeSos.groupIds.mapNotNull { id ->
+        groups.firstOrNull { it.groupId == id }?.name
+    }
+    return if (names.isNotEmpty()) {
+        "全部群组（" + names.joinToString("、") { "「$it」" } + "）"
+    } else {
+        "全部群组"
     }
 }
 

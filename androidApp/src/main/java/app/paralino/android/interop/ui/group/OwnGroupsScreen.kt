@@ -56,7 +56,7 @@ import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.android.interop.chat.GroupChatStore
 import app.paralino.android.interop.chat.GroupChatSync
-import app.paralino.android.interop.ui.chat.GroupChatHost
+import app.paralino.android.interop.ui.chat.GroupChatUnreadBadge
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -107,8 +107,8 @@ fun OwnGroupsScreen(
     var devicesLoading by remember { mutableStateOf(false) }
     var removeDeviceTarget by remember { mutableStateOf<OwnAccountDevice?>(null) }
     var standingTarget by remember { mutableStateOf<Pair<String, String>?>(null) }
-    // 群聊：点某群「群聊」直达该群会话；未读数随同步刷新。
-    var chatTargetGroupId by remember { mutableStateOf<String?>(null) }
+    // 群聊未读提示：入口/对话框只在地图主页，本页只在对应群组
+    // 卡上提示新消息几条（徽标数字），不挂群聊界面挡操作。
     var chatUnreadByGroup by remember {
         mutableStateOf<Map<String, Int>>(emptyMap())
     }
@@ -170,19 +170,25 @@ fun OwnGroupsScreen(
         refreshDevices()
     }
 
-    // 群聊未读同步：群组列表变化后增量拉各群消息，未读数上卡。
+    // 群聊未读同步：每 30 秒增量拉各群消息兜底，每 3 秒读本机
+    // 未读数上卡——WS 提示落盘的新消息很快在对应群组卡上
+    // 提示新消息几条，不等网络轮询。
     LaunchedEffect(groups) {
+        var tick = 0
         while (true) {
-            for (group in groups) {
-                GroupChatSync.syncGroup(
-                    context.applicationContext, group.groupId,
-                )
+            if (tick % 10 == 0) {
+                for (group in groups) {
+                    GroupChatSync.syncGroup(
+                        context.applicationContext, group.groupId,
+                    )
+                }
             }
             val me = runCatching { client.myDeviceId() }.getOrNull()
             chatUnreadByGroup = groups.associate {
                 it.groupId to chatStore.unreadCount(it.groupId, me)
             }
-            delay(30_000L)
+            tick += 1
+            delay(3_000L)
         }
     }
 
@@ -498,7 +504,6 @@ fun OwnGroupsScreen(
                     },
                     onMemberClick = onMemberClick,
                     chatUnread = chatUnreadByGroup[group.groupId] ?: 0,
-                    onChatClick = { chatTargetGroupId = group.groupId },
                     onLeaveClick = { leaveTarget = group },
                     onStandingClick = { member ->
                         standingTarget = member.deviceId to
@@ -582,13 +587,6 @@ fun OwnGroupsScreen(
             ) { Text(if (devicesLoading) "刷新中…" else "刷新设备列表") }
         }
         Spacer(Modifier.height(24.dp))
-    }
-
-    chatTargetGroupId?.let { groupId ->
-        GroupChatHost(
-            initialGroupId = groupId,
-            onClose = { chatTargetGroupId = null },
-        )
     }
 
     removeDeviceTarget?.let { device ->
@@ -725,7 +723,6 @@ private fun GroupCard(
     onRetryMembers: () -> Unit = {},
     onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
     chatUnread: Int = 0,
-    onChatClick: () -> Unit = {},
     onLeaveClick: () -> Unit,
     onStandingClick: (OwnGroupMember) -> Unit = {},
 ) {
@@ -783,25 +780,23 @@ private fun GroupCard(
                 )
             }
 
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onChatClick,
-                modifier = Modifier.fillMaxWidth().heightIn(min = 44.dp),
-                shape = RoundedCornerShape(10.dp),
-            ) {
-                Text(
-                    text = if (chatUnread > 0) {
-                        "群聊（$chatUnread 条未读）"
-                    } else {
-                        "群聊"
-                    },
-                    color = if (chatUnread > 0) {
-                        AppColors.roseStrong
-                    } else {
-                        AppColors.accentDark
-                    },
-                    fontWeight = FontWeight.SemiBold,
-                )
+            // 群聊新消息提示（只提示、不挂入口/对话框）：对方在
+            // 本群发消息，这里显示新消息几条 + 未读徽标；看消息
+            // 回地图主页点「群聊」。无未读时不占位、不挡操作。
+            if (chatUnread > 0) {
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    GroupChatUnreadBadge(chatUnread)
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "本群新消息 $chatUnread 条，" +
+                            "回地图主页点「群聊」查看",
+                        style = MaterialTheme.typography.body2.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = AppColors.roseStrong,
+                    )
+                }
             }
 
             if (expanded) {

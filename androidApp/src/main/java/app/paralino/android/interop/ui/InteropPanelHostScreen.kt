@@ -920,6 +920,7 @@ private fun InteropPanelWithNotices(
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
                 )
             }
+            StandingRetryButton(sessionState.standingRetryPeerId)
             Box(modifier = Modifier.weight(1f)) {
                 InteropViewerContent(
                     feature = viewing,
@@ -944,6 +945,7 @@ private fun InteropPanelWithNotices(
                     ),
                 )
             }
+            StandingRetryButton(sessionState.standingRetryPeerId)
             // 阶段 F 收件箱：同意接收的剪贴板/文件/语音嵌在面板顶部。
             ExtrasInboxSection(
                 items = sessionState.extrasInbox.filter {
@@ -1213,6 +1215,8 @@ private fun InteropViewerContent(
                         id = photo.id,
                         label = photo.label,
                         takenAtText = photo.takenAtText,
+                        hasThumbnail = photo.thumbJpeg != null,
+                        thumbnailFailed = photo.thumbFailed,
                     )
                 },
                 scopeText = ui?.detail ?: "等待对方同意后回传相册…",
@@ -1224,12 +1228,26 @@ private fun InteropViewerContent(
                 modifier = modifier,
                 isLoading = ui?.albumLoading == true,
                 onBack = onBack,
+                onRetryMissingThumbnails = {
+                    InteropSessionManager
+                        .requestMissingAlbumThumbs(memberDeviceId)
+                },
                 thumbnailContent = { item ->
                     val thumb = ui?.albumPhotos
                         ?.firstOrNull { it.id == item.id }?.thumbJpeg
                     if (thumb != null) {
-                        val bitmap = remember(thumb) {
-                            BitmapFactory.decodeByteArray(thumb, 0, thumb.size)
+                        // 后台解码：200 张缩略图在主线程逐张解码会卡网格滑动。
+                        val bitmap by androidx.compose.runtime
+                            .produceState<android.graphics.Bitmap?>(
+                                null, thumb,
+                            ) {
+                            value = kotlinx.coroutines.withContext(
+                                kotlinx.coroutines.Dispatchers.IO,
+                            ) {
+                                BitmapFactory.decodeByteArray(
+                                    thumb, 0, thumb.size,
+                                )
+                            }
                         }
                         if (bitmap != null) {
                             Image(
@@ -1424,9 +1442,15 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
         app.paralino.android.interop.crash.CrashLog
             .breadcrumb("观看端渲染器初始化")
         runCatching {
+            // 顺序铁律：先取 EGL 上下文（触发 WebRTC 工厂初始化、
+            // 主线程加载 native 库、Java 层预检），成功后再建渲染器。
+            // 旧实现先建 SurfaceViewRenderer 再在 init 参数里触发
+            // native 加载，加载失败/闪退时渲染器已半初始化。
+            // 初始化失败在此抛中文原因，走下方 onFailure 明示，不闪退。
+            val eglContext = InteropSessionManager.remoteVideoEglContext()
             org.webrtc.SurfaceViewRenderer(context).also { view ->
                 view.init(
-                    InteropSessionManager.remoteVideoEglContext(),
+                    eglContext,
                     null,
                 )
                 view.setEnableHardwareScaler(true)
@@ -1638,4 +1662,19 @@ private fun accountNoticeText(state: AccountEntryUiState): String = when (state)
     is AccountEntryUiState.LoggedIn ->
         "已登录 ${state.maskedIdentifier}。登录只是确认身份，" +
             "不自动开通互通授权，查看对方内容仍要对方同意。"
+}
+
+/**
+ * 长期授权保存失败重试按钮：仅保存失败待重试时出现，
+ * 点后重走保存全链路（签名/落盘/同步），成功自动消失。
+ */
+@Composable
+private fun StandingRetryButton(retryPeerId: String?) {
+    if (retryPeerId.isNullOrBlank()) return
+    TextButton(
+        onClick = { InteropSessionManager.retryStandingSave(retryPeerId) },
+        modifier = Modifier.padding(horizontal = 8.dp),
+    ) {
+        Text("重试保存长期授权", color = AppColors.accentDark)
+    }
 }

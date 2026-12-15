@@ -50,6 +50,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import app.paralino.android.interop.borrowed.BorrowedEvent
 import app.paralino.android.interop.borrowed.BorrowedEventKind
+import app.paralino.android.interop.borrowed.BorrowedNotifier
 import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.GroupEventReceiver
@@ -96,7 +97,11 @@ import org.maplibre.spatialk.geojson.Position
  *   同一条发到多个群组只算一条；点开详情标已读。
  * - 详情：全屏地图标记（最新位置红点 + 精度圈 + SOS 轨迹线）、
  *   高德导航按钮（复用 navigateToPeerInAmap，WGS-84 入参）、
- *   多条 SOS 可切换、「已处理，不再显示」收起卡片。
+ *   多条 SOS 可切换。
+ * - 关闭口径（定版）：未处理时点「关闭」/返回/收起，只收起
+ *   弹窗或红卡，提醒不清除（收起后留一条「SOS 未处理」小条，
+ *   通知也不撤）；只有点「已处理，不再显示」才彻底清理——
+ *   红卡/小条/详情全消失、全部群组副本一并记已处理、通知撤掉。
  * - 轨迹实时更新：主页可见期间每 10 秒轮询 relay
  *   GET /group/sos/track?sosId=&after= 增量合并（契约与容错
  *   解析见 SosTrackClient）；拉不到如实明示并保留上次位置，
@@ -134,6 +139,9 @@ fun SosHomeSection(
     }
     var selectedId by remember { mutableStateOf<String?>(null) }
     var detailOpen by remember { mutableStateOf(false) }
+    // 未处理收起集合（只收界面、不清提醒；不落盘，重启后红卡
+    // 重新展开提醒，直到点「已处理」才彻底清理）。
+    var collapsedSosKeys by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showOwnTracks by remember { mutableStateOf(false) }
     var viewingSession by remember { mutableStateOf<TrackSession?>(null) }
     var deletingSession by remember { mutableStateOf<TrackSession?>(null) }
@@ -147,6 +155,10 @@ fun SosHomeSection(
             .filter {
                 it.kind == BorrowedEventKind.SOS &&
                     it.createdAtMs >= cutoff &&
+                    // 已处理按 sosId 与事件 id 双口径过滤：同一条
+                    // SOS 多群副本 / relay 生成 sosId 时 id 与
+                    // sosId 不相等，只查 id 会让红卡清不掉。
+                    it.sosKey() !in dismissed &&
                     it.id !in dismissed
             }
             .distinctBy { it.sosKey() }
@@ -286,7 +298,19 @@ fun SosHomeSection(
     }
 
     Column(modifier = modifier.fillMaxWidth()) {
-        if (effective != null) {
+        if (effective != null && effective.sosKey() in collapsedSosKeys) {
+            // 未处理收起：只留小条提醒，点开重新展开红卡，
+            // 不标已处理、不撤通知。
+            SosCollapsedStrip(
+                event = effective,
+                unreadCount = unreadCount,
+                nowMs = nowMs,
+                onExpand = {
+                    collapsedSosKeys = collapsedSosKeys - effective.sosKey()
+                },
+            )
+            Spacer(Modifier.height(12.dp))
+        } else if (effective != null) {
             SosAlertCard(
                 event = effective,
                 otherCount = sosList.size - 1,
@@ -303,6 +327,9 @@ fun SosHomeSection(
                 nowMs = nowMs,
                 onClick = { openDetail(effective) },
                 onNavigate = { navigateToSos() },
+                onCollapse = {
+                    collapsedSosKeys = collapsedSosKeys + effective.sosKey()
+                },
             )
             Spacer(Modifier.height(12.dp))
         }
@@ -396,11 +423,25 @@ fun SosHomeSection(
             onNavigate = { navigateToSos() },
             onRefreshTrack = { refreshNonce += 1 },
             onDismissSos = {
-                alertStore.markDismissed(effective.sosKey())
+                // 只有「已处理」才彻底清理：sosId + 全部群组副本
+                // 事件 id 一并记已处理，撤掉各副本通知，关详情、
+                // 清选中与导航提示；其它未处理 SOS 照常显示。
+                val copies = store.loadReceived()
+                    .filter { it.sosKey() == effective.sosKey() }
+                alertStore.markDismissed(
+                    copies.map { it.id } + effective.sosKey(),
+                )
+                BorrowedNotifier.cancelReceivedSos(
+                    context.applicationContext, copies,
+                )
+                collapsedSosKeys = collapsedSosKeys - effective.sosKey()
                 detailOpen = false
                 selectedId = null
+                navMessage = null
                 refreshLocal()
             },
+            // 未处理关闭：只收起详情弹窗，红卡/小条与通知保留，
+            // 不记已处理、不清除提醒。
             onClose = { detailOpen = false },
         )
     }
@@ -516,6 +557,7 @@ private fun SosAlertCard(
     nowMs: Long,
     onClick: () -> Unit,
     onNavigate: () -> Unit,
+    onCollapse: () -> Unit,
 ) {
     // SOS 卡固定浅红底 + 深墨字：深浅主题下都显眼可读。
     Card(
@@ -642,6 +684,75 @@ private fun SosAlertCard(
                     )
                 }
             }
+            // 未处理关闭只收起：红卡变小条提醒，不清除；
+            // 彻底清理只能在详情里点「已处理，不再显示」。
+            TextButton(
+                onClick = onCollapse,
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Text(
+                    "收起（未处理，保留提醒）",
+                    color = AppColors.roseStrong,
+                    fontWeight = FontWeight.SemiBold,
+                )
+            }
+        }
+    }
+}
+
+/** 未处理收起后的小条：提醒不清，点开重新展开红卡。 */
+@Composable
+private fun SosCollapsedStrip(
+    event: BorrowedEvent,
+    unreadCount: Int,
+    nowMs: Long,
+    onExpand: () -> Unit,
+) {
+    Card(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(12.dp))
+            .border(2.dp, AppColors.roseStrong, RoundedCornerShape(12.dp))
+            .clickable(onClick = onExpand),
+        shape = RoundedCornerShape(12.dp),
+        elevation = 3.dp,
+        backgroundColor = Color(0xFFFFF1F2),
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(8.dp))
+                    .background(AppColors.roseStrong)
+                    .padding(horizontal = 8.dp, vertical = 3.dp),
+            ) {
+                Text(
+                    text = "SOS",
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            Spacer(Modifier.width(10.dp))
+            Text(
+                text = "${sosSenderName(event)} 求助未处理 · " +
+                    relativeSosTime(event.createdAtMs, nowMs) +
+                    if (unreadCount > 0) " · 未读 $unreadCount" else "",
+                style = MaterialTheme.typography.body1.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                color = AppColors.ink,
+                modifier = Modifier.weight(1f),
+            )
+            Text(
+                text = "展开 ›",
+                style = MaterialTheme.typography.body2.copy(
+                    fontWeight = FontWeight.SemiBold,
+                ),
+                color = AppColors.roseStrong,
+            )
         }
     }
 }
@@ -957,7 +1068,7 @@ private fun SosDetailDialog(
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
-                        ) { Text("关闭") }
+                        ) { Text("关闭（保留提醒）") }
                     }
                 }
             }

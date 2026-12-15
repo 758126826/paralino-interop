@@ -60,29 +60,77 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 群聊界面（自研）：主页/群组页入口卡（未读数）→ 选群 →
- * 会话（文字消息、增量接收、已读/未读）。白玉嫩粉与全站一致。
+ * 群聊界面（自研）：入口只挂地图主页（紧凑小条 + 未读徽标）→
+ * 选群（每群未读徽标数字）→ 会话（文字消息、增量接收、
+ * 已读/未读）。白玉嫩粉与全站一致。其它界面不挂入口/对话框，
+ * 不挡操作（群组页只留未读提示行，见 OwnGroupsScreen）。
  *
- * 接收：入口卡可见期间每 30 秒增量同步全部群组（未读数实时
- * 更新）；会话打开期间每 5 秒同步当前群并标已读。发送先落
- * 本机 pending，服务器确认转已发送，失败明示可点重试。
+ * 接收：WS 提示（group.message）先把新消息同步落本机，入口
+ * 每 3 秒读本机未读数上徽标（对方在指定群组发消息，本方
+ * 入口即提示该群新消息几条），另每 30 秒增量同步全部群组
+ * 兜底；选群列表打开期间每 5 秒同步刷新各群未读；会话打开
+ * 期间每 5 秒同步当前群并标已读。发送先落本机 pending，
+ * 服务器确认转已发送，失败明示可点重试。
  */
 
+/** 未读徽标数字（入口/选群列表/群组页共用同一口径）。 */
 @Composable
-fun GroupChatEntryCard(modifier: Modifier = Modifier) {
+fun GroupChatUnreadBadge(count: Int) {
+    if (count <= 0) return
+    Box(
+        modifier = Modifier
+            .clip(CircleShape)
+            .background(AppColors.roseStrong)
+            .padding(horizontal = 8.dp, vertical = 2.dp),
+    ) {
+        Text(
+            text = if (count > 99) "99+" else "$count",
+            color = Color.White,
+            fontSize = 12.sp,
+            fontWeight = FontWeight.Bold,
+        )
+    }
+}
+
+@Composable
+fun GroupChatEntryCard(
+    modifier: Modifier = Modifier,
+    /**
+     * 紧凑模式（地图主页叠加）：只挂一条小入口 + 未读徽标，
+     * 不占整宽卡片挡地图；完整卡片仅作兼容保留。
+     */
+    compact: Boolean = false,
+) {
     val context = LocalContext.current
     val store = remember(context) { GroupChatStore(context.applicationContext) }
     val client = remember(context) { GroupChatClient(context.applicationContext) }
     var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
-    var unreadTotal by remember { mutableStateOf(0) }
+    var unreadByGroup by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var loadFailed by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(false) }
 
-    fun refreshUnread() {
-        val me = runCatching { client.myDeviceId() }.getOrNull()
-        unreadTotal = groups.sumOf { store.unreadCount(it.groupId, me) }
+    val unreadTotal = unreadByGroup.values.sum()
+    // 有未读的群（按未读数降序）：入口点名提示指定群组新消息几条。
+    val unreadGroups = groups
+        .map { it to (unreadByGroup[it.groupId] ?: 0) }
+        .filter { it.second > 0 }
+        .sortedByDescending { it.second }
+    val unreadHint = when {
+        unreadGroups.size == 1 ->
+            "「${unreadGroups[0].first.name}」新消息 ${unreadGroups[0].second} 条"
+        unreadGroups.size > 1 ->
+            "${unreadGroups.size} 个群组有新消息，共 $unreadTotal 条"
+        else -> null
     }
 
+    fun refreshUnread() {
+        val me = runCatching { client.myDeviceId() }.getOrNull()
+        unreadByGroup = groups.associate {
+            it.groupId to store.unreadCount(it.groupId, me)
+        }
+    }
+
+    // 网络同步兜底：每 30 秒拉群组并增量同步全部群消息。
     LaunchedEffect(Unit) {
         while (true) {
             when (val result = client.listGroups()) {
@@ -100,6 +148,72 @@ fun GroupChatEntryCard(modifier: Modifier = Modifier) {
             refreshUnread()
             delay(30_000L)
         }
+    }
+
+    // 本机未读秒级刷新：WS 提示同步落盘的新消息，3 秒内上徽标，
+    // 不等 30 秒网络轮询。
+    LaunchedEffect(Unit) {
+        while (true) {
+            refreshUnread()
+            delay(3_000L)
+        }
+    }
+
+    if (compact) {
+        Card(
+            modifier = modifier
+                .clip(RoundedCornerShape(percent = 50))
+                .border(
+                    1.dp,
+                    if (unreadTotal > 0) {
+                        AppColors.roseStrong
+                    } else {
+                        AppColors.jadeBorder
+                    },
+                    RoundedCornerShape(percent = 50),
+                )
+                .clickable { open = true },
+            shape = RoundedCornerShape(percent = 50),
+            elevation = 2.dp,
+        ) {
+            Row(
+                modifier = Modifier.padding(
+                    horizontal = 14.dp, vertical = 9.dp,
+                ),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "群聊",
+                    style = MaterialTheme.typography.body1.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+                if (unreadHint != null) {
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = unreadHint,
+                        style = MaterialTheme.typography.body2.copy(
+                            fontWeight = FontWeight.SemiBold,
+                        ),
+                        color = AppColors.roseStrong,
+                    )
+                }
+                if (unreadTotal > 0) {
+                    Spacer(Modifier.width(8.dp))
+                    GroupChatUnreadBadge(unreadTotal)
+                }
+            }
+        }
+        if (open) {
+            GroupChatHost(
+                initialGroupId = null,
+                onClose = {
+                    open = false
+                    refreshUnread()
+                },
+            )
+        }
+        return
     }
 
     Card(
@@ -125,7 +239,7 @@ fun GroupChatEntryCard(modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = when {
-                        unreadTotal > 0 -> "有 $unreadTotal 条未读消息，点这里查看"
+                        unreadHint != null -> "$unreadHint，点这里查看"
                         groups.isNotEmpty() ->
                             "和 ${groups.size} 个群组的家人文字聊天"
                         loadFailed -> "群组没拉到，点这里重试"
@@ -140,19 +254,7 @@ fun GroupChatEntryCard(modifier: Modifier = Modifier) {
                 )
             }
             if (unreadTotal > 0) {
-                Box(
-                    modifier = Modifier
-                        .clip(CircleShape)
-                        .background(AppColors.roseStrong)
-                        .padding(horizontal = 8.dp, vertical = 2.dp),
-                ) {
-                    Text(
-                        text = if (unreadTotal > 99) "99+" else "$unreadTotal",
-                        color = Color.White,
-                        fontSize = 12.sp,
-                        fontWeight = FontWeight.Bold,
-                    )
-                }
+                GroupChatUnreadBadge(unreadTotal)
                 Spacer(Modifier.width(8.dp))
             }
             Text(
@@ -206,6 +308,8 @@ fun GroupChatHost(
                     selected = result.data
                         .firstOrNull { it.groupId == initialGroupId }
                 }
+                // 先用本机未读上徽标，不等网络同步。
+                refreshUnread()
                 for (group in result.data) {
                     GroupChatSync.syncGroup(
                         context.applicationContext, group.groupId,
@@ -214,6 +318,18 @@ fun GroupChatHost(
                 refreshUnread()
             }
             is GroupChatResult.Failed -> loadError = result.message
+        }
+        // 对话框打开期间每 5 秒同步全部群组并刷新各群未读徽标：
+        // 对方在某群发新消息，选群列表该群徽标随之增加；
+        // 当前会话群由会话页标已读，这里同步不 ack 不清未读。
+        while (true) {
+            delay(5_000L)
+            for (group in groups) {
+                GroupChatSync.syncGroup(
+                    context.applicationContext, group.groupId,
+                )
+            }
+            refreshUnread()
         }
     }
 
@@ -287,7 +403,7 @@ fun GroupChatHost(
                                     Text(
                                         text = "${group.memberCount} 位成员" +
                                             if (unread > 0) {
-                                                " · $unread 条未读"
+                                                " · 新消息 $unread 条"
                                             } else {
                                                 ""
                                             },
@@ -301,26 +417,7 @@ fun GroupChatHost(
                                     )
                                 }
                                 if (unread > 0) {
-                                    Box(
-                                        modifier = Modifier
-                                            .clip(CircleShape)
-                                            .background(AppColors.roseStrong)
-                                            .padding(
-                                                horizontal = 8.dp,
-                                                vertical = 2.dp,
-                                            ),
-                                    ) {
-                                        Text(
-                                            text = if (unread > 99) {
-                                                "99+"
-                                            } else {
-                                                "$unread"
-                                            },
-                                            color = Color.White,
-                                            fontSize = 12.sp,
-                                            fontWeight = FontWeight.Bold,
-                                        )
-                                    }
+                                    GroupChatUnreadBadge(unread)
                                     Spacer(Modifier.width(8.dp))
                                 }
                                 Text(

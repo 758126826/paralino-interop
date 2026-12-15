@@ -22,6 +22,7 @@ import app.paralino.android.interop.standing.StandingGrantRepository
 import app.paralino.android.interop.standing.StandingSelfCheckReport
 import app.paralino.android.interop.standing.StandingSyncResult
 import app.paralino.android.interop.standing.StandingValidity
+import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.ui.InteropFeature
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -171,8 +172,17 @@ fun StandingManageHostScreen(
             override fun onRevoke(grant: StandingGrantSummary) {
                 scope.launch {
                     val result = runCatching {
+                        val before = withContext(Dispatchers.IO) {
+                            repository.load(grant.deviceId)
+                        }
                         val revoked = withContext(Dispatchers.IO) {
                             repository.revoke(grant.deviceId)
+                        }
+                        // 撤销即全部关闭：正在共享的立刻停。
+                        before?.scopes?.forEach {
+                            InteropSessionManager.stopSession(
+                                grant.deviceId, it,
+                            )
                         }
                         revoked to revoked?.let { repository.sync(it) }
                     }
@@ -183,7 +193,7 @@ fun StandingManageHostScreen(
                                 revoked == null -> "当前没有生效中的长期授权。"
                                 sync is StandingSyncResult.Failed ->
                                     "已在本机撤销并立即生效。" + sync.message
-                                else -> "已撤销并同步，以后回到逐次确认弹窗。"
+                                else -> "已撤销并同步，正在共享的已停止，以后对方请求直接静默拒绝、不弹窗，申请方明示已关闭。"
                             }
                         },
                         onFailure = { it.message ?: "撤销失败，授权仍生效，请重试" },

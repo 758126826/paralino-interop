@@ -233,6 +233,38 @@ class BorrowedStore(context: Context) {
         }
     }
 
+    // ------------------------------------------------------------ 上传目标群组
+
+    /**
+     * 「安全与轨迹」上传目标（SOS / 实时轨迹 / 到达离开事件）：
+     * 默认全部群组；用户选了指定群组后记住上次选择，下次打开
+     * 卡片与 SOS 确认框都按上次的来。只存群 id + 群名快照。
+     */
+    fun safetyUploadTarget(): SafetyUploadTarget {
+        val groupId = prefs.getString(KEY_UPLOAD_TARGET_GROUP_ID, null)
+            ?.takeIf { it.isNotBlank() } ?: return SafetyUploadTarget.ALL
+        return SafetyUploadTarget(
+            groupId = groupId,
+            groupName = prefs.getString(KEY_UPLOAD_TARGET_GROUP_NAME, null)
+                ?.takeIf { it.isNotBlank() },
+        )
+    }
+
+    fun setSafetyUploadTarget(target: SafetyUploadTarget) {
+        val editor = prefs.edit()
+        if (target.isAllGroups) {
+            editor.remove(KEY_UPLOAD_TARGET_GROUP_ID)
+                .remove(KEY_UPLOAD_TARGET_GROUP_NAME)
+        } else {
+            editor.putString(KEY_UPLOAD_TARGET_GROUP_ID, target.groupId)
+            editor.putString(
+                KEY_UPLOAD_TARGET_GROUP_NAME,
+                target.groupName?.takeIf { it.isNotBlank() },
+            )
+        }
+        editor.apply()
+    }
+
     // ------------------------------------------------------------ 围栏本机缓存
 
     /**
@@ -312,9 +344,9 @@ class BorrowedStore(context: Context) {
     }
 
     /**
-     * 发件箱里还没投递到全部已加入群组的本机事件（旧到新）。
-     * 口径见 [EventOutboxPolicy]：部分群已确认的只补投缺的群，
-     * 过期不补投，旧版本已投递不重发。
+     * 发件箱里还没投递到目标群组的本机事件（旧到新）。
+     * 口径见 [EventOutboxPolicy]：指定群组只投该群，全部群组
+     * 部分已确认的只补投缺的群，过期不补投，旧版本已投递不重发。
      */
     fun pendingEvents(currentGroupIds: Collection<String>): List<BorrowedEvent> {
         val nowMs = System.currentTimeMillis()
@@ -336,6 +368,7 @@ class BorrowedStore(context: Context) {
         eventId: String,
         groupIds: Collection<String>,
         recipientCount: Int?,
+        groupNames: Collection<String> = emptyList(),
     ) {
         val current = loadEvents()
         if (current.none { it.id == eventId }) return
@@ -351,6 +384,12 @@ class BorrowedStore(context: Context) {
                         (recipientCount == null && groupIds.isNotEmpty()),
                     deliveredGroupIds =
                         (it.deliveredGroupIds + groupIds).distinct(),
+                    // 群名一并落盘：上传后明示「上传到哪个群」，
+                    // 不依赖之后还能拉到群组列表映射 id。
+                    deliveredGroupNames =
+                        (it.deliveredGroupNames + groupNames)
+                            .filter { name -> name.isNotBlank() }
+                            .distinct(),
                     recipientCount = mergedRecipients,
                 )
             } else {
@@ -451,6 +490,8 @@ class BorrowedStore(context: Context) {
         const val KEY_CURSOR_PREFIX = "group_event_cursor_"
         const val KEY_SEEN = "group_event_seen_v1"
         const val KEY_SOS_TRACK = "sos_track_state_v1"
+        const val KEY_UPLOAD_TARGET_GROUP_ID = "safety_upload_target_group_id_v1"
+        const val KEY_UPLOAD_TARGET_GROUP_NAME = "safety_upload_target_group_name_v1"
 
         /** 约 10 秒一个点时可存两天多；超限丢最旧段。 */
         const val MAX_TRACK_POINTS = 20_000

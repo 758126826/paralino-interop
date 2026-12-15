@@ -203,13 +203,17 @@ private fun MapHomeContent(
         }
     )
 
-    // SOS 红卡 + 群聊入口叠加在地图主页顶部（登录时）：地图页是
-    // 登录后真实落点，SOS 接收器在此启动同步，接收方不进更多
-    // 功能也能在主页看到 SOS；无 SOS 时红卡不占位，只剩群聊小卡。
+    // SOS 红卡 + 群聊入口只叠加在地图主页顶部（登录时）：地图页
+    // 是登录后真实落点，SOS 接收器在此启动同步，接收方不进更多
+    // 功能也能在主页看到 SOS；无 SOS 时红卡不占位，只剩群聊
+    // 紧凑小条（未读徽标数字）。这是群聊入口/对话框唯一挂载点，
+    // 其它界面不显示、不挡操作；叠加层只占顶部一列，其余区域
+    // 不拦截地图触摸。
     if (!isGuest) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
                 modifier = Modifier
+                    .align(androidx.compose.ui.Alignment.TopStart)
                     .padding(
                         top = WindowInsets.safeDrawing.asPaddingValues()
                             .calculateTopPadding() + 72.dp,
@@ -218,7 +222,7 @@ private fun MapHomeContent(
                     ),
             ) {
                 SosHomeSection(compact = true)
-                GroupChatEntryCard()
+                GroupChatEntryCard(compact = true)
             }
         }
     }

@@ -329,7 +329,8 @@ fun InteropSessionHost(loggedIn: Boolean) {
             }
             val remainSeconds = ((incoming.expiresAtMs - nowMs) / 1000)
                 .coerceAtLeast(0)
-            // 一次同意全部功能+保存：不再选时长、不再单独开关保存。
+            // 首次同意一次全部功能+保存，之后永不弹窗；
+            // 已授权直接开始、关闭项静默拒绝，都不进这里。
             IncomingConsentDialog(
                 feature = feature,
                 requesterName = incoming.peerName,

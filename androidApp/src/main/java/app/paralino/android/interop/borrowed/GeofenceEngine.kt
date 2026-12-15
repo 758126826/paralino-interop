@@ -113,6 +113,9 @@ object GeofenceEngine {
         batteryPercent: Int?,
         nowMs: Long,
         eventId: String,
+        // 上传目标快照：null = 全部群组，非空 = 只投指定群组。
+        targetGroupId: String? = null,
+        targetGroupName: String? = null,
     ): BorrowedEvent? {
         if (!transition.changed) return null
         val fence = transition.fence
@@ -142,6 +145,9 @@ object GeofenceEngine {
             batteryPercent = batteryPercent,
             createdAtMs = nowMs,
             delivered = false,
+            targetGroupId = targetGroupId?.takeIf { it.isNotBlank() },
+            targetGroupName = targetGroupName
+                ?.takeIf { it.isNotBlank() },
         )
     }
 }

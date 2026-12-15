@@ -28,8 +28,10 @@ import kotlinx.coroutines.sync.withLock
  * - 状态落本机加密存储（[BorrowedStore]），进程被杀或重开应用后
  *   [resumeIfActive] 恢复记录与补传；常驻通知由 TrackRecorder 明示。
  *
- * 同步目标：发出时界面所在的群组优先；没有群组上下文时解析本机
- * 全部群组（与 SOS 事件投递口径一致）。一批点要全部目标群组都
+ * 同步目标：与 SOS 事件投递口径一致——发出时用户选的上传
+ * 目标。默认全部群组（随已加入群组列表展开，新加入的群自动
+ * 纳入）；选了指定群组则轨迹与结束通知只投该群，其它群
+ * 收不到这次 SOS、也拉不到轨迹。一批点要全部目标群组都
  * 确认才推进水位，部分失败整批重发，靠服务器按 sosId+ts 去重。
  */
 object SosTrackController {
@@ -57,9 +59,17 @@ object SosTrackController {
 
     /**
      * 发出 SOS 后调用：开记录 + 开始同步循环。
-     * 已有同 sosId 的进行中状态时只恢复，不重置水位。
+     * [targetGroupId] 为 null = 同步到全部群组（默认）；非空 =
+     * 只同步到这一个指定群组。[targetGroupName] 是发出时群名
+     * 快照，界面明示同步目标用。已有同 sosId 的进行中状态时
+     * 只恢复，不重置水位、也不改目标。
      */
-    fun start(context: Context, sosId: String, groupId: String?) {
+    fun start(
+        context: Context,
+        sosId: String,
+        targetGroupId: String?,
+        targetGroupName: String? = null,
+    ) {
         val ctx = context.applicationContext
         synchronized(lock) {
             appContext = ctx
@@ -68,9 +78,14 @@ object SosTrackController {
             if (existing == null || existing.sosId != sosId) {
                 val fresh = SosTrackState(
                     sosId = sosId,
-                    groupIds = listOfNotNull(
-                        groupId?.takeIf { it.isNotBlank() },
-                    ),
+                    // groupIds 由同步循环按目标解析（全部=展开
+                    // 全部群组，指定=只该群），解析前先把发件箱
+                    // 补投到目标群组，轨迹才不会被 sos_not_found 拒。
+                    groupIds = emptyList(),
+                    targetGroupId = targetGroupId
+                        ?.takeIf { it.isNotBlank() },
+                    targetGroupName = targetGroupName
+                        ?.takeIf { it.isNotBlank() },
                     startedAtMs = System.currentTimeMillis(),
                 )
                 store.saveSosTrackState(fresh)
@@ -193,15 +208,48 @@ object SosTrackController {
                 }
             }
 
-            // 2) 同步目标 = 全部已加入群组（默认全投，不选群也
-            //    发全部；发出时带了某个群组上下文也不能只同步
-            //    那一个，其余群成员会收到 SOS 却看不到轨迹）。
-            //    每轮与群组列表合并，新加入的群自动纳入。
+            // 2) 同步目标按发出时选的上传目标解析（与 SOS
+            //    事件投递对齐）：指定群组只同步该群，其它群
+            //    永不纳入；全部群组随已加入群组列表展开，
+            //    新加入的群自动纳入。
             val client = GroupEventClient(ctx)
             run {
+                val targetGroupId = track.targetGroupId
+                    ?.takeIf { it.isNotBlank() }
+                val targetName = track.targetGroupName
+                    ?.takeIf { it.isNotBlank() } ?: "所选群组"
                 when (val r = client.listGroups()) {
                     is GroupEventResult.Success -> {
-                        if (r.data.isEmpty() && track.pendingEnd) {
+                        val allGroupIds = r.data.map { it.groupId }
+                        if (targetGroupId != null &&
+                            targetGroupId !in allGroupIds
+                        ) {
+                            // 指定群组已退出/解散：轨迹不改投
+                            // 其它群。还没结束时留在本机等重新
+                            // 加入；已点结束则无处通知结束，清
+                            // 状态（记录已停、轨迹段仍存本机），
+                            // 不让界面永远卡在「正在结束」。
+                            if (track.pendingEnd) {
+                                synchronized(lock) {
+                                    if (store.loadSosTrackState()
+                                            ?.sosId == track.sosId
+                                    ) {
+                                        store.clearSosTrackState()
+                                        _state.value = null
+                                    }
+                                }
+                                return@withLock true
+                            }
+                            track = track.copy(
+                                groupIds = emptyList(),
+                                lastError = "指定群组「$targetName」已不在" +
+                                    "你的群组里，轨迹先存本机，重新加入" +
+                                    "该群后自动同步，不会改投其它群组",
+                            )
+                            persist(store, track)
+                            return@withLock false
+                        }
+                        if (allGroupIds.isEmpty() && track.pendingEnd) {
                             // 没有群组可通知结束：记录已停，直接清状态，
                             // 不让界面永远卡在「正在结束」。
                             synchronized(lock) {
@@ -214,7 +262,7 @@ object SosTrackController {
                             }
                             return@withLock true
                         }
-                        if (r.data.isEmpty()) {
+                        if (allGroupIds.isEmpty()) {
                             track = track.copy(
                                 lastError = "还没加入群组，轨迹先存本机，" +
                                     "加入群组后自动同步",
@@ -222,18 +270,23 @@ object SosTrackController {
                             persist(store, track)
                             return@withLock false
                         }
-                        val allGroupIds = r.data.map { it.groupId }
+                        val resolved = if (targetGroupId != null) {
+                            listOf(targetGroupId)
+                        } else {
+                            allGroupIds
+                        }
                         val expanded = !track.groupIds
-                            .containsAll(allGroupIds)
-                        if (track.groupIds != allGroupIds) {
-                            track = track.copy(groupIds = allGroupIds)
+                            .containsAll(resolved)
+                        if (track.groupIds != resolved) {
+                            track = track.copy(groupIds = resolved)
                             track = persist(store, track)
                                 ?: return@withLock true
                         }
                         if (expanded) {
                             // 新纳入的群还没收到 SOS 本体时轨迹
                             // 上传会被 relay 以 sos_not_found 拒；
-                            // 先把发件箱补投到全部群组再传轨迹。
+                            // 先把发件箱按事件目标补投再传轨迹
+                            // （指定群事件只投该群，不会外溢）。
                             runCatching {
                                 GroupEventReceiver.flushOutbox(ctx)
                             }
@@ -241,7 +294,17 @@ object SosTrackController {
                     }
                     is GroupEventResult.Failed -> {
                         // 群组列表拉不到但已知目标群组：照常同步
-                        // 已知群组，不因一次列表失败停摆。
+                        // 已知群组，不因一次列表失败停摆。指定
+                        // 群组目标本身就是已知群组，直接用它。
+                        if (track.groupIds.isEmpty() &&
+                            targetGroupId != null
+                        ) {
+                            track = track.copy(
+                                groupIds = listOf(targetGroupId),
+                            )
+                            track = persist(store, track)
+                                ?: return@withLock true
+                        }
                         if (track.groupIds.isEmpty()) {
                             track = track.copy(
                                 lastError = "还没找到要同步的群组，" +

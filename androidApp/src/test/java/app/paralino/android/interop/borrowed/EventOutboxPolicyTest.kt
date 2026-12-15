@@ -6,8 +6,9 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * 发件箱投递口径锁定：默认全部已加入群组、逐群确认、
- * 部分失败只补缺群、过期不重发、旧版已投递不重发。
+ * 发件箱投递口径锁定：默认全部已加入群组、指定群组只投
+ * 该群、逐群确认、部分失败只补缺群、过期不重发、
+ * 旧版已投递不重发。
  */
 class EventOutboxPolicyTest {
 
@@ -18,6 +19,7 @@ class EventOutboxPolicyTest {
         delivered: Boolean = false,
         deliveredGroupIds: List<String> = emptyList(),
         senderDeviceId: String? = null,
+        targetGroupId: String? = null,
     ) = BorrowedEvent(
         id = "bev-test",
         kind = BorrowedEventKind.SOS,
@@ -25,6 +27,8 @@ class EventOutboxPolicyTest {
         delivered = delivered,
         senderDeviceId = senderDeviceId,
         deliveredGroupIds = deliveredGroupIds,
+        targetGroupId = targetGroupId,
+        targetGroupName = targetGroupId?.let { "群$it" },
     )
 
     @Test fun freshEventGoesToAllGroups() {
@@ -78,6 +82,52 @@ class EventOutboxPolicyTest {
         val legacy = sos(delivered = true, deliveredGroupIds = emptyList())
         assertFalse(
             EventOutboxPolicy.needsDelivery(legacy, listOf("g1"), now),
+        )
+    }
+
+    @Test fun targetedEventOnlyGoesToThatGroup() {
+        val event = sos(targetGroupId = "g2")
+        assertEquals(
+            listOf("g2"),
+            EventOutboxPolicy.targetGroups(
+                event, listOf("g1", "g2", "g3"),
+            ),
+        )
+        assertEquals(
+            listOf("g2"),
+            EventOutboxPolicy.missingGroups(
+                event, listOf("g1", "g2", "g3"), now,
+            ),
+        )
+    }
+
+    @Test fun targetedDeliveredNeedsNothingEvenWithNewGroups() {
+        // 指定群已确认后，新加入别的群也不补投（只投指定群）。
+        val event = sos(
+            delivered = true,
+            deliveredGroupIds = listOf("g2"),
+            targetGroupId = "g2",
+        )
+        assertFalse(
+            EventOutboxPolicy.needsDelivery(
+                event, listOf("g1", "g2", "g-new"), now + 60_000L,
+            ),
+        )
+    }
+
+    @Test fun targetedGroupLeftNeverRetargetsToOtherGroups() {
+        // 指定群已退出：不改投其它群，留在发件箱等重新加入。
+        val event = sos(targetGroupId = "g-left")
+        assertEquals(
+            emptyList<String>(),
+            EventOutboxPolicy.missingGroups(
+                event, listOf("g1", "g2"), now,
+            ),
+        )
+        assertFalse(
+            EventOutboxPolicy.needsDelivery(
+                event, listOf("g1", "g2"), now,
+            ),
         )
     }
 

@@ -22,7 +22,9 @@ import kotlinx.serialization.json.put
  * 群事件信箱客户端（自研，接自有 relay 定版契约）：SOS / 到达 /
  * 离开事件跨机投递。
  * - 发送：POST /group/event，省略 groupId = relay 默认扇出
- *   全部已加入群组。body 含 eventId、kind（sos / arrived /
+ *   全部已加入群组；带 groupId = 只投这一个指定群组（用户在
+ *   「安全与轨迹」选的上传目标，见 BorrowedEvent.targetGroupId）。
+ *   body 含 eventId、kind（sos / arrived /
  *   left / fence_enter）、placeName、batteryPercent、createdAt；
  *   坐标与 sosId 只允许 SOS 带。响应 deliveries[] 逐群确认、
  *   recipientCount（去重收件人数，0 = 群里只有自己，不许
@@ -56,6 +58,8 @@ data class ReceivedGroupEvent(
     val kind: BorrowedEventKind,
     val senderDeviceId: String,
     val senderDisplayName: String?,
+    /** 来源群名（relay 回执/拉取带，旧 relay 为 null）。 */
+    val groupName: String? = null,
     val placeName: String?,
     val lat: Double?,
     val lng: Double?,
@@ -82,6 +86,7 @@ data class ReceivedGroupEvent(
         senderDeviceId = senderDeviceId,
         senderDisplayName = senderDisplayName,
         groupId = groupId,
+        groupName = groupName,
         sosId = sosId,
     )
 }
@@ -102,6 +107,8 @@ data class GroupEventPage(
  */
 data class EventDeliveryReport(
     val deliveredGroupIds: List<String>,
+    /** 回执 deliveries 里的群名（与已确认群组对应），上传后明示群名用。 */
+    val deliveredGroupNames: List<String> = emptyList(),
     val failedGroups: List<Pair<String, String>>,
     val recipientCount: Int?,
     val noRecipients: Boolean,
@@ -134,19 +141,25 @@ class GroupEventClient(context: Context) {
         }
 
     /**
-     * 把一条本机事件扇出投递到全部已加入群组：省略 groupId，
-     * relay 默认投所有群（不选群也发全部）。回执解析
-     * deliveries/recipientCount/noRecipients/persisted；
-     * recipientCount=0 时调用方不许标已投递。没加入任何
-     * 群组（422）返回 noGroups 报告而非失败，供界面明示。
+     * 把一条本机事件投递到它的目标群组：事件没指定群组时
+     * 省略 groupId，relay 扇出全部已加入群组（默认全部）；
+     * 指定了群组时带 groupId，只投该群、其它群收不到。
+     * 回执解析 deliveries（含群名）/recipientCount/
+     * noRecipients/persisted；recipientCount=0 时调用方不许
+     * 标已投递。没加入任何群组（422）返回 noGroups 报告
+     * 而非失败，供界面明示。
      */
-    suspend fun sendToAllGroups(
+    suspend fun sendEvent(
         event: BorrowedEvent,
     ): GroupEventResult<EventDeliveryReport> {
         val result = request { http ->
             val body = buildJsonObject {
                 put("eventId", event.id)
-                // 省略 groupId：relay 扇出全部已加入群组。
+                // 指定群组才带 groupId（只投该群）；省略 =
+                // relay 扇出全部已加入群组（默认全部）。
+                event.targetGroupId?.takeIf { it.isNotBlank() }?.let {
+                    put("groupId", it)
+                }
                 put("kind", event.kind.toWire())
                 event.placeName?.takeIf { it.isNotBlank() }?.let {
                     put("placeName", it.take(64))
@@ -204,9 +217,15 @@ class GroupEventClient(context: Context) {
     ): EventDeliveryReport {
         val deliveries = (response["deliveries"] as? JsonArray).orEmpty()
             .mapNotNull { it as? JsonObject }
-        val delivered = deliveries
+        val confirmed = deliveries
             .filter { it.stringOrNull("error") == null }
-            .mapNotNull { it.stringOrNull("groupId") }
+        val delivered = confirmed.mapNotNull { it.stringOrNull("groupId") }
+        // 群名优先认回执（服务器当时的群名），旧 relay 没给
+        // 群名时调用方按本机群组列表映射 id 兜底。
+        val deliveredNames = confirmed
+            .mapNotNull { it.stringOrNull("groupName") }
+            .filter { it.isNotBlank() }
+            .distinct()
         val failed = deliveries.mapNotNull { delivery ->
             val groupId = delivery.stringOrNull("groupId")
                 ?: return@mapNotNull null
@@ -218,6 +237,7 @@ class GroupEventClient(context: Context) {
             ?.toInt()
         return EventDeliveryReport(
             deliveredGroupIds = delivered,
+            deliveredGroupNames = deliveredNames,
             failedGroups = failed,
             recipientCount = recipientCount,
             noRecipients = (response["noRecipients"] as? JsonPrimitive)
@@ -397,6 +417,8 @@ class GroupEventClient(context: Context) {
             kind = kind,
             senderDeviceId = senderDeviceId,
             senderDisplayName = obj.stringOrNull("senderDisplayName"),
+            groupName = obj.stringOrNull("groupName")
+                ?.takeIf { it.isNotBlank() },
             placeName = obj.stringOrNull("placeName"),
             lat = (obj["lat"] as? JsonPrimitive)?.doubleOrNull,
             lng = (obj["lng"] as? JsonPrimitive)?.doubleOrNull,

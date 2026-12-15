@@ -10,6 +10,8 @@ import android.content.pm.PackageManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.notification.NotificationCategory
+import app.paralino.android.interop.notification.NotificationChannelPrefs
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -21,6 +23,9 @@ import java.util.Locale
  *   SOS / 到达 / 离开后弹，含来源成员与时间，点开进应用）。
  * SOS 走高优先级渠道，其余默认优先级；同一事件用同一通知 id，
  * 重复拉取不叠多条（另有 BorrowedStore 已见集合防重复弹）。
+ * 通知设置逐项开关在此拦截：SOS 类关后家人 SOS 与自己发出
+ * 确认都不弹、到达/离开类关后不弹；事件本身照常落盘进
+ * 主页卡/家人动态，只是不弹系统通知（见 NotificationChannelPrefs）。
  */
 object BorrowedNotifier {
 
@@ -97,6 +102,21 @@ object BorrowedNotifier {
         )
     }
 
+    /**
+     * 已处理后彻底清理：撤掉这条 SOS 全部群组副本的通知。
+     * 通知 id 与 [notifyReceived] 一致（groupId + eventId）。
+     * 未处理时不调用——关闭/收起界面不撤通知，提醒保留。
+     */
+    fun cancelReceivedSos(context: Context, events: List<BorrowedEvent>) {
+        if (events.isEmpty()) return
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager ?: return
+        events.forEach { event ->
+            manager.cancel((event.groupId.orEmpty() + event.id).hashCode())
+        }
+    }
+
     private fun show(
         context: Context,
         notificationId: Int,
@@ -108,6 +128,13 @@ object BorrowedNotifier {
         kind: BorrowedEventKind,
     ) {
         val appContext = context.applicationContext
+        // 通知设置逐项开关：SOS 与到达/离开分开判定，关了不弹。
+        val category = if (isSos) {
+            NotificationCategory.SOS
+        } else {
+            NotificationCategory.PLACE_EVENTS
+        }
+        if (!NotificationChannelPrefs.isEnabled(appContext, category)) return
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(
                 appContext, Manifest.permission.POST_NOTIFICATIONS,

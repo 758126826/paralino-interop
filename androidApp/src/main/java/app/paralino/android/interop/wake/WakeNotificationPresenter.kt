@@ -18,6 +18,8 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.content.ContextCompat
 import app.paralino.android.interop.model.ConsentRequest
+import app.paralino.android.interop.notification.NotificationCategory
+import app.paralino.android.interop.notification.NotificationChannelPrefs
 
 /**
  * 唤醒确认通知：全屏意图通知 + 普通高优先级通知兜底。
@@ -68,6 +70,12 @@ class WakeNotificationPresenter(
 
         /** 通知权限被拒，通知发不出去；命令将超时/过期，绝不静默开始会话。 */
         NOTIFICATION_PERMISSION_DENIED,
+
+        /**
+         * 主人在通知设置关了「互通请求提醒」：不弹通知，
+         * 命令照常等超时/过期按拒绝，绝不静默开始会话。
+         */
+        SUPPRESSED_BY_SETTING,
     }
 
     override fun present(
@@ -88,6 +96,13 @@ class WakeNotificationPresenter(
         WakeConsentRuntime.register(command, request, deadline, onDecision)
         scheduleTimeout(command.commandId, deadline)
 
+        if (!NotificationChannelPrefs.isEnabled(
+                context, NotificationCategory.INTEROP_REQUEST,
+            )
+        ) {
+            // 主人关了互通请求通知：不弹，等超时按拒绝回执。
+            return PresentedAs.SUPPRESSED_BY_SETTING
+        }
         if (!hasNotificationPermission()) {
             // 发不出通知就不打扰、更不静默同意：等超时回调 TIMED_OUT 回执。
             return PresentedAs.NOTIFICATION_PERMISSION_DENIED

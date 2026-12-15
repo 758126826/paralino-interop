@@ -21,6 +21,8 @@ import app.paralino.core.domain.notifications.IGroupActivityNotificationPresente
 import app.paralino.core.logg
 import app.paralino.core.provider.InAppLogger
 import app.paralino.core.ui.theme.AppColors
+import app.paralino.android.interop.notification.NotificationCategory
+import app.paralino.android.interop.notification.NotificationChannelPrefs
 
 class GroupActivityNotificationPresenter(
     private val context: Context,
@@ -33,6 +35,14 @@ class GroupActivityNotificationPresenter(
     }
 
     override fun showPushNotification(payload: Payload) {
+        // 通知设置逐项开关：按 loggerTag 归类（低电量/地点/
+        // 群组动态/隐私区），关了该类不弹；未知类别不拦截。
+        val category = NotificationCategory.fromLoggerTag(payload.loggerTag)
+        if (category != null &&
+            !NotificationChannelPrefs.isEnabled(context, category)
+        ) {
+            return
+        }
         if (ActivityCompat.checkSelfPermission(
                 context,
                 Manifest.permission.POST_NOTIFICATIONS

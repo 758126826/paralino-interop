@@ -1,11 +1,15 @@
 package app.paralino.android.interop.ui
 
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.detectTapGestures
-import androidx.compose.foundation.gestures.detectTransformGestures
+import androidx.compose.animation.core.Animatable
+import androidx.compose.foundation.gestures.Orientation
+import androidx.compose.foundation.gestures.draggable
+import androidx.compose.foundation.gestures.rememberDraggableState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -28,12 +32,12 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -42,6 +46,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -51,10 +57,14 @@ import app.paralino.android.interop.session.AlbumPhotoData
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 
 /**
- * 相册大图全屏查看：全屏黑底、左右滑动切换、双指缩放/拖动、
- * 双击放大还原、保存到保险库按钮。
+ * 相册大图全屏查看：全屏黑底、左右滑动切换、上下滑动关闭、
+ * 双指缩放/放大后拖动浏览、双击放大还原、保存到保险库按钮。
  *
  * 旧实现点图只弹小 AlertDialog（1:1 方框），看不清也滑不了。
  * 原图按页请求：翻到哪张向对方请求哪张原图（[onRequestPhoto]），
@@ -89,17 +99,22 @@ fun AlbumPhotoViewerScreen(
     // 当前页是否放大：放大时禁用翻页，拖动归缩放手势。
     var currentZoomed by remember { mutableStateOf(false) }
 
-    LaunchedEffect(pagerState) {
-        var firstEmission = true
-        snapshotFlow { pagerState.currentPage }.collect { page ->
-            currentZoomed = false
-            // 首张已由点图时请求过，跳过避免原图重复传输。
-            if (firstEmission) {
-                firstEmission = false
-                return@collect
-            }
-            photos.getOrNull(page)?.let { photo ->
-                if (photo.fullJpeg == null) onRequestPhoto(photo.id)
+    // 翻到哪张请求哪张原图，首张也不跳过（点图那次请求可能
+    // 已丢失；管理器对同图请求去重+自动重试，不会重复传输）。
+    // 停留 1.5 秒后预加载左右邻图，快速滑动时不排队一串原图。
+    LaunchedEffect(pagerState.currentPage) {
+        val page = pagerState.currentPage
+        currentZoomed = false
+        photos.getOrNull(page)?.let { photo ->
+            if (photo.fullJpeg == null) onRequestPhoto(photo.id)
+        }
+        delay(1_500)
+        if (pagerState.currentPage != page) return@LaunchedEffect
+        listOf(page + 1, page - 1).forEach { neighbor ->
+            photos.getOrNull(neighbor)?.let { photo ->
+                if (photo.fullJpeg == null && !photo.fullFailed) {
+                    onRequestPhoto(photo.id)
+                }
             }
         }
     }
@@ -123,6 +138,8 @@ fun AlbumPhotoViewerScreen(
                         currentZoomed = zoomed
                     }
                 },
+                onClose = onClose,
+                onRetry = { onRequestPhoto(photo.id) },
             )
         }
 
@@ -215,8 +232,10 @@ fun AlbumPhotoViewerScreen(
             Text(
                 text = when {
                     !saveAllowed -> "对方只同意查看、未同意保存，本图不保存"
+                    current?.fullFailed == true ->
+                        "原图加载失败，点图上的重试按钮再试"
                     current?.fullJpeg == null -> "原图加载中，加载完成后可保存"
-                    else -> "左右滑动切换 · 双指缩放 · 双击放大"
+                    else -> "左右滑动切换 · 上下滑动关闭 · 双指缩放"
                 },
                 style = MaterialTheme.typography.caption.copy(
                     color = Color.White.copy(alpha = 0.75f),
@@ -232,44 +251,148 @@ private fun ZoomablePhotoPage(
     photo: AlbumPhotoData,
     isCurrentPage: Boolean,
     onZoomChanged: (Boolean) -> Unit,
+    onClose: () -> Unit,
+    onRetry: () -> Unit,
 ) {
     var scale by remember(photo.id) { mutableFloatStateOf(1f) }
     var offset by remember(photo.id) { mutableStateOf(Offset.Zero) }
-    // 翻走后还原，避免回来还停在放大状态。
+    var pinching by remember(photo.id) { mutableStateOf(false) }
+    // 上下滑动关闭的位移（未放大时）；松手未过阈值动画回弹。
+    val dismissOffset = remember(photo.id) { Animatable(0f) }
+    val scope = rememberCoroutineScope()
+    val dismissThresholdPx = with(LocalDensity.current) { 120.dp.toPx() }
+    // 翻走后还原，避免回来还停在放大/半关闭状态。
     LaunchedEffect(isCurrentPage) {
         if (!isCurrentPage) {
             scale = 1f
             offset = Offset.Zero
+            pinching = false
+            dismissOffset.snapTo(0f)
         }
     }
     val bytes = photo.fullJpeg ?: photo.thumbJpeg
-    val bitmap = remember(bytes) {
-        bytes?.let {
+    // 后台解码；原图到达前保留已显示的缩略图，不闪黑。
+    var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
+    LaunchedEffect(bytes) {
+        val data = bytes ?: return@LaunchedEffect
+        val decoded = withContext(Dispatchers.IO) {
             runCatching {
-                BitmapFactory.decodeByteArray(it, 0, it.size)
+                BitmapFactory.decodeByteArray(data, 0, data.size)
             }.getOrNull()
         }
+        if (decoded != null) bitmap = decoded
     }
     Box(
-        modifier = Modifier.fillMaxSize(),
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer(
+                translationY = dismissOffset.value,
+                alpha = 1f - (kotlin.math.abs(dismissOffset.value) /
+                    (dismissThresholdPx * 3f)).coerceIn(0f, 0.6f),
+            )
+            // 未放大时上下拖动关闭。draggable 只认竖直方向，
+            // 水平拖动仍归 HorizontalPager 切图，两者不打架。
+            .draggable(
+                enabled = scale <= 1.01f && !pinching,
+                orientation = Orientation.Vertical,
+                state = rememberDraggableState { delta ->
+                    scope.launch {
+                        dismissOffset.snapTo(dismissOffset.value + delta)
+                    }
+                },
+                onDragStopped = {
+                    if (!pinching &&
+                        kotlin.math.abs(dismissOffset.value) >
+                        dismissThresholdPx
+                    ) {
+                        onClose()
+                    } else {
+                        scope.launch { dismissOffset.animateTo(0f) }
+                    }
+                },
+            ),
         contentAlignment = Alignment.Center,
     ) {
-        if (bitmap != null) {
+        val currentBitmap = bitmap
+        if (currentBitmap != null) {
             Image(
-                bitmap = bitmap.asImageBitmap(),
+                bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = photo.label,
                 contentScale = ContentScale.Fit,
                 modifier = Modifier
                     .fillMaxSize()
+                    // 只处理双指捏合、或已放大时的单指拖动浏览。
+                    // 旧实现 detectTransformGestures 无条件吞掉单指
+                    // 拖动，HorizontalPager 永远收不到滑动、切不了图。
                     .pointerInput(photo.id) {
-                        detectTransformGestures { _, pan, zoom, _ ->
-                            scale = (scale * zoom).coerceIn(1f, 5f)
-                            offset = if (scale > 1f) {
-                                offset + pan
-                            } else {
-                                Offset.Zero
+                        awaitPointerEventScope {
+                            var previousCentroid: Offset? = null
+                            var previousDistance = 0f
+                            var previousCount = 0
+                            while (true) {
+                                val event = awaitPointerEvent()
+                                val pressed = event.changes
+                                    .filter { it.pressed }
+                                if (pressed.isEmpty()) {
+                                    previousCentroid = null
+                                    previousDistance = 0f
+                                    previousCount = 0
+                                    pinching = false
+                                    continue
+                                }
+                                val centroid = pressed
+                                    .map { it.position }
+                                    .reduce { acc, pos -> acc + pos } /
+                                    pressed.size.toFloat()
+                                val distance = if (pressed.size >= 2) {
+                                    pressed.map {
+                                        (it.position - centroid)
+                                            .getDistance()
+                                    }.average().toFloat() * 2f
+                                } else {
+                                    0f
+                                }
+                                val handle = pressed.size >= 2 ||
+                                    scale > 1.01f
+                                if (handle) {
+                                    if (pressed.size >= 2 && !pinching) {
+                                        pinching = true
+                                        scope.launch {
+                                            dismissOffset.snapTo(0f)
+                                        }
+                                    }
+                                    val prev = previousCentroid
+                                    if (prev != null &&
+                                        previousCount == pressed.size
+                                    ) {
+                                        val pan = centroid - prev
+                                        val zoom = if (
+                                            previousDistance > 0f &&
+                                            distance > 0f
+                                        ) {
+                                            distance / previousDistance
+                                        } else {
+                                            1f
+                                        }
+                                        scale = (scale * zoom)
+                                            .coerceIn(1f, 5f)
+                                        offset = if (scale > 1f) {
+                                            offset + pan
+                                        } else {
+                                            Offset.Zero
+                                        }
+                                        onZoomChanged(scale > 1.01f)
+                                    }
+                                    event.changes.forEach { change ->
+                                        if (change.positionChanged()) {
+                                            change.consume()
+                                        }
+                                    }
+                                }
+                                previousCentroid = centroid
+                                previousDistance = distance
+                                previousCount = pressed.size
                             }
-                            onZoomChanged(scale > 1.01f)
                         }
                     }
                     .pointerInput(photo.id) {
@@ -293,14 +416,38 @@ private fun ZoomablePhotoPage(
                         translationY = offset.y,
                     ),
             )
-        } else {
-            Text(
-                text = "照片加载失败，左右滑动再回来重试",
-                color = Color.White.copy(alpha = 0.8f),
-                modifier = Modifier.padding(horizontal = 32.dp),
-            )
+        } else if (!photo.fullFailed) {
+            Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                CircularProgressIndicator(
+                    color = Color.White,
+                    strokeWidth = 3.dp,
+                )
+                Text(
+                    text = "正在加载照片…",
+                    color = Color.White.copy(alpha = 0.8f),
+                    modifier = Modifier.padding(top = 14.dp),
+                )
+            }
         }
-        if (photo.fullJpeg == null) {
+        if (photo.fullJpeg == null && photo.fullFailed) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .padding(bottom = 110.dp)
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(AppColors.redMain)
+                    .clickable(onClick = onRetry)
+                    .padding(horizontal = 18.dp, vertical = 10.dp),
+            ) {
+                Text(
+                    text = "原图加载失败，点击重试",
+                    style = MaterialTheme.typography.caption.copy(
+                        color = Color.White,
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                )
+            }
+        } else if (photo.fullJpeg == null && currentBitmap != null) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)

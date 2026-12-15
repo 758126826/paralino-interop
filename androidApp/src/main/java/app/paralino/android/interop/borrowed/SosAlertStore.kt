@@ -37,11 +37,25 @@ class SosAlertStore(context: Context) {
 
     /** 已处理同时算已读。 */
     @Synchronized
-    fun markDismissed(sosId: String) {
-        if (sosId.isBlank()) return
-        val next = (dismissedIds() + sosId).takeLastSet(MAX_IDS)
-        prefs.edit().putStringSet(KEY_DISMISSED, next).apply()
-        markRead(sosId)
+    fun markDismissed(sosId: String) = markDismissed(listOf(sosId))
+
+    /**
+     * 已处理（彻底清理口径）：同一条 SOS 发到多个群组会有多份
+     * 副本，事件 id 与 sosId 也可能不相等（relay 可生成 sosId），
+     * 必须把 sosId 与全部副本事件 id 一起记下，过滤时任一命中
+     * 即不再显示——只记一个 id 会让其它副本把红卡重新挂回来。
+     * 未处理时绝不调用本方法：关闭/收起只收界面，不清提醒。
+     */
+    @Synchronized
+    fun markDismissed(ids: Collection<String>) {
+        val clean = ids.filter { it.isNotBlank() }.toSet()
+        if (clean.isEmpty()) return
+        val next = (dismissedIds() + clean).takeLastSet(MAX_IDS)
+        val nextRead = (readIds() + clean).takeLastSet(MAX_IDS)
+        prefs.edit()
+            .putStringSet(KEY_DISMISSED, next)
+            .putStringSet(KEY_READ, nextRead)
+            .apply()
     }
 
     private fun Set<String>.takeLastSet(max: Int): Set<String> =

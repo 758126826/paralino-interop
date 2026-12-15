@@ -59,12 +59,14 @@ import app.paralino.android.interop.model.AuditEntry
 import app.paralino.android.interop.model.ConsentGrant
 import app.paralino.android.interop.model.ConsentRequest
 import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.notification.CategoryNotifiers
 import app.paralino.android.interop.screen.ScreenShareRuntime
 import app.paralino.android.interop.screen.ScreenShareService
 import app.paralino.android.interop.signaling.InteropMessageType
 import app.paralino.android.interop.signaling.RelaySignalingClient
 import app.paralino.android.interop.signaling.SignalingEnvelope
 import app.paralino.android.interop.standing.FileStandingGrantStore
+import app.paralino.android.interop.standing.SharingFeatureSwitches
 import app.paralino.android.interop.standing.StandingAuthorizer
 import app.paralino.android.interop.standing.StandingCanonical
 import app.paralino.android.interop.standing.StandingGrant
@@ -90,6 +92,7 @@ import java.util.concurrent.atomic.AtomicBoolean
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -121,6 +124,10 @@ data class AlbumPhotoData(
     val takenAtText: String? = null,
     val thumbJpeg: ByteArray? = null,
     val fullJpeg: ByteArray? = null,
+    /** 对方明确回传缩略图读取失败：不再无限粉红占位/补发。 */
+    val thumbFailed: Boolean = false,
+    /** 原图多次请求仍未到达或对方读取失败：查看器显示重试入口。 */
+    val fullFailed: Boolean = false,
 )
 
 data class OutgoingSessionUi(
@@ -186,10 +193,11 @@ data class IncomingRequestUi(
     val saveRequested: Boolean,
     val expiresAtMs: Long,
     /**
-     * 本次点「同意」同时开通/补齐全功能常设授权（十二项全开 + 保存开、
-     * 直至撤销、全天），弹窗明示。已有部分授权（旧版只开几项/限时/
-     * 限时间段/验签不过）也一并补齐修复——否则旧授权会让未开项
-     * 每次弹窗、永远免不了。之后想关哪项在设置里逐项关。
+     * 首次同意弹窗（只有从未授权过才出现）：点「同意」同时开通
+     * 全功能常设授权（十二项全开 + 保存开、直至撤销、全天），
+     * 之后对方请求直接查看、永不弹窗；不想授权在共享设置逐项
+     * 关闭，关后对方请求静默拒绝、不弹窗打扰本机。截屏/屏幕的
+     * 安卓系统确认每次必弹，弹窗内明示。
      */
     val grantsAllStanding: Boolean = true,
     /** 常设授权未命中诊断（原因+本机授权摘要），弹窗小字显示。 */
@@ -226,6 +234,11 @@ data class InteropUiState(
     val peerStanding: Map<String, Set<ConsentScope>> = emptyMap(),
     /** 最近一次常设授权判定诊断（命中/未命中+原因），界面小字显示。 */
     val standingDiag: String? = null,
+    /**
+     * 长期授权保存失败待重试的对方 deviceId；非空时界面在诊断
+     * 小字旁显示「重试保存长期授权」按钮，点后重新走保存全链路。
+     */
+    val standingRetryPeerId: String? = null,
 )
 
 /** 需要宿主 Activity 承接的系统动作（系统弹窗/权限申请不能绕过）。 */
@@ -336,8 +349,13 @@ object InteropSessionManager {
     private const val PEER_STANDING_PREFS = "interop_peer_standing_mirror"
     // 阶段 F：WS 长连接优先，轮询兜底——有未决/进行中会话 1.5s，空闲 4s。
     private const val CHUNK_BYTES = SpeedPolicy.CHUNK_BYTES
-    private const val MAX_ALBUM_PHOTOS = 60
-    private const val MAX_ALBUM_THUMBS = 30
+    // 索引上限 200（最近 200 张）；缩略图不再截断前 30 张，
+    // 全部持续回传，缺失的由 album.request-thumbs 补发。
+    private const val MAX_ALBUM_PHOTOS = 200
+    /** 一条补发请求最多带多少个缺失缩略图 id。 */
+    private const val ALBUM_THUMB_REQUEST_BATCH = 50
+    /** 自动补发缩略图最多轮数（手动点「继续加载」可重置）。 */
+    private const val ALBUM_THUMB_REQUEST_MAX_ROUNDS = 8
 
     private val json = Json { ignoreUnknownKeys = true; encodeDefaults = true }
 
@@ -443,6 +461,20 @@ object InteropSessionManager {
         @Volatile var lastViewerSeenMs: Long = 0L,
         var viewerHeartbeatJob: Job? = null,
         var grantResendJob: Job? = null,
+        /** 共享方已发出过的缩略图 id：ready 重发只补没发过的，不整批重传。 */
+        val sentAlbumThumbIds: MutableSet<String> =
+            ConcurrentHashMap.newKeySet(),
+        /** 共享方原图正在回传的 id：重试请求不重复排队同一张。 */
+        val albumPhotoInFlightIds: MutableSet<String> =
+            ConcurrentHashMap.newKeySet(),
+        /**
+         * 相册发送串行锁：缩略图逐张持锁、原图整张持锁。
+         * 点开原图时最多等当前一张缩略图发完即插队优先，
+         * 不被剩余几十/上百张缩略图堵在后面。
+         */
+        val albumSendMutex: Mutex = Mutex(),
+        /** 发起方自动补发缩略图已用轮数（新索引到达时清零）。 */
+        @Volatile var albumThumbRequestRounds: Int = 0,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -461,6 +493,11 @@ object InteropSessionManager {
     private val pendingCipherByPeer =
         ConcurrentHashMap<String, MutableList<String>>()
 
+    /** 原图请求重试任务（key=commandId|photoId，防同图重复请求）。 */
+    private val albumPhotoRequestJobs = ConcurrentHashMap<String, Job>()
+    /** 缩略图缺失看门狗（key=commandId）。 */
+    private val albumThumbWatchdogJobs = ConcurrentHashMap<String, Job>()
+
     private val reconnectJobs = ConcurrentHashMap<String, Job>()
     private val reconnectAttempts = ConcurrentHashMap<String, Int>()
 
@@ -476,6 +513,10 @@ object InteropSessionManager {
      */
     private fun ensureWebRtcFactory(): WebRtcPeerConnectionFactory {
         webRtcFactory?.let { return it }
+        // native 库先在锁外加载（ensureInitialized 内部切主线程）：
+        // 若持 webRtcFactoryLock 等主线程，而主线程观看端正等这把锁，
+        // 双方互等死锁。锁内工厂构造再调 ensureInitialized 时已置位、秒回。
+        WebRtcPeerConnectionFactory.ensureInitialized(context())
         return synchronized(webRtcFactoryLock) {
             webRtcFactory ?: WebRtcPeerConnectionFactory(
                 context(),
@@ -486,10 +527,13 @@ object InteropSessionManager {
 
     /**
      * 观看端 SurfaceViewRenderer.init 必须用的 EGL 上下文（与解码器
-     * 同一个）。初始化失败返回 null，界面明示渲染失败而不是闪退。
+     * 同一个）。返回 null 只表示 EGL 不可用、已降级软件解码；
+     * 工厂/native 初始化失败抛中文原因，由观看端界面捕获明示，
+     * 不再吞成 null 让渲染器拿空上下文硬上（旧实现闪退路径之一）。
+     * 唯一调用方 RemoteVideoView 已 runCatching 兜底。
      */
     fun remoteVideoEglContext(): org.webrtc.EglBase.Context? =
-        runCatching { ensureWebRtcFactory().eglBaseContext }.getOrNull()
+        ensureWebRtcFactory().eglBaseContext
 
     /**
      * ADM 录音/播放出错（非抛错回调转来）：共享方明示+回传
@@ -1512,7 +1556,19 @@ object InteropSessionManager {
             decision = standingDecision,
             error = standingError,
         )
-        _state.update { it.copy(standingDiag = standingDiag) }
+        _state.update {
+            it.copy(
+                standingDiag = standingDiag,
+                // 已命中免弹：旧的保存失败重试标记作废。
+                standingRetryPeerId = if (
+                    standingDecision is StandingAuthorizer.Decision.AutoExecute
+                ) {
+                    null
+                } else {
+                    it.standingRetryPeerId
+                },
+            )
+        }
         audit(
             fromDeviceId, scope, AuditAction.REQUESTED,
             "standing:diag $standingDiag",
@@ -1531,9 +1587,20 @@ object InteropSessionManager {
                 )
             }
             if (autoResult.isSuccess) {
-                notice(
-                    "已按长期授权自动同意${peerName}的${scopeTitle(scope)}请求" +
-                        "（系统授权仍需确认）" +
+                // 首次同意一次后永不弹窗：已授权直接开始，不弹
+                // 同意窗、不弹提示框；共享中常驻状态条+通知明示，
+                // 审计照记。唯一例外是安卓系统截屏/屏幕确认
+                // （MediaProjection 系统规则，每次必弹）。
+                audit(
+                    fromDeviceId, scope, AuditAction.GRANTED,
+                    "长期授权自动同意${scopeTitle(scope)}，直接开始" +
+                        if (scope == ConsentScope.SCREEN_LIVE ||
+                            scope == ConsentScope.SCREEN_CAPTURE
+                        ) {
+                            "（安卓系统截屏确认仍需点允许）"
+                        } else {
+                            ""
+                        } +
                         if (request.saveRequested && !ticket.saveAllowed) {
                             "；未授权保存，只看不存"
                         } else {
@@ -1551,6 +1618,25 @@ object InteropSessionManager {
             notice("按长期授权自动同意${peerName}的${scopeTitle(scope)}失败，请让对方重新请求")
             return
         }
+        // 弹窗口径：只有从未授权过（无授权记录）才弹首次同意窗，
+        // 同意一次开通全部、之后永不弹窗。已有授权记录时未命中
+        // 自动共享的一律静默拒绝：关闭的项直接拒绝、不弹窗打扰
+        // 本机、不发请求通知，拒绝码经回执给申请方明示已关闭/
+        // 已过期/不在时间段；想恢复由主人在共享设置打开。
+        val rawGrant = rawStandingGrant(fromDeviceId)
+        if (rawGrant != null) {
+            val rejectCode = SharingFeatureSwitches.silentRejectCode(
+                rawGrant, scope, now,
+            ) ?: SharingFeatureSwitches.REJECT_STANDING_INVALID
+            sessions.remove(key)
+            peerEphemeralKeys.remove(key)
+            reportReceipt(commandId, "REJECTED", rejectCode)
+            audit(
+                fromDeviceId, scope, AuditAction.REJECTED,
+                "静默拒绝${scopeTitle(scope)}请求（$rejectCode），未弹窗",
+            )
+            return
+        }
         val incomingUi = IncomingRequestUi(
             commandId = commandId,
             peerDeviceId = fromDeviceId,
@@ -1559,11 +1645,21 @@ object InteropSessionManager {
             reason = request.reason,
             saveRequested = request.saveRequested,
             expiresAtMs = request.expiresAt,
-            // 本次同意即开通/补齐全功能+保存（弹窗明示，见
-            // ensureAllStanding）；诊断小字说明这次为什么没免弹。
+            // 首次同意即开通全功能+保存（弹窗明示，见
+            // ensureAllStanding），之后对方请求直接查看、永不
+            // 再弹窗；不想授权在共享设置逐项关闭，关后静默拒绝。
+            // 截屏/屏幕的安卓系统确认每次必弹，弹窗内明示。
             grantsAllStanding = true,
             standingDiag = standingDiag,
         )
+        // 首次互通请求系统通知（通知设置关了该类则不弹，应用内
+        // 首次同意弹窗照常；超时未处理按拒绝，绝不自动同意）。
+        // 已授权自动开始与关闭静默拒绝都不发请求通知。
+        runCatching {
+            CategoryNotifiers.notifyInteropRequest(
+                context(), commandId, request.expiresAt,
+            )
+        }
         // 多个请求排队逐个弹，不互相覆盖；过期的在轮询里清掉。
         synchronized(incomingQueue) {
             if (_state.value.incoming == null) {
@@ -1611,7 +1707,8 @@ object InteropSessionManager {
     }
 
     /**
-     * 弹窗点「同意」：一次同意全部功能 + 保存，不再逐项点。
+     * 弹窗点「同意」：无逐项关闭时一次同意全部功能 + 保存，
+     * 不再逐项点；已明确关闭的项只同意这一次、不重开（见下）。
      * 先开通/补齐全功能常设授权（十二项全开 + 保存开、直至撤销、全天，
      * 签名落盘 + 同步 relay，复用 StandingGrantRepository；已有部分/
      * 限时/验签不过的旧授权一并补齐修复，见 ensureAllStanding），
@@ -1625,23 +1722,55 @@ object InteropSessionManager {
         val incoming = _state.value.incoming ?: return
         val key = sessionKey(incoming.peerDeviceId, incoming.scope)
         val session = sessions[key] ?: return
+        runCatching {
+            CategoryNotifiers.cancelInteropRequest(context(), incoming.commandId)
+        }
         promoteNextIncoming()
         managerScope.launch {
             runCatching {
-                val standingGrant = ensureAllStanding(session)
+                val existingGrant = rawStandingGrant(session.peerDeviceId)
+                if (SharingFeatureSwitches.hasExplicitClosures(existingGrant)) {
+                    // 防御：弹窗期间主人在共享设置关了项（或已有
+                    // 逐项关闭记录）时，只同意这一次，不重新打开、
+                    // 不补齐全部授权，开关保持原样；之后关闭项
+                    // 请求静默拒绝、不再弹窗。保存只认生效中授权
+                    // 的保存开关与本次申请的交集，撤销后不保存。
+                    val grant = existingGrant
+                    val saveOnce = incoming.saveRequested &&
+                        SharingFeatureSwitches.isActive(
+                            grant, System.currentTimeMillis(),
+                        ) && grant?.saveAllowed == true
+                    approveIncoming(
+                        session = session,
+                        durationMs = durationMs,
+                        saveAllowed = saveOnce,
+                        standingTicket = null,
+                        standingGrant = grant,
+                        standingHit = false,
+                        standingDiag = "授权诊断：本次只同意这一次，你逐项" +
+                            "关掉的功能保持关闭，没有被补齐打开；之后" +
+                            "关闭项请求直接静默拒绝、不弹窗",
+                    )
+                    return@runCatching
+                }
+                val ensured = ensureAllStanding(session.peerDeviceId, session.scope)
                 approveIncoming(
                     session = session,
                     durationMs = durationMs,
                     saveAllowed = true,
                     standingTicket = null,
-                    standingGrant = standingGrant,
+                    standingGrant = ensured.grant,
                     standingHit = false,
-                    standingDiag = if (standingGrant != null) {
+                    // 失败明示具体原因（签名/落盘/拒绝哪一步），不再
+                    // 用通用文案覆盖 ensure 里的具体诊断；界面同时
+                    // 显示「重试保存长期授权」按钮（standingRetryPeerId）。
+                    standingDiag = if (ensured.grant != null) {
                         "授权诊断：本次未命中已手动同意，已开通/补齐长期授权，" +
                             "下次进入免确认自动开始"
                     } else {
-                        "授权诊断：本次手动同意，但长期授权未保存成功，" +
-                            "下次仍需对方同意"
+                        "授权诊断：本次手动同意，但长期授权未保存成功" +
+                            "（${ensured.error ?: "未知错误"}），" +
+                            "下次仍需对方同意；可点「重试保存长期授权」再试"
                     },
                 )
             }.onFailure { error ->
@@ -1680,15 +1809,41 @@ object InteropSessionManager {
      * OUTSIDE_TIME_WINDOW/NO_GRANT 弹窗，同意后又原样返回旧授权，
      * 永远补不齐、永远弹窗。现在同意即经 repository.save 改版补齐
      * （version+1、重签名、清时间段、换长期档；已撤销走复活新版），
-     * 之后十二项全免弹；想关哪项事后在设置里逐项关（关掉的项
-     * 回到逐次确认，其余项继续免弹）。已是全量且验签
+     * 之后十二项全免弹；想关哪项事后在共享设置/长期授权里
+     * 逐项关（关掉的项不再自动共享，弹窗明示已关闭，同意只
+     * 同意这一次不重开；其余项继续免弹）。本函数只在无逐项
+     * 关闭时调用，不会把关掉的项补齐打开。已是全量且验签
      * 通过才直接返回，不无谓改版。
      * 保存失败返回 null 并弹窗告知，本次会话照常开始。
      */
-    private fun ensureAllStanding(session: Session): StandingGrant? {
+    /** 一次同意开通结果：成功带授权，失败带具体原因（界面明示+可重试）。 */
+    private data class StandingEnsureResult(
+        val grant: StandingGrant?,
+        val error: String? = null,
+    )
+
+    /**
+     * 手动重试保存长期授权（诊断小字旁按钮）：不依赖会话，
+     * 按对方 deviceId 重走开通/补齐全链路；成功清重试标记，
+     * 失败保留按钮并明示新原因。
+     */
+    fun retryStandingSave(peerDeviceId: String) {
+        if (peerDeviceId.isBlank()) return
+        managerScope.launch {
+            val ensured = ensureAllStanding(peerDeviceId, scope = null)
+            if (ensured.grant != null) {
+                notice("长期授权已保存成功，下次对方进入免确认自动开始")
+            }
+        }
+    }
+
+    private fun ensureAllStanding(
+        peerDeviceId: String,
+        scope: ConsentScope?,
+    ): StandingEnsureResult {
         val repository = StandingGrantRepository(context())
         val now = System.currentTimeMillis()
-        val existing = rawStandingGrant(session.peerDeviceId)
+        val existing = rawStandingGrant(peerDeviceId)
         if (existing != null && isFullStanding(repository, existing, now)) {
             _state.update {
                 it.copy(
@@ -1696,63 +1851,85 @@ object InteropSessionManager {
                         "v${existing.version} · 已开 " +
                         "${existing.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
                         "验签通过，下次请求免弹",
+                    standingRetryPeerId = null,
                 )
             }
-            return existing
+            return StandingEnsureResult(existing)
         }
-        val grant = runCatching {
-            repository.save(
-                peerDeviceId = session.peerDeviceId,
-                scopes = StandingGrant.STANDING_SCOPES.toSet(),
-                saveAllowed = true,
-                validity = StandingValidity.UNTIL_REVOKED,
-                timeWindow = null,
-            )
-        }.getOrElse { error ->
-            audit(
-                session.peerDeviceId, session.scope, AuditAction.GRANTED,
-                "standing:one-consent-create-failed ${error.message}",
-            )
-            _state.update {
-                it.copy(
-                    standingDiag = "授权诊断：全功能授权保存失败" +
-                        "（${error.message ?: "未知错误"}），下次还会弹窗",
+        // 保存失败自动再试一轮（仓储内已有版本冲突/身份自愈，
+        // 这里兜瞬时落盘失败）；两轮都失败才明示具体原因 +
+        // 保留手动重试按钮，绝不只剩通用文案。
+        var lastError: String? = null
+        repeat(2) { attempt ->
+            val grant = runCatching {
+                repository.save(
+                    peerDeviceId = peerDeviceId,
+                    scopes = StandingGrant.STANDING_SCOPES.toSet(),
+                    saveAllowed = true,
+                    validity = StandingValidity.UNTIL_REVOKED,
+                    timeWindow = null,
                 )
+            }.getOrElse { error ->
+                lastError = error.message ?: error.javaClass.simpleName
+                audit(
+                    peerDeviceId, scope ?: ConsentScope.LOCATION_SHARE,
+                    AuditAction.GRANTED,
+                    "standing:one-consent-create-failed attempt=${attempt + 1} $lastError",
+                )
+                null
             }
-            notice(
-                "本次已同意，但全功能授权没保存成功" +
-                    "（${error.message ?: "请重试"}），下次对方请求还会弹窗",
-            )
-            return null
+            if (grant != null) {
+                audit(
+                    peerDeviceId, scope ?: ConsentScope.LOCATION_SHARE,
+                    AuditAction.GRANTED,
+                    "standing:one-consent-" +
+                        (if (existing == null) "created" else "expanded") +
+                        " grantId=${grant.grantId} version=${grant.version} " +
+                        "scopes=all saveAllowed=true",
+                )
+                // 落盘后自检：按判定口径核对下次是否命中，结果进诊断，
+                // 不等对方下一次请求才发现没生效。
+                val hit = isFullStanding(
+                    repository, grant, System.currentTimeMillis(),
+                ) && (scope == null || scope in grant.scopes)
+                _state.update {
+                    it.copy(
+                        standingDiag = "授权诊断：" +
+                            (if (existing == null) "已开通" else "已补齐") +
+                            "全功能授权 v${grant.version} · 已开 " +
+                            "${grant.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
+                            if (hit) {
+                                "自检命中，下次请求免弹"
+                            } else {
+                                "自检未命中，请点重试保存长期授权"
+                            },
+                        standingRetryPeerId = if (hit) null else peerDeviceId,
+                    )
+                }
+                // 同步 relay 不挡会话开始；失败如实弹窗（本机已生效，
+                // 一次授权持续有效不依赖 relay 同步结果）。
+                managerScope.launch {
+                    val sync = runCatching { repository.sync(grant) }.getOrNull()
+                    if (sync is app.paralino.android.interop.standing.StandingSyncResult.Failed) {
+                        notice("全功能授权已保存在本机并生效，但" + sync.message)
+                    }
+                }
+                return StandingEnsureResult(grant)
+            }
         }
-        audit(
-            session.peerDeviceId, session.scope, AuditAction.GRANTED,
-            "standing:one-consent-" +
-                (if (existing == null) "created" else "expanded") +
-                " grantId=${grant.grantId} version=${grant.version} " +
-                "scopes=all saveAllowed=true",
-        )
-        // 落盘后自检：按判定口径核对本项下次是否命中，结果进诊断，
-        // 不等对方下一次请求才发现没生效。
-        val hit = isFullStanding(repository, grant, System.currentTimeMillis()) &&
-            session.scope in grant.scopes
+        val reason = lastError ?: "未知错误"
         _state.update {
             it.copy(
-                standingDiag = "授权诊断：" +
-                    (if (existing == null) "已开通" else "已补齐") +
-                    "全功能授权 v${grant.version} · 已开 " +
-                    "${grant.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
-                    if (hit) "自检命中，下次请求免弹" else "自检未命中，请看审计",
+                standingDiag = "授权诊断：全功能授权保存失败" +
+                    "（$reason），下次还会弹窗；可点「重试保存长期授权」再试",
+                standingRetryPeerId = peerDeviceId,
             )
         }
-        // 同步 relay 不挡会话开始；失败如实弹窗（本机已生效）。
-        managerScope.launch {
-            val sync = runCatching { repository.sync(grant) }.getOrNull()
-            if (sync is app.paralino.android.interop.standing.StandingSyncResult.Failed) {
-                notice("全功能授权已保存在本机并生效，但" + sync.message)
-            }
-        }
-        return grant
+        notice(
+            "本次已同意，但全功能授权没保存成功（$reason），" +
+                "下次对方请求还会弹窗；可在互通页点「重试保存长期授权」",
+        )
+        return StandingEnsureResult(grant = null, error = reason)
     }
 
     /**
@@ -1771,7 +1948,7 @@ object InteropSessionManager {
         val tail = peerDeviceId.takeLast(6)
         if (error != null) {
             return "授权诊断：未命中（判定出错：$error）· 对方尾号 $tail · " +
-                "本次同意将重新开通全功能授权"
+                "本次同意口径以弹窗明示为准"
         }
         val repository = StandingGrantRepository(context())
         val grant = rawStandingGrant(peerDeviceId)
@@ -1808,16 +1985,27 @@ object InteropSessionManager {
                 val reason = when (decision.reason) {
                     StandingAuthorizer.Reason.NO_GRANT -> "无有效授权"
                     StandingAuthorizer.Reason.NOT_GRANTED ->
-                        "「${scopeTitle(scope)}」未开通"
+                        "「${scopeTitle(scope)}」已关闭"
                     StandingAuthorizer.Reason.SAVE_NOT_ALLOWED -> "未允许保存"
                     StandingAuthorizer.Reason.EXPIRED ->
                         "授权已过期或未生效（检查手机时间）"
                     StandingAuthorizer.Reason.OUTSIDE_TIME_WINDOW ->
                         "不在允许时间段内"
-                    StandingAuthorizer.Reason.REVOKED -> "授权已撤销"
+                    StandingAuthorizer.Reason.REVOKED ->
+                        "授权已撤销（全部已关闭）"
                 }
+                // 已有逐项关闭：未命中静默拒绝不弹窗；无关闭的
+                // 首次同意才补齐全开、之后永不弹窗。
+                val closed = decision.reason ==
+                    StandingAuthorizer.Reason.NOT_GRANTED ||
+                    decision.reason == StandingAuthorizer.Reason.REVOKED ||
+                    SharingFeatureSwitches.hasExplicitClosures(grant)
                 "授权诊断：未命中（$reason）· $summary · 对方尾号 $tail · " +
-                    "本次同意将补齐十二项全开"
+                    if (closed) {
+                        "已关闭项请求直接静默拒绝、不弹窗（申请方明示已关闭）"
+                    } else {
+                        "本次同意将补齐十二项全开"
+                    }
             }
             null -> "授权诊断：未命中（判定无结果）· $summary · 对方尾号 $tail"
         }
@@ -2034,6 +2222,9 @@ object InteropSessionManager {
     /** 对方弹窗点「拒绝」/关弹窗。 */
     fun rejectIncoming() {
         val incoming = _state.value.incoming ?: return
+        runCatching {
+            CategoryNotifiers.cancelInteropRequest(context(), incoming.commandId)
+        }
         val key = sessionKey(incoming.peerDeviceId, incoming.scope)
         val session = sessions.remove(key)
         peerEphemeralKeys.remove(key)
@@ -2112,12 +2303,18 @@ object InteropSessionManager {
                 )
                 _pendingSystemAction.value =
                     PendingSystemAction(SystemAction.PROJECTION_CAPTURE, session.key)
-                notice("已同意截屏，请在系统弹窗中点「立即开始」")
+                // 不弹应用提示框：直接弹安卓系统截屏确认
+                // （系统规则保留），点「立即开始」才截。
             }
             ConsentScope.SCREEN_LIVE -> {
+                diag(
+                    session, DiagStage.COLLECTING,
+                    DiagCode.PERMISSION_PENDING,
+                    "等待本机在安卓系统弹窗中点「立即开始」",
+                )
                 _pendingSystemAction.value =
                     PendingSystemAction(SystemAction.PROJECTION_LIVE, session.key)
-                notice("已同意屏幕共享，请在系统弹窗中点「立即开始」")
+                // 同截屏：只弹安卓系统确认，不弹应用提示框。
             }
             ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK -> {
                 if (hasPermission(Manifest.permission.CAMERA)) {
@@ -2132,7 +2329,6 @@ object InteropSessionManager {
                     )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.CAMERA_PERMISSION, session.key)
-                    notice("已同意${scopeTitle(session.scope)}，请允许摄像头权限后自动开始")
                 }
             }
             ConsentScope.MIC_LIVE -> {
@@ -2146,7 +2342,6 @@ object InteropSessionManager {
                     )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.MIC_PERMISSION, session.key)
-                    notice("已同意麦克风，请允许麦克风权限后自动开始")
                 }
             }
             ConsentScope.ALBUM_READ -> {
@@ -2159,7 +2354,6 @@ object InteropSessionManager {
                     )
                     _pendingSystemAction.value =
                         PendingSystemAction(SystemAction.ALBUM_PERMISSION, session.key)
-                    notice("已同意相册，请允许读取照片后自动回传")
                 } else {
                     sendAlbumIndex(session)
                 }
@@ -2189,7 +2383,6 @@ object InteropSessionManager {
                     session, DiagStage.CONSENTED,
                     detail = "已同意接收${scopeTitle(session.scope)}，等待对方发送",
                 )
-                notice("已同意接收${session.peerName}的${scopeTitle(session.scope)}")
             }
             ConsentScope.VAULT_SAVE -> Unit
         }
@@ -2636,34 +2829,81 @@ object InteropSessionManager {
         }
     }
 
-    /** 自动回传前若干张缩略图，其余点开时再请求；发完发 thumbs-done 供对方 ack。 */
+    /**
+     * 回传缩略图：索引内全部持续发送，不再只发前 30 张
+     * （旧实现 31 张起永远粉红占位、且没有任何补发请求）。
+     *
+     * [onlyIds] 非空时只发这些 id（对方补发请求）；[force] 为真时
+     * 即使本会话发过也重发（对方明确说没收到）。普通重发（ready）
+     * 跳过已发过的，避免整批重传堵住原图。
+     * 发完发 album.thumbs-done，text="已发数|读取失败id逗号串"，
+     * 对方据此只补发真缺失的、失败的不再无限等。
+     */
     private suspend fun sendAlbumThumbs(
         session: Session,
         entries: List<app.paralino.android.interop.album.AlbumIndexEntry>? = null,
+        onlyIds: Set<String>? = null,
+        force: Boolean = false,
     ) {
         val manager = AlbumAccessManager(context())
         val list = entries ?: withContext(Dispatchers.IO) {
             manager.queryIndex(MAX_ALBUM_PHOTOS)
         }
+        val targets = list.filter { entry ->
+            (onlyIds == null || entry.id in onlyIds) &&
+                (force || entry.id !in session.sentAlbumThumbIds)
+        }
         var sentCount = 0
-        for (entry in list.take(MAX_ALBUM_THUMBS)) {
+        val failedIds = mutableListOf<String>()
+        for (entry in targets) {
             if (sessions[session.key] !== session) return
-            val thumb = withContext(Dispatchers.IO) {
-                manager.loadThumbnail(
+            // 逐张持锁：原图请求可在两张缩略图之间插队优先。
+            val sent = session.albumSendMutex.withLock {
+                if (sessions[session.key] !== session) return@withLock false
+                // 两路 sendAlbumThumbs 并发（初始流+ready 重发）时，
+                // 锁内再查一次已发集合，同一张不重复传。
+                if (!force && entry.id in session.sentAlbumThumbIds) {
+                    return@withLock false
+                }
+                val thumb = withContext(Dispatchers.IO) {
+                    val bitmap = manager.loadThumbnail(
                         Uri.parse(entry.thumbnailRef),
-                        SpeedPolicy.ALBUM_THUMB_SIDE, SpeedPolicy.ALBUM_THUMB_SIDE,
-                    )?.let { bitmapToJpeg(it, SpeedPolicy.ALBUM_THUMB_QUALITY) }
-            } ?: continue
-            if (sendBinary(session, kind = "album.thumb", bytes = thumb, meta = entry.id)) {
-                sentCount += 1
+                        SpeedPolicy.ALBUM_THUMB_SIDE,
+                        SpeedPolicy.ALBUM_THUMB_SIDE,
+                    )
+                    bitmap?.let {
+                        try {
+                            bitmapToJpeg(it, SpeedPolicy.ALBUM_THUMB_QUALITY)
+                        } finally {
+                            it.recycle()
+                        }
+                    }
+                }
+                if (thumb == null || thumb.isEmpty()) {
+                    failedIds.add(entry.id)
+                    return@withLock false
+                }
+                val ok = sendBinary(
+                    session, kind = "album.thumb",
+                    bytes = thumb, meta = entry.id,
+                )
+                if (ok) session.sentAlbumThumbIds.add(entry.id)
+                ok
             }
+            if (sent) sentCount += 1
+        }
+        // onlyIds 里本机已不在授权范围的 id 也算失败，别让对方一直等。
+        if (onlyIds != null) {
+            val known = list.map { it.id }.toSet()
+            failedIds.addAll(onlyIds - known)
         }
         sendSessionData(
             session,
             SessionDataMessage(
                 kind = "album.thumbs-done",
                 sessionKey = session.commandId,
-                text = sentCount.toString(),
+                text = sentCount.toString() + "|" +
+                    failedIds.distinct().joinToString(","),
             ),
             quiet = true,
         )
@@ -2676,15 +2916,32 @@ object InteropSessionManager {
     }
 
     private suspend fun sendAlbumPhoto(session: Session, photoId: String) {
+        // 同一张已在回传时，发起方的重试请求不重复排队。
+        if (!session.albumPhotoInFlightIds.add(photoId)) return
+        try {
+            // 整张原图持锁优先于后续缩略图；最多等当前一张缩略图。
+            session.albumSendMutex.withLock {
+                sendAlbumPhotoLocked(session, photoId)
+            }
+        } finally {
+            session.albumPhotoInFlightIds.remove(photoId)
+        }
+    }
+
+    private suspend fun sendAlbumPhotoLocked(session: Session, photoId: String) {
         val manager = AlbumAccessManager(context())
         val entry = withContext(Dispatchers.IO) {
             manager.queryIndex(MAX_ALBUM_PHOTOS).firstOrNull { it.id == photoId }
         } ?: run {
-            sendSessionError(session, "这张照片不在授权范围内")
+            sendAlbumPhotoError(session, photoId, "这张照片不在授权范围内")
             return
         }
         val bytes = withContext(Dispatchers.IO) {
             val uri = Uri.parse(entry.thumbnailRef)
+            val maxSide = SpeedPolicy.ALBUM_FULL_MAX_LONG_SIDE
+            // 必须 ALLOCATOR_SOFTWARE：ImageDecoder 默认可能给硬件位图，
+            // 硬件位图 compress(JPEG) 读不了像素、产出空字节，
+            // 旧实现空字节分片数为 0 还报「已发出」，对方永远加载不出。
             val bitmap = runCatching {
                 if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
                     android.graphics.ImageDecoder.decodeBitmap(
@@ -2692,24 +2949,32 @@ object InteropSessionManager {
                             context().contentResolver, uri,
                         ),
                     ) { decoder, info, _ ->
-                        val maxSide = SpeedPolicy.ALBUM_FULL_MAX_LONG_SIDE
+                        decoder.setAllocator(
+                            android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE,
+                        )
                         val scale = maxOf(info.size.width, info.size.height)
                             .toFloat() / maxSide
                         if (scale > 1f) {
                             decoder.setTargetSize(
-                                (info.size.width / scale).toInt(),
-                                (info.size.height / scale).toInt(),
+                                (info.size.width / scale).toInt().coerceAtLeast(1),
+                                (info.size.height / scale).toInt().coerceAtLeast(1),
                             )
                         }
                     }
                 } else {
-                    @Suppress("DEPRECATION")
-                    MediaStore.Images.Media.getBitmap(context().contentResolver, uri)
+                    null
                 }
-            }.getOrNull()
-            bitmap?.let { bitmapToJpeg(it, SpeedPolicy.ALBUM_FULL_QUALITY) }
-        } ?: run {
-            sendSessionError(session, "照片读取失败")
+            }.getOrNull() ?: manager.decodeSampled(uri, maxSide)
+            bitmap?.let {
+                try {
+                    bitmapToJpeg(it, SpeedPolicy.ALBUM_FULL_QUALITY)
+                } finally {
+                    it.recycle()
+                }
+            }
+        }
+        if (bytes == null || bytes.isEmpty()) {
+            sendAlbumPhotoError(session, photoId, "照片读取失败")
             return
         }
         audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "回传相册照片一张")
@@ -2719,6 +2984,26 @@ object InteropSessionManager {
             if (sent) DiagStage.SENT else DiagStage.FAILED,
             if (sent) "" else DiagCode.SEND_FAILED,
             if (sent) "相册原图已发出，等待对方确认" else "相册原图没发出去",
+        )
+    }
+
+    /**
+     * 单张原图失败只回 album.photo-error（text="photoId|原因"），
+     * 不再发通用 error——旧实现一张读失败就把整个相册会话打成失败。
+     */
+    private suspend fun sendAlbumPhotoError(
+        session: Session,
+        photoId: String,
+        reason: String,
+    ) {
+        sendSessionData(
+            session,
+            SessionDataMessage(
+                kind = "album.photo-error",
+                sessionKey = session.commandId,
+                text = "$photoId|$reason",
+            ),
+            quiet = true,
         )
     }
 
@@ -3255,6 +3540,8 @@ object InteropSessionManager {
         bytes: ByteArray,
         meta: String,
     ): Boolean {
+        // 空字节旧实现分片数为 0、循环不跑还返回 true（假成功）。
+        if (bytes.isEmpty()) return false
         val transferId = UUID.randomUUID().toString()
         val total = (bytes.size + CHUNK_BYTES - 1) / CHUNK_BYTES
         var allSent = true
@@ -3342,7 +3629,8 @@ object InteropSessionManager {
                     val list = pendingCipherByPeer.getOrPut(peerDeviceId) {
                         mutableListOf()
                     }
-                    if (list.size < 128) list.add(cipherBase64)
+                    // 相册索引后紧跟至多 200 张缩略图，128 的旧上限会把后面的丢掉。
+                    if (list.size < 640) list.add(cipherBase64)
                 }
                 diag(
                     waiting, DiagStage.RECEIVED, DiagCode.DATA_BEFORE_GRANT,
@@ -3523,6 +3811,10 @@ object InteropSessionManager {
                                 },
                                 thumbJpeg = existing[entry.id]?.thumbJpeg,
                                 fullJpeg = existing[entry.id]?.fullJpeg,
+                                thumbFailed = existing[entry.id]?.thumbFailed == true &&
+                                    existing[entry.id]?.thumbJpeg == null,
+                                fullFailed = existing[entry.id]?.fullFailed == true &&
+                                    existing[entry.id]?.fullJpeg == null,
                             )
                         },
                     )
@@ -3533,15 +3825,41 @@ object InteropSessionManager {
                 )
                 audit(session.peerDeviceId, session.scope, AuditAction.VIEWED, "收到相册索引 ${entries.size} 项")
                 sendAck(session, "album.index")
+                session.albumThumbRequestRounds = 0
+                startAlbumThumbWatchdog(session)
             }
             "album.thumbs-done" -> {
-                val count = _state.value.outgoing[session.key]
-                    ?.albumPhotos?.count { it.thumbJpeg != null } ?: 0
+                // text="已发数|读取失败id逗号串"（旧版只有已发数，兼容）。
+                val failedIds = message.text.substringAfter("|", "")
+                    .split(",").filter { it.isNotBlank() }.toSet()
+                if (failedIds.isNotEmpty()) {
+                    updateOutgoing(session.key) { ui ->
+                        ui.copy(
+                            albumPhotos = ui.albumPhotos.map { photo ->
+                                if (photo.id in failedIds &&
+                                    photo.thumbJpeg == null
+                                ) {
+                                    photo.copy(thumbFailed = true)
+                                } else {
+                                    photo
+                                }
+                            },
+                        )
+                    }
+                }
+                val photos = _state.value.outgoing[session.key]
+                    ?.albumPhotos.orEmpty()
+                val count = photos.count { it.thumbJpeg != null }
                 setOutgoingDiag(
                     session.key, DiagStage.DISPLAYED,
-                    detail = "缩略图已到达 $count 张，点开照片看原图",
+                    detail = "缩略图已到达 $count/${photos.size} 张，点开照片看原图",
                 )
                 sendAck(session, "album.thumbs-done")
+                // 对方说发完了但本地仍缺（分片丢失等）：立刻补发请求，
+                // 不再停在粉红占位。轮数上限防两端来回打转。
+                if (photos.any { it.thumbJpeg == null && !it.thumbFailed }) {
+                    requestMissingAlbumThumbs(session)
+                }
             }
             "album.error" -> {
                 updateOutgoing(session.key) {
@@ -3593,26 +3911,38 @@ object InteropSessionManager {
                             ui.copy(
                                 albumPhotos = ui.albumPhotos.map { photo ->
                                     if (photo.id == message.text) {
-                                        photo.copy(thumbJpeg = assembled)
+                                        photo.copy(
+                                            thumbJpeg = assembled,
+                                            thumbFailed = false,
+                                        )
                                     } else {
                                         photo
                                     }
                                 },
                             )
                         }
-                        val count = _state.value.outgoing[session.key]
-                            ?.albumPhotos?.count { it.thumbJpeg != null } ?: 0
-                        setOutgoingDiag(
-                            session.key, DiagStage.DISPLAYED,
-                            detail = "相册已显示，缩略图已到达 $count 张",
-                        )
+                        val album = _state.value.outgoing[session.key]
+                            ?.albumPhotos.orEmpty()
+                        val count = album.count { it.thumbJpeg != null }
+                        // 每张都写诊断会让整页跟着重组 200 次；
+                        // 每 10 张或到齐时才更新诊断文案。
+                        if (count % 10 == 0 || count >= album.size) {
+                            setOutgoingDiag(
+                                session.key, DiagStage.DISPLAYED,
+                                detail = "相册已显示，缩略图已到达 " +
+                                    "$count/${album.size} 张",
+                            )
+                        }
                     }
                     "album.photo" -> {
                         updateOutgoing(session.key) { ui ->
                             ui.copy(
                                 albumPhotos = ui.albumPhotos.map { photo ->
                                     if (photo.id == message.text) {
-                                        photo.copy(fullJpeg = assembled)
+                                        photo.copy(
+                                            fullJpeg = assembled,
+                                            fullFailed = false,
+                                        )
                                     } else {
                                         photo
                                     }
@@ -3623,6 +3953,9 @@ object InteropSessionManager {
                             session.key, DiagStage.DISPLAYED,
                             detail = "相册原图已显示",
                         )
+                        albumPhotoRequestJobs.remove(
+                            session.commandId + "|" + message.text,
+                        )?.cancel()
                         sendAck(session, "album.photo")
                     }
                     "file.data" -> handleReceivedFile(session, assembled)
@@ -3635,6 +3968,48 @@ object InteropSessionManager {
                     managerScope.launch {
                         runCatching { sendAlbumPhoto(session, message.text) }
                     }
+                }
+            }
+            "album.request-thumbs" -> {
+                if (!session.outgoing) {
+                    val ids = message.text.split(",")
+                        .filter { it.isNotBlank() }.toSet()
+                    if (ids.isNotEmpty()) {
+                        managerScope.launch {
+                            runCatching {
+                                sendAlbumThumbs(
+                                    session, onlyIds = ids, force = true,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+            "album.photo-error" -> {
+                if (session.outgoing) {
+                    val photoId = message.text.substringBefore("|")
+                    val reason = message.text.substringAfter("|", "照片读取失败")
+                    albumPhotoRequestJobs.remove(
+                        session.commandId + "|" + photoId,
+                    )?.cancel()
+                    updateOutgoing(session.key) { ui ->
+                        ui.copy(
+                            albumPhotos = ui.albumPhotos.map { photo ->
+                                if (photo.id == photoId &&
+                                    photo.fullJpeg == null
+                                ) {
+                                    photo.copy(fullFailed = true)
+                                } else {
+                                    photo
+                                }
+                            },
+                        )
+                    }
+                    setOutgoingDiag(
+                        session.key, DiagStage.FAILED,
+                        DiagCode.COLLECT_FAILED,
+                        "原图加载失败：$reason（可点重试）",
+                    )
                 }
             }
             "apps.snapshot" -> {
@@ -3897,6 +4272,24 @@ object InteropSessionManager {
             return runCatching { Base64.decode(message.chunkBase64, Base64.DEFAULT) }
                 .getOrNull()
         }
+        if (message.chunkIndex !in 0 until message.chunkTotal ||
+            message.chunkTotal > 512
+        ) {
+            return null
+        }
+        // 同一对象（kind+meta）的新一轮重传开始时，丢掉上一轮
+        // 丢片的残缺缓冲，否则残片一直占内存且永远拼不齐。
+        if (message.chunkIndex == 0) {
+            val stale = chunkMeta.entries.filter { (transferId, meta) ->
+                transferId != message.transferId &&
+                    meta.kind == message.kind && meta.text == message.text
+            }.map { it.key }
+            stale.forEach { transferId ->
+                chunkBuffers.remove(transferId)
+                chunkMeta.remove(transferId)
+            }
+            chunkMeta[message.transferId] = message
+        }
         val buffer = chunkBuffers.getOrPut(message.transferId) { mutableMapOf() }
         synchronized(buffer) {
             buffer[message.chunkIndex] =
@@ -3929,27 +4322,175 @@ object InteropSessionManager {
         )
     }.getOrNull()
 
-    /** 发起方点开相册照片：向对方请求原图（授权范围内）。 */
+    /**
+     * 发起方点开相册照片：向对方请求原图（授权范围内）。
+     * 同图已有重试任务或原图已到达时不重复发；请求丢失/分片
+     * 丢失时每 8 秒重发、最多 5 次，仍不到达标记 fullFailed
+     * 让查看器显示重试。旧实现只发一次，丢一次永远转圈。
+     */
     fun requestAlbumPhoto(peerDeviceId: String, photoId: String) {
-        val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)] ?: return
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)]
+            ?: run {
+                notice("相册会话已结束，请重新进入相册")
+                return
+            }
+        val current = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ)
+            ?.albumPhotos?.firstOrNull { it.id == photoId }
+        if (current?.fullJpeg != null) return
+        val jobKey = session.commandId + "|" + photoId
+        if (albumPhotoRequestJobs[jobKey]?.isActive == true) return
+        updateOutgoing(session.key) { ui ->
+            ui.copy(
+                albumPhotos = ui.albumPhotos.map { photo ->
+                    if (photo.id == photoId) {
+                        photo.copy(fullFailed = false)
+                    } else {
+                        photo
+                    }
+                },
+            )
+        }
         setOutgoingDiag(
             session.key, DiagStage.COLLECTING,
             detail = "已请求原图，等待对方采集回传",
         )
+        albumPhotoRequestJobs[jobKey] = managerScope.launch {
+            try {
+                repeat(5) { attempt ->
+                    if (sessions[session.key] !== session) return@launch
+                    val arrived = outgoingFor(
+                        peerDeviceId, ConsentScope.ALBUM_READ,
+                    )?.albumPhotos?.firstOrNull { it.id == photoId }
+                        ?.fullJpeg != null
+                    if (arrived) return@launch
+                    val sent = sendSessionData(
+                        session,
+                        SessionDataMessage(
+                            kind = "album.request-photo",
+                            sessionKey = session.commandId,
+                            text = photoId,
+                        ),
+                        quiet = attempt > 0,
+                    )
+                    if (!sent && attempt == 0) {
+                        setOutgoingDiag(
+                            session.key, DiagStage.FAILED,
+                            DiagCode.SEND_FAILED,
+                            "原图请求没发出去，正在自动重试",
+                        )
+                    }
+                    delay(8_000)
+                }
+                if (sessions[session.key] === session) {
+                    val arrived = outgoingFor(
+                        peerDeviceId, ConsentScope.ALBUM_READ,
+                    )?.albumPhotos?.firstOrNull { it.id == photoId }
+                        ?.fullJpeg != null
+                    if (!arrived) {
+                        updateOutgoing(session.key) { ui ->
+                            ui.copy(
+                                albumPhotos = ui.albumPhotos.map { photo ->
+                                    if (photo.id == photoId) {
+                                        photo.copy(fullFailed = true)
+                                    } else {
+                                        photo
+                                    }
+                                },
+                            )
+                        }
+                        setOutgoingDiag(
+                            session.key, DiagStage.FAILED,
+                            DiagCode.SEND_FAILED,
+                            "原图多次请求仍未到达，请点重试或检查双方网络",
+                        )
+                    }
+                }
+            } finally {
+                // 只移除自己这条任务，不误删紧接着新建的重试任务。
+                currentCoroutineContext()[Job]?.let { self ->
+                    albumPhotoRequestJobs.remove(jobKey, self)
+                }
+            }
+        }
+    }
+
+    /** 手动继续加载缺失缩略图（相册页按钮）：重置自动补发轮数后立即补发。 */
+    fun requestMissingAlbumThumbs(peerDeviceId: String) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)]
+            ?: run {
+                notice("相册会话已结束，请重新进入相册")
+                return
+            }
+        session.albumThumbRequestRounds = 0
+        requestMissingAlbumThumbs(session)
+        startAlbumThumbWatchdog(session)
+    }
+
+    /**
+     * 向对方补发请求本地缺失的缩略图 id（分批，每批一条消息）。
+     * 返回是否真的发出了请求。轮数上限防 thumbs-done 来回打转。
+     */
+    private fun requestMissingAlbumThumbs(session: Session): Boolean {
+        if (sessions[session.key] !== session) return false
+        val missing = _state.value.outgoing[session.key]
+            ?.albumPhotos.orEmpty()
+            .filter { it.thumbJpeg == null && !it.thumbFailed }
+            .map { it.id }
+        if (missing.isEmpty()) return false
+        if (session.albumThumbRequestRounds >=
+            ALBUM_THUMB_REQUEST_MAX_ROUNDS
+        ) {
+            return false
+        }
+        session.albumThumbRequestRounds += 1
         managerScope.launch {
-            val sent = sendSessionData(
-                session,
-                SessionDataMessage(
-                    kind = "album.request-photo",
-                    sessionKey = session.commandId,
-                    text = photoId,
-                ),
-            )
-            if (!sent) {
-                setOutgoingDiag(
-                    session.key, DiagStage.FAILED, DiagCode.SEND_FAILED,
-                    "原图请求没发出去，请检查网络后重试",
+            missing.chunked(ALBUM_THUMB_REQUEST_BATCH).forEach { batch ->
+                if (sessions[session.key] !== session) return@launch
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "album.request-thumbs",
+                        sessionKey = session.commandId,
+                        text = batch.joinToString(","),
+                    ),
+                    quiet = true,
                 )
+            }
+        }
+        return true
+    }
+
+    /**
+     * 缩略图看门狗：索引到达后每 8 秒检查一次。缩略图还在
+     * 持续到达（数量在涨）时不打扰；数量停滞且仍有缺失时
+     * 补发请求（覆盖 thumbs-done 本身丢失的情况）。
+     * 全部到达/明确失败、会话结束或检查满 40 次（约 5 分钟）停。
+     */
+    private fun startAlbumThumbWatchdog(session: Session) {
+        if (albumThumbWatchdogJobs[session.commandId]?.isActive == true) return
+        albumThumbWatchdogJobs[session.commandId] = managerScope.launch {
+            try {
+                var previousLoaded = -1
+                repeat(40) {
+                    delay(8_000)
+                    if (sessions[session.key] !== session) return@launch
+                    val photos = _state.value.outgoing[session.key]
+                        ?.albumPhotos.orEmpty()
+                    if (photos.isEmpty()) return@launch
+                    val loaded = photos.count { it.thumbJpeg != null }
+                    val missing = photos.count {
+                        it.thumbJpeg == null && !it.thumbFailed
+                    }
+                    if (missing == 0) return@launch
+                    if (loaded == previousLoaded) {
+                        requestMissingAlbumThumbs(session)
+                    }
+                    previousLoaded = loaded
+                }
+            } finally {
+                currentCoroutineContext()[Job]?.let { self ->
+                    albumThumbWatchdogJobs.remove(session.commandId, self)
+                }
             }
         }
     }
@@ -4666,6 +5207,11 @@ object InteropSessionManager {
         // 入coming 弹窗超时：回执 TIMED_OUT 并关弹窗。
         _state.value.incoming?.let { incoming ->
             if (now >= incoming.expiresAtMs) {
+                runCatching {
+                    CategoryNotifiers.cancelInteropRequest(
+                        context(), incoming.commandId,
+                    )
+                }
                 val key = sessionKey(incoming.peerDeviceId, incoming.scope)
                 sessions.remove(key)
                 peerEphemeralKeys.remove(key)
@@ -4715,15 +5261,25 @@ object InteropSessionManager {
                             it.copy(
                                 detail = "对方还没收到：对方离线或没打开应用" +
                                     "（${lastSeenText(lastSeenMs)}），请求在服务器" +
-                                    "排队中，对方打开应用后会弹出；过期前" +
+                                    "排队中；对方打开应用后，已授权的直接开始、" +
+                                    "关闭的直接拒绝，只有首次才弹窗同意。过期前" +
                                     "请提醒对方打开应用",
                             )
                         }
                     }
                 }
                 "REJECTED" -> {
-                    closeOutgoing(session, OutgoingPhase.REJECTED, "对方已拒绝这次请求")
-                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "对方拒绝")
+                    // 静默拒绝码明示：对方关闭了该功能就不弹窗，
+                    // 申请方这里看清原因，不误以为对方没处理。
+                    val detail = rejectedDetail(
+                        statusResponse?.stringOrNull("detail"),
+                        session.scope,
+                    )
+                    closeOutgoing(session, OutgoingPhase.REJECTED, detail)
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.REJECTED, detail,
+                    )
                 }
                 "TIMED_OUT" -> closeOutgoing(
                     session, OutgoingPhase.EXPIRED, "对方没有在有效期内处理，请求已超时",
@@ -4736,7 +5292,17 @@ object InteropSessionManager {
                     receiptFailureDetail(statusResponse?.stringOrNull("detail")),
                 )
                 "WOKEN", "DELIVERED" -> updateOutgoing(session.key) {
-                    it.copy(detail = "对方手机已收到，等待对方点「同意」")
+                    it.copy(
+                        detail = "对方手机已收到：已授权的直接开始，" +
+                            "只有首次才需要对方点「同意」" +
+                            if (session.scope == ConsentScope.SCREEN_LIVE ||
+                                session.scope == ConsentScope.SCREEN_CAPTURE
+                            ) {
+                                "；截屏/屏幕还要对方点安卓系统确认"
+                            } else {
+                                ""
+                            },
+                    )
                 }
                 "CONSENTED" -> {
                     // 对方已同意但 grant 信令未到：给 25 秒，超时明示
@@ -4809,9 +5375,20 @@ object InteropSessionManager {
             PackageManager.PERMISSION_GRANTED
 
     private fun bitmapToJpeg(bitmap: Bitmap, quality: Int): ByteArray {
-        val out = ByteArrayOutputStream()
-        bitmap.compress(Bitmap.CompressFormat.JPEG, quality, out)
-        return out.toByteArray()
+        // 硬件位图读不了像素、compress 产出空字节：先拷成软件位图。
+        val software = if (bitmap.config == Bitmap.Config.HARDWARE) {
+            bitmap.copy(Bitmap.Config.ARGB_8888, false)
+        } else {
+            null
+        }
+        try {
+            val out = ByteArrayOutputStream()
+            val ok = (software ?: bitmap)
+                .compress(Bitmap.CompressFormat.JPEG, quality, out)
+            return if (ok) out.toByteArray() else ByteArray(0)
+        } finally {
+            software?.recycle()
+        }
     }
 
     private fun encode(value: String): String =
@@ -4834,6 +5411,32 @@ object InteropSessionManager {
                 ?: "请求发送失败，请检查网络后重试"
         }
     }
+
+    /**
+     * 对方回执 REJECTED 的原因明示：共享设置关闭项静默拒绝
+     * （对方不弹窗），申请方必须看清是已关闭/已过期/时间段外，
+     * 不是对方没处理。拒绝码见 SharingFeatureSwitches。
+     */
+    private fun rejectedDetail(detail: String?, scope: ConsentScope): String =
+        when (detail) {
+            SharingFeatureSwitches.REJECT_FEATURE_CLOSED ->
+                "对方已在共享设置关闭「${scopeTitle(scope)}」，" +
+                    "请求已被直接拒绝（对方不会弹窗）。" +
+                    "请对方在共享设置打开该项后再试"
+            SharingFeatureSwitches.REJECT_STANDING_REVOKED ->
+                "对方已关闭全部共享，请求已被直接拒绝" +
+                    "（对方不会弹窗）。请对方在共享设置重新打开后再试"
+            SharingFeatureSwitches.REJECT_STANDING_EXPIRED ->
+                "对方的长期授权已过期，请求已被直接拒绝" +
+                    "（对方不会弹窗）。请对方在共享设置重新打开后再试"
+            SharingFeatureSwitches.REJECT_OUTSIDE_TIME_WINDOW ->
+                "不在对方设置的允许时间段内，请求已被直接拒绝" +
+                    "（对方不会弹窗）。请在允许时间段内再试"
+            SharingFeatureSwitches.REJECT_STANDING_INVALID ->
+                "对方的授权记录异常，请求已被直接拒绝" +
+                    "（对方不会弹窗）。请对方在长期授权管理重新开通后再试"
+            else -> "对方已拒绝这次请求"
+        }
 
     /** 任务 B：对方回执 FAILED 的具体原因中文映射。 */
     private fun receiptFailureDetail(detail: String?): String = when {
