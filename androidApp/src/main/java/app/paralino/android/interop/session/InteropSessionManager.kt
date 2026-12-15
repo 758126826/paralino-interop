@@ -126,6 +126,8 @@ data class OutgoingSessionUi(
     val peerName: String,
     val scope: ConsentScope,
     val phase: OutgoingPhase,
+    /** 本次请求 commandId：旧会话异步收尾不得覆盖新会话的界面状态。 */
+    val commandId: String = "",
     val detail: String = "",
     val saveAllowed: Boolean = false,
     val expiresAtMs: Long = 0L,
@@ -272,6 +274,10 @@ internal data class GrantPayload(
     val signatureBase64: String = "",
     val standingScopes: List<String> = emptyList(),
     val standingSaveAllowed: Boolean = false,
+    /** 本次是否命中长期授权免弹（显示诊断用，不入签名，理由同上）。 */
+    val standingHit: Boolean = false,
+    /** 命中/未命中原因人话（显示诊断用，不入签名）。 */
+    val standingDiag: String = "",
 ) {
     fun canonicalBytes(): ByteArray = (
         "mylove-interop-grant-v1\n$commandId\n" +
@@ -372,7 +378,12 @@ object InteropSessionManager {
 
     private class Session(
         val key: String,
-        val peerDeviceId: String,
+        /**
+         * 对方实际设备 id。发起时是成员代表 deviceId；grant 到达后
+         * 对齐为票据 issuer（实际同意的那台），信令房间/数据投递
+         * 必须用实际 id，代表 id 可能是同账号旧设备（错房根因）。
+         */
+        var peerDeviceId: String,
         val peerName: String,
         val peerPublicKey: String?,
         val scope: ConsentScope,
@@ -420,6 +431,16 @@ object InteropSessionManager {
          * 旧实现 attach 时 peer 为 null 直接丢弃，远端轨到了也没处渲染。
          */
         @Volatile var pendingRemoteSink: org.webrtc.VideoSink? = null,
+        /** 共享方：采集是否已真正开始（等申请方进入查看才开始）。 */
+        @Volatile var sharingStarted: Boolean = false,
+        /** 发起方：grant 是否已处理（WS 与邮箱双路到达去重）。 */
+        @Volatile var grantHandled: Boolean = false,
+        /** 共享方同意时刻（等待对方进入查看的超时判定）。 */
+        @Volatile var approvedAtMs: Long = 0L,
+        /** 共享方最近收到申请方 ready/心跳/offer 的时刻。 */
+        @Volatile var lastViewerSeenMs: Long = 0L,
+        var viewerHeartbeatJob: Job? = null,
+        var grantResendJob: Job? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -701,6 +722,22 @@ object InteropSessionManager {
         return "家人" to null
     }
 
+    /** 对方成员同账号全部 deviceIds（代表+旧设备），grant issuer 对齐校验用。 */
+    private suspend fun peerMemberDeviceIds(peerDeviceId: String): Set<String> {
+        val client = groupClient
+        val groups = (client.listGroups() as? GroupResult.Success)?.data
+            ?: return setOf(peerDeviceId)
+        for (group in groups) {
+            val members = (client.members(group.groupId) as? GroupResult.Success)?.data
+                ?: continue
+            val member = members.firstOrNull {
+                it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
+            }
+            if (member != null) return member.deviceIds.toSet() + member.deviceId
+        }
+        return setOf(peerDeviceId)
+    }
+
     private fun myDisplayName(): String {
         val session = runCatching { AccountSessionStore(context()).load() }.getOrNull()
         return session?.maskedIdentifier?.takeIf { it.isNotBlank() } ?: "家人"
@@ -728,14 +765,21 @@ object InteropSessionManager {
 
     // ---------------------------------------------------------------- 信令
 
-    private suspend fun ensureSignaling(peerDeviceId: String): RelaySignalingClient {
+    private suspend fun ensureSignaling(
+        peerDeviceId: String,
+        forceReconnect: Boolean = false,
+    ): RelaySignalingClient {
         val existing = signalingByPeer[peerDeviceId]
         // 已连接或正在连接就不重连：旧实现每次发送前若 connected
         // 标记不在就 disconnect+重连，把刚建好的连接反复打断，
         // grant 后紧跟的数据消息在重连窗口里被 relay 判
         // peer not in room 或直接丢失。
+        // 例外 forceReconnect：grant 经邮箱到达说明 WS 路没通
+        // （僵尸连接/错房/旧令牌），必须断开用新令牌重进正确房间，
+        // 否则 ready/数据继续发进死房间。
         if (existing != null && (existing.isOpen || existing.isConnecting)) {
-            return existing
+            if (!forceReconnect) return existing
+            existing.disconnect()
         }
         val token = ensureToken()
         val client = existing ?: RelaySignalingClient(
@@ -924,6 +968,18 @@ object InteropSessionManager {
         }
         val myId = identityStore.deviceId()
         require(peerDeviceId != myId) { "不能向自己发起互通" }
+        // 同项已有等待/查看中会话：不覆盖、不重复申请。旧实现直接
+        // sessions[key]=新会话，旧会话的 grant/stop/异步收尾会串到
+        // 新会话上（显示拒绝、grant 被丢弃的竞态来源之一）。
+        // 进入功能项时界面据此直接进查看页，授权持续有效。
+        val existingKey = sessionKey(peerDeviceId, scope)
+        val existing = sessions[existingKey]
+        if (existing != null && existing.outgoing) {
+            val phase = _state.value.outgoing[existingKey]?.phase
+            if (phase == OutgoingPhase.WAITING || phase == OutgoingPhase.ACTIVE) {
+                return
+            }
+        }
         val (_, peerPublicKey) = peerIdentity(peerDeviceId)
         val now = System.currentTimeMillis()
         val request = ConsentRequest(
@@ -968,7 +1024,12 @@ object InteropSessionManager {
                     peerName = peerName,
                     scope = scope,
                     phase = OutgoingPhase.WAITING,
-                    detail = "正在发送请求到服务器…",
+                    commandId = commandId,
+                    detail = if (scope in _state.value.peerStanding[peerDeviceId].orEmpty()) {
+                        "对方已长期授权，正在自动开始（免对方确认）…"
+                    } else {
+                        "正在发送请求到服务器…"
+                    },
                     expiresAtMs = request.expiresAt,
                 )),
             )
@@ -1022,13 +1083,60 @@ object InteropSessionManager {
 
     private suspend fun handleGrant(peerDeviceId: String, payloadJson: String) {
         val grant = runCatching { json.decodeFromString<GrantPayload>(payloadJson) }
-            .getOrNull() ?: return
+            .getOrNull() ?: run {
+                // 不再静默丢弃：解析失败明示，否则只剩「对方已同意
+                // 但这边显示拒绝」无从排查。
+                _state.update {
+                    it.copy(standingDiag = "授权诊断：收到授权但解析失败" +
+                        "（双方版本可能不一致），请更新后重新进入功能")
+                }
+                return
+            }
         val ticket = grant.ticket
-        val key = sessionKey(peerDeviceId, ticket.scope)
-        val session = sessions[key]?.takeIf { it.outgoing } ?: return
-        if (grant.commandId != session.commandId) return
-        val peerPublicKey = session.peerPublicKey
-            ?: peerIdentity(peerDeviceId).second
+        // 会话表 key 用发起时的代表 deviceId；grant 可能经实际设备
+        // 的信令房间到达（peerDeviceId=实际 id），两种 key 都找。
+        val session = sessions.values.firstOrNull {
+            it.outgoing && it.commandId == grant.commandId
+        } ?: sessions[sessionKey(peerDeviceId, ticket.scope)]
+            ?.takeIf { it.outgoing }
+        if (session == null) {
+            // 本机已离开/取消，但对方刚同意并开始等待查看：立刻回
+            // stop（WS+邮箱），不让对方挂着共享状态计时。旧实现
+            // 直接 return，对方共享条一直不消失。
+            sendStopPayload(
+                peerDeviceId = ticket.issuer,
+                commandId = grant.commandId,
+                scope = ticket.scope,
+                reason = "申请方已离开，已自动停止",
+            )
+            return
+        }
+        if (grant.commandId != session.commandId) {
+            // 旧请求的迟到 grant：忽略并明示，绝不串到新会话，
+            // 也不把新会话打成失败/拒绝。
+            setOutgoingDiag(
+                session.key, DiagStage.CONSENTED,
+                detail = "忽略了一条旧请求的迟到授权，等待本次授权",
+            )
+            return
+        }
+        if (session.grantHandled) return // WS 与邮箱双路到达，去重
+        // issuer 是实际同意的设备；与代表 id 不同时，必须同属一个
+        // 合并成员且用实际设备公钥验签，通过后会话对齐实际 id，
+        // 后续信令房间/数据投递才不会发往旧设备/错误房间。
+        val issuer = ticket.issuer
+        if (issuer != session.peerDeviceId &&
+            issuer !in peerMemberDeviceIds(session.peerDeviceId)
+        ) {
+            failOutgoing(session, "对方授权校验失败（授权设备与所选成员不一致），会话未开始")
+            audit(peerDeviceId, session.scope, AuditAction.REJECTED, "授权 issuer 与成员不一致")
+            return
+        }
+        val peerPublicKey = (if (issuer == session.peerDeviceId) {
+            session.peerPublicKey
+        } else {
+            null
+        }) ?: peerIdentity(issuer).second
             ?: run {
                 failOutgoing(session, "无法核实对方身份（群组里没有对方公钥），会话未开始")
                 return
@@ -1039,34 +1147,54 @@ object InteropSessionManager {
             grant.signatureBase64,
         )
         val myId = identityStore.deviceId()
-        if (!verified || ticket.issuer != peerDeviceId || ticket.subject != myId ||
+        if (!verified || ticket.subject != myId ||
             !ticket.isValidAt(System.currentTimeMillis(), expectedScope = session.scope)
         ) {
-            failOutgoing(session, "对方授权校验失败，会话未开始")
+            failOutgoing(
+                session,
+                "对方授权校验失败，会话未开始" +
+                    if (!verified) "（签名验不过）" else "（票据已过期或对象不对）",
+            )
             audit(peerDeviceId, session.scope, AuditAction.REJECTED, "授权票据验签失败")
             return
         }
+        session.grantHandled = true
+        val representativeId = session.peerDeviceId
+        session.peerDeviceId = issuer
         session.ticket = ticket
         session.saveAllowed = ticket.saveAllowed
         session.expiresAtMs = ticket.expiresAt
         // 对方授权镜像：只点亮功能图标（粉红=已授权），不作放行依据。
         // 旧版本对方不带 standingScopes 时不推断、不清旧镜像。
         if (grant.standingScopes.isNotEmpty()) {
-            rememberPeerStanding(peerDeviceId, grant.standingScopes)
+            rememberPeerStanding(representativeId, grant.standingScopes)
+            if (issuer != representativeId) {
+                rememberPeerStanding(issuer, grant.standingScopes)
+            }
         }
+        // 长期授权命中/未命中诊断同步到申请方界面，不只共享方可见。
+        val standingText = grant.standingDiag.ifBlank {
+            if (grant.standingHit) {
+                "授权诊断：已命中对方长期授权，免确认自动开始"
+            } else {
+                "授权诊断：对方本次同意（旧版本未回传长期授权状态）"
+            }
+        }
+        _state.update { it.copy(standingDiag = standingText) }
         session.sessionKey = InteropSessionCrypto.deriveSessionKey(
             session.ephemeral,
             grant.ephemeralPublicKey,
             session.commandId,
         )
         audit(
-            peerDeviceId, session.scope, AuditAction.GRANTED,
-            "对方同意${scopeTitle(session.scope)}，保存${if (ticket.saveAllowed) "已获准" else "未获准（只看不存）"}",
+            issuer, session.scope, AuditAction.GRANTED,
+            "对方同意${scopeTitle(session.scope)}，保存${if (ticket.saveAllowed) "已获准" else "未获准（只看不存）"}；$standingText",
         )
-        updateOutgoing(key) {
+        updateOutgoing(session.key) {
             it.copy(
                 phase = OutgoingPhase.ACTIVE,
-                detail = "对方已同意，正在建立会话…",
+                detail = "对方已同意，正在建立会话…" +
+                    if (grant.standingHit) "（长期授权命中）" else "",
                 saveAllowed = ticket.saveAllowed,
                 expiresAtMs = ticket.expiresAt,
                 grantNonce = ticket.nonce,
@@ -1078,7 +1206,9 @@ object InteropSessionManager {
                 ),
             )
         }
-        notice("${session.peerName}已同意${scopeTitle(session.scope)}")
+        // grant 若经邮箱到达，说明 WS 路没通：强制用新令牌重进
+        // 与实际设备配对的房间，ready/心跳/数据才有路可走。
+        runCatching { ensureSignaling(issuer, forceReconnect = true) }
         runCatching { startOutgoingSession(session) }
             .onFailure { error ->
                 failOutgoing(
@@ -1089,18 +1219,55 @@ object InteropSessionManager {
             }
         // grant 之前先到的数据密文已暂存，现在密钥就绪，逐条重放。
         val buffered = synchronized(pendingCipherByPeer) {
-            pendingCipherByPeer.remove(peerDeviceId)?.toList().orEmpty()
+            (pendingCipherByPeer.remove(peerDeviceId).orEmpty() +
+                pendingCipherByPeer.remove(issuer).orEmpty() +
+                pendingCipherByPeer.remove(representativeId).orEmpty())
         }
         for (cipher in buffered) {
-            runCatching { handleSessionData(peerDeviceId, cipher) }
+            runCatching { handleSessionData(issuer, cipher) }
         }
     }
 
     private suspend fun startOutgoingSession(session: Session) {
+        // 查看心跳：共享方据此判定「申请方还在功能项里」。进入即
+        // 开始共享、离开停会话心跳随之停；应用被杀/断网心跳消失，
+        // 共享方超时自动停采集，不再无限共享计时。
+        session.viewerHeartbeatJob?.cancel()
+        session.viewerHeartbeatJob = managerScope.launch {
+            while (sessions[session.key] === session) {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "viewer.heartbeat",
+                        sessionKey = session.commandId,
+                    ),
+                    quiet = true,
+                )
+                delay(10_000)
+            }
+        }
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.CAMERA_FRONT,
             ConsentScope.CAMERA_BACK, ConsentScope.MIC_LIVE,
-            -> startWebRtcAsViewer(session)
+            -> {
+                // ready 先行：共享方收到才开始采集（进入功能项才
+                // 共享），随后 offer 接通画面。
+                managerScope.launch {
+                    repeat(6) {
+                        if (sessions[session.key] !== session) return@launch
+                        sendSessionData(
+                            session,
+                            SessionDataMessage(
+                                kind = "ready",
+                                sessionKey = session.commandId,
+                            ),
+                            quiet = true,
+                        )
+                        delay(SpeedPolicy.READY_RETRY_MS)
+                    }
+                }
+                startWebRtcAsViewer(session)
+            }
             ConsentScope.ALBUM_READ, ConsentScope.APPS_USAGE,
             ConsentScope.LOCATION_SHARE, ConsentScope.SCREEN_CAPTURE,
             ConsentScope.DEVICE_STATUS, ConsentScope.CLIPBOARD_SHARE,
@@ -1118,7 +1285,7 @@ object InteropSessionManager {
                 session.readyRetryJob?.cancel()
                 session.readyRetryJob = managerScope.launch {
                     var attempts = 0
-                    while (sessions[session.key] === session && attempts < 10) {
+                    while (sessions[session.key] === session && attempts < 30) {
                         val sent = sendSessionData(
                             session,
                             SessionDataMessage(
@@ -1173,7 +1340,67 @@ object InteropSessionManager {
         if (!enabled || appContext == null || !ServerConfig.isConfigured) return
         fetchIncomingCommands()
         checkOutgoingTimeouts()
+        pollSessionMailboxes()
+        checkViewerPresence()
         checkSessionExpiry()
+    }
+
+    /**
+     * 活跃会话邮箱轮询：对方 stop 经 relay 邮箱到达时在此取到并
+     * 停会话（离开功能项同步结束的可靠路，WS 只是加速）。
+     * WAITING 的 grant 邮箱在 checkOutgoingTimeouts 里一并取。
+     */
+    private suspend fun pollSessionMailboxes() {
+        for (session in sessions.values.toList()) {
+            val phase = _state.value.outgoing[session.key]?.phase
+            if (session.outgoing && phase == OutgoingPhase.WAITING) continue
+            val statusResponse = runCatching {
+                relayGet("/command/${encode(session.commandId)}")
+            }.getOrNull() ?: continue
+            val peerStop = statusResponse.stringOrNull("peerStopPayload")
+            if (!peerStop.isNullOrBlank() &&
+                sessions[session.key] === session
+            ) {
+                handleRemoteStop(session.peerDeviceId, peerStop)
+            }
+        }
+    }
+
+    /**
+     * 共享在场判定：同意后申请方 90 秒没进入查看，或进入后心跳
+     * 45 秒没到（离开/被杀/断网且 stop 没送达），自动停采集+
+     * 停前台服务并回 stop，不无限共享。文件/语音接收不适用。
+     */
+    private fun checkViewerPresence() {
+        val now = System.currentTimeMillis()
+        for (session in sessions.values.toList()) {
+            if (session.outgoing) continue
+            if (session.scope == ConsentScope.FILE_SEND ||
+                session.scope == ConsentScope.VOICE_MESSAGE
+            ) {
+                continue
+            }
+            val notEntered = !session.sharingStarted &&
+                session.approvedAtMs > 0L &&
+                now - session.approvedAtMs > 90_000L
+            val heartbeatLost = session.sharingStarted &&
+                session.lastViewerSeenMs > 0L &&
+                now - session.lastViewerSeenMs > 45_000L
+            if (notEntered || heartbeatLost) {
+                managerScope.launch {
+                    if (sessions[session.key] !== session) return@launch
+                    val reason = if (notEntered) {
+                        "对方未进入查看，已自动停止共享"
+                    } else {
+                        "对方已离开查看，已自动停止共享"
+                    }
+                    diag(session, DiagStage.FAILED, DiagCode.ACK_TIMEOUT, reason)
+                    notice("${session.peerName}的${scopeTitle(session.scope)}：$reason")
+                    runCatching { sendStop(session, reason) }
+                    stopSharing(session, reason)
+                }
+            }
+        }
     }
 
     private suspend fun fetchIncomingCommands() {
@@ -1250,6 +1477,15 @@ object InteropSessionManager {
             saveRequested = request.saveRequested,
             reason = request.reason,
         )
+        // 同项旧会话还在（对方重新进入/上次没停干净）：先停旧
+        // 采集再接新请求，绝不覆盖 sessions[key] 让旧采集挂着
+        // 无人管理、共享条持续计时。
+        sessions[key]?.let { old ->
+            if (old.commandId != commandId) {
+                if (old.outgoing) closeOutgoing(old, OutgoingPhase.STOPPED, "对方发起了新请求")
+                else stopSharing(old, "对方重新请求，旧会话结束")
+            }
+        }
         // 临时保存对方临时公钥到 ticket 占位字段外：用 reason 旁路不合适，
         // 单独存入 map（同意时派生会话密钥）。
         peerEphemeralKeys[key] = payload.ephemeralPublicKey
@@ -1286,6 +1522,8 @@ object InteropSessionManager {
                     saveAllowed = ticket.saveAllowed,
                     standingTicket = ticket,
                     standingGrant = standingDecision.grant,
+                    standingHit = true,
+                    standingDiag = standingDiag,
                 )
             }
             if (autoResult.isSuccess) {
@@ -1393,6 +1631,14 @@ object InteropSessionManager {
                     saveAllowed = true,
                     standingTicket = null,
                     standingGrant = standingGrant,
+                    standingHit = false,
+                    standingDiag = if (standingGrant != null) {
+                        "授权诊断：本次未命中已手动同意，已开通/补齐长期授权，" +
+                            "下次进入免确认自动开始"
+                    } else {
+                        "授权诊断：本次手动同意，但长期授权未保存成功，" +
+                            "下次仍需对方同意"
+                    },
                 )
             }.onFailure { error ->
                 notice("同意失败：${error.message ?: "请重试"}")
@@ -1602,6 +1848,8 @@ object InteropSessionManager {
         saveAllowed: Boolean,
         standingTicket: ConsentGrant?,
         standingGrant: StandingGrant? = null,
+        standingHit: Boolean = false,
+        standingDiag: String = "",
     ) {
         val now = System.currentTimeMillis()
         if (now >= session.requestExpiresAtMs) {
@@ -1670,6 +1918,7 @@ object InteropSessionManager {
                 ),
             )
         }
+        session.approvedAtMs = System.currentTimeMillis()
         val unsignedGrant = GrantPayload(
             commandId = session.commandId,
             ticket = ticket,
@@ -1678,36 +1927,100 @@ object InteropSessionManager {
             standingScopes = standingGrant?.scopes
                 ?.map { it.wireName }?.sorted().orEmpty(),
             standingSaveAllowed = standingGrant?.saveAllowed ?: false,
+            standingHit = standingHit,
+            standingDiag = standingDiag,
         )
         val grant = unsignedGrant.copy(
             signatureBase64 = identityStore.signBase64(unsignedGrant.canonicalBytes()),
         )
-        val sent = sendSignaling(
-            session.peerDeviceId,
-            InteropMessageType.SESSION_GRANT,
-            json.encodeToString(grant),
-        )
-        if (!sent) {
+        val grantJson = json.encodeToString(grant)
+        // grant 双路投递：WS 信令 + relay 命令邮箱。旧实现只有 WS
+        // 房间一路，房间名由双方 deviceId 派生，代表/实际 id 不一
+        // 致、僵尸连接、隧道断开任一发生 grant 就静默丢失：申请方
+        // GRANT_NOT_RECEIVED 显示未接通，这边却照常开始采集共享
+        // 计时（截图现象）。邮箱按 commandId 投递，不依赖房间，
+        // 申请方轮询命令状态即可取到并验签。
+        val wsSent = runCatching {
+            sendSignaling(
+                session.peerDeviceId,
+                InteropMessageType.SESSION_GRANT,
+                grantJson,
+            )
+        }.getOrDefault(false)
+        val mailboxSent = runCatching {
+            relayPost(
+                "/command/${encode(session.commandId)}/grant",
+                buildJsonObject { put("payload", grantJson) },
+            )
+            true
+        }.getOrDefault(false)
+        if (!wsSent && !mailboxSent) {
             diag(
                 session, DiagStage.FAILED, DiagCode.SEND_FAILED,
-                "授权信令没发出去，对方收不到同意，请检查网络后让对方重新请求",
+                "授权没发出去（信令与服务器邮箱都失败），已停止共享，请检查网络后让对方重新进入",
             )
-            notice("已同意，但会话信令没发出去，请检查网络后让对方重新请求")
-        } else {
-            diag(
-                session, DiagStage.CONSENTED,
-                detail = "授权已发出，开始采集回传",
-            )
+            notice("已同意，但授权没发出去，已停止共享，请检查网络后让对方重新进入")
+            stopSharing(session, "授权投递失败")
+            return
         }
-        runCatching { startSharingSession(session) }
-            .onFailure { error ->
-                val reason = "${scopeTitle(session.scope)}启动失败：" +
-                    (error.message ?: "未知错误")
-                diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-                notice("$reason（已通知对方）")
-                runCatching { sendSessionError(session, "对方$reason") }
-                stopSharing(session, "启动失败")
+        diag(
+            session, DiagStage.CONSENTED,
+            detail = "授权已发出（" +
+                (if (mailboxSent) "服务器邮箱" else "信令") +
+                "），等待对方进入查看后开始共享",
+        )
+        // grant 重发兜底：对方 ready/心跳/offer 到达前每 5 秒重发
+        // WS grant（邮箱已落盘，申请方轮询也能取），90 秒未进入
+        // 由 checkViewerPresence 自动停止，不无限挂共享。
+        session.grantResendJob?.cancel()
+        session.grantResendJob = managerScope.launch {
+            repeat(18) {
+                delay(5_000)
+                if (sessions[session.key] !== session || session.peerReady ||
+                    session.lastViewerSeenMs > 0L
+                ) {
+                    return@launch
+                }
+                runCatching {
+                    sendSignaling(
+                        session.peerDeviceId,
+                        InteropMessageType.SESSION_GRANT,
+                        grantJson,
+                    )
+                }
             }
+        }
+        // 文件/语音是对方发送、本机接收，无采集，立即就绪；
+        // 其余功能等申请方进入功能项（ready/心跳/offer）才开始
+        // 采集，申请方没进入时本机不共享、不计时采集。
+        if (session.scope == ConsentScope.FILE_SEND ||
+            session.scope == ConsentScope.VOICE_MESSAGE
+        ) {
+            maybeStartSharing(session)
+        }
+    }
+
+    /**
+     * 申请方已进入功能项（ready/心跳/offer 到达）才真正开始采集。
+     * 幂等：重复 ready 只更新在场时间，不重复开采集。
+     */
+    private fun maybeStartSharing(session: Session) {
+        if (session.outgoing || sessions[session.key] !== session) return
+        session.lastViewerSeenMs = System.currentTimeMillis()
+        if (session.sharingStarted) return
+        session.sharingStarted = true
+        session.grantResendJob?.cancel()
+        managerScope.launch {
+            runCatching { startSharingSession(session) }
+                .onFailure { error ->
+                    val reason = "${scopeTitle(session.scope)}启动失败：" +
+                        (error.message ?: "未知错误")
+                    diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
+                    notice("$reason（已通知对方）")
+                    runCatching { sendSessionError(session, "对方$reason") }
+                    stopSharing(session, "启动失败")
+                }
+        }
     }
 
     /** 对方弹窗点「拒绝」/关弹窗。 */
@@ -3025,12 +3338,22 @@ object InteropSessionManager {
 
     private suspend fun handleSessionMessage(session: Session, message: SessionDataMessage) {
         when (message.kind) {
+            "viewer.heartbeat" -> {
+                // 申请方还在功能项里：更新在场并确保采集已开始
+                // （ready 丢失时心跳也能触发开始）。
+                if (!session.outgoing) maybeStartSharing(session)
+            }
             "ready" -> {
                 // 发起方会话密钥就绪。旧实现此处无动作：同意时若数据
                 // 没发出去/对方没收到，就永远没人重发。现在按 ack
                 // 状态补发一次性数据（异步，不堵信令串行链）。
                 if (session.outgoing) return
                 session.peerReady = true
+                val wasStarted = session.sharingStarted
+                maybeStartSharing(session)
+                // 首次 ready 已触发开始采集（初始数据随之回传）；
+                // 已开始后的 ready 才走下面的补发逻辑。
+                if (!wasStarted) return
                 managerScope.launch {
                     runCatching {
                         when (session.scope) {
@@ -3428,6 +3751,7 @@ object InteropSessionManager {
             }
             "webrtc.offer" -> {
                 if (!session.outgoing) {
+                    maybeStartSharing(session)
                     val description = parseSdp(message.text)
                     if (description == null) {
                         diag(
@@ -4090,9 +4414,24 @@ object InteropSessionManager {
     }
 
     private suspend fun sendStop(session: Session, reason: String) {
+        sendStopPayload(session.peerDeviceId, session.commandId, session.scope, reason)
+    }
+
+    /**
+     * stop 双路投递：WS 信令 + relay 命令邮箱。旧实现只有 WS 一路
+     * 且不看发送结果，申请方离开功能项时 stop 丢了，共享方就一直
+     * 采集/前台服务/计时到票据过期。邮箱按 commandId 投递，对方
+     * 轮询命令状态取到后验签停会话。
+     */
+    private suspend fun sendStopPayload(
+        peerDeviceId: String,
+        commandId: String,
+        scope: ConsentScope,
+        reason: String,
+    ) {
         val unsigned = StopPayload(
-            sessionKey = session.commandId,
-            scopeWireName = session.scope.wireName,
+            sessionKey = commandId,
+            scopeWireName = scope.wireName,
             reason = reason,
             timestamp = System.currentTimeMillis(),
         )
@@ -4101,11 +4440,14 @@ object InteropSessionManager {
                 identityStore.signBase64(unsigned.canonicalBytes())
             }.getOrDefault(""),
         )
+        val payloadJson = json.encodeToString(payload)
         runCatching {
-            sendSignaling(
-                session.peerDeviceId,
-                InteropMessageType.SESSION_STOP,
-                json.encodeToString(payload),
+            sendSignaling(peerDeviceId, InteropMessageType.SESSION_STOP, payloadJson)
+        }
+        runCatching {
+            relayPost(
+                "/command/${encode(commandId)}/stop",
+                buildJsonObject { put("payload", payloadJson) },
             )
         }
     }
@@ -4114,8 +4456,14 @@ object InteropSessionManager {
         val payload = runCatching { json.decodeFromString<StopPayload>(payloadJson) }
             .getOrNull() ?: return
         val scope = ConsentScope.fromWireName(payload.scopeWireName) ?: return
-        val session = sessions[sessionKey(peerDeviceId, scope)] ?: return
-        val peerPublicKey = session.peerPublicKey ?: peerIdentity(peerDeviceId).second
+        // 按 commandId 找会话：旧会话的迟到 stop 绝不能杀掉同项
+        // 新会话（旧实现只按 peer|scope 找，重新进入后被旧 stop
+        // 打成已停止/拒绝）。找不到同 command 会话即忽略。
+        val session = sessions.values.firstOrNull {
+            it.commandId == payload.sessionKey && it.scope == scope
+        } ?: return
+        val peerPublicKey = peerIdentity(peerDeviceId).second
+            ?: session.peerPublicKey
         if (peerPublicKey.isNullOrBlank() ||
             !InteropSessionCrypto.verifyBase64(
                 peerPublicKey,
@@ -4160,15 +4508,25 @@ object InteropSessionManager {
         runCatching { session.appsJob?.cancel() }
         runCatching { session.readyRetryJob?.cancel() }
         runCatching { session.ackTimeoutJob?.cancel() }
+        runCatching { session.viewerHeartbeatJob?.cancel() }
+        runCatching { session.grantResendJob?.cancel() }
         runCatching { stopLocationUpdates(session) }
-        sessions.remove(session.key)
+        // 身份守卫：只摘自己这条会话、只改自己这条界面状态。
+        // 旧实现按 key 摘/改，退出后立刻重新进入时，旧会话异步
+        // 收尾会把新会话摘掉并打成已停止，grant 到达无处落。
+        sessions.remove(session.key, session)
         if (sessions.values.none { it.peerDeviceId == session.peerDeviceId }) {
             synchronized(pendingCipherByPeer) {
                 pendingCipherByPeer.remove(session.peerDeviceId)
             }
         }
         peerEphemeralKeys.remove(session.key)
-        updateOutgoing(session.key) { it.copy(phase = phase, detail = detail) }
+        val uiCommandId = _state.value.outgoing[session.key]?.commandId
+        if (uiCommandId.isNullOrEmpty() || uiCommandId == session.commandId) {
+            updateOutgoing(session.key) { it.copy(phase = phase, detail = detail) }
+        } else {
+            return
+        }
         if (phase == OutgoingPhase.REJECTED || phase == OutgoingPhase.EXPIRED ||
             phase == OutgoingPhase.FAILED
         ) {
@@ -4190,6 +4548,8 @@ object InteropSessionManager {
         runCatching { session.appsJob?.cancel() }
         runCatching { session.readyRetryJob?.cancel() }
         runCatching { session.ackTimeoutJob?.cancel() }
+        runCatching { session.viewerHeartbeatJob?.cancel() }
+        runCatching { session.grantResendJob?.cancel() }
         runCatching { stopLocationUpdates(session) }
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.SCREEN_CAPTURE -> {
@@ -4211,7 +4571,8 @@ object InteropSessionManager {
         session.pendingOffer = null
         session.pendingRemoteSink = null
         session.started = false
-        sessions.remove(session.key)
+        session.sharingStarted = false
+        sessions.remove(session.key, session)
         peerEphemeralKeys.remove(session.key)
         _state.update { state ->
             state.copy(
@@ -4252,6 +4613,18 @@ object InteropSessionManager {
                 relayGet("/command/${encode(session.commandId)}")
             }.getOrNull()
             val status = statusResponse?.stringOrNull("status")
+            // grant 邮箱：WS 没送达时从命令状态取到授权并处理，
+            // 不再等到看门狗判 GRANT_NOT_RECEIVED 显示未接通。
+            val grantPayload = statusResponse?.stringOrNull("grantPayload")
+            if (!grantPayload.isNullOrBlank() && !session.grantHandled) {
+                handleGrant(session.peerDeviceId, grantPayload)
+                continue
+            }
+            val peerStop = statusResponse?.stringOrNull("peerStopPayload")
+            if (!peerStop.isNullOrBlank()) {
+                handleRemoteStop(session.peerDeviceId, peerStop)
+                continue
+            }
             when (status) {
                 // 任务 B：一直排队 = 对方离线/没打开应用，明示原因和
                 // 最后活跃时间，不再无限停在「等待对方同意」。
@@ -4298,11 +4671,12 @@ object InteropSessionManager {
                         setOutgoingDiag(
                             session.key, DiagStage.FAILED,
                             DiagCode.GRANT_NOT_RECEIVED,
-                            "对方已同意，但授权信令 ${SpeedPolicy.GRANT_WATCHDOG_MS / 1000} 秒未到达，请重新请求",
+                            "对方已同意，但授权 ${SpeedPolicy.GRANT_WATCHDOG_MS / 1000} 秒未到达" +
+                                "（信令与服务器邮箱都没取到，可能是对方旧版本），请重新进入",
                         )
                         closeOutgoing(
                             session, OutgoingPhase.FAILED,
-                            "对方已同意，但授权信令未到达（GRANT_NOT_RECEIVED），请重新请求",
+                            "对方已同意，但授权未到达（GRANT_NOT_RECEIVED），请重新进入功能",
                         )
                         audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "授权信令未到达")
                     } else {

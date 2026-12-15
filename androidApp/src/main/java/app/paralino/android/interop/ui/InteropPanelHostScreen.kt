@@ -367,6 +367,8 @@ private fun OwnInteropPanelHostContent(
     var notice by remember { mutableStateOf<String?>(null) }
     var guestNotice by remember { mutableStateOf<String?>(null) }
     var members by remember { mutableStateOf<List<Triple<String, String, String?>>>(emptyList()) }
+    // 同账号任一旧 deviceId -> 当前代表 deviceId（直达对齐用）。
+    var representativeByAnyId by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
     var hasAnyGroup by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
@@ -385,12 +387,16 @@ private fun OwnInteropPanelHostContent(
             is GroupResult.Success -> {
                 hasAnyGroup = groupsResult.data.isNotEmpty()
                 val collected = linkedMapOf<String, Pair<String, String?>>()
+                val representatives = mutableMapOf<String, String>()
                 var firstError: String? = null
                 for (group in groupsResult.data) {
                     when (val membersResult = client.members(group.groupId)) {
                         is GroupResult.Success -> membersResult.data
                             .filter { !it.isMe }
                             .forEach { member ->
+                                member.deviceIds.forEach { anyId ->
+                                    representatives[anyId] = member.deviceId
+                                }
                                 collected.putIfAbsent(
                                     member.deviceId,
                                     (member.displayName ?: "未命名设备") to
@@ -402,6 +408,7 @@ private fun OwnInteropPanelHostContent(
                     }
                 }
                 members = collected.entries.map { Triple(it.key, it.value.first, it.value.second) }
+                representativeByAnyId = representatives
                 loading = false
                 if (members.isEmpty() && firstError != null) {
                     loadError = firstError
@@ -416,7 +423,10 @@ private fun OwnInteropPanelHostContent(
     LaunchedEffect(members, loading) {
         val targetId = initialMemberDeviceId ?: return@LaunchedEffect
         if (loading || selectedMember != null) return@LaunchedEffect
-        val match = members.firstOrNull { it.first == targetId }
+        // 直达 id 可能是旧代表设备：按同账号 deviceIds 对齐到
+        // 当前代表（最近活跃的实际手机），请求/信令房间才对得上。
+        val representativeId = representativeByAnyId[targetId] ?: targetId
+        val match = members.firstOrNull { it.first == representativeId }
         if (match != null) {
             selectedMember = match
             InteropSessionManager.prewarm(match.first)
@@ -712,26 +722,21 @@ private fun InteropPanelWithNotices(
             return@LaunchedEffect
         }
         val ui = outgoing(feature)
-        when (ui?.phase) {
-            OutgoingPhase.ACTIVE -> viewingFeature = feature
-            OutgoingPhase.WAITING -> Unit
-            else -> {
-                if (feature == InteropFeature.SCREEN_CAPTURE &&
-                    ui?.screenshotJpeg != null
-                ) {
-                    viewingFeature = feature
-                } else {
-                    val scope = ConsentScope.fromWireName(feature.scopeWireName)
-                    if (scope != null) {
-                        InteropSessionManager.sendRequest(
-                            peerDeviceId = deviceId,
-                            peerName = memberName,
-                            scope = scope,
-                            reason = "查看一下",
-                            saveRequested = false,
-                        )
-                    }
-                }
+        // 进入功能项即自动开始：长期授权命中免确认，未命中对方
+        // 同意一次后开通长期授权；离开查看页自动停止，再进入
+        // 自动恢复，不再每次填理由重新申请。
+        viewingFeature = feature
+        if (ui?.phase != OutgoingPhase.ACTIVE &&
+            ui?.phase != OutgoingPhase.WAITING
+        ) {
+            ConsentScope.fromWireName(feature.scopeWireName)?.let { scope ->
+                InteropSessionManager.sendRequest(
+                    peerDeviceId = deviceId,
+                    peerName = memberName,
+                    scope = scope,
+                    reason = "查看一下",
+                    saveRequested = true,
+                )
             }
         }
     }
@@ -745,7 +750,7 @@ private fun InteropPanelWithNotices(
                 OutgoingPhase.ACTIVE -> InteropConsentState.ACTIVE
                 OutgoingPhase.REJECTED -> InteropConsentState.REJECTED
                 OutgoingPhase.EXPIRED -> InteropConsentState.EXPIRED
-                OutgoingPhase.FAILED -> InteropConsentState.REJECTED
+                OutgoingPhase.FAILED -> InteropConsentState.FAILED
                 OutgoingPhase.STOPPED, null -> InteropConsentState.IDLE
             },
             detailText = ui?.let {
@@ -859,6 +864,61 @@ private fun InteropPanelWithNotices(
                 diagnostics = outgoing(viewing)?.diagnostics,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
+            // 查看页状态与真实一致：等待/拒绝/未接通明示原因，
+            // 终态可一键重新进入（长期授权命中则免确认恢复）。
+            outgoing(viewing)?.let { ui ->
+                if (ui.phase != OutgoingPhase.ACTIVE || ui.detail.isNotBlank()) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 16.dp, vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(
+                            text = when (ui.phase) {
+                                OutgoingPhase.WAITING ->
+                                    ui.detail.ifBlank { "等待对方确认…" }
+                                OutgoingPhase.REJECTED ->
+                                    "对方已拒绝。${ui.detail}"
+                                OutgoingPhase.FAILED ->
+                                    "未接通（不是对方拒绝）。${ui.detail}"
+                                OutgoingPhase.EXPIRED ->
+                                    "已过期。${ui.detail}"
+                                OutgoingPhase.STOPPED -> "已停止查看"
+                                OutgoingPhase.ACTIVE -> ui.detail
+                            },
+                            fontSize = 13.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        if (ui.phase == OutgoingPhase.REJECTED ||
+                            ui.phase == OutgoingPhase.FAILED ||
+                            ui.phase == OutgoingPhase.EXPIRED ||
+                            ui.phase == OutgoingPhase.STOPPED
+                        ) {
+                            TextButton(onClick = {
+                                ConsentScope.fromWireName(viewing.scopeWireName)
+                                    ?.let { scope ->
+                                        InteropSessionManager.sendRequest(
+                                            peerDeviceId = memberDeviceId,
+                                            peerName = memberName,
+                                            scope = scope,
+                                            reason = "查看一下",
+                                            saveRequested = true,
+                                        )
+                                    }
+                            }) { Text("重新开始") }
+                        }
+                    }
+                }
+            }
+            sessionState.standingDiag?.let { diag ->
+                Text(
+                    text = diag,
+                    fontSize = 11.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+                )
+            }
             Box(modifier = Modifier.weight(1f)) {
                 InteropViewerContent(
                     feature = viewing,
@@ -925,19 +985,22 @@ private fun InteropPanelWithNotices(
                                 notice = "已停止向${memberName}共享" +
                                     feature.title
                             }
-                            ui?.phase == OutgoingPhase.WAITING ->
-                                notice = ui.detail.ifBlank { "请求已发送，等待对方确认" }
-                            ui?.phase == OutgoingPhase.ACTIVE ->
-                                viewingFeature = feature
+                            // 进入功能项即自动开始共享：已授权免确认，
+                            // 未授权对方同意一次后长期有效；等待中
+                            // 也进查看页看状态，离开即停、再进恢复。
                             else -> {
-                                if (feature == InteropFeature.SCREEN_CAPTURE &&
-                                    ui?.screenshotJpeg != null
+                                viewingFeature = feature
+                                if (ui?.phase != OutgoingPhase.ACTIVE &&
+                                    ui?.phase != OutgoingPhase.WAITING &&
+                                    scope != null
                                 ) {
-                                    viewingFeature = feature
-                                } else {
-                                    requestReason = "查看一下"
-                                    requestSave = false
-                                    requestFeature = feature
+                                    InteropSessionManager.sendRequest(
+                                        peerDeviceId = memberDeviceId,
+                                        peerName = memberName,
+                                        scope = scope,
+                                        reason = "查看一下",
+                                        saveRequested = true,
+                                    )
                                 }
                             }
                         }

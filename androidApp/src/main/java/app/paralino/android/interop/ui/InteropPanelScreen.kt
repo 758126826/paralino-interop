@@ -178,6 +178,9 @@ enum class InteropConsentState(val label: String) {
 
     /** 请求或授权已过期，需要重新发起。 */
     EXPIRED("已过期"),
+
+    /** 未接通（授权/数据没送达等），不是对方拒绝，须分开显示。 */
+    FAILED("未接通"),
 }
 
 /**
@@ -265,7 +268,8 @@ internal fun InteropStatusPill(
             interopGoldContent(),
             AppColors.highlightGold,
         )
-        InteropConsentState.REJECTED, InteropConsentState.EXPIRED -> Triple(
+        InteropConsentState.REJECTED, InteropConsentState.EXPIRED,
+        InteropConsentState.FAILED -> Triple(
             AppColors.redMain.copy(alpha = 0.12f), AppColors.redMain, AppColors.redMain,
         )
         InteropConsentState.IDLE -> Triple(
@@ -768,7 +772,8 @@ private fun InteropFeatureCard(
 ) {
     val state = status.state
     val isActive = state == InteropConsentState.ACTIVE
-    val isProblem = state == InteropConsentState.REJECTED || state == InteropConsentState.EXPIRED
+    val isProblem = state == InteropConsentState.REJECTED ||
+        state == InteropConsentState.EXPIRED || state == InteropConsentState.FAILED
     val cardBg = when {
         isActive -> AppColors.accentDark.copy(alpha = if (MaterialTheme.colors.isLight) 0.10f else 0.24f)
         isProblem -> AppColors.redMain.copy(alpha = 0.06f)

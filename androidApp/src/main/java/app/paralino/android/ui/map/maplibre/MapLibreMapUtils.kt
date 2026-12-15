@@ -228,6 +228,35 @@ fun MapState.focusOnMap(
 }
 
 /**
+ * 「我的位置」居中：把本机位置移到可用地图区（扣掉顶部栏与底部
+ * 抽屉的 [padding]）正中，缩放 15、正北朝上，与 OwnMapScreen
+ * 定位居中口径一致。[latLng] 为 WGS-84，内部转 GCJ-02 展示坐标。
+ */
+fun MapState.centerOnMyLocation(
+    scope: CoroutineScope,
+    latLng: LatLng,
+    padding: PaddingValues,
+) {
+    val display = latLng.toMapLatLng()
+    scope.launch {
+        runCatching {
+            animateCamera(
+                update = cameraPositionCenteredInPadding(
+                    center = Position(latitude = display.lat, longitude = display.lng),
+                    zoom = 15.0,
+                    padding = padding,
+                    bearing = 0.0,
+                    pitch = 0.0,
+                ).toCameraUpdate(),
+                animation = CameraAnimation.Fly {
+                    duration = 800.milliseconds
+                },
+            )
+        }
+    }
+}
+
+/**
  * [CameraPosition] padding stays on the camera and would apply to later moves too.
  * So we are shifting center position so the point sits at the center of usable map, not the full map.
  */
