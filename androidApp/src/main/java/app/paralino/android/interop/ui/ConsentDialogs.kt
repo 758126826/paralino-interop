@@ -60,6 +60,14 @@ import app.paralino.core.ui.theme.AppTheme
  *   [IncomingConsentDialogContent.standingDiag] 小字明示；
  * - 安卓系统弹窗仍按系统规则：截屏/屏幕每次会话弹系统确认，摄像头/
  *   麦克风等首次弹系统权限——弹窗里一句小字说明，不假装能免；
+ * - 风险告知（任务3）：相册/截屏/实时屏幕/摄像头/麦克风五类功能，
+ *   发起弹窗、互惠确认与收到请求弹窗都展示 [ConsentRiskNotice]
+ *   逐功能差异化文案——对方可看什么、可保存什么、互惠后对方也
+ *   可看自己、敏感打码的边界（相册查看/摄像头/麦克风不打码，
+ *   屏幕类打码非 100%）、可逐项关闭撤销但已保存副本不自动删除、
+ *   软件外拍照录制无法阻止。文案在 strings_mylove.xml 中英双份，
+ *   口径须与真实实现一致（相册存库默认打码、摄像头/屏幕录制无
+ *   声音、麦克风暂无应用内录音保存入口），不夸大不缩小；
  * - 拒绝 / 过期用独立结果弹窗明确告知，不静默消失；保存是否获准明示。
  *   禁止静默录制/保存：保存权限来自对方这次明示同意或其设置开关。
  *
@@ -117,6 +125,109 @@ private fun InteropOptOutNote() {
         ),
         textAlign = TextAlign.Center,
     )
+}
+
+/**
+ * 风险告知块（任务3）：相册/截屏/实时屏幕/摄像头/麦克风五类
+ * 功能在授权对话框里逐功能明示点同意/发送后面临的风险——
+ * 对方可看什么、可保存什么、互惠、敏感打码边界、可关闭撤销
+ * 的边界。其他功能不渲染（返回空），不改变原有文案。
+ *
+ * [peerName] 为对方名字：接收侧是请求方（他将看我），发起侧
+ * 是被请求方（互惠后他也将看我），两种情形风险主体一致，
+ * 故共用同一套文案。[saveIncluded] 为本次同意是否包含保存
+ * （含互惠开通的保存）；为 false 时明示本次只看不存，麦克风
+ * 无应用内录音保存入口的边界则始终明示。[grantsAllStanding]
+ * 为本次同意是否一次开通全部十二项；[reciprocal] 为是否产生
+ * 互惠授权（自动监测请求为 false，不展示互惠行）。
+ *
+ * 文案全部走 strings_mylove.xml（中英随语言切换），与
+ * [InteropOptOutNote] 同口径；改文案须同步中英两份。
+ */
+@Composable
+fun ConsentRiskNotice(
+    feature: InteropFeature,
+    peerName: String,
+    saveIncluded: Boolean,
+    grantsAllStanding: Boolean,
+    reciprocal: Boolean,
+    modifier: Modifier = Modifier,
+) {
+    // 逐功能风险文案：可看什么 + 打码边界；保存行单独按
+    // saveIncluded 决定展示与否（麦克风保存边界在正文内）。
+    val featureRiskRes: Int
+    val saveRiskRes: Int?
+    when (feature) {
+        InteropFeature.ALBUM -> {
+            featureRiskRes = R.string.mylove_consent_risk_album
+            saveRiskRes = R.string.mylove_consent_risk_album_save
+        }
+        InteropFeature.SCREEN_CAPTURE -> {
+            featureRiskRes = R.string.mylove_consent_risk_screen_capture
+            saveRiskRes = R.string.mylove_consent_risk_screen_capture_save
+        }
+        InteropFeature.SCREEN_LIVE -> {
+            featureRiskRes = R.string.mylove_consent_risk_screen_live
+            saveRiskRes = R.string.mylove_consent_risk_screen_live_save
+        }
+        InteropFeature.CAMERA_FRONT -> {
+            featureRiskRes = R.string.mylove_consent_risk_camera_front
+            saveRiskRes = R.string.mylove_consent_risk_camera_save
+        }
+        InteropFeature.CAMERA_BACK -> {
+            featureRiskRes = R.string.mylove_consent_risk_camera_back
+            saveRiskRes = R.string.mylove_consent_risk_camera_save
+        }
+        InteropFeature.MIC -> {
+            featureRiskRes = R.string.mylove_consent_risk_mic
+            saveRiskRes = null
+        }
+        else -> return
+    }
+    val lines = mutableListOf<String>()
+    if (grantsAllStanding) {
+        lines.add(stringResource(R.string.mylove_consent_risk_all_features))
+    }
+    lines.add(stringResource(featureRiskRes, peerName))
+    if (saveRiskRes != null) {
+        if (saveIncluded) {
+            lines.add(stringResource(saveRiskRes, peerName))
+        } else {
+            lines.add(stringResource(R.string.mylove_consent_risk_no_save))
+        }
+    }
+    if (reciprocal) {
+        lines.add(stringResource(R.string.mylove_consent_risk_reciprocal))
+    }
+    lines.add(stringResource(R.string.mylove_consent_risk_revoke))
+    lines.add(stringResource(R.string.mylove_consent_risk_external))
+    Spacer(Modifier.height(14.dp))
+    Column(
+        modifier = modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(AppColors.redMain.copy(alpha = 0.08f))
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(
+            text = stringResource(R.string.mylove_consent_risk_title),
+            style = MaterialTheme.typography.body2.copy(
+                color = AppColors.redMain,
+                fontWeight = FontWeight.Bold,
+                lineHeight = 20.sp,
+            ),
+        )
+        lines.forEach { line ->
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = line,
+                style = MaterialTheme.typography.body2.copy(
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
+                    lineHeight = 20.sp,
+                ),
+            )
+        }
+    }
 }
 
 /**
@@ -183,6 +294,13 @@ fun RequestConsentSheetContent(
                 lineHeight = 20.sp,
             ),
             textAlign = TextAlign.Center,
+        )
+        ConsentRiskNotice(
+            feature = feature,
+            peerName = memberName,
+            saveIncluded = true,
+            grantsAllStanding = true,
+            reciprocal = true,
         )
         InteropOptOutNote()
         Spacer(Modifier.height(18.dp))
@@ -399,6 +517,13 @@ fun IncomingConsentDialogContent(
             ),
             textAlign = TextAlign.Center,
         )
+        ConsentRiskNotice(
+            feature = feature,
+            peerName = requesterName,
+            saveIncluded = saveRequestedByRequester,
+            grantsAllStanding = grantsAllStanding,
+            reciprocal = reciprocalConsent,
+        )
         InteropOptOutNote()
         if (reason.isNotBlank()) {
             Spacer(Modifier.height(14.dp))
@@ -416,10 +541,7 @@ fun IncomingConsentDialogContent(
                     "例外：截屏/屏幕每次还会弹安卓系统确认（系统规则，" +
                         "无法免除），点系统弹窗的允许才开始。"
                 InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK ->
-                    "摄像头首次还会弹安卓系统权限，这是系统规则。" +
-                        "注意：摄像头画面不自动打码（拍到纸面证件、" +
-                        "银行卡、另一块屏幕上的验证码都会被对方看到），" +
-                        "同意前请先把敏感物品移出镜头。"
+                    "摄像头首次还会弹安卓系统权限，这是系统规则。"
                 InteropFeature.MIC, InteropFeature.VOICE_MESSAGE ->
                     "麦克风首次还会弹安卓系统权限，这是系统规则。"
                 else -> "相关系统权限首次还会弹安卓确认，这是系统规则。"

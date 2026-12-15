@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
 import androidx.compose.foundation.layout.size
@@ -60,6 +61,10 @@ import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.map.toPeerMapMarker
+import app.paralino.android.interop.contact.ContactDisplay
+import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.ui.contact.ContactAvatar
+import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.billing.PaywallRoute
 import app.paralino.android.interop.standing.StandingGrantRepository
@@ -287,6 +292,11 @@ private fun UpstreamInteropPanelHostContent(
                             others.forEach { memberState ->
                                 InteropMemberRow(
                                     name = memberState.name,
+                                    contactKeys = listOf(
+                                        ContactDisplay.deviceKey(
+                                            memberState.memberId,
+                                        ),
+                                    ),
                                     onClick = {
                                         selectedMember =
                                             memberState.memberId to memberState.name
@@ -599,6 +609,9 @@ private fun OwnInteropPanelHostContent(
                     else -> members.forEach { (deviceId, name, publicKey) ->
                         InteropMemberRow(
                             name = name,
+                            contactKeys = listOf(
+                                ContactDisplay.deviceKey(deviceId),
+                            ),
                             onClick = {
                                 selectedMember = Triple(deviceId, name, publicKey)
                                 // 阶段 F 预连接：提前建 WS+刷新令牌，点功能少等建连。
@@ -659,8 +672,13 @@ private fun OwnInteropPanelHostContent(
                     )
                     else -> friends.forEach { friend ->
                         InteropMemberRow(
-                            name = friend.displayTitle +
-                                if (friend.online) "（在线）" else "",
+                            name = friend.displayTitle,
+                            contactKeys = ContactDisplay.friendKeys(
+                                friend.accountId,
+                                friend.devices.map { it.deviceId } +
+                                    listOfNotNull(friend.deviceId),
+                            ),
+                            onlineSuffix = friend.online,
                             onClick = {
                                 val deviceId = friend.deviceId
                                 if (deviceId == null) {
@@ -752,6 +770,24 @@ private fun InteropPanelWithNotices(
     initialFeature: InteropFeature? = null,
 ) {
     val context = LocalContext.current
+    // 本地备注/头像（任务 2）：memberName 是原名，面板标题与
+    // 会话提示用备注优先的 displayName；面板里改完立即刷新。
+    // 上游模式 memberDeviceId 为空时无设备键，不显示备注入口。
+    val contactStore = remember(context) {
+        ContactProfileStore(context.applicationContext)
+    }
+    val contactVersion by ContactProfileStore.versionFlow.collectAsState()
+    val contactKeys = memberDeviceId?.let {
+        listOf(ContactDisplay.deviceKey(it))
+    }.orEmpty()
+    val displayName = run {
+        check(contactVersion >= 0) // 读版本号，备注改完触发重组
+        ContactDisplay.resolveName(
+            contactStore.remark(contactKeys),
+            memberName,
+        )
+    }
+    var showProfileEdit by remember { mutableStateOf(false) }
     var notice by remember { mutableStateOf<String?>(null) }
     var guestNotice by remember { mutableStateOf<String?>(null) }
     var requestFeature by remember { mutableStateOf<InteropFeature?>(null) }
@@ -802,7 +838,7 @@ private fun InteropPanelWithNotices(
             ConsentScope.fromWireName(feature.scopeWireName)?.let { scope ->
                 InteropSessionManager.sendRequest(
                     peerDeviceId = deviceId,
-                    peerName = memberName,
+                    peerName = displayName,
                     scope = scope,
                     reason = "查看一下",
                     saveRequested = true,
@@ -1032,7 +1068,7 @@ private fun InteropPanelWithNotices(
                 InteropViewerContent(
                     feature = viewing,
                     memberDeviceId = memberDeviceId,
-                    memberName = memberName,
+                    memberName = displayName,
                     ui = outgoing(viewing),
                     paidFeaturesUnlocked = paidUnlocked,
                     onOpenPaywall = {
@@ -1065,7 +1101,13 @@ private fun InteropPanelWithNotices(
             )
             Box(modifier = Modifier.weight(1f)) {
         InteropPanelScreen(
-            memberName = memberName,
+            memberName = displayName,
+            avatarFile = contactStore.avatarFile(contactKeys),
+            onProfileEditClick = if (contactKeys.isEmpty()) {
+                null
+            } else {
+                { showProfileEdit = true }
+            },
             memberSubtitle = "互惠共享 · 对方同意后双方可互相查看",
             statuses = statuses,
             paidFeaturesUnlocked = paidUnlocked,
@@ -1195,16 +1237,32 @@ private fun InteropPanelWithNotices(
             onDismissRequest = { pendingReciprocalFeature = null },
             title = { Text("互惠共享确认") },
             text = {
-                Text(
-                    "你向${memberName}发起申请，即视为同意${memberName}" +
-                        "查看你。${memberName}点「同意」后，双方可互相" +
-                        "查看全部已授权功能并保存：你可直接查看" +
-                        "${memberName}，${memberName}也可直接查看你，" +
-                        "之后不再逐项弹同意窗（截屏与屏幕仍弹安卓系统" +
-                        "确认）。双方都可在共享设置逐项关闭或撤销，" +
-                        "关后对方立即不能看该项。${memberName}拒绝则" +
-                        "互惠不生效。",
-                )
+                // 风险告知（任务3）：五类敏感功能逐功能明示对方
+                // 同意后可看/可保存/打码边界/撤销边界；文案较长，
+                // 限高滚动，避免小屏溢出看不到确认按钮。
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 460.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "你向${memberName}发起申请，即视为同意${memberName}" +
+                            "查看你。${memberName}点「同意」后，双方可互相" +
+                            "查看全部已授权功能并保存：你可直接查看" +
+                            "${memberName}，${memberName}也可直接查看你，" +
+                            "之后不再逐项弹同意窗（截屏与屏幕仍弹安卓系统" +
+                            "确认）。双方都可在共享设置逐项关闭或撤销，" +
+                            "关后对方立即不能看该项。${memberName}拒绝则" +
+                            "互惠不生效。",
+                    )
+                    ConsentRiskNotice(
+                        feature = feature,
+                        peerName = memberName,
+                        saveIncluded = true,
+                        grantsAllStanding = true,
+                        reciprocal = true,
+                    )
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -1250,6 +1308,17 @@ private fun InteropPanelWithNotices(
             },
             dismissButton = {
                 TextButton(onClick = { guestNotice = null }) { Text("返回") }
+            },
+        )
+    }
+    if (showProfileEdit && contactKeys.isNotEmpty()) {
+        ContactProfileEditDialog(
+            originalName = memberName,
+            keys = contactKeys,
+            onDismiss = { showProfileEdit = false },
+            onSaved = { message ->
+                showProfileEdit = false
+                notice = message
             },
         )
     }
@@ -1751,7 +1820,22 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
 }
 
 @Composable
-private fun InteropMemberRow(name: String, onClick: () -> Unit) {
+private fun InteropMemberRow(
+    name: String,
+    onClick: () -> Unit,
+    contactKeys: List<String> = emptyList(),
+    onlineSuffix: Boolean = false,
+) {
+    // 本地备注/头像（任务 2）：name 是原名，行内显示备注优先。
+    val context = LocalContext.current
+    val contactStore = remember(context) {
+        ContactProfileStore(context.applicationContext)
+    }
+    val contactVersion by ContactProfileStore.versionFlow.collectAsState()
+    val displayName = run {
+        check(contactVersion >= 0) // 读版本号，备注改完触发重组
+        ContactDisplay.resolveName(contactStore.remark(contactKeys), name)
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -1766,29 +1850,16 @@ private fun InteropMemberRow(name: String, onClick: () -> Unit) {
             .padding(horizontal = 16.dp, vertical = 14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        androidx.compose.foundation.layout.Box(
-            modifier = Modifier
-                .size(44.dp)
-                .clip(CircleShape)
-                .background(
-                    brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                        listOf(AppColors.accent, AppColors.accentDark),
-                    ),
-                ),
-            contentAlignment = Alignment.Center,
-        ) {
-            Text(
-                text = name.trim().take(1).ifEmpty { "?" },
-                style = MaterialTheme.typography.subtitle1.copy(
-                    color = Color.White,
-                    fontWeight = FontWeight.Bold,
-                ),
-            )
-        }
+        ContactAvatar(
+            displayName = displayName,
+            avatarFile = contactStore.avatarFile(contactKeys),
+            size = 44.dp,
+        )
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = name,
+                text = displayName +
+                    if (onlineSuffix) "（在线）" else "",
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,

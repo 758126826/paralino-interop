@@ -28,6 +28,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Surface
 import androidx.compose.material.Text
+import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -47,6 +48,8 @@ import app.paralino.core.ui.theme.AppTheme
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.billing.isPaidFeature
+import app.paralino.android.interop.ui.contact.ContactAvatar
+import java.io.File
 
 /**
  * 互通（Interop）UI 层共用类型 + 成员互通面板。
@@ -129,8 +132,8 @@ enum class InteropFeature(
     ),
     DEVICE_STATUS(
         title = "设备状态",
-        description = "电量 · 充电 · 网络",
-        consentDetail = "对方同意后，你可以看到对方的电量、是否充电和网络状态，每 15 秒更新。对方可随时停止。",
+        description = "型号 · 电量 · Wi-Fi · 存储",
+        consentDetail = "对方同意后，你可以看到对方手机的型号、系统版本、电量与充电、Wi-Fi 与网络、存储与内存等详细信息，每 15 秒更新。对方可随时停止，也可在共享设置里逐项关闭。",
         scopeWireName = "device.status",
     ),
     CLIPBOARD(
@@ -478,6 +481,11 @@ fun InteropPanelScreen(
     accountEntryState: AccountEntryUiState? = null,
     onAccountClick: (() -> Unit)? = null,
     onAccountLogoutClick: (() -> Unit)? = null,
+    // 本地备注头像（任务 2）：memberName 已是备注优先的显示名，
+    // avatarFile 为本地图片（null 显示首字）；onProfileEditClick
+    // 非空时头部显示「备注/头像」入口。
+    avatarFile: File? = null,
+    onProfileEditClick: (() -> Unit)? = null,
 ) {
     val byFeature = statuses.associateBy { it.feature }
     val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
@@ -516,25 +524,11 @@ fun InteropPanelScreen(
                 }
                 Spacer(Modifier.width(12.dp))
             }
-            Box(
-                modifier = Modifier
-                    .size(52.dp)
-                    .clip(CircleShape)
-                    .background(
-                        brush = androidx.compose.ui.graphics.Brush.linearGradient(
-                            listOf(AppColors.accent, AppColors.accentDark),
-                        ),
-                    ),
-                contentAlignment = Alignment.Center,
-            ) {
-                Text(
-                    text = memberName.trim().take(1).ifEmpty { "?" },
-                    style = MaterialTheme.typography.h6.copy(
-                        color = Color.White,
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-            }
+            ContactAvatar(
+                displayName = memberName,
+                avatarFile = avatarFile,
+                size = 52.dp,
+            )
             Spacer(Modifier.width(14.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
@@ -555,6 +549,11 @@ fun InteropPanelScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+            }
+            if (onProfileEditClick != null) {
+                TextButton(onClick = onProfileEditClick) {
+                    Text("备注/头像")
+                }
             }
         }
 

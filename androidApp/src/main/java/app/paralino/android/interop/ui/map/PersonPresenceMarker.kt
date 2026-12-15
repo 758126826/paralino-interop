@@ -1,6 +1,10 @@
 package app.paralino.android.interop.ui.map
 
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.graphics.Paint
+import android.graphics.Rect
+import android.graphics.RectF
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.layout.size
 import androidx.compose.runtime.Composable
@@ -23,7 +27,9 @@ import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.unit.dp
+import app.paralino.android.interop.contact.ContactDisplay
 import app.paralino.android.interop.presence.Gender
+import java.io.File
 import app.paralino.android.interop.presence.MotionState
 import app.paralino.android.interop.presence.TransportMode
 import app.paralino.android.interop.presence.VerticalMode
@@ -70,7 +76,25 @@ fun PersonPresenceMarker(
     motionState: MotionState?,
     source: VectorSource,
     onClick: () -> Unit,
+    // 本地头像图片（任务 2）：null 时名字牌头像圆显示首字；
+    // marker.title 已是备注优先的显示名（OwnMapScreen 解析）。
+    avatarFile: File? = null,
 ) {
+    val avatarBitmap = remember(
+        avatarFile?.absolutePath,
+        avatarFile?.lastModified(),
+    ) {
+        avatarFile?.let { file ->
+            try {
+                BitmapFactory.decodeFile(
+                    file.absolutePath,
+                    BitmapFactory.Options().apply { inSampleSize = 4 },
+                )
+            } catch (error: Exception) {
+                null
+            }
+        }
+    }
     val pose = poseOf(motionState?.transport)
     val verticalDir = verticalDirOf(motionState?.vertical)
     val label = motionState?.label?.takeIf { it.isNotBlank() } ?: "位置"
@@ -106,6 +130,9 @@ fun PersonPresenceMarker(
                 label,
                 stale,
                 frameBucket,
+                marker.title,
+                avatarFile?.absolutePath,
+                avatarFile?.lastModified(),
             ) {
                 PersonPresenceContent(
                     gender = marker.gender,
@@ -114,6 +141,8 @@ fun PersonPresenceMarker(
                     label = label,
                     phase = phase,
                     stale = stale,
+                    displayName = marker.title,
+                    avatarBitmap = avatarBitmap,
                 )
             },
         ),
@@ -235,6 +264,8 @@ internal fun PersonPresenceContent(
     label: String,
     phase: Float,
     stale: Boolean,
+    displayName: String = "",
+    avatarBitmap: Bitmap? = null,
 ) {
     val palette = paletteOf(gender)
     Canvas(modifier = Modifier.size(72.dp, 76.dp)) {
@@ -259,8 +290,123 @@ internal fun PersonPresenceContent(
                 drawVerticalArrow(verticalDir, stale)
             }
             drawLabelPill(label, stale)
+            // 名字牌（任务 2）：头像小圆 + 备注优先的显示名，
+            // 压在小人头顶上方，地图上不用点开就知道是谁。
+            if (displayName.isNotBlank()) {
+                drawNamePlate(displayName, avatarBitmap, stale)
+            }
         }
     }
+}
+
+/** 顶部名字牌：白底药丸，左侧头像圆（图片或首字），右侧名字。 */
+private fun DrawScope.drawNamePlate(
+    displayName: String,
+    avatarBitmap: Bitmap?,
+    stale: Boolean,
+) {
+    val alpha = if (stale) 0.55f else 1f
+    val paint = Paint().apply {
+        isAntiAlias = true
+        textAlign = Paint.Align.LEFT
+        textSize = 10f
+        color = android.graphics.Color.argb(
+            (255 * alpha).toInt(), 0x33, 0x33, 0x33,
+        )
+        typeface = android.graphics.Typeface.create(
+            android.graphics.Typeface.DEFAULT,
+            android.graphics.Typeface.BOLD,
+        )
+    }
+    var name = displayName.trim()
+    while (name.length > 1 && paint.measureText(name) > 38f) {
+        name = name.dropLast(1)
+    }
+    if (name != displayName.trim()) name += "…"
+    val plateWidth = (27f + paint.measureText(name)).coerceAtMost(70f)
+    val plateLeft = 36f - plateWidth / 2f
+    val plateTop = 0.5f
+    val plateHeight = 16f
+    drawRoundRect(
+        color = Color.White.copy(alpha = 0.94f * alpha),
+        topLeft = Offset(plateLeft, plateTop),
+        size = Size(plateWidth, plateHeight),
+        cornerRadius = CornerRadius(8f, 8f),
+    )
+    drawRoundRect(
+        color = AppColors.rose.copy(alpha = alpha),
+        topLeft = Offset(plateLeft, plateTop),
+        size = Size(plateWidth, plateHeight),
+        cornerRadius = CornerRadius(8f, 8f),
+        style = Stroke(width = 1.2f),
+    )
+    val avatarCenter = Offset(plateLeft + 9f, plateTop + plateHeight / 2f)
+    val avatarRadius = 6.5f
+    if (avatarBitmap != null) {
+        val side = minOf(avatarBitmap.width, avatarBitmap.height)
+        val src = Rect(
+            (avatarBitmap.width - side) / 2,
+            (avatarBitmap.height - side) / 2,
+            (avatarBitmap.width + side) / 2,
+            (avatarBitmap.height + side) / 2,
+        )
+        val dst = RectF(
+            avatarCenter.x - avatarRadius,
+            avatarCenter.y - avatarRadius,
+            avatarCenter.x + avatarRadius,
+            avatarCenter.y + avatarRadius,
+        )
+        with(drawContext.canvas.nativeCanvas) {
+            val saveCount = save()
+            val clip = android.graphics.Path().apply {
+                addCircle(
+                    avatarCenter.x, avatarCenter.y, avatarRadius,
+                    android.graphics.Path.Direction.CW,
+                )
+            }
+            clipPath(clip)
+            drawBitmap(
+                avatarBitmap, src, dst,
+                Paint().apply {
+                    isAntiAlias = true
+                    this.alpha = (255 * alpha).toInt()
+                },
+            )
+            restoreToCount(saveCount)
+        }
+    } else {
+        drawCircle(
+            color = AppColors.accentDark.copy(alpha = alpha),
+            radius = avatarRadius,
+            center = avatarCenter,
+        )
+        val initialPaint = Paint().apply {
+            isAntiAlias = true
+            textAlign = Paint.Align.CENTER
+            textSize = 8.5f
+            color = android.graphics.Color.argb(
+                (255 * alpha).toInt(), 0xFF, 0xFF, 0xFF,
+            )
+            typeface = android.graphics.Typeface.create(
+                android.graphics.Typeface.DEFAULT,
+                android.graphics.Typeface.BOLD,
+            )
+        }
+        drawContext.canvas.nativeCanvas.drawText(
+            ContactDisplay.initialOf(displayName),
+            avatarCenter.x,
+            avatarCenter.y -
+                (initialPaint.descent() + initialPaint.ascent()) / 2f,
+            initialPaint,
+        )
+    }
+    drawContext.canvas.nativeCanvas.drawText(
+        name,
+        plateLeft + 19f,
+        plateTop + plateHeight / 2f -
+            (paint.descent() + paint.ascent()) / 2f,
+        paint,
+    )
 }
 
 /** 小人物缩放：设计稿高约 63 单位 ×0.75 ≈ 47dp，与箭头 48dp 一致。 */

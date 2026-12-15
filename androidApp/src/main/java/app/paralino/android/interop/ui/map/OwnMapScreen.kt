@@ -67,6 +67,9 @@ import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.presence.MotionClassifier
 import app.paralino.android.interop.presence.MotionState
 import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.contact.ContactDisplay
+import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.ui.contact.ContactAvatar
 import app.paralino.android.interop.session.OutgoingPhase
 import app.paralino.core.models.location.LatLng
 import app.paralino.core.presentation.map.MapPinType
@@ -129,13 +132,33 @@ fun OwnMapScreen(
     peerMarkers: List<PeerMapMarker>? = null,
 ) {
     val interopState by InteropSessionManager.state.collectAsState()
-    val effectivePeerMarkers = peerMarkers ?: interopState.outgoing.values
+    // 本地备注/头像（任务 2）：标记标题按设备键查备注优先，
+    // 底部卡与小人物名字牌共用同一显示名与头像文件。
+    val mapContext = LocalContext.current
+    val contactStore = remember(mapContext) {
+        ContactProfileStore(mapContext.applicationContext)
+    }
+    val contactVersion by ContactProfileStore.versionFlow.collectAsState()
+    val rawPeerMarkers = peerMarkers ?: interopState.outgoing.values
         .filter {
             it.scope == ConsentScope.LOCATION_SHARE &&
                 (it.phase == OutgoingPhase.WAITING ||
                     it.phase == OutgoingPhase.ACTIVE)
         }
         .mapNotNull { ui -> ui.peerLocation?.toPeerMapMarker() }
+    val effectivePeerMarkers = run {
+        check(contactVersion >= 0) // 读版本号，备注改完触发重组
+        rawPeerMarkers.map { marker ->
+            marker.copy(
+                title = ContactDisplay.resolveName(
+                    contactStore.remark(
+                        listOf(ContactDisplay.deviceKey(marker.deviceId)),
+                    ),
+                    marker.title,
+                ),
+            )
+        }
+    }
 
     // 小人物运动状态（第三十阶段 B）：每台设备一个 MotionClassifier
     // 跨位置更新保留（判状态要看速度/海拔趋势，不能每报新建）。
@@ -467,6 +490,11 @@ fun OwnMapScreen(
                     )
                     PersonPresenceMarker(
                         marker = marker,
+                        avatarFile = contactStore.avatarFile(
+                            listOf(
+                                ContactDisplay.deviceKey(marker.deviceId),
+                            ),
+                        ),
                         motionState = motionState,
                         source = peerSource,
                         onClick = {
@@ -650,6 +678,18 @@ fun OwnMapScreen(
                 // 与小人物下方小字互为备份（小字看不清时看这里）。
                 effectivePeerMarkers.forEach { marker ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
+                        ContactAvatar(
+                            displayName = marker.title,
+                            avatarFile = contactStore.avatarFile(
+                                listOf(
+                                    ContactDisplay.deviceKey(
+                                        marker.deviceId,
+                                    ),
+                                ),
+                            ),
+                            size = 32.dp,
+                        )
+                        Spacer(Modifier.width(8.dp))
                         Text(
                             text = peerStatusText(
                                 marker,

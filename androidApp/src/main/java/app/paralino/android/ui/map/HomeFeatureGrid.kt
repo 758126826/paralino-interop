@@ -1,8 +1,9 @@
 package app.paralino.android.ui.map
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -26,6 +27,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.painter.Painter
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -34,6 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.session.InteropUiState
 import app.paralino.android.interop.session.OutgoingPhase
 import app.paralino.android.interop.ui.FeatureIconState
 import app.paralino.android.interop.ui.FeatureStateIcon
@@ -57,6 +60,11 @@ import app.paralino.core.ui.theme.AppColors
 // 发起请求；仍须对方同意，没有静默查看。游客点任一项先弹
 // 注册或登录提示，不进路由、不创建账号、不上传信息。
 // 摄像头入口默认前置摄像头，后置在互通面板内切换。
+// 任务5 快捷访问：长按功能置顶常用（最多 4 个、本机存储，
+// 置顶行在功能框顶部，点开仍先选成员、仍须对方同意）；
+// 功能框下方「当前状态」卡看正在共享/查看/等待什么并可
+// 一键全部停止（游客不挂）。会话状态在父级只订阅一次
+// 再下传各格，不再每格各订阅一份。
 
 private data class HomeGridItem(
     val label: String,
@@ -88,6 +96,47 @@ fun HomeFeatureGrid(
     var guestBlockedLabel by remember { mutableStateOf<String?>(null) }
     // 保险库入口（功能框与设置宫格之间）：全屏打开，先过应用锁。
     var showVault by remember { mutableStateOf(false) }
+    // 会话状态父级订阅一次，宫格各格与状态卡共用（原每格
+    // 各 collectAsState 一份，状态变化时八格重复订阅）。
+    val sessionState by InteropSessionManager.state.collectAsState()
+    // 常用功能置顶：本机存储，长按切换；提示一句明示结果。
+    val context = LocalContext.current
+    val pinStore = remember(context) { PinnedFeatureStore(context) }
+    var pinnedFeatures by remember(pinStore) {
+        mutableStateOf(pinStore.load())
+    }
+    var pinNotice by remember { mutableStateOf<String?>(null) }
+    fun onFeatureLongClick(item: HomeGridItem) {
+        val feature = item.feature
+        when {
+            isGuest -> guestBlockedLabel = item.label
+            feature == null -> pinNotice =
+                "「更多功能」不能置顶，长按位置/相册等功能可置顶常用。"
+            else -> {
+                val (next, result) = togglePinned(pinnedFeatures, feature)
+                pinnedFeatures = next
+                pinStore.save(next)
+                pinNotice = when (result) {
+                    PinToggleResult.PINNED ->
+                        "已置顶「${item.label}」，在功能框顶部点开就能选成员；" +
+                            "再长按一次取消置顶。"
+                    PinToggleResult.UNPINNED -> "已取消置顶「${item.label}」。"
+                    PinToggleResult.FULL ->
+                        "常用已置顶 $MAX_PINNED_FEATURES 个，先长按取消一个再置顶。"
+                    PinToggleResult.NOT_PINNABLE ->
+                        "「${item.label}」不能置顶。"
+                }
+            }
+        }
+    }
+    fun onGridItemClick(item: HomeGridItem) {
+        val feature = item.feature
+        when {
+            isGuest -> guestBlockedLabel = item.label
+            feature != null -> onFeatureClick(feature)
+            else -> onMoreClick()
+        }
+    }
 
     Column(
         modifier = modifier
@@ -123,11 +172,44 @@ fun HomeFeatureGrid(
                     text = if (isGuest) {
                         "游客模式 · 点功能先注册/登录"
                     } else {
-                        "点功能选成员 · 对方同意后开始"
+                        "点功能选成员 · 长按置顶常用"
                     },
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                 )
+            }
+            // 常用置顶行：有置顶才显示，不占原宫格位置；
+            // 点开与下方同功能完全一致（先选成员、对方同意），
+            // 长按取消置顶。游客无置顶（长按已被拦截）。
+            val pinnedItems = pinnedFeatures.mapNotNull { feature ->
+                homeGridItems.firstOrNull { it.feature == feature }
+            }
+            if (!isGuest && pinnedItems.isNotEmpty()) {
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    text = "常用置顶 · 长按取消",
+                    style = MaterialTheme.typography.caption.copy(
+                        fontWeight = FontWeight.SemiBold,
+                    ),
+                    color = AppColors.accentDark,
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    pinnedItems.forEach { item ->
+                        HomeGridCell(
+                            item = item,
+                            sessionState = sessionState,
+                            modifier = Modifier.weight(1f),
+                            onClick = { onGridItemClick(item) },
+                            onLongClick = { onFeatureLongClick(item) },
+                        )
+                    }
+                    repeat(MAX_PINNED_FEATURES - pinnedItems.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
             }
             Spacer(Modifier.height(6.dp))
             homeGridItems.chunked(4).forEach { rowItems ->
@@ -138,19 +220,19 @@ fun HomeFeatureGrid(
                     rowItems.forEach { item ->
                         HomeGridCell(
                             item = item,
+                            sessionState = sessionState,
                             modifier = Modifier.weight(1f),
-                            onClick = {
-                                val feature = item.feature
-                                when {
-                                    isGuest -> guestBlockedLabel = item.label
-                                    feature != null -> onFeatureClick(feature)
-                                    else -> onMoreClick()
-                                }
-                            },
+                            onClick = { onGridItemClick(item) },
+                            onLongClick = { onFeatureLongClick(item) },
                         )
                     }
                 }
             }
+        }
+        // 当前状态入口：正在共享/查看/等待一目了然，点开明细
+        // 可一键全部停止；游客无会话不挂，避免误导。
+        if (!isGuest) {
+            SharingStatusCard(sessionState = sessionState)
         }
         // 保险库明显入口：功能框与设置宫格之间整行卡，存完
         // 录制/截屏/相册不用再去设置里翻；游客先拦截注册/登录。
@@ -179,6 +261,17 @@ fun HomeFeatureGrid(
 
     if (showVault) {
         VaultFullScreenDialog(onDismiss = { showVault = false })
+    }
+
+    pinNotice?.let { text ->
+        AlertDialog(
+            onDismissRequest = { pinNotice = null },
+            title = { Text("常用置顶") },
+            text = { Text(text) },
+            confirmButton = {
+                TextButton(onClick = { pinNotice = null }) { Text("知道了") }
+            },
+        )
     }
 
     guestBlockedLabel?.let { label ->
@@ -210,17 +303,22 @@ fun HomeFeatureGrid(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun HomeGridCell(
     item: HomeGridItem,
+    sessionState: InteropUiState,
     onClick: () -> Unit,
+    onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .clickable(onClick = onClick)
-            .semantics { contentDescription = item.label }
+            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
+            .semantics {
+                contentDescription = "${item.label}，长按置顶或取消置顶"
+            }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -229,7 +327,6 @@ private fun HomeGridCell(
         // 使用中加深（深玫红底白图标）+呼吸+角标+下方小字。
         // 宫格未选成员，按任一对方的授权/会话显示；
         // 点图标仍先选成员发起/进入查看。只改图标组件，不动宫格布局。
-        val sessionState by InteropSessionManager.state.collectAsState()
         val scopes = when (item.feature) {
             InteropFeature.CAMERA_FRONT -> setOf(
                 ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,

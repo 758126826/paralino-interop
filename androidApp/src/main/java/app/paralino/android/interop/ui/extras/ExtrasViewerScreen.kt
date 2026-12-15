@@ -110,16 +110,66 @@ fun ExtrasViewerContent(
     }
 }
 
+/**
+ * 对方手机详细信息（任务4）：型号/系统/电量/Wi-Fi/网络/存储/
+ * 内存分组展示。仍在 device.status 同意门禁内（对方弹窗同意
+ * 或常设授权），本页只在会话 ACTIVE 后可达；对方逐项关闭/
+ * 停止后不再更新。旧版对端只回传电量/网络时明示，不冒充全量。
+ */
 @Composable
 private fun DeviceStatusSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
     val status = ui?.deviceStatus
     if (status == null) {
-        Text("对方已同意，正在回传电量/充电/网络状态…", style = MaterialTheme.typography.body2)
+        Text(
+            "对方已同意，正在回传手机详细信息（型号/电量/Wi-Fi/存储等）…",
+            style = MaterialTheme.typography.body2,
+        )
     } else {
         Text(status.summaryText(), style = MaterialTheme.typography.body1)
-        Spacer(Modifier.height(8.dp))
+        if (!status.hasDetail) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                "对方是旧版本，只回传了电量和网络；对方更新到新版本后" +
+                    "这里会显示型号、系统版本、Wi-Fi、存储等详细信息。",
+                style = MaterialTheme.typography.body2,
+            )
+        } else {
+            status.detailSections().forEach { (sectionTitle, rows) ->
+                Spacer(Modifier.height(16.dp))
+                Text(
+                    sectionTitle,
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                rows.forEach { (label, value) ->
+                    Spacer(Modifier.height(4.dp))
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        Text(
+                            label,
+                            style = MaterialTheme.typography.body2,
+                            modifier = Modifier.weight(0.38f),
+                        )
+                        Text(
+                            value,
+                            style = MaterialTheme.typography.body2,
+                            modifier = Modifier.weight(0.62f),
+                        )
+                    }
+                }
+            }
+        }
+        Spacer(Modifier.height(12.dp))
+        val updatedText = if (status.capturedAtMs > 0L) {
+            "更新于 " + java.text.SimpleDateFormat(
+                "HH:mm:ss",
+                java.util.Locale.CHINA,
+            ).format(java.util.Date(status.capturedAtMs)) + "；"
+        } else {
+            ""
+        }
         Text(
-            "每 15 秒自动更新；对方停止共享后不再更新。",
+            updatedText + "每 15 秒自动更新；对方停止共享后不再更新。",
             style = MaterialTheme.typography.body2,
         )
     }

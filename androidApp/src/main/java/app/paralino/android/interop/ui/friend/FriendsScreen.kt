@@ -27,6 +27,7 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -45,6 +46,10 @@ import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.chat.ChatPinStore
 import app.paralino.android.interop.chat.ChatPinning
+import app.paralino.android.interop.contact.ContactDisplay
+import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.ui.contact.ContactAvatar
+import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.friend.FriendList
 import app.paralino.android.interop.friend.FriendPeer
 import app.paralino.android.interop.friend.FriendRelationship
@@ -95,6 +100,29 @@ fun FriendsScreen(
     }
     var pinnedFriends by remember {
         mutableStateOf(pinStore.pinnedFriends())
+    }
+    // 本地备注/头像（任务 2）：备注优先显示，只存本机不上传；
+    // version 变化时列表立即按新备注/头像重排显示。
+    val contactStore = remember(context) {
+        ContactProfileStore(context.applicationContext)
+    }
+    val contactVersion by ContactProfileStore.versionFlow.collectAsState()
+    var editTarget by remember { mutableStateOf<FriendPeer?>(null) }
+
+    fun friendKeys(friend: FriendPeer): List<String> =
+        ContactDisplay.friendKeys(
+            friend.accountId,
+            friend.devices.map { it.deviceId } +
+                listOfNotNull(friend.deviceId),
+        )
+
+    fun friendDisplayName(friend: FriendPeer): String {
+        // contactVersion 只作刷新触发，读它保证备注改完重组。
+        check(contactVersion >= 0) // 读版本号，备注改完触发重组
+        return ContactDisplay.resolveName(
+            contactStore.remark(friendKeys(friend)),
+            friend.displayTitle,
+        )
     }
 
     fun showMessage(text: String, isError: Boolean) {
@@ -324,6 +352,7 @@ fun FriendsScreen(
                     list.incomingRequests.forEach { request ->
                         IncomingRequestRow(
                             request = request,
+                            displayName = friendDisplayName(request.peer),
                             busy = busy,
                             onAccept = {
                                 runAction("已添加好友，点下方好友就能申请共享") {
@@ -345,7 +374,7 @@ fun FriendsScreen(
                         ) {
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = request.peer.displayTitle,
+                                    text = friendDisplayName(request.peer),
                                     style = MaterialTheme.typography.body1.copy(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
@@ -385,18 +414,23 @@ fun FriendsScreen(
                 ) { it.accountId }.forEach { friend ->
                     FriendRow(
                         friend = friend,
+                        displayName = friendDisplayName(friend),
+                        avatarFile = contactStore.avatarFile(
+                            friendKeys(friend),
+                        ),
                         busy = busy,
+                        onEditProfile = { editTarget = friend },
                         onClick = {
                             when {
                                 friend.deviceId == null -> showMessage(
-                                    "「${friend.displayTitle}」还没有在这台手机" +
+                                    "「${friendDisplayName(friend)}」还没有在这台手机" +
                                         "登录过（账号下暂无设备），暂时不能" +
                                         "发起共享。让对方先打开软件登录一次。",
                                     isError = true,
                                 )
                                 onFriendClick != null -> onFriendClick(
                                     friend.accountId,
-                                    friend.displayTitle,
+                                    friendDisplayName(friend),
                                 )
                                 else -> showMessage(
                                     "从互通选人页点好友即可申请共享。",
@@ -428,7 +462,7 @@ fun FriendsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = peer.displayTitle,
+                                text = friendDisplayName(peer),
                                 style = MaterialTheme.typography.body1.copy(
                                     fontWeight = FontWeight.SemiBold,
                                 ),
@@ -459,13 +493,24 @@ fun FriendsScreen(
         Spacer(Modifier.height(24.dp))
     }
 
+    editTarget?.let { friend ->
+        ContactProfileEditDialog(
+            originalName = friend.displayTitle,
+            keys = friendKeys(friend),
+            onDismiss = { editTarget = null },
+            onSaved = { message ->
+                editTarget = null
+                showMessage(message, isError = false)
+            },
+        )
+    }
     removeTarget?.let { friend ->
         AlertDialog(
             onDismissRequest = { removeTarget = null },
             title = { Text("删除好友") },
             text = {
                 Text(
-                    "删除「${friend.displayTitle}」后，你们不能再互相申请共享" +
+                    "删除「${friendDisplayName(friend)}」后，你们不能再互相申请共享" +
                         "（同群组时仍可按群成员申请）。删除不是拉黑，之后" +
                         "可以重新申请。注意：对方手机里已有的长期授权记录" +
                         "删不掉，日后重新加回好友时可能重新生效；要彻底" +
@@ -493,7 +538,7 @@ fun FriendsScreen(
             title = { Text("拉黑好友") },
             text = {
                 Text(
-                    "拉黑「${friend.displayTitle}」后好友关系删除，对方搜不到" +
+                    "拉黑「${friendDisplayName(friend)}」后好友关系删除，对方搜不到" +
                         "你、发不了好友申请，也不能再向你申请共享（同群组" +
                         "也不行）。注意：对方手机里已有的长期授权记录删不" +
                         "掉，取消拉黑并重新加回好友后可能重新生效；要彻底" +
@@ -550,13 +595,14 @@ private fun FriendHint(text: String) {
 @Composable
 private fun IncomingRequestRow(
     request: FriendRequestItem,
+    displayName: String,
     busy: Boolean,
     onAccept: () -> Unit,
     onReject: () -> Unit,
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = request.peer.displayTitle,
+            text = displayName,
             style = MaterialTheme.typography.body1.copy(
                 fontWeight = FontWeight.SemiBold,
             ),
@@ -594,28 +640,41 @@ private fun IncomingRequestRow(
 @Composable
 private fun FriendRow(
     friend: FriendPeer,
+    displayName: String,
+    avatarFile: java.io.File?,
     busy: Boolean,
     onClick: () -> Unit,
     onRemove: () -> Unit,
     onBlock: () -> Unit,
     pinned: Boolean = false,
     onTogglePin: () -> Unit = {},
+    onEditProfile: () -> Unit = {},
 ) {
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier.fillMaxWidth(),
             verticalAlignment = Alignment.CenterVertically,
         ) {
+            ContactAvatar(
+                displayName = displayName,
+                avatarFile = avatarFile,
+                size = 44.dp,
+                emoji = friend.avatarEmoji,
+            )
+            Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = (friend.avatarEmoji?.takeIf { it.isNotBlank() }
-                        ?.let { "$it " } ?: "") + friend.displayTitle,
+                    text = displayName,
                     style = MaterialTheme.typography.body1.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
                 )
                 Text(
-                    text = friend.maskedIdentifier +
+                    text = (if (displayName != friend.displayTitle) {
+                        "原名 ${friend.displayTitle} · "
+                    } else {
+                        ""
+                    }) + friend.maskedIdentifier +
                         (if (pinned) " · 已置顶" else "") + " · " + when {
                         friend.deviceId == null -> "暂无登录设备"
                         friend.online -> "在线"
@@ -639,6 +698,9 @@ private fun FriendRow(
         Row {
             TextButton(onClick = onTogglePin, enabled = !busy) {
                 Text(if (pinned) "取消置顶" else "置顶")
+            }
+            TextButton(onClick = onEditProfile, enabled = !busy) {
+                Text("备注/头像")
             }
             TextButton(onClick = onRemove, enabled = !busy) { Text("删除好友") }
             TextButton(onClick = onBlock, enabled = !busy) { Text("拉黑") }

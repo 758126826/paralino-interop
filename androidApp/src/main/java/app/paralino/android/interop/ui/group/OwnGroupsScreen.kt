@@ -33,6 +33,7 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -59,6 +60,10 @@ import app.paralino.android.interop.chat.ChatPinning
 import app.paralino.android.interop.chat.GroupChatStore
 import app.paralino.android.interop.chat.GroupChatSync
 import app.paralino.android.interop.ui.chat.GroupChatUnreadBadge
+import app.paralino.android.interop.contact.ContactDisplay
+import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.ui.contact.ContactAvatar
+import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -126,6 +131,10 @@ fun OwnGroupsScreen(
     }
     var pinnedGroups by remember {
         mutableStateOf(pinStore.pinnedGroups())
+    }
+    // 本地备注/头像（任务 2）：长期授权入口标题也用备注名。
+    val contactStore = remember(context) {
+        ContactProfileStore(context.applicationContext)
     }
 
     fun showMessage(text: String, isError: Boolean) {
@@ -551,7 +560,18 @@ fun OwnGroupsScreen(
                     onLeaveClick = { leaveTarget = group },
                     onStandingClick = { member ->
                         standingTarget = member.deviceId to
-                            (member.displayName ?: "未命名设备")
+                            ContactDisplay.resolveName(
+                                contactStore.remark(
+                                    ContactDisplay.memberKeys(
+                                        member.deviceIds,
+                                    ),
+                                ),
+                                member.displayName,
+                                fallback = "未命名设备",
+                            )
+                    },
+                    onProfileSaved = { message ->
+                        showMessage(message, isError = false)
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -782,7 +802,26 @@ private fun GroupCard(
     onTogglePin: () -> Unit = {},
     onLeaveClick: () -> Unit,
     onStandingClick: (OwnGroupMember) -> Unit = {},
+    onProfileSaved: (String) -> Unit = {},
 ) {
+    // 本地备注/头像（任务 2）：成员行显示备注优先、图片/首字
+    // 头像；保存后 version 变化，本行与面板/地图同步刷新。
+    val context = LocalContext.current
+    val contactStore = remember(context) {
+        ContactProfileStore(context.applicationContext)
+    }
+    val contactVersion by ContactProfileStore.versionFlow.collectAsState()
+    var editTarget by remember { mutableStateOf<OwnGroupMember?>(null) }
+    fun memberKeys(member: OwnGroupMember): List<String> =
+        ContactDisplay.memberKeys(member.deviceIds)
+    fun memberDisplayName(member: OwnGroupMember): String {
+        check(contactVersion >= 0) // 读版本号，备注改完触发重组
+        return ContactDisplay.resolveName(
+            contactStore.remark(memberKeys(member)),
+            member.displayName,
+            fallback = "未命名设备",
+        )
+    }
     Card(
         modifier = Modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -900,7 +939,7 @@ private fun GroupCard(
                                         Modifier.clickable {
                                             onMemberClick(
                                                 member.deviceId,
-                                                member.displayName ?: "未命名设备",
+                                                memberDisplayName(member),
                                             )
                                         }
                                     } else {
@@ -910,31 +949,31 @@ private fun GroupCard(
                                 .padding(vertical = 6.dp, horizontal = 4.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(36.dp)
-                                    .clip(CircleShape)
-                                    .background(AppColors.accent.copy(alpha = 0.18f)),
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Text(
-                                    text = (member.displayName ?: "家")
-                                        .trim().take(1).ifEmpty { "家" },
-                                    style = MaterialTheme.typography.body1.copy(
-                                        fontWeight = FontWeight.Bold,
-                                        color = AppColors.accentDark,
-                                    ),
-                                )
-                            }
+                            ContactAvatar(
+                                displayName = memberDisplayName(member),
+                                avatarFile = contactStore.avatarFile(
+                                    memberKeys(member),
+                                ),
+                                size = 36.dp,
+                            )
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
-                                    text = (member.displayName ?: "未命名设备") +
+                                    text = memberDisplayName(member) +
                                         if (member.isMe) "（我）" else "",
                                     style = MaterialTheme.typography.body1,
                                 )
                                 Text(
                                     text = buildString {
+                                        val originalName =
+                                            member.displayName
+                                                ?.takeIf { it.isNotBlank() }
+                                        if (originalName != null &&
+                                            originalName !=
+                                            memberDisplayName(member)
+                                        ) {
+                                            append("原名 $originalName · ")
+                                        }
                                         append(
                                             if (member.role == "owner") {
                                                 "群主"
@@ -975,6 +1014,9 @@ private fun GroupCard(
                                     )
                                 }
                                 TextButton(
+                                    onClick = { editTarget = member },
+                                ) { Text("备注/头像") }
+                                TextButton(
                                     onClick = { onStandingClick(member) },
                                 ) { Text("长期授权") }
                             }
@@ -989,6 +1031,18 @@ private fun GroupCard(
                 ) { Text("退出这个群组") }
             }
         }
+    }
+    editTarget?.let { member ->
+        ContactProfileEditDialog(
+            originalName = member.displayName
+                ?.takeIf { it.isNotBlank() } ?: "未命名设备",
+            keys = memberKeys(member),
+            onDismiss = { editTarget = null },
+            onSaved = { message ->
+                editTarget = null
+                onProfileSaved(message)
+            },
+        )
     }
 }
 
