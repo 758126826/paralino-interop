@@ -504,7 +504,7 @@ fun IncomingConsentDialogContent(
             text = when {
                 grantsAllStanding && saveRequestedByRequester ->
                     "这是首次同意：点「同意」即一次同意全部功能并允许" +
-                        "对方保存，之后对方请求直接查看、永不弹窗。" +
+                        "对方保存，之后对方申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕仍每次弹安卓系统确认，通话每次亲手接听）。" +
                         (if (reciprocalConsent) {
                             "互惠共享：对方发起申请即已同意你查看他，" +
                                 "你点同意后也有权查看对方全部已授权功能" +
@@ -520,7 +520,7 @@ fun IncomingConsentDialogContent(
                         "共享中常驻提示、可随时停止。"
                 grantsAllStanding ->
                     "这是首次同意：点「同意」即一次同意全部功能，" +
-                        "之后对方请求直接查看、永不弹窗。" +
+                        "之后对方申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕仍每次弹安卓系统确认，通话每次亲手接听）。" +
                         (if (reciprocalConsent) {
                             "互惠共享：对方发起即已同意你查看他，你同意" +
                                 "后也有权查看对方全部已授权功能。双方都可" +

@@ -36,7 +36,7 @@ import app.paralino.core.ui.theme.AppTheme
  * 共享中常驻状态条。
  *
  * 铁律落地：只要有一项共享在进行，指示必须常驻可见（图标 ACTIVE 色 +
- * 图标下方小字「正在向xxx共享」），不做全宽横幅/大停止按钮占屏，
+ * 图标下方小字「正在向xxx共享」+「点击关闭共享」），不做全宽横幅/大停止按钮占屏，
  * 也不许隐藏到只剩通知栏。多个共享时用 [SharingStatusBarStack] 并排，
  * 每条点按单独停止，互不影响。
  *
@@ -55,12 +55,23 @@ data class ActiveSharingItem(
 )
 
 /**
+ * 状态条点击结果明示文案（阶段61）：本机共享中明示「点击
+ * 关闭共享」，点击经 onStop 直接关闭对应共享；查看对方中
+ * 明示「点击停止查看」，不误称关闭共享。可见小字与无障碍
+ * 描述共用同一句，永不脱节。
+ */
+internal fun sharingStatusBarActionText(isOutgoing: Boolean): String =
+    if (isOutgoing) "点击关闭共享" else "点击停止查看"
+
+/**
  * 单条共享指示（紧凑版）：图标 ACTIVE 色（更亮嫩粉+呼吸+角标）+
- * 图标下方小字「正在向xxx共享」，不再全宽横幅、不再大停止按钮
- * 占屏。点指示本身停止（无障碍描述「停止共享」），通知栏停止
- * action 保留；申请方退出功能会自动停止（见 InteropPanelHostScreen
+ * 图标下方小字「正在向xxx共享」+「点击关闭共享」，不再全宽
+ * 横幅、不再大停止按钮占屏。点指示本身经 onStop 直接关闭
+ * 对应共享（无障碍描述同步明示），通知栏停止 action 保留；
+ * 申请方退出功能会自动停止（见 InteropPanelHostScreen
  * 与 InteropSessionManager.stopOutgoingForMember），本指示只是
- * 共享期间的常驻可见提示 + 主人手动停止入口。
+ * 共享期间的常驻可见提示 + 主人手动停止入口。查看对方时
+ * 文案为「点击停止查看」，保留原 onStop 行为、不误停共享。
  */
 @Composable
 fun SharingStatusBar(
@@ -79,6 +90,7 @@ fun SharingStatusBar(
     } else {
         "正在查看${memberName}的${feature.title}"
     }
+    val actionText = sharingStatusBarActionText(isOutgoing)
     Column(
         modifier = modifier
             .widthIn(max = 132.dp)
@@ -94,8 +106,11 @@ fun SharingStatusBar(
                 color = AppColors.accent.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(16.dp),
             )
-            .semantics { contentDescription = "$caption，点这里停止共享" }
-            .clickable(onClick = onStop)
+            .semantics { contentDescription = "$caption，$actionText" }
+            .clickable(
+                onClickLabel = if (isOutgoing) "关闭共享" else "停止查看",
+                onClick = onStop,
+            )
             .padding(horizontal = 10.dp, vertical = 8.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
@@ -117,6 +132,17 @@ fun SharingStatusBar(
             textAlign = TextAlign.Center,
             maxLines = 2,
             overflow = TextOverflow.Ellipsis,
+        )
+        // 阶段61：明示点击结果，共享中「点击关闭共享」。
+        Text(
+            text = actionText,
+            style = MaterialTheme.typography.caption.copy(
+                fontWeight = FontWeight.Bold,
+                fontSize = 11.sp,
+                color = interopAccentContent(),
+            ),
+            textAlign = TextAlign.Center,
+            maxLines = 1,
         )
         Text(
             text = formatInteropDuration(elapsedSeconds) +

@@ -96,8 +96,11 @@ import kotlinx.coroutines.withContext
 * 支付宝核实单号真伪。
 *
 * 文案铁律：
-* - 明示付费解锁的是功能使用权，不等于对方同意查看；对方授权与敏感内容
-* 屏蔽规则不变（见 [ConsentHonestyCard]，不可删改弱化）；
+* - 明示付费解锁的是功能使用权，不等于对方同意查看；对方授权口径：
+* 首次申请弹窗点同意一次开通全部 12 项 + 保存，之后直接进入不再
+* 逐项弹应用同意窗，逐项关闭/撤销后需重新授权，截屏/实时屏幕仍
+* 每次安卓系统确认、通话每次亲手接听；敏感内容屏蔽规则不变
+* （见 [ConsentHonestyCard]，不可删改弱化）；
 * - 价格 ¥50 一次性、默认永久有效，不做倒计时 / 原价划线等虚假紧迫营销；
 * - 退款文案为占位，须 Young 确认后替换（见 [REFUND_POLICY_PLACEHOLDER]）。
 *
@@ -552,7 +555,7 @@ checkmarkColor = Color.White,
 Spacer(Modifier.width(2.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
-text = "我已阅读并同意以下协议，知晓付费解锁的是功能使用权，查看内容仍须对方同意：",
+text = "我已阅读并同意以下协议，知晓付费解锁的是功能使用权，不等于对方同意查看；对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗：",
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 lineHeight = 18.sp,
@@ -686,7 +689,7 @@ private fun SuccessContent(order: PaywallOrderInfo, actions: PaywallActions) {
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "付费功能现在可以使用，截屏完整显示。每次查看仍须对方在弹窗中同意。",
+            text = "付费功能现在可以使用，截屏完整显示。付费不等于对方同意：对方首次申请时弹窗点「同意」一次开通全部 12 项功能和保存，之后申请直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             ),
@@ -767,8 +770,11 @@ private fun ConsentHonestyCard() {
         Spacer(Modifier.width(12.dp))
         Text(
             text = "请注意：付费解锁的是你使用这些功能的权利，不等于对方同意被查看。" +
-                "每次查看摄像头或屏幕，仍须对方在弹窗中点「同意」才会开始；" +
-                "对方可随时停止，验证码等敏感内容屏蔽规则不变。",
+                "第一次使用、首次申请时对方手机弹窗授权，点「同意」一次开通" +
+                "全部 12 项功能和保存；之后申请直接进入功能、不再逐项弹应用" +
+                "同意窗。对方逐项关闭或撤销后，该项需重新授权；截屏/实时屏幕" +
+                "仍每次弹安卓系统确认，通话仍每次亲手接听。对方可随时停止，" +
+                "验证码等敏感内容屏蔽规则不变。",
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 20.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -1192,7 +1198,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
             }
             is ActivationCodeState.Success -> {
                 CodeStateBanner(
-                    text = "兑换成功，已解锁付费功能，截屏完整显示。每次查看仍须对方在弹窗中同意。",
+                    text = "兑换成功，已解锁付费功能，截屏完整显示。对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
                     isError = false,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1831,7 +1837,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
             }
             is ClaimUiState.Confirmed -> {
                 CodeStateBanner(
-                    text = "已自动开通付费功能，截屏完整显示。每次查看仍须对方在弹窗中同意；虚假单号查实将封禁权益。",
+                    text = "已自动开通付费功能，截屏完整显示。对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。虚假单号查实将封禁权益。",
                     isError = false,
                 )
                 return@Column

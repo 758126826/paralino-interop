@@ -70,8 +70,10 @@ import app.paralino.core.ui.theme.AppTheme
  * 查找并发起请求 → 收到的绑定请求（同意 / 拒绝）→ 已绑定设备
  * （解绑二次确认、拉黑入口）+ 发出的请求状态。
  *
- * 绑定成功不自动开通任何互通授权：授权在常设授权里单独设置，
- * 每次查看仍走互通确认 / 常设授权 / 敏感内容屏蔽门禁。
+ * 绑定成功不自动开通任何互通授权：第一次使用、首次申请时弹窗
+ * 授权，点同意一次开通全部 12 项 + 保存，之后直接进入不再逐项弹
+ * 应用同意窗；逐项关闭/撤销后需重新授权；截屏/实时屏幕仍每次安卓
+ * 系统确认，通话每次亲手接听；敏感内容屏蔽门禁不变。
  *
  * 无状态 Composable：状态经 [BindUiState] 下发（上层用
  * bind/BindClient 对接服务器），动作经 [BindActions] 上报；
@@ -589,7 +591,9 @@ fun BindRequestsSection(
         Spacer(Modifier.height(6.dp))
         Text(
             text = "只有你点「同意」才会绑上；不认识的请求直接拒绝。" +
-                "同意绑定不等于开通查看权限，授权在常设授权里单独设置。",
+                "同意绑定不等于开通查看权限：第一次申请时还会弹窗授权，" +
+                "点「同意」一次开通全部 12 项功能和保存，之后对方申请直接" +
+                "进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权。",
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 19.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -755,8 +759,11 @@ fun BoundDevicesSection(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "绑定成功不会自动开通互通授权：能看什么要在「常设授权」里" +
-                "单独设置，没设置的项目每次仍要对方点「同意」。",
+            text = "绑定成功不会自动开通互通授权：第一次使用、首次申请时" +
+                "弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后对方" +
+                "申请直接进入功能、不再逐项弹应用同意窗。也可在「常设授权」" +
+                "里提前设置或逐项关闭；逐项关闭或撤销后，该项需重新授权。" +
+                "截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 19.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),

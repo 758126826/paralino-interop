@@ -470,7 +470,7 @@ fun AccountAuthScreen(
                     "加密指纹、不保存明文；本机只在勾选「记住密码」时用" +
                     "系统密钥库加密保存密码，未勾选不保存，取消勾选立即" +
                     "清除。登录令牌加密保存在本机。登录只是确认身份，不" +
-                    "自动开通任何互通授权，查看对方内容仍要对方同意。",
+                    "自动开通任何互通授权；第一次申请时对方弹窗授权、同意一次开通全部功能，之后申请直接进入，不再逐项弹窗。",
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),

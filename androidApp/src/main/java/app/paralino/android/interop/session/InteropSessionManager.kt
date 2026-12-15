@@ -2721,6 +2721,19 @@ object InteropSessionManager {
             audit(fromDeviceId, scope, AuditAction.REJECTED, "请求验签失败，未弹窗")
             return
         }
+        // 可发起的请求只有十二项功能 + 好友通话。VAULT_SAVE
+        // 是保存开关不是功能项（保存经 saveRequested 表达）：
+        // 旧实现无授权时把它当首次同意弹窗、宿主又找不到
+        // 对应功能界面不呈现，弹窗僵尸挂到超时；有授权时
+        // 静默拒绝。验签通过后直接失败回执，不建会话。
+        if (scope !in StandingGrant.STANDING_SCOPES && !scope.isCall) {
+            reportReceipt(commandId, "FAILED", "unsupported scope")
+            audit(
+                fromDeviceId, scope, AuditAction.REJECTED,
+                "收到不支持的请求功能（${scope.wireName}），未弹窗",
+            )
+            return
+        }
         val key = sessionKey(fromDeviceId, scope)
         val session = Session(
             key = key,
@@ -2985,13 +2998,28 @@ object InteropSessionManager {
             notice("按长期授权自动同意${peerName}的${scopeTitle(scope)}失败，请让对方重新请求")
             return
         }
-        // 弹窗口径：只有从未授权过（无授权记录）才弹首次同意窗，
-        // 同意一次开通全部、之后永不弹窗。已有授权记录时未命中
-        // 自动共享的一律静默拒绝：关闭的项直接拒绝、不弹窗打扰
-        // 本机、不发请求通知，拒绝码经回执给申请方明示已关闭/
-        // 已过期/不在时间段；想恢复由主人在共享设置打开。
+        // 弹窗口径：无授权记录弹首次同意窗，同意一次开通全部
+        // 十二项 + 保存、之后永不弹窗；十二项全开但授权已
+        // 过期/未生效/记录非法/验签不过的同样弹窗，同意即
+        // 补齐修复（见 SharingFeatureSwitches
+        // .shouldPromptForConsent，旧口径一律静默拒绝让过期/
+        // 验签失败永久死锁、补齐分支走不到）。已撤销、逐项
+        // 关闭、不在允许时间段的静默拒绝：不弹窗打扰本机、
+        // 不发请求通知，拒绝码经回执给申请方明示已关闭/
+        // 已过期/不在时间段；想恢复由主人在共享设置打开，
+        // 补齐绝不重开主人关掉的项。
         val rawGrant = rawStandingGrant(fromDeviceId)
-        if (rawGrant != null) {
+        val promptForConsent = SharingFeatureSwitches
+            .shouldPromptForConsent(
+                grant = rawGrant,
+                now = now,
+                grantVerified = rawGrant?.let { grant ->
+                    runCatching {
+                        StandingGrantRepository(context()).verify(grant)
+                    }.getOrDefault(false)
+                } ?: false,
+            )
+        if (rawGrant != null && !promptForConsent) {
             val rejectCode = SharingFeatureSwitches.silentRejectCode(
                 rawGrant, scope, now,
             ) ?: SharingFeatureSwitches.REJECT_STANDING_INVALID
@@ -3017,7 +3045,10 @@ object InteropSessionManager {
         // 未处理按拒绝，绝不自动同意。实际呈现方式写进 WOKEN
         // 回执回告申请方，对方没看到时申请方能明示提醒。
         // 已授权自动开始与关闭静默拒绝都不发请求通知。
-        val queuedBehindOther = _state.value.incoming != null
+        // 同意处理在途（授权尚未落盘）的新请求也排队，晋级
+        // 时按最新授权重判定，避免授权落盘前又弹一个同意窗。
+        val queuedBehindOther = _state.value.incoming != null ||
+            _state.value.consentProcessing
         // 阶段52：应用已在前台时应用内同意弹窗直接呈现，
         // 不再发系统通知重复打扰；应用在后台/锁屏才发通知，
         // 全屏意图拉专用同意页到前台（解锁用其他软件时系统
@@ -3057,10 +3088,13 @@ object InteropSessionManager {
             presentationDetail = presentationDetail,
             reciprocalConsent = payload.reciprocalConsent,
         )
-        // 多个请求排队逐个弹，不互相覆盖；排队过期的在轮询里
-        // 回执 TIMED_OUT 清掉（不再静默丢弃让申请方干等）。
+        // 多个请求排队逐个弹，不互相覆盖；同意处理在途的也
+        // 排队等晋级重判定。排队过期的在轮询里回执
+        // TIMED_OUT 清掉（不再静默丢弃让申请方干等）。
         synchronized(incomingQueue) {
-            if (_state.value.incoming == null) {
+            if (_state.value.incoming == null &&
+                !_state.value.consentProcessing
+            ) {
                 _state.update { it.copy(incoming = incomingUi) }
             } else {
                 incomingQueue.add(incomingUi)
@@ -3122,21 +3156,143 @@ object InteropSessionManager {
     private val incomingQueue = mutableListOf<IncomingRequestUi>()
 
     /**
-     * 当前弹窗处理完后，弹出排队中的下一个未过期请求。
-     * 轮到时重新发提醒（首发提醒可能已是几分钟前、早被划掉）
-     * 并回告申请方提醒已弹出；排队过期的由轮询
-     * checkOutgoingTimeouts 回执 TIMED_OUT，这里只做兜底过滤。
+     * 当前弹窗处理完后，晋级排队中的下一个未过期请求。
+     * 晋级时按最新长期授权重判定（排队期间主人可能刚同意
+     * 上一个请求开通/补齐全量，或在设置里关了项）：
+     * - 命中长期授权：直接开始，不再弹第二个同意窗
+     *   （系统截屏/屏幕/权限确认仍按系统规则）；
+     * - 已撤销/逐项关闭/不在时间段：静默拒绝回执，不弹窗；
+     * - 无授权或授权失效待补齐：弹同意窗，轮到时重新发
+     *   提醒（首发提醒可能已是几分钟前、早被划掉）并回告
+     *   申请方提醒已弹出。
+     * 通话不走长期授权重判定，照常响铃等亲手接听。
+     * 排队过期的由轮询 checkOutgoingTimeouts 回执
+     * TIMED_OUT，这里只做兜底过滤。
+     * [onlyIfNoCurrent] 为 true 时已有未处理弹窗（同意处理
+     * 期间新到的来电等）不覆盖它，排队请求等它处理完再晋级。
      */
-    private fun promoteNextIncoming() {
-        val now = System.currentTimeMillis()
-        val next = synchronized(incomingQueue) {
-            incomingQueue.removeAll { it.expiresAtMs <= now }
-            val head = incomingQueue.firstOrNull()
-            if (head != null) incomingQueue.remove(head)
-            _state.update { it.copy(incoming = head) }
-            head
-        }
-        if (next != null) {
+    private fun promoteNextIncoming(onlyIfNoCurrent: Boolean = false) {
+        if (onlyIfNoCurrent && _state.value.incoming != null) return
+        while (true) {
+            val now = System.currentTimeMillis()
+            // 同意处理在途时非通话排队请求不晋级：授权尚未
+            // 落盘，重判定必然未命中又弹窗；等同意处理完的
+            // finally 再晋级。通话排队照常响铃不等。
+            val headPeek = synchronized(incomingQueue) {
+                incomingQueue.firstOrNull { it.expiresAtMs > now }
+            }
+            if (_state.value.consentProcessing &&
+                headPeek != null && !headPeek.scope.isCall
+            ) {
+                return
+            }
+            val next = synchronized(incomingQueue) {
+                incomingQueue.removeAll { it.expiresAtMs <= now }
+                val head = incomingQueue.firstOrNull()
+                if (head != null) incomingQueue.remove(head)
+                _state.update { it.copy(incoming = null) }
+                head
+            } ?: return
+            if (!next.scope.isCall) {
+                val key = sessionKey(next.peerDeviceId, next.scope)
+                val session = sessions[key]
+                if (session == null ||
+                    session.commandId != next.commandId
+                ) {
+                    // 会话已被同项新请求取代/已停止：旧排队请求
+                    // 不再呈现，继续晋级下一个，不留僵尸弹窗。
+                    continue
+                }
+                val decision = runCatching {
+                    standingAuthorizer().evaluate(
+                        granteeDeviceId = next.peerDeviceId,
+                        commandScope = next.scope,
+                        saveRequested = next.saveRequested,
+                        now = now,
+                    )
+                }.getOrNull()
+                if (decision is StandingAuthorizer.Decision.AutoExecute) {
+                    runCatching {
+                        CategoryNotifiers.cancelInteropRequest(
+                            context(), next.commandId,
+                        )
+                    }
+                    val ticket = decision.ticket
+                    managerScope.launch {
+                        val result = runCatching {
+                            approveIncoming(
+                                session = session,
+                                durationMs = (ticket.expiresAt - now)
+                                    .coerceAtLeast(60_000),
+                                saveAllowed = ticket.saveAllowed,
+                                standingTicket = ticket,
+                                standingGrant = decision.grant,
+                                standingHit = true,
+                                standingDiag = "授权诊断：排队请求晋级时" +
+                                    "已命中长期授权，免确认自动开始",
+                            )
+                        }
+                        if (result.isSuccess) {
+                            audit(
+                                next.peerDeviceId, next.scope,
+                                AuditAction.GRANTED,
+                                "长期授权自动同意${scopeTitle(next.scope)}" +
+                                    "（排队晋级重判定），直接开始",
+                            )
+                        } else {
+                            sessions.remove(key)
+                            peerEphemeralKeys.remove(key)
+                            reportReceipt(
+                                next.commandId, "FAILED",
+                                "standing auto-execute failed",
+                            )
+                            audit(
+                                next.peerDeviceId, next.scope,
+                                AuditAction.REJECTED,
+                                "长期授权自动执行失败，未开始",
+                            )
+                        }
+                    }
+                    continue
+                }
+                val rawGrant = rawStandingGrant(next.peerDeviceId)
+                val promptForConsent = SharingFeatureSwitches
+                    .shouldPromptForConsent(
+                        grant = rawGrant,
+                        now = now,
+                        grantVerified = rawGrant?.let { grant ->
+                            runCatching {
+                                StandingGrantRepository(context())
+                                    .verify(grant)
+                            }.getOrDefault(false)
+                        } ?: false,
+                    )
+                if (rawGrant != null && !promptForConsent) {
+                    val rejectCode = SharingFeatureSwitches
+                        .silentRejectCode(rawGrant, next.scope, now)
+                        ?: SharingFeatureSwitches.REJECT_STANDING_INVALID
+                    sessions.remove(key)
+                    peerEphemeralKeys.remove(key)
+                    runCatching {
+                        CategoryNotifiers.cancelInteropRequest(
+                            context(), next.commandId,
+                        )
+                    }
+                    managerScope.launch {
+                        reportReceipt(
+                            next.commandId, "REJECTED", rejectCode,
+                        )
+                    }
+                    audit(
+                        next.peerDeviceId, next.scope,
+                        AuditAction.REJECTED,
+                        "${scopeTitle(next.scope)}请求未开始" +
+                            "（$rejectCode，排队晋级重判定），未弹窗",
+                    )
+                    continue
+                }
+            }
+            _state.update { it.copy(incoming = next) }
             // 同阶段52口径：前台应用内弹窗已呈现不发通知，
             // 后台才重发提醒拉同意页。
             val presentation = if (isAppInForeground()) {
@@ -3157,6 +3313,7 @@ object InteropSessionManager {
                     next.commandId, "WOKEN", presentation.receiptDetail,
                 )
             }
+            return
         }
     }
 
@@ -3202,12 +3359,18 @@ object InteropSessionManager {
         runCatching {
             CategoryNotifiers.cancelInteropRequest(context(), incoming.commandId)
         }
-        promoteNextIncoming()
-        // 唤起页据此不提前 finish（见 InteropUiState
-        // .consentProcessing）：授权生成/投递完成前保持
-        // 前台，grant/ready 到达直接开始，不再关页回
-        // 后台又挂起等再次打开。
-        _state.update { it.copy(consentProcessing = true) }
+        // 先清当前弹窗、不立即晋级排队请求：本次同意开通/
+        // 补齐的长期授权落盘后，排队请求晋级时按最新授权
+        // 重判定（见 promoteNextIncoming），已授权的直接
+        // 开始、不再弹第二个同意窗。旧实现立即晋级，排队
+        // 请求在授权落盘前就呈现，必然再弹一次。
+        // 唤起页据 consentProcessing 不提前 finish（见
+        // InteropUiState.consentProcessing）：授权生成/投递
+        // 完成前保持前台，grant/ready 到达直接开始，不再
+        // 关页回后台又挂起等再次打开。
+        _state.update {
+            it.copy(incoming = null, consentProcessing = true)
+        }
         managerScope.launch {
             try {
             runCatching {
@@ -3254,23 +3417,42 @@ object InteropSessionManager {
                     return@runCatching
                 }
                 val ensured = ensureAllStanding(session.peerDeviceId, session.scope)
+                // 竞态：先查无关闭、ensure 前主人关了项被中央
+                // 拦截时，本次只同意这一次，保存只认现行生效
+                // 授权保存开关与本次申请的交集，不借同意扩大。
+                val blockedGrant = if (ensured.blockedByExplicitClosures) {
+                    rawStandingGrant(session.peerDeviceId)
+                } else {
+                    null
+                }
                 approveIncoming(
                     session = session,
                     durationMs = durationMs,
-                    saveAllowed = true,
+                    saveAllowed = if (ensured.blockedByExplicitClosures) {
+                        incoming.saveRequested &&
+                            SharingFeatureSwitches.isActive(
+                                blockedGrant, System.currentTimeMillis(),
+                            ) && blockedGrant?.saveAllowed == true
+                    } else {
+                        true
+                    },
                     standingTicket = null,
-                    standingGrant = ensured.grant,
+                    standingGrant = ensured.grant ?: blockedGrant,
                     standingHit = false,
                     // 失败明示具体原因（签名/落盘/拒绝哪一步），不再
                     // 用通用文案覆盖 ensure 里的具体诊断；界面同时
                     // 显示「重试保存长期授权」按钮（standingRetryPeerId）。
-                    standingDiag = if (ensured.grant != null) {
-                        "授权诊断：本次未命中已手动同意，已开通/补齐长期授权，" +
-                            "下次进入免确认自动开始"
-                    } else {
-                        "授权诊断：本次手动同意，但长期授权未保存成功" +
-                            "（${ensured.error ?: "未知错误"}），" +
-                            "下次仍需对方同意；可点「重试保存长期授权」再试"
+                    standingDiag = when {
+                        ensured.grant != null ->
+                            "授权诊断：本次未命中已手动同意，已开通/补齐长期授权，" +
+                                "下次进入免确认自动开始"
+                        ensured.blockedByExplicitClosures ->
+                            "授权诊断：本次只同意这一次，你逐项关掉的" +
+                                "功能保持关闭，没有被补齐打开"
+                        else ->
+                            "授权诊断：本次手动同意，但长期授权未保存成功" +
+                                "（${ensured.error ?: "未知错误"}），" +
+                                "下次仍需对方同意；可点「重试保存长期授权」再试"
                     },
                 )
             }.onFailure { error ->
@@ -3279,6 +3461,10 @@ object InteropSessionManager {
             }
             } finally {
                 _state.update { it.copy(consentProcessing = false) }
+                // 本次授权已落盘（或已失败）再晋级排队请求，
+                // 晋级时按最新授权重判定直接开始/静默拒绝/弹窗；
+                // 处理期间新到的未处理弹窗不被覆盖。
+                promoteNextIncoming(onlyIfNoCurrent = true)
             }
         }
     }
@@ -3311,18 +3497,22 @@ object InteropSessionManager {
      * 签名验不过），未开项每次判定 NOT_GRANTED/EXPIRED/
      * OUTSIDE_TIME_WINDOW/NO_GRANT 弹窗，同意后又原样返回旧授权，
      * 永远补不齐、永远弹窗。现在同意即经 repository.save 改版补齐
-     * （version+1、重签名、清时间段、换长期档；已撤销走复活新版），
+     * （version+1、重签名、清时间段、换长期档），
      * 之后十二项全免弹；想关哪项事后在共享设置/长期授权里
-     * 逐项关（关掉的项不再自动共享，弹窗明示已关闭，同意只
-     * 同意这一次不重开；其余项继续免弹）。本函数只在无逐项
-     * 关闭时调用，不会把关掉的项补齐打开。已是全量且验签
-     * 通过才直接返回，不无谓改版。
+     * 逐项关（关掉的项不再自动共享，同意只同意这一次不重开；
+     * 其余项继续免弹）。逐项关闭/已撤销在本函数入口中央拦截
+     * （不只靠调用方先查）：同意竞态、互惠竞态、以及保存失败
+     * 后主人才关项再点「重试保存」都不会把关掉的项补齐重开、
+     * 不会复活已撤销授权；想恢复由主人在共享设置手动打开。
+     * 已是全量且验签通过才直接返回，不无谓改版。
      * 保存失败返回 null 并弹窗告知，本次会话照常开始。
      */
     /** 一次同意开通结果：成功带授权，失败带具体原因（界面明示+可重试）。 */
     private data class StandingEnsureResult(
         val grant: StandingGrant?,
         val error: String? = null,
+        /** 因逐项关闭/已撤销被中央拦截（非保存失败，不留重试按钮）。 */
+        val blockedByExplicitClosures: Boolean = false,
     )
 
     /**
@@ -3348,6 +3538,32 @@ object InteropSessionManager {
         val repository = StandingGrantRepository(context())
         val now = System.currentTimeMillis()
         val existing = rawStandingGrant(peerDeviceId)
+        if (SharingFeatureSwitches.hasExplicitClosures(existing)) {
+            // 中央防重开（见函数注释）：调用方先查之后主人又
+            // 关项/撤销的竞态、保存失败后关项再点重试，都在
+            // 这里拦下，不落盘、不留重试按钮，开关保持原样。
+            val reason = "你已逐项关闭或撤销长期授权，没有自动" +
+                "重新打开；想恢复请在共享设置手动打开"
+            audit(
+                peerDeviceId, scope ?: ConsentScope.LOCATION_SHARE,
+                AuditAction.GRANTED,
+                "standing:" +
+                    (if (reciprocal) "reciprocal" else "one-consent") +
+                    "-blocked-explicit-closures",
+            )
+            _state.update {
+                it.copy(
+                    standingDiag = "授权诊断：$reason",
+                    standingRetryPeerId = null,
+                )
+            }
+            notice(reason)
+            return StandingEnsureResult(
+                grant = null,
+                error = reason,
+                blockedByExplicitClosures = true,
+            )
+        }
         if (existing != null && isFullStanding(repository, existing, now)) {
             _state.update {
                 it.copy(
@@ -4383,7 +4599,10 @@ object InteropSessionManager {
         val key = sessionKey(incoming.peerDeviceId, incoming.scope)
         val session = sessions.remove(key)
         peerEphemeralKeys.remove(key)
-        promoteNextIncoming()
+        // 先清当前弹窗再晋级（同意处理在途时晋级可能暂缓，
+        // 不能把已拒绝的弹窗留成僵尸）。
+        _state.update { it.copy(incoming = null) }
+        promoteNextIncoming(onlyIfNoCurrent = true)
         managerScope.launch {
             reportReceipt(incoming.commandId, "REJECTED", "user rejected")
             audit(incoming.peerDeviceId, incoming.scope, AuditAction.REJECTED, "拒绝了${scopeTitle(incoming.scope)}请求")
@@ -9029,14 +9248,19 @@ object InteropSessionManager {
         }
         audit(peerDeviceId, scope, AuditAction.STOPPED, "对方停止${scopeTitle(scope)}：${payload.reason}")
         // 申请方在对方点同意前就退出功能：同意弹窗/排队一并撤掉，
-        // 不留一个点了也没会话的僵尸弹窗。
-        synchronized(incomingQueue) {
+        // 不留一个点了也没会话的僵尸弹窗。撤掉的是当前弹窗时
+        // 晋级排队请求并按最新授权重判定（已授权直接开始）。
+        val clearedCurrent = synchronized(incomingQueue) {
             incomingQueue.removeAll { it.commandId == session.commandId }
             if (_state.value.incoming?.commandId == session.commandId) {
-                val next = incomingQueue.firstOrNull()
-                if (next != null) incomingQueue.remove(next)
-                _state.update { it.copy(incoming = next) }
+                _state.update { it.copy(incoming = null) }
+                true
+            } else {
+                false
             }
+        }
+        if (clearedCurrent) {
+            promoteNextIncoming(onlyIfNoCurrent = true)
         }
         if (session.outgoing) {
             // 铁律：只有对方亲手点拒绝的原文才进 REJECTED；
@@ -9296,7 +9520,8 @@ object InteropSessionManager {
                 val key = sessionKey(incoming.peerDeviceId, incoming.scope)
                 sessions.remove(key)
                 peerEphemeralKeys.remove(key)
-                promoteNextIncoming()
+                _state.update { it.copy(incoming = null) }
+                promoteNextIncoming(onlyIfNoCurrent = true)
                 reportReceipt(
                     incoming.commandId, "TIMED_OUT",
                     "consent_prompt_timed_out:" +

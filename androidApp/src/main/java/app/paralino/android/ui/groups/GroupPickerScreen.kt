@@ -774,7 +774,7 @@ private fun OwnGroupCard(
                         )
                     }
                     Text(
-                        text = "点一位成员进互通面板，每项都要对方同意后才开始。",
+                        text = "点一位成员进互通面板。第一次使用、首次申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后申请直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
                         fontSize = 12.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                         modifier = Modifier.padding(top = 6.dp),

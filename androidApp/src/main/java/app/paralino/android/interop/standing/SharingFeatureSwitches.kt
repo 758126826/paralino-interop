@@ -16,6 +16,11 @@ import app.paralino.android.interop.model.ConsentScope
  * 请求直接静默拒绝、不弹窗打扰本机，申请方明示对方已关闭
  * （见 [silentRejectCode]）。唯一保留的是安卓系统截屏/屏幕
  * 确认（MediaProjection 系统规则，每次必弹，界面明示）。
+ * 例外只有授权本身已失效到无法自动执行、且无逐项关闭时
+ * （十二项全开但已过期/未生效/记录非法/验签不过，见
+ * [shouldPromptForConsent]）：弹一次同意窗，主人点同意即
+ * 补齐修复为全量，之后恢复免弹；静默拒绝会让这种授权
+ * 永久死锁、对方永远进不来，与「过期/验签失败补齐」矛盾。
  *
  * 状态口径：
  * - 生效中（未撤销、未过期）：开关状态 = scopes 是否含该项；
@@ -103,13 +108,48 @@ object SharingFeatureSwitches {
                 grant.scopes.size < StandingGrant.STANDING_SCOPES.size)
 
     /**
-     * 静默拒绝码：已有授权记录时，对方请求未命中自动共享的
-     * 一律直接拒绝、不弹窗打扰本机，拒绝码经回执 detail 传给
-     * 申请方明示原因。返回 null 表示不静默拒绝：
+     * 未命中自动共享时是否弹同意窗（调用方先走
+     * StandingAuthorizer，命中自动执行的不进这里）：
+     * - 无记录 = 首次同意，弹窗一次开通全部十二项 + 保存；
+     * - 无逐项关闭（十二项全开、未撤销）但授权已失效：
+     *   已过期/尚未生效、记录结构非法、或验签不过
+     *   （[grantVerified] 为调用方用本机公钥验签结果）——
+     *   弹窗，同意即补齐修复（改版重签、换直至撤销、全天、
+     *   保存开），之后恢复免弹。旧口径一律静默拒绝会让
+     *   过期/验签失败的授权永久死锁，补齐分支永远走不到。
+     * - 其余不弹窗、静默拒绝（见 [silentRejectCode]）：
+     *   已撤销、逐项关闭（scopes 不满十二项，含旧版部分
+     *   授权——记录上与逐项关闭同形，无法区分，一律尊重
+     *   为关闭，绝不借补齐重开）、不在允许时间段内
+     *   （主人自设的安静时段，段外弹窗等于废掉它）。
+     * 保存关/限时档但仍生效的授权能自动执行的照常自动
+     * 执行（保存按交集只看不存），不为补齐保存/档位弹窗
+     * 打扰；补齐走互惠确认或主人在设置里改。
+     */
+    fun shouldPromptForConsent(
+        grant: StandingGrant?,
+        now: Long,
+        grantVerified: Boolean,
+    ): Boolean {
+        if (grant == null) return true
+        if (hasExplicitClosures(grant)) return false
+        return grant.validate(requireSignature = true).isNotEmpty() ||
+            !grantVerified ||
+            grant.isExpiredAt(now) ||
+            now < grant.issuedAt
+    }
+
+    /**
+     * 静默拒绝码：不弹同意窗时（见 [shouldPromptForConsent]）
+     * 对方请求未命中自动共享的直接拒绝、不弹窗打扰本机，
+     * 拒绝码经回执 detail 传给申请方明示原因。返回 null
+     * 表示不静默拒绝：
      * - 无记录 = 首次同意，弹窗一次开通全部（之后永不弹窗）；
      * - 生效中、该项已开、在时间段内 = 应已自动执行，
-     *   调用方若仍未命中（记录损坏/验签不过）按
-     *   [REJECT_STANDING_INVALID] 静默拒绝，不弹窗。
+     *   调用方若仍未命中按 [REJECT_STANDING_INVALID]
+     *   静默拒绝，不弹窗（无逐项关闭的过期/验签失败已由
+     *   [shouldPromptForConsent] 先行分流去弹窗补齐，
+     *   走到这里的只剩逐项关闭/撤销/时间段外等情形）。
      * 判定顺序与 StandingAuthorizer 一致：撤销 → 过期 →
      * 逐项关闭 → 时间段外。
      */

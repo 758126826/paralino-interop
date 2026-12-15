@@ -38,6 +38,7 @@ import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.InteropUiState
 import app.paralino.android.interop.session.OutgoingPhase
+import app.paralino.android.interop.session.SharingUi
 import app.paralino.android.interop.ui.FeatureIconState
 import app.paralino.android.interop.ui.FeatureStateIcon
 import app.paralino.android.interop.ui.InteropFeature
@@ -57,8 +58,12 @@ import app.paralino.core.ui.theme.AppColors
 // 设置图标点后直接进入该项独立设置页修改（不切到「更多
 // 功能」页往下翻定位），返回回本页原处。
 // 点功能先选成员（复用互通面板宿主的成员选择），选完直接
-// 发起请求；仍须对方同意，没有静默查看。游客点任一项先弹
-// 注册或登录提示，不进路由、不创建账号、不上传信息。
+// 发起请求；仍须对方同意，没有静默查看。例外（阶段61）：
+// 本机正向任一对方共享该功能时，图标下明示「点击关闭
+// 共享」，点击直接停止该功能全部本机共享会话（摄像头含
+// 前后置），不进选成员；只是查看对方时不误停，保留原
+// 行为（点开选成员）。置顶行与宫格同一点击逻辑。游客点
+// 任一项先弹注册或登录提示，不进路由、不创建账号、不上传信息。
 // 摄像头入口默认前置摄像头，后置在互通面板内切换。
 // 任务5 快捷访问：长按功能置顶常用（最多 4 个、本机存储，
 // 置顶行在功能框顶部，点开仍先选成员、仍须对方同意）；
@@ -83,6 +88,56 @@ private val homeGridItems = listOf(
     HomeGridItem(label = "应用情况", feature = InteropFeature.APPS_USAGE),
     HomeGridItem(label = "更多功能", feature = null),
 )
+
+/**
+ * 宫格功能对应的共享范围：摄像头一格含前置+后置（任一
+ * 在共享都算摄像头共享中、点击一并关闭），「更多功能」
+ * 无范围，其余一格一范围。
+ */
+internal fun homeGridScopes(feature: InteropFeature?): Set<ConsentScope> =
+    when (feature) {
+        InteropFeature.CAMERA_FRONT -> setOf(
+            ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,
+        )
+        null -> emptySet()
+        else -> setOfNotNull(
+            ConsentScope.fromWireName(feature.scopeWireName),
+        )
+    }
+
+/**
+ * 点击该功能时要直接停止的本机共享会话（阶段61）：只认
+ * 本机正向对方共享的条目（[InteropUiState.sharing]），
+ * 查看对方的 outgoing 会话永不进此名单，点击不会误停
+ * 查看；已过期条目不算正在共享（与当前状态卡
+ * sharingStatusSnapshot 同口径：expiresAtMs<=0 为无到期
+ * 信息保留），免得假活条目挡住选成员又停不掉。名单非空
+ * 时点击直接逐条 stopSession，不进选成员；为空保留原
+ * 行为（选成员发起/查看）。
+ */
+internal fun homeGridSharingToStop(
+    sharing: List<SharingUi>,
+    feature: InteropFeature?,
+    nowMs: Long,
+): List<SharingUi> {
+    val scopes = homeGridScopes(feature)
+    if (scopes.isEmpty()) return emptyList()
+    return sharing.filter {
+        it.scope in scopes &&
+            (it.expiresAtMs <= 0L || it.expiresAtMs > nowMs)
+    }
+}
+
+/** 图标下共享小字：多人按对方人数明示，点击关闭的是全部。 */
+internal fun homeGridSharingCaption(sharing: List<SharingUi>): String? {
+    val first = sharing.firstOrNull() ?: return null
+    val peerCount = sharing.map { it.peerDeviceId }.distinct().size
+    return if (peerCount > 1) {
+        "正在向${first.peerName}等${peerCount}人共享"
+    } else {
+        "正在向${first.peerName}共享"
+    }
+}
 
 @Composable
 fun HomeFeatureGrid(
@@ -137,8 +192,21 @@ fun HomeFeatureGrid(
     }
     fun onGridItemClick(item: HomeGridItem) {
         val feature = item.feature
+        // 阶段61：本机正共享该功能（任一对方、摄像头含前后
+        // 置）时点击直接关闭全部本机共享，不进选成员；只是
+        // 查看对方时名单为空，保留原行为点开选成员，不误停。
+        val sharingToStop = if (isGuest) {
+            emptyList()
+        } else {
+            homeGridSharingToStop(
+                sessionState.sharing, feature, System.currentTimeMillis(),
+            )
+        }
         when {
             isGuest -> guestBlockedLabel = item.label
+            sharingToStop.isNotEmpty() -> sharingToStop.forEach {
+                InteropSessionManager.stopSession(it.peerDeviceId, it.scope)
+            }
             feature != null -> onFeatureClick(feature)
             else -> onMoreClick()
         }
@@ -207,6 +275,7 @@ fun HomeFeatureGrid(
                         HomeGridCell(
                             item = item,
                             sessionState = sessionState,
+                            isGuest = isGuest,
                             modifier = Modifier.weight(1f),
                             onClick = { onGridItemClick(item) },
                             onLongClick = { onFeatureLongClick(item) },
@@ -227,6 +296,7 @@ fun HomeFeatureGrid(
                         HomeGridCell(
                             item = item,
                             sessionState = sessionState,
+                            isGuest = isGuest,
                             modifier = Modifier.weight(1f),
                             onClick = { onGridItemClick(item) },
                             onLongClick = { onFeatureLongClick(item) },
@@ -318,45 +388,72 @@ fun HomeFeatureGrid(
 private fun HomeGridCell(
     item: HomeGridItem,
     sessionState: InteropUiState,
+    isGuest: Boolean,
     onClick: () -> Unit,
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    // 图标与设置项目同一套红系（UnifiedRedIcon）：未使用
+    // 闲置档（浅粉底深玫红图标，未授权/已授权同色），
+    // 使用中加深（深玫红底白图标）+呼吸+角标+下方小字。
+    // 宫格未选成员，按任一对方的授权/会话显示。阶段61：
+    // 本机正共享该功能时图标下明示「点击关闭共享」，点击
+    // 直接停全部本机共享（见 onGridItemClick）；只是查看
+    // 对方时保留原行为点开选成员，不误停查看。
+    val scopes = homeGridScopes(item.feature)
+    // 游客点击走注册/登录拦截，永不显示关闭共享 affordance。
+    val sharingNow = if (isGuest) {
+        emptyList()
+    } else {
+        homeGridSharingToStop(
+            sessionState.sharing, item.feature, System.currentTimeMillis(),
+        )
+    }
+    val sharingCaption = homeGridSharingCaption(sharingNow)
+    val viewing = sessionState.outgoing.values.firstOrNull {
+        it.scope in scopes && it.phase == OutgoingPhase.ACTIVE
+    }
+    val iconState = when {
+        sharingNow.isNotEmpty() || viewing != null ->
+            FeatureIconState.ACTIVE
+        scopes.any { scope ->
+            sessionState.peerStanding.values.any { scope in it }
+        } -> FeatureIconState.AUTHORIZED
+        else -> FeatureIconState.NORMAL
+    }
+    // 无障碍文案与可见小字/点击结果同步：共享中明示点击
+    // 关闭共享（同时在查看对方时注明查看不受影响），查看
+    // 中只说正在查看、点击选成员，绝不说关闭共享。
+    val cellDescription = when {
+        sharingCaption != null -> buildString {
+            append("${item.label}，$sharingCaption，点击关闭共享")
+            if (viewing != null) {
+                append("；正在查看${viewing.peerName}不受影响")
+            }
+            append("，长按置顶或取消置顶")
+        }
+        viewing != null ->
+            "${item.label}，正在查看${viewing.peerName}，" +
+                "点击选成员，长按置顶或取消置顶"
+        else -> "${item.label}，长按置顶或取消置顶"
+    }
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .combinedClickable(onClick = onClick, onLongClick = onLongClick)
-            .semantics {
-                contentDescription = "${item.label}，长按置顶或取消置顶"
-            }
+            .combinedClickable(
+                onClick = onClick,
+                onLongClick = onLongClick,
+                onClickLabel = if (sharingNow.isNotEmpty()) {
+                    "关闭共享"
+                } else {
+                    null
+                },
+                onLongClickLabel = "置顶或取消置顶",
+            )
+            .semantics { contentDescription = cellDescription }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 图标与设置项目同一套红系（UnifiedRedIcon）：未使用
-        // 闲置档（浅粉底深玫红图标，未授权/已授权同色），
-        // 使用中加深（深玫红底白图标）+呼吸+角标+下方小字。
-        // 宫格未选成员，按任一对方的授权/会话显示；
-        // 点图标仍先选成员发起/进入查看。只改图标组件，不动宫格布局。
-        val scopes = when (item.feature) {
-            InteropFeature.CAMERA_FRONT -> setOf(
-                ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK,
-            )
-            null -> emptySet()
-            else -> setOfNotNull(
-                ConsentScope.fromWireName(item.feature.scopeWireName),
-            )
-        }
-        val iconState = when {
-            scopes.any { scope ->
-                sessionState.outgoing.values.any {
-                    it.scope == scope && it.phase == OutgoingPhase.ACTIVE
-                } || sessionState.sharing.any { it.scope == scope }
-            } -> FeatureIconState.ACTIVE
-            scopes.any { scope ->
-                sessionState.peerStanding.values.any { scope in it }
-            } -> FeatureIconState.AUTHORIZED
-            else -> FeatureIconState.NORMAL
-        }
         FeatureStateIcon(
             painter = homeGridIconPainter(item),
             state = iconState,
@@ -372,21 +469,28 @@ private fun HomeGridCell(
             textAlign = TextAlign.Center,
             maxLines = 1,
         )
-        // 共享/查看中只在图标下方一行小字，不再横幅占屏。
-        val sharingTo = sessionState.sharing.firstOrNull {
-            it.scope in scopes
-        }
-        val viewing = sessionState.outgoing.values.firstOrNull {
-            it.scope in scopes && it.phase == OutgoingPhase.ACTIVE
-        }
-        val caption = when {
-            sharingTo != null -> "正在向${sharingTo.peerName}共享"
-            viewing != null -> "正在查看${viewing.peerName}"
-            else -> null
-        }
-        if (caption != null) {
+        // 共享/查看中只在图标下方小字，不再横幅占屏；共享
+        // 中多一行明示「点击关闭共享」，与点击直停一致。
+        if (sharingCaption != null) {
             Text(
-                text = caption,
+                text = sharingCaption,
+                fontSize = 10.sp,
+                color = AppColors.accentDark,
+                fontWeight = FontWeight.SemiBold,
+                textAlign = TextAlign.Center,
+                maxLines = 2,
+            )
+            Text(
+                text = "点击关闭共享",
+                fontSize = 10.sp,
+                color = AppColors.accentDark,
+                fontWeight = FontWeight.Bold,
+                textAlign = TextAlign.Center,
+                maxLines = 1,
+            )
+        } else if (viewing != null) {
+            Text(
+                text = "正在查看${viewing.peerName}",
                 fontSize = 10.sp,
                 color = AppColors.accentDark,
                 fontWeight = FontWeight.SemiBold,

@@ -594,7 +594,7 @@ private fun StandingManageEmptyState(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "现在每次互通请求都会弹确认窗，由你当场决定。" +
+            text = "第一次互通申请会弹确认窗，由你当场决定；点同意一次开通全部12项+保存，之后申请直接进入、不再逐项弹窗。" +
                 "开通常设授权后，已打开的功能一次同意、长期有效、随时可撤销，" +
                 "自动执行时发通知可点击停止。",
             style = MaterialTheme.typography.body2.copy(

@@ -24,6 +24,8 @@ class NotificationSharingSwitchesTest {
         revoked: Boolean = false,
         expiresAt: Long? = null,
         saveAllowed: Boolean = true,
+        issuedAt: Long = now - 1_000L,
+        signatureBase64: String = "sig",
     ) = StandingGrant(
         grantId = "sg-test",
         ownerDeviceId = "owner",
@@ -35,12 +37,12 @@ class NotificationSharingSwitchesTest {
         } else {
             StandingValidity.DAYS_30
         },
-        issuedAt = now - 1_000L,
+        issuedAt = issuedAt,
         expiresAt = expiresAt,
         version = 1L,
         revoked = revoked,
-        revokedAt = if (revoked) now - 500L else null,
-        signatureBase64 = "sig",
+        revokedAt = if (revoked) issuedAt + 500L else null,
+        signatureBase64 = signatureBase64,
     )
 
     @Test fun categoryKeysCoverRequiredChannelsAndStayUnique() {
@@ -217,6 +219,75 @@ class NotificationSharingSwitchesTest {
                     expiresAt = now - 1L,
                 ),
                 ConsentScope.CAMERA_FRONT, now,
+            ),
+        )
+    }
+
+    @Test fun promptToRepairExpiredOrUnverifiedFullGrant() {
+        val all = StandingGrant.STANDING_SCOPES.toSet()
+        // 无记录：首次同意弹窗一次开通全部。
+        assertTrue(
+            SharingFeatureSwitches.shouldPromptForConsent(null, now, false),
+        )
+        // 十二项全开但已过期：弹窗同意补齐，不静默死锁。
+        assertTrue(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all, expiresAt = now - 1L), now, true,
+            ),
+        )
+        // 十二项全开但验签不过 / 记录非法（签名空）：弹窗补齐重签。
+        assertTrue(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all), now, false,
+            ),
+        )
+        assertTrue(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all, signatureBase64 = ""), now, true,
+            ),
+        )
+        // 尚未生效（issuedAt 在未来）：弹窗补齐。
+        assertTrue(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all, issuedAt = now + 1_000L), now, true,
+            ),
+        )
+        // 全量生效且验签通过：不弹窗（命中自动执行，或
+        // 时间段外静默拒绝，保存关/限时档不为补齐弹窗）。
+        assertFalse(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all), now, true,
+            ),
+        )
+        assertFalse(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all, saveAllowed = false), now, true,
+            ),
+        )
+    }
+
+    @Test fun promptNeverReopensExplicitClosures() {
+        val all = StandingGrant.STANDING_SCOPES.toSet()
+        // 逐项关闭（不满十二项）：即使已过期/验签不过也
+        // 不弹窗补齐，静默拒绝，关掉的项不被自动重开。
+        val closedOne = grant(
+            all - ConsentScope.CAMERA_FRONT, expiresAt = now - 1L,
+        )
+        assertFalse(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                closedOne, now, false,
+            ),
+        )
+        // 已撤销：不弹窗、不复活。
+        assertFalse(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(all, revoked = true), now, false,
+            ),
+        )
+        // 旧版部分授权与逐项关闭同形：一律尊重为关闭。
+        assertFalse(
+            SharingFeatureSwitches.shouldPromptForConsent(
+                grant(setOf(ConsentScope.ALBUM_READ)), now, true,
             ),
         )
     }
