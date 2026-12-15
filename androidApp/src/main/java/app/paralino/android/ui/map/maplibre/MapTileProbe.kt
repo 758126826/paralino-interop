@@ -27,7 +27,7 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 页面把 [effectiveLayer] 与 [source] 传给 rememberMapLibreMapState，
  * 并把二者加 reloadNonce 作为 loadAttemptKey 传给
  * GenericMapLibreMapWrapper：每次切源/切图层都重新武装 Idle
- * 超时（高德 10 秒、谷歌慢源 25 秒，见 AmapMapStyle.loadTimeoutMs，
+ * 超时（高德 10 秒、谷歌慢源 45 秒，见 AmapMapStyle.loadTimeoutMs，
  * 加载中只显示加载态，全部源真失败才报失败）。此前超时只武装一次
  * 且页面 isMapLoaded 首次 Idle 后
  * 永远为 true，切到备用源后备用源再挂死也不会继续切标准图、
@@ -96,14 +96,18 @@ class MapTileFallbackState internal constructor() {
     /**
      * 等 Idle 超时（本轮瓦片慢或失败）时由页面调用：还没切过
      * 备用源就立即切，卫星备用源也超时就落标准图，标准图也
-     * 超时才报失败。Wrapper 只在本轮上限（谷歌 25 秒、高德
+     * 超时才报失败。Wrapper 只在本轮上限（谷歌 45 秒、高德
      * 10 秒）内没等到 Idle 时才
      * 回调，故这里不再用页面 isMapLoaded 拦截——那会让首次
      * 加载成功后所有后续切源的超时都被吞掉。
      *
+     * 谷歌源探活先失败也不切源/不报失败（见
+     * [onProbeDeferredToLoadTimeout]），等满本超时才切备用。
+     *
      * @return true 表示当前源探活已通、按已加载处理（页面据此
      * 置 mapLoaded，相机定位不再干等 Idle）；false 表示已切源
-     * 或已报失败，继续等下一轮。
+     * 或已报失败，继续等下一轮。失败只在这里（全部源都等满
+     * 加载超时）置位，探活失败本身永不报加载失败。
      */
     fun onLoadTimeout(timeoutMs: Long = loadTimeoutMs()): Boolean {
         if (failed) return false
@@ -164,6 +168,19 @@ class MapTileFallbackState internal constructor() {
                 statusText = "已自动切换标准图。"
             !text.contains("已自动切换标准图") -> statusText = null
         }
+    }
+
+    /**
+     * 探活失败但地图还在加载（尤其谷歌慢源：探活单瓦片超时
+     * 不等于整图加载失败，瓦片可能正在陆续出来）：只显示
+     * 加载态，不切源、不置失败，等加载超时链（onLoadTimeout）
+     * 逐源等满后才判定真失败。
+     */
+    fun onProbeDeferredToLoadTimeout(layer: MapLayer, source: TileSource) {
+        if (failed) return
+        failureReason = null
+        statusText = "正在加载" + AmapMapStyle.sourceLabel(layer, source) +
+            "，网络较慢时请稍候…"
     }
 
     /** 点重试前调用：下一次探活从首选源重新试。 */
@@ -235,6 +252,15 @@ fun rememberMapTileFallback(
             }
             reasons += first
             if (stale()) return@LaunchedEffect
+            // 谷歌慢源探活失败≠加载失败：瓦片可能还在加载，
+            // 只显示加载态等满 45 秒加载超时再切备用，不提前
+            // 切源、不提示失败（2026-12-16 真机反馈）。
+            if (AmapMapStyle.isGoogle(requestedLayer, firstSource)) {
+                state.onProbeDeferredToLoadTimeout(
+                    requestedLayer, firstSource,
+                )
+                return@LaunchedEffect
+            }
 
             val secondSource = firstSource.other()
             // 自动切备源期间只显示加载态，备源通了不误报失败原因。
@@ -247,10 +273,10 @@ fun rememberMapTileFallback(
                 state.source = secondSource
                 state.markProbeVerified(requestedLayer, secondSource)
                 state.failureReason = first
-                state.statusText =
-                    AmapMapStyle.sourceLabel(requestedLayer, firstSource) +
-                        "加载较慢，已自动切换" +
-                        AmapMapStyle.sourceLabel(requestedLayer, secondSource) + "。"
+                // 切源加载中只显示加载态，不提示失败/连不上。
+                state.statusText = "正在加载" +
+                    AmapMapStyle.sourceLabel(requestedLayer, secondSource) +
+                    "，请稍候…"
                 return@LaunchedEffect
             }
             reasons += second
@@ -267,7 +293,7 @@ fun rememberMapTileFallback(
                         state.source = candidate
                         state.markProbeVerified(MapLayer.STANDARD, candidate)
                         state.failureReason = reasons.joinToString("；")
-                        state.statusText = "卫星图暂时连不上，已自动切换标准图。"
+                        state.statusText = "正在自动切换标准图加载，请稍候…"
                         return@LaunchedEffect
                     }
                     reasons += standardReason
@@ -275,11 +301,13 @@ fun rememberMapTileFallback(
                 }
             }
 
-            // 置失败前再确认本轮没已加载：地图已显示时绝不误报。
+            // 探活全失败也不直接报加载失败：地图瓦片可能还在
+            // 加载，只显示加载态，等加载超时链逐源等满（真全
+            // 失败）才由 onLoadTimeout 置失败卡。
             if (stale()) return@LaunchedEffect
-            state.failed = true
-            state.failureReason = reasons.joinToString("；")
-            state.statusText = "地图还没加载出来：" + state.failureReason + "。"
+            state.onProbeDeferredToLoadTimeout(
+                state.effectiveLayer, state.source,
+            )
         } finally {
             slowHint.cancel()
         }
@@ -300,7 +328,7 @@ private suspend fun trafficStatusOrNull(
     return if (reason == null) {
         null
     } else {
-        "路况层暂时连不上（" + reason + "），已先显示标准底图。"
+        "正在显示标准底图，路况层加载中（" + reason + "）。"
     }
 }
 

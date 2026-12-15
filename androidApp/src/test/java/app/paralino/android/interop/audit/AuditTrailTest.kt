@@ -58,13 +58,13 @@ class AuditTrailTest {
             id = "2", timestamp = 1_005_000L,
             contentRef = "IMG_1.jpg · 编号尾号abc123",
             detail = "vault.save id=photo-1",
-            peerAccountMasked = "手机号尾号8000",
+            peerAccountMasked = "手机号 ****8000",
             source = "relay",
         )
         val merged = mergeAuditDisplay(listOf(local), listOf(relay))
         assertEquals(1, merged.size)
         // 保留信息更全的一条（带脱敏账号）。
-        assertEquals("手机号尾号8000", merged[0].peerAccountMasked)
+        assertEquals("手机号 ****8000", merged[0].peerAccountMasked)
     }
 
     @Test fun mergeKeepsDistinctSaves() {
@@ -83,6 +83,31 @@ class AuditTrailTest {
             emptyList(),
         )
         assertEquals(3, merged.size)
+    }
+
+    @Test fun accountMaskedSanitizeKeepsMaskedMasksFull() {
+        assertEquals(
+            "手机号 ****9023",
+            AuditTrail.sanitizeAccountMasked("手机号 ****9023"),
+        )
+        assertEquals(
+            "手机号 ****9023",
+            AuditTrail.sanitizeAccountMasked("手机号尾号9023"),
+        )
+        assertEquals(
+            "邮箱 a***@qq.com",
+            AuditTrail.sanitizeAccountMasked("a***@qq.com"),
+        )
+        // 完整标识绝不原样上屏。
+        assertEquals(
+            "手机号 ****8000",
+            AuditTrail.sanitizeAccountMasked("13800138000"),
+        )
+        assertEquals(
+            "邮箱 a***@qq.com",
+            AuditTrail.sanitizeAccountMasked("abc@qq.com"),
+        )
+        assertEquals("", AuditTrail.sanitizeAccountMasked("随便写"))
     }
 
     @Test fun scopeTitlesCoverRelayExtensions() {

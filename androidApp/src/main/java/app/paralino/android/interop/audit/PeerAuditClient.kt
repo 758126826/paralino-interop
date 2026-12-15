@@ -110,8 +110,9 @@ class PeerAuditClient(context: Context) {
                 peerDeviceId = obj.string("actorDeviceId") ?: "",
                 peerAccountId = obj.string("actorAccountId") ?: "",
                 peerDisplayName = obj.string("actorDisplayName") ?: "",
-                peerAccountMasked =
-                obj.string("actorAccountMasked") ?: "",
+                peerAccountMasked = AuditTrail.sanitizeAccountMasked(
+                    obj.string("actorAccountMasked") ?: "",
+                ),
                 scopeWire = obj.string("scope") ?: return@mapNotNull null,
                 action = action,
                 result = AuditTrail.sanitizeResult(

@@ -182,6 +182,9 @@ fun OwnMapScreen(
                     marker.altitudeM,
                     marker.capturedAtMs,
                     marker.accuracyMeters,
+                    marker.speedAccuracyMps,
+                    marker.lat,
+                    marker.lng,
                 )
                 lastClassifiedAtMs[marker.deviceId] = marker.capturedAtMs
             }
@@ -193,6 +196,24 @@ fun OwnMapScreen(
         lastClassifiedAtMs.keys.retainAll(aliveIds)
         motionStatesHolder.value = next
         next
+    }
+    // 静止标记吸附：判定静止时显示坐标钉住锚点，漂移不乱飘；
+    // 移动/位移超半径自动跟随（见 stabilizePeerMarker）。
+    val markerAnchors = remember {
+        mutableMapOf<String, Pair<Double, Double>>()
+    }
+    val displayPeerMarkers = remember(effectivePeerMarkers, motionStates) {
+        val alive = effectivePeerMarkers.map { it.deviceId }.toSet()
+        markerAnchors.keys.retainAll(alive)
+        effectivePeerMarkers.map { marker ->
+            val still = motionStates[marker.deviceId]?.transport ==
+                app.paralino.android.interop.presence.TransportMode.STILL
+            val (display, newAnchor) = stabilizePeerMarker(
+                markerAnchors[marker.deviceId], marker, still,
+            )
+            markerAnchors[marker.deviceId] = newAnchor
+            display
+        }
     }
     val context = LocalContext.current
     var myLocation by remember { mutableStateOf<LatLng?>(null) }
@@ -239,7 +260,7 @@ fun OwnMapScreen(
         statusText = when (layer) {
             MapLayer.STANDARD -> "已切换到标准图。"
             MapLayer.SATELLITE -> "已切换到高德卫星图。"
-            MapLayer.GOOGLE_SATELLITE -> "已切换到谷歌卫星图（加载较慢，失败会自动切回高德卫星）。"
+            MapLayer.GOOGLE_SATELLITE -> "正在加载谷歌卫星图，请稍候…"
             MapLayer.TRAFFIC -> "已切换到路况图：绿畅通、黄缓行、红拥堵、深红严重拥堵；" +
                 "再点一次「路况」可刷新。"
         }
@@ -459,7 +480,7 @@ fun OwnMapScreen(
             // 对方位置标记（同意后回传）：精度圈 + 小人物标记
             // （第三十阶段 B，姿态/状态小字见 PersonPresenceMarker），
             // 坐标在此转 GCJ-02。key 按设备固定，动画帧与图层不串位。
-            effectivePeerMarkers.forEach { marker ->
+            displayPeerMarkers.forEach { marker ->
                 key(marker.markerId) {
                     val accuracy = marker.accuracyMeters ?: 0f
                     val motionState = motionStates[marker.deviceId]
@@ -510,8 +531,8 @@ fun OwnMapScreen(
     // 对方位置到达后把相机移到对方标记（每台设备只自动移一次，
     // 之后用户可自由拖动，不被 5 秒一报的位置拽走视角）。
     var peerCameraMovedFor by remember { mutableStateOf<String?>(null) }
-    androidx.compose.runtime.LaunchedEffect(effectivePeerMarkers, mapLoaded) {
-        val marker = effectivePeerMarkers.firstOrNull() ?: return@LaunchedEffect
+    androidx.compose.runtime.LaunchedEffect(displayPeerMarkers, mapLoaded) {
+        val marker = displayPeerMarkers.firstOrNull() ?: return@LaunchedEffect
         if (!mapLoaded || peerCameraMovedFor == marker.markerId) {
             return@LaunchedEffect
         }
@@ -676,7 +697,7 @@ fun OwnMapScreen(
             Column(modifier = Modifier.padding(14.dp)) {
                 // 底部状态卡：每位家人一行「名字 · 状态 · 速度 · x 秒前」，
                 // 与小人物下方小字互为备份（小字看不清时看这里）。
-                effectivePeerMarkers.forEach { marker ->
+                displayPeerMarkers.forEach { marker ->
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         ContactAvatar(
                             displayName = marker.title,
@@ -750,7 +771,7 @@ fun OwnMapScreen(
                     Spacer(Modifier.height(6.dp))
                 }
                 // 点击小人物时 statusText 与上面状态行相同，不重复显示。
-                val peerLines = effectivePeerMarkers.map {
+                val peerLines = displayPeerMarkers.map {
                     peerStatusText(it, motionStates[it.deviceId])
                 }
                 if (statusText.isNotBlank() && statusText !in peerLines) {
@@ -760,7 +781,7 @@ fun OwnMapScreen(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
                     Spacer(Modifier.height(12.dp))
-                } else if (effectivePeerMarkers.isNotEmpty()) {
+                } else if (displayPeerMarkers.isNotEmpty()) {
                     Spacer(Modifier.height(6.dp))
                 }
                 Button(

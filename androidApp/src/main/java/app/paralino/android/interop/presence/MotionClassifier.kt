@@ -2,6 +2,11 @@ package app.paralino.android.interop.presence
 
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.asin
+import kotlin.math.cos
+import kotlin.math.pow
+import kotlin.math.sin
+import kotlin.math.sqrt
 import kotlin.math.roundToInt
 
 /**
@@ -11,13 +16,16 @@ import kotlin.math.roundToInt
  * 时间和水平精度喂进来，拿回 [MotionState] 直接展示。阈值、
  * 迟滞、持续确认和误判边界见同目录 PRESENCE.md。
  *
- * 水平判定按速度分档（公里每小时）：小于 1 静止，1 至 7 走路，
- * 7 至 16 跑步，16 至 35 骑车，35 至 180 坐车，180 至 350
- * 高铁，大于 350 飞机。候选档位必须持续一段时间才切换
- * （静止、走路、跑步、骑车 10 秒，坐车 15 秒，高铁、飞机
- * 30 秒），且跨档有百分之十迟滞，防临界速度来回跳。
- * 速度缺失、为负、非有限值，或精度大于 100 米时，本次样本
- * 不参与水平判定，保持上一次档位（从未判定过则为未知）。
+ * 水平判定按速度分档（公里每小时）：小于 2.5 静止，2.5 至 7
+ * 走路，7 至 16 跑步，16 至 35 骑车，35 至 180 坐车，180 至
+ * 350 高铁，大于 350 飞机。室内 GPS 静止漂移常报 1–2 公里
+ * 每小时，旧 1 公里每小时门槛会把静止误判走路，故静止死区
+ * 放宽到 2.5；候选档位必须持续确认才切换（静止 5 秒、走路
+ * 15 秒、跑步/骑车 10 秒、坐车 15 秒、高铁/飞机 30 秒），
+ * 跨档有迟滞。低速样本先扣速度精度、再取最近样本中值；坐标
+ * 在精度半径内停留 15 秒以上直接认定静止（漂移速度不算数）。
+ * 精度大于 65 米的低速样本不参与水平判定（保持上次档位），
+ * 大于 100 米连海拔也不参与。
  *
  * 垂直判定看最近 60 秒海拔窗口：窗口跨度至少 20 秒，头尾
  * 平均海拔差至少 4 米，升降率在每秒 0.06 至 0.6 米之间且
@@ -37,6 +45,10 @@ class MotionClassifier {
     private var lastSampleMs: Long? = null
     private var currentVertical: VerticalMode = VerticalMode.NONE
 
+    private val recentSpeedsKmh = ArrayDeque<Float>()
+    private var anchorLat: Double? = null
+    private var anchorLng: Double? = null
+    private var anchorSinceMs: Long = 0L
     private val altitudeWindow = ArrayDeque<AltitudeSample>()
     private var lastAcceptedAltitude: AltitudeSample? = null
     private val jumpSamples = mutableListOf<AltitudeSample>()
@@ -48,8 +60,9 @@ class MotionClassifier {
      *
      * [speedMps] 速度（米每秒），缺失传 null；[altitudeM] 海拔
      * （米），缺失传 null；[capturedAtMs] 样本采集时间（毫秒，
-     * 同一条流内应单调递增）；[accuracyM] 水平精度（米），
-     * 不知道传 null，精度大于 100 米的样本整体不参与判定。
+     * 同一条流内应单调递增）；[accuracyM] 水平精度（米）；
+     * [speedAccuracyMps] 速度精度（米每秒，系统估计误差）；
+     * [lat]/[lng] WGS-84 坐标，用于静止锚点判定。
      */
     @Synchronized
     fun update(
@@ -57,22 +70,43 @@ class MotionClassifier {
         altitudeM: Double?,
         capturedAtMs: Long,
         accuracyM: Float? = null,
+        speedAccuracyMps: Float? = null,
+        lat: Double? = null,
+        lng: Double? = null,
     ): MotionState {
         handleClockRollback(capturedAtMs)
         lastSampleMs = capturedAtMs
 
         val accuracyUsable = accuracyM == null ||
             (accuracyM.isFinite() && accuracyM >= 0f && accuracyM <= MAX_ACCURACY_M)
-        val speedKmh = if (
-            accuracyUsable && speedMps != null && speedMps.isFinite() && speedMps >= 0f
+        // 低速 + 精度差 = 漂移不可信：保持上次档位，不误判移动；
+        // 高速（坐车以上）精度差也成立，不被精度门槛吞掉。
+        val rawSpeedKmh = if (
+            speedMps != null && speedMps.isFinite() && speedMps >= 0f
         ) {
-            speedMps * MPS_TO_KMH
+            // 先扣一倍速度精度：速度落在误差内按接近 0 处理。
+            val uncertainty = speedAccuracyMps
+                ?.takeIf { it.isFinite() && it > 0f } ?: 0f
+            (speedMps - uncertainty).coerceAtLeast(0f) * MPS_TO_KMH
         } else {
             null
         }
+        val poorAccuracy = accuracyM != null &&
+            (!accuracyM.isFinite() || accuracyM < 0f ||
+                accuracyM > MAX_LOW_SPEED_ACCURACY_M)
+        val speedKmh = rawSpeedKmh?.takeIf {
+            !poorAccuracy || it >= VEHICLE_MIN_KMH
+        }
 
-        if (speedKmh != null) {
-            updateTransport(speedKmh, capturedAtMs)
+        val anchoredStill = updateAnchor(
+            lat, lng, capturedAtMs, accuracyM, rawSpeedKmh,
+        )
+        if (anchoredStill) {
+            current = TransportMode.STILL
+            candidate = null
+            if (speedKmh != null) lastValidSpeedMs = capturedAtMs
+        } else if (speedKmh != null) {
+            updateTransport(smoothedSpeedKmh(speedKmh, capturedAtMs), capturedAtMs)
             lastValidSpeedMs = capturedAtMs
         } else {
             expireCandidate(capturedAtMs)
@@ -101,6 +135,10 @@ class MotionClassifier {
         lastValidSpeedMs = null
         lastSampleMs = null
         currentVertical = VerticalMode.NONE
+        recentSpeedsKmh.clear()
+        anchorLat = null
+        anchorLng = null
+        anchorSinceMs = 0L
         altitudeWindow.clear()
         lastAcceptedAltitude = null
         jumpSamples.clear()
@@ -113,10 +151,88 @@ class MotionClassifier {
         if (capturedAtMs < last) {
             candidate = null
             currentVertical = VerticalMode.NONE
+            recentSpeedsKmh.clear()
+            anchorLat = null
+            anchorLng = null
             altitudeWindow.clear()
             lastAcceptedAltitude = null
             jumpSamples.clear()
         }
+    }
+
+    // 最近低速样本中值：单点漂移尖峰不推进走路候选；高速不平滑，
+    // 坐车/高铁切换不被中值拖慢。样本间隔太久清空重来。
+    private fun smoothedSpeedKmh(speedKmh: Float, capturedAtMs: Long): Float {
+        val lastValid = lastValidSpeedMs
+        if (lastValid != null && capturedAtMs - lastValid > MAX_SAMPLE_GAP_MS) {
+            recentSpeedsKmh.clear()
+        }
+        recentSpeedsKmh.addLast(speedKmh)
+        while (recentSpeedsKmh.size > SPEED_MEDIAN_WINDOW) {
+            recentSpeedsKmh.removeFirst()
+        }
+        if (speedKmh >= VEHICLE_MIN_KMH) return speedKmh
+        val sorted = recentSpeedsKmh.sorted()
+        return sorted[sorted.size / 2]
+    }
+
+    /**
+     * 静止锚点：坐标持续停留在精度半径内（15–50 米）满 15 秒，
+     * 且报速低于跑步档，认定静止——室内漂移的坐标只在圈内打转，
+     * 报速再高也不算移动。位移超出半径+20 米则重置锚点放行
+     * 速度判定（真走出去不会被锚点钉住）。
+     */
+    private fun updateAnchor(
+        lat: Double?,
+        lng: Double?,
+        capturedAtMs: Long,
+        accuracyM: Float?,
+        rawSpeedKmh: Float?,
+    ): Boolean {
+        if (lat == null || lng == null || !lat.isFinite() || !lng.isFinite() ||
+            lat !in -90.0..90.0 || lng !in -180.0..180.0
+        ) {
+            return false
+        }
+        val aLat = anchorLat
+        val aLng = anchorLng
+        if (aLat == null || aLng == null) {
+            anchorLat = lat
+            anchorLng = lng
+            anchorSinceMs = capturedAtMs
+            return false
+        }
+        val radiusM = (accuracyM?.takeIf { it.isFinite() && it > 0f }
+            ?: DEFAULT_ANCHOR_RADIUS_M)
+            .coerceIn(MIN_ANCHOR_RADIUS_M, MAX_ANCHOR_RADIUS_M)
+        val displacementM = haversineMeters(aLat, aLng, lat, lng)
+        if (displacementM > radiusM + ANCHOR_ESCAPE_MARGIN_M) {
+            anchorLat = lat
+            anchorLng = lng
+            anchorSinceMs = capturedAtMs
+            return false
+        }
+        if (displacementM <= radiusM &&
+            capturedAtMs - anchorSinceMs >= ANCHOR_STILL_MS &&
+            (rawSpeedKmh == null || rawSpeedKmh < RUN_MIN_KMH)
+        ) {
+            // 锚点缓慢跟随更好定位，避免长期钉在旧漂移点。
+            anchorLat = aLat + (lat - aLat) * ANCHOR_FOLLOW_RATIO
+            anchorLng = aLng + (lng - aLng) * ANCHOR_FOLLOW_RATIO
+            return true
+        }
+        return false
+    }
+
+    private fun haversineMeters(
+        lat1: Double, lng1: Double, lat2: Double, lng2: Double,
+    ): Double {
+        val dLat = Math.toRadians(lat2 - lat1)
+        val dLng = Math.toRadians(lng2 - lng1)
+        val a = sin(dLat / 2).pow(2) +
+            cos(Math.toRadians(lat1)) * cos(Math.toRadians(lat2)) *
+            sin(dLng / 2).pow(2)
+        return 2 * EARTH_RADIUS_M * asin(sqrt(a).coerceAtMost(1.0))
     }
 
     private fun updateTransport(speedKmh: Float, capturedAtMs: Long) {
@@ -162,7 +278,7 @@ class MotionClassifier {
     }
 
     private fun rawClassify(speedKmh: Float): TransportMode = when {
-        speedKmh < 1f -> TransportMode.STILL
+        speedKmh < STILL_MAX_KMH -> TransportMode.STILL
         speedKmh < 7f -> TransportMode.WALK
         speedKmh < 16f -> TransportMode.RUN
         speedKmh < 35f -> TransportMode.BIKE
@@ -173,7 +289,7 @@ class MotionClassifier {
 
     private fun lowerBoundKmh(mode: TransportMode): Float = when (mode) {
         TransportMode.STILL -> 0f
-        TransportMode.WALK -> 1f
+        TransportMode.WALK -> STILL_MAX_KMH
         TransportMode.RUN -> 7f
         TransportMode.BIKE -> 16f
         TransportMode.CAR -> 35f
@@ -183,7 +299,7 @@ class MotionClassifier {
     }
 
     private fun upperBoundKmh(mode: TransportMode): Float = when (mode) {
-        TransportMode.STILL -> 1f
+        TransportMode.STILL -> STILL_MAX_KMH
         TransportMode.WALK -> 7f
         TransportMode.RUN -> 16f
         TransportMode.BIKE -> 35f
@@ -194,8 +310,9 @@ class MotionClassifier {
     }
 
     private fun requiredDurationMs(mode: TransportMode): Long = when (mode) {
-        TransportMode.STILL,
-        TransportMode.WALK,
+        // 静止快速落稳，走路要持续更久才脱离静止（防漂移误判）。
+        TransportMode.STILL -> 5_000L
+        TransportMode.WALK -> 15_000L
         TransportMode.RUN,
         TransportMode.BIKE -> 10_000L
         TransportMode.CAR -> 15_000L
@@ -363,6 +480,18 @@ class MotionClassifier {
     private companion object {
         const val MPS_TO_KMH = 3.6f
         const val MAX_ACCURACY_M = 100f
+        const val STILL_MAX_KMH = 2.5f
+        const val RUN_MIN_KMH = 7f
+        const val VEHICLE_MIN_KMH = 35f
+        const val MAX_LOW_SPEED_ACCURACY_M = 65f
+        const val SPEED_MEDIAN_WINDOW = 5
+        const val DEFAULT_ANCHOR_RADIUS_M = 25f
+        const val MIN_ANCHOR_RADIUS_M = 15f
+        const val MAX_ANCHOR_RADIUS_M = 50f
+        const val ANCHOR_ESCAPE_MARGIN_M = 20.0
+        const val ANCHOR_STILL_MS = 15_000L
+        const val ANCHOR_FOLLOW_RATIO = 0.1
+        const val EARTH_RADIUS_M = 6_371_000.0
         const val HYSTERESIS_UP = 1.1f
         const val HYSTERESIS_DOWN = 0.9f
         const val MAX_SAMPLE_GAP_MS = 30_000L

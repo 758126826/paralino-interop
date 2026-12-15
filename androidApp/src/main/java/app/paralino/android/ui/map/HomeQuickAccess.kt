@@ -229,6 +229,7 @@ internal data class PeerCurrentStatusInput(
     val authorizedScopes: Set<ConsentScope> = emptySet(),
     val altitudeMeters: Double? = null,
     val speedMps: Float? = null,
+    val speedAccuracyMps: Float? = null,
     val accuracyMeters: Float? = null,
     val locationCapturedAtMs: Long = 0L,
     val brand: String = "",
@@ -340,10 +341,11 @@ internal fun peerBrandLabel(brand: String, manufacturer: String): String? {
  * 由一份已门禁的输入算「对方当前状态」（纯逻辑，可单测）。
  *
  * 推测口径（保守、明示）：速度分档与 MotionClassifier 一致
- * （<1 静止、1–7 走路、7–16 跑步、16–35 骑车、35–180
- * 坐车、180–350 高铁、>350 飞机，km/h），但这里只有
- * 单点速度、没有持续确认，所以只说「推测可能…」并写明
- * 依据；精度 >100 米的速度不参与判定（与分类器一致）。
+ * （<2.5 静止、2.5–7 走路、7–16 跑步、16–35 骑车、35–180
+ * 坐车、180–350 高铁、>350 飞机，km/h；2.5 以下多为室内
+ * GPS 静止漂移），但这里只有单点速度、没有持续确认，所以
+ * 只说「推测可能…」并写明依据；先扣速度精度，定位精度
+ * >65 米的低速不参与判定（高速除外，与分类器一致）。
  * 静止时结合新鲜的屏幕/充电/前台应用推测用机状态，只推测
  * 手机状态、不推测睡觉等人的私密状态。位置过期时海拔只
  * 作最后已知值明示、移动与推测不拿旧数据冒充当前。
@@ -420,15 +422,23 @@ internal fun peerCurrentStatus(
     // ---- 移动/静止（新鲜位置 + 可用速度才判断） ----
     val speedKmh = input.speedMps
         ?.takeIf { it.isFinite() && it >= 0f }
-        ?.let { it * 3.6f }
-    val movementKnown = locationFresh && speedKmh != null && !poorAccuracy
-    val isMoving = if (movementKnown) speedKmh!! >= 1f else null
+        ?.let { raw ->
+            val uncertainty = input.speedAccuracyMps
+                ?.takeIf { it.isFinite() && it > 0f } ?: 0f
+            (raw - uncertainty).coerceAtLeast(0f) * 3.6f
+        }
+    val movementPoorAccuracy = input.accuracyMeters
+        ?.let { !it.isFinite() || it > 65f } == true &&
+        (speedKmh == null || speedKmh < 35f)
+    val movementKnown = locationFresh && speedKmh != null &&
+        !movementPoorAccuracy
+    val isMoving = if (movementKnown) speedKmh!! >= 2.5f else null
     val movementText = when {
         !locationAuthorized -> "暂未同意查看位置，无法判断"
         !locationFresh && locationAge != null ->
             "位置数据已过期（$locationAge），无法判断当前移动/静止"
         !locationFresh -> "暂无新鲜位置数据，无法判断"
-        poorAccuracy -> "定位精度较差，无法判断移动/静止"
+        movementPoorAccuracy -> "定位精度较差，无法判断移动/静止"
         speedKmh == null -> "暂无速度数据，无法判断移动/静止"
         isMoving == true ->
             "移动中（速度约 ${"%.1f".format(speedKmh)} km/h）"
@@ -462,7 +472,7 @@ internal fun peerCurrentStatus(
                 guess = "推测：可能在跑步"
                 basis = "根据速度约 ${"%.1f".format(speed)} km/h 推测，不是确定"
             }
-            speed >= 1f -> {
+            speed >= 2.5f -> {
                 guess = "推测：可能在走路"
                 basis = "根据速度约 ${"%.1f".format(speed)} km/h 推测，不是确定"
             }
@@ -600,6 +610,7 @@ internal fun peerCurrentStatuses(
                     authorizedScopes = sessions.map { it.scope }.toSet(),
                     altitudeMeters = location?.altitudeMeters,
                     speedMps = location?.speedMps,
+                    speedAccuracyMps = location?.speedAccuracyMps,
                     accuracyMeters = location?.accuracyMeters,
                     locationCapturedAtMs = location?.capturedAtMs ?: 0L,
                     brand = device?.brand.orEmpty(),

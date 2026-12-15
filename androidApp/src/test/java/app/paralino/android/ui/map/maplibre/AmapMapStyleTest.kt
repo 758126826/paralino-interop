@@ -158,17 +158,17 @@ class AmapMapStyleTest {
     }
 
     @Test fun googleProbeTimeoutIsRelaxed() {
-        // 谷歌镜像单瓦片实测可达数秒，探活放宽到 12 秒防误判；
+        // 谷歌镜像单瓦片实测可达数秒，探活放宽到 20 秒防误判；
         // 高德源保持 6 秒，死源尽快切备用。
         assertEquals(
-            12_000L,
+            20_000L,
             AmapMapStyle.probeTimeoutMs(
                 MapLayer.GOOGLE_SATELLITE,
                 TileSource.PRIMARY,
             ),
         )
         assertEquals(
-            12_000L,
+            20_000L,
             AmapMapStyle.probeTimeoutMs(MapLayer.SATELLITE, TileSource.BACKUP),
         )
         assertEquals(
@@ -182,17 +182,17 @@ class AmapMapStyleTest {
     }
 
     @Test fun googleLoadTimeoutExceedsProbeTimeout() {
-        // 谷歌慢源：Idle 上限 25 秒必须大于探活 12 秒，加载中
+        // 谷歌慢源：Idle 上限 45 秒必须大于探活 20 秒，加载中
         // 不提前超时误报失败；高德源保持 10 秒尽快切备用。
         assertEquals(
-            25_000L,
+            45_000L,
             AmapMapStyle.loadTimeoutMs(
                 MapLayer.GOOGLE_SATELLITE,
                 TileSource.PRIMARY,
             ),
         )
         assertEquals(
-            25_000L,
+            45_000L,
             AmapMapStyle.loadTimeoutMs(MapLayer.SATELLITE, TileSource.BACKUP),
         )
         assertEquals(

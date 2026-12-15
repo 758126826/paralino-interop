@@ -40,7 +40,7 @@ class MapTileProbeTest {
     }
 
     @Test fun googleTimeoutSwitchShowsLoadingNotFailure() {
-        // 谷歌源 25 秒仍未 Idle 才切备源，切源期间只显示加载态，
+        // 谷歌源 45 秒仍未 Idle 才切备源，切源期间只显示加载态，
         // 不报「连接失败/还没加载出来」；真失败原因只进 failureReason。
         val state = MapTileFallbackState()
         state.effectiveLayer = MapLayer.GOOGLE_SATELLITE
@@ -53,7 +53,25 @@ class MapTileProbeTest {
         assertEquals(TileSource.BACKUP, state.source)
         assertTrue(state.statusText!!.contains("正在自动切换高德卫星图加载"))
         assertFalse(state.statusText!!.contains("失败"))
-        assertTrue(state.failureReason!!.contains("25 秒"))
+        assertTrue(state.failureReason!!.contains("45 秒"))
+    }
+
+    @Test fun googleProbeFailureWhileLoadingShowsLoadingNotFailure() {
+        // 谷歌探活先失败、瓦片还在加载：只显示加载态，
+        // 不置失败、不切源，等加载超时链判定。
+        val state = MapTileFallbackState()
+        state.effectiveLayer = MapLayer.GOOGLE_SATELLITE
+        state.source = TileSource.PRIMARY
+
+        state.onProbeDeferredToLoadTimeout(
+            MapLayer.GOOGLE_SATELLITE, TileSource.PRIMARY,
+        )
+
+        assertFalse(state.failed)
+        assertEquals(TileSource.PRIMARY, state.source)
+        assertTrue(state.statusText!!.contains("正在加载谷歌卫星图"))
+        assertFalse(state.statusText!!.contains("失败"))
+        assertNull(state.failureReason)
     }
 
     @Test fun lateIdleClearsFailure() {

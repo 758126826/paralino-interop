@@ -122,7 +122,8 @@ object AmapMapStyle {
         }
 
     // 该图层/源是否走谷歌镜像（探活超时口径）。
-    private fun isGoogle(layer: MapLayer, source: TileSource): Boolean =
+    /** 该图层/源是否走谷歌镜像（探活/加载口径共用）。 */
+    fun isGoogle(layer: MapLayer, source: TileSource): Boolean =
         (layer == MapLayer.SATELLITE && source == TileSource.BACKUP) ||
             (layer == MapLayer.GOOGLE_SATELLITE && source == TileSource.PRIMARY)
 
@@ -265,21 +266,21 @@ object AmapMapStyle {
         }
 
     /**
-     * 探活总超时：谷歌镜像单瓦片实测可达数秒，放宽到 12 秒防误判；
-     * 高德源 6 秒足够，死源能尽快切备用。
+     * 探活总超时：谷歌镜像单瓦片实测可达数秒且波动大，放宽到
+     * 20 秒防把慢加载误判成连不上；高德源 6 秒足够。
      */
     fun probeTimeoutMs(layer: MapLayer, source: TileSource): Long =
-        if (isGoogle(layer, source)) 12_000L else 6_000L
+        if (isGoogle(layer, source)) 20_000L else 6_000L
 
     /**
      * 等地图 Idle 的上限（GenericMapLibreMapWrapper 超时回调口径）：
-     * 谷歌镜像瓦片慢，探活本身就放宽到 12 秒，Idle 上限必须明显
-     * 大于探活超时（25 秒），否则探活还没返回、瓦片还在加载就先
-     * 触发超时切源/报失败，慢加载被误报成加载失败。高德源保持
-     * 10 秒，死源仍能较快切备用。
+     * 谷歌镜像瓦片慢，探活放宽到 20 秒，Idle 上限必须明显大于
+     * 探活超时（45 秒）：瓦片还在陆续加载时只显示加载态，绝不
+     * 提前切源/报加载失败；真等满 45 秒没 Idle 才切备用源。
+     * 高德源保持 10 秒，死源仍能较快切备用。
      */
     fun loadTimeoutMs(layer: MapLayer, source: TileSource): Long =
-        if (isGoogle(layer, source)) 25_000L else 10_000L
+        if (isGoogle(layer, source)) 45_000L else 10_000L
 
     /** 路况层探活瓦片（北京 z12，z6 以下路况瓦片 404 故不用低 zoom）。 */
     fun trafficProbeTileUrl(timestampMs: Long): String =

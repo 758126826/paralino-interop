@@ -128,6 +128,8 @@ data class PeerLocationData(
     val capturedAtMs: Long,
     val provider: String? = null,
     val speedMps: Float? = null,
+    /** 速度精度（米每秒）；静止判定扣误差防漂移误判，旧版不发。 */
+    val speedAccuracyMps: Float? = null,
     val bearingDeg: Float? = null,
     val altitudeMeters: Double? = null,
     val gender: String? = null,

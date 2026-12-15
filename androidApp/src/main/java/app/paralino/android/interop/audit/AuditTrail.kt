@@ -91,6 +91,28 @@ object AuditTrail {
             .trim()
             .take(maxLen)
 
+    /**
+     * 脱敏账号清洗：只认已掩码形（手机号 ****1234 / 邮箱
+     * a***@域名，旧「手机号尾号1234」归一）；完整手机号/邮箱
+     * 一律转掩码或丢弃，绝不原样上屏。
+     */
+    fun sanitizeAccountMasked(raw: String): String {
+        val v = raw.trim().take(80)
+        return when {
+            Regex("^手机号 \\*\\*\\*\\*\\d{4}$").matches(v) -> v
+            Regex("^手机号尾号\\d{4}$").matches(v) ->
+                "手机号 ****" + v.takeLast(4)
+            Regex("^邮箱 [A-Za-z0-9]\\*\\*\\*@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+                .matches(v) -> v
+            Regex("^[A-Za-z0-9]\\*\\*\\*@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+                .matches(v) -> "邮箱 $v"
+            Regex("^\\d{11}$").matches(v) -> "手机号 ****" + v.takeLast(4)
+            Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
+                .matches(v) -> "邮箱 ${v.first()}***@${v.substringAfter('@')}"
+            else -> ""
+        }
+    }
+
     /** 功能中文名：互通 scope 用线缆名映射，中继扩展类一并覆盖。 */
     fun scopeTitle(scopeWire: String): String = when (scopeWire) {
         ConsentScope.ALBUM_READ.wireName -> "相册"
@@ -193,7 +215,7 @@ fun AuditEntry.toDisplay(): AuditDisplayEntry = AuditDisplayEntry(
     id = id,
     timestamp = timestamp,
     peerDeviceId = peerDeviceId,
-    peerAccountMasked = peerAccountMasked,
+    peerAccountMasked = AuditTrail.sanitizeAccountMasked(peerAccountMasked),
     scopeWire = scope.wireName,
     action = action,
     result = AuditTrail.sanitizeResult(result, action, detail),
@@ -264,9 +286,20 @@ fun mergeAuditDisplay(
             absorbedCrossSource.add(false)
         } else {
             if (crossSourceOnly) absorbedCrossSource[dupIndex] = true
-            if (entry.richness() > merged[dupIndex].richness()) {
-                merged[dupIndex] = entry
-            }
+            // 双份合并字段互补：本机条目胜出也不能丢中继条目的
+            // 脱敏账号/昵称，反之亦然。
+            val kept = merged[dupIndex]
+            val base = if (entry.richness() > kept.richness()) entry else kept
+            val other = if (base === entry) kept else entry
+            merged[dupIndex] = base.copy(
+                peerAccountId = base.peerAccountId.ifBlank { other.peerAccountId },
+                peerDisplayName = base.peerDisplayName
+                    .ifBlank { other.peerDisplayName },
+                peerAccountMasked = base.peerAccountMasked
+                    .ifBlank { other.peerAccountMasked },
+                contentRef = base.contentRef.ifBlank { other.contentRef },
+                detail = base.detail.ifBlank { other.detail },
+            )
         }
         if (merged.size >= limit) break
     }

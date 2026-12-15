@@ -32,11 +32,13 @@ const val DEVICE_STATUS_INTERVAL_MS = 15_000L
 const val MOTION_SIGNAL_MAX_AGE_MS = 120_000L
 
 /**
- * 静止判定上限（米/秒，约 1.8km/h）：低于此值算静止，
- * 容忍 GPS 静止漂移；与 presence/MotionClassifier 的
- * 静止口径（<1km/h）同量级，本处只做静止/移动二分。
+ * 静止判定上限（米/秒，约 2.5km/h）：低于此值算静止，
+ * 容忍室内 GPS 静止漂移（常报 1–2km/h）；与
+ * presence/MotionClassifier 静止口径一致，只做二分。
+ * 精度大于 65 米的低速样本不判移动（回未知），高速除外。
  */
-const val STILL_MAX_SPEED_MPS = 0.5f
+const val STILL_MAX_SPEED_MPS = 0.7f
+const val MOTION_MAX_LOW_SPEED_ACCURACY_M = 65f
 
 fun humanBytes(bytes: Long): String = when {
 bytes < 1024 -> "$bytes B"
@@ -130,6 +132,8 @@ object PeerStatusWire {
  */
 data class PeerMotionSignalInput(
     val speedMps: Float? = null,
+    val speedAccuracyMps: Float? = null,
+    val accuracyMeters: Float? = null,
     val altitudeMeters: Double? = null,
     val activityText: String = "",
     val capturedAtMs: Long = 0L,
@@ -169,12 +173,23 @@ object PeerMotionSignals {
         }
         val speed = input.speedMps?.takeIf {
             it.isFinite() && it >= 0f && it <= 300f
+        }?.let { raw ->
+            // 扣一倍速度精度：落在误差内的报速按接近 0。
+            val uncertainty = input.speedAccuracyMps
+                ?.takeIf { it.isFinite() && it > 0f } ?: 0f
+            (raw - uncertainty).coerceAtLeast(0f)
         }
+        val poorAccuracy = input.accuracyMeters?.let {
+            !it.isFinite() || it > ExtrasLimits.MOTION_MAX_LOW_SPEED_ACCURACY_M
+        } == true
         val altitude = input.altitudeMeters?.takeIf {
             it.isFinite() && it >= -500.0 && it <= 9_000.0
         }
         val state = when {
             speed == null -> PeerStatusWire.MOTION_UNKNOWN
+            // 精度差的低速多半是漂移：不判移动，也不冒充静止。
+            poorAccuracy && speed < 35f / 3.6f ->
+                PeerStatusWire.MOTION_UNKNOWN
             speed < ExtrasLimits.STILL_MAX_SPEED_MPS ->
                 PeerStatusWire.MOTION_STILL
             else -> PeerStatusWire.MOTION_MOVING

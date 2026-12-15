@@ -41,6 +41,7 @@ data class PeerMapMarker(
     val provider: String? = null,
     val gender: Gender = Gender.UNSPECIFIED,
     val speedMps: Float? = null,
+    val speedAccuracyMps: Float? = null,
     val altitudeM: Double? = null,
 ) {
     fun ageSeconds(nowMs: Long = System.currentTimeMillis()): Long =
@@ -68,5 +69,45 @@ fun PeerLocationData.toPeerMapMarker(): PeerMapMarker = PeerMapMarker(
     // 未知/缺失由 fromWire 回落 UNSPECIFIED，不猜测。
     gender = Gender.fromWire(gender),
     speedMps = speedMps,
+    speedAccuracyMps = speedAccuracyMps,
     altitudeM = altitudeMeters,
 )
+
+/**
+ * 静止标记吸附（纯函数）：判定静止且新坐标只在精度半径内
+ * 漂移时，显示坐标钉在锚点不动（时间/标题照常更新），防
+ * 小人物在地图上乱飘；位移超出半径+20 米或判定移动时跟随
+ * 新坐标。锚点由调用方按设备保存，返回（显示标记，新锚点）。
+ */
+fun stabilizePeerMarker(
+    anchor: Pair<Double, Double>?,
+    marker: PeerMapMarker,
+    isStill: Boolean,
+): Pair<PeerMapMarker, Pair<Double, Double>> {
+    val current = marker.lat to marker.lng
+    if (anchor == null || !isStill) return marker to current
+    val radiusM = (marker.accuracyMeters
+        ?.takeIf { it.isFinite() && it > 0f } ?: 25f)
+        .coerceIn(15f, 60f)
+    val displacementM = markerDistanceMeters(
+        anchor.first, anchor.second, marker.lat, marker.lng,
+    )
+    return if (displacementM <= radiusM + 20.0) {
+        marker.copy(lat = anchor.first, lng = anchor.second) to anchor
+    } else {
+        marker to current
+    }
+}
+
+private fun markerDistanceMeters(
+    lat1: Double, lng1: Double, lat2: Double, lng2: Double,
+): Double {
+    val dLat = Math.toRadians(lat2 - lat1)
+    val dLng = Math.toRadians(lng2 - lng1)
+    val a = kotlin.math.sin(dLat / 2).let { it * it } +
+        kotlin.math.cos(Math.toRadians(lat1)) *
+        kotlin.math.cos(Math.toRadians(lat2)) *
+        kotlin.math.sin(dLng / 2).let { it * it }
+    return 2 * 6_371_000.0 *
+        kotlin.math.asin(kotlin.math.sqrt(a).coerceAtMost(1.0))
+}

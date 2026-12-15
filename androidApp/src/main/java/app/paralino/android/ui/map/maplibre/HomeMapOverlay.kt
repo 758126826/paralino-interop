@@ -284,8 +284,7 @@ fun HomeMapLayerMenu(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "标准/卫星/路况为高德地图，谷歌为谷歌卫星图（加载较慢，" +
-                    "失败会自动切回高德卫星）。",
+                text = "标准/卫星/路况为高德地图，谷歌为谷歌卫星图（加载中请稍候）。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
             )

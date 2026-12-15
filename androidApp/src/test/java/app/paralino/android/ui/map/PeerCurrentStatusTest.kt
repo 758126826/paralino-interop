@@ -173,6 +173,29 @@ class PeerCurrentStatusTest {
         assertNull(noSpeed.behaviorGuessText)
     }
 
+    @Test fun indoorDriftSpeedJudgedStillNotMoving() {
+        // 静止漂移报速 0.5 m/s（1.8 km/h）：判静止不判移动。
+        val drift = peerCurrentStatus(
+            input(
+                scopes = setOf(ConsentScope.LOCATION_SHARE),
+                speedMps = 0.5f,
+            ),
+            now,
+        )
+        assertEquals(false, drift.isMoving)
+        assertTrue(drift.movementText.contains("静止"))
+        // 精度 80 米的低速不判移动（无法判断）。
+        val poor = peerCurrentStatus(
+            input(
+                scopes = setOf(ConsentScope.LOCATION_SHARE),
+                speedMps = 1.4f,
+                accuracyMeters = 80f,
+            ),
+            now,
+        )
+        assertNull(poor.isMoving)
+    }
+
     @Test fun brandLabelFallbacks() {
         assertEquals("小米 Xiaomi", peerBrandLabel("", "Xiaomi"))
         assertEquals("OPPO", peerBrandLabel("oppo", ""))

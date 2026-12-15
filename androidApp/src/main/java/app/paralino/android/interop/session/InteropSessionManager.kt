@@ -6106,6 +6106,11 @@ object InteropSessionManager {
             capturedAtMs = time,
             provider = provider,
             speedMps = if (hasSpeed()) speed else null,
+            speedAccuracyMps = if (hasSpeedAccuracy()) {
+                speedAccuracyMetersPerSecond
+            } else {
+                null
+            },
             bearingDeg = if (hasBearing()) bearing else null,
             altitudeMeters = if (hasAltitude()) altitude else null,
             gender = GenderStore(context()).load().wire,
@@ -8451,6 +8456,8 @@ object InteropSessionManager {
         if (shared != null) {
             return PeerMotionSignalInput(
                 speedMps = shared.speedMps,
+                speedAccuracyMps = shared.speedAccuracyMps,
+                accuracyMeters = shared.accuracyMeters,
                 altitudeMeters = shared.altitudeMeters,
                 capturedAtMs = shared.capturedAtMs,
             )
@@ -8466,6 +8473,16 @@ object InteropSessionManager {
         val lastKnown = lastKnownLocation(manager) ?: return null
         return PeerMotionSignalInput(
             speedMps = if (lastKnown.hasSpeed()) lastKnown.speed else null,
+            speedAccuracyMps = if (lastKnown.hasSpeedAccuracy()) {
+                lastKnown.speedAccuracyMetersPerSecond
+            } else {
+                null
+            },
+            accuracyMeters = if (lastKnown.hasAccuracy()) {
+                lastKnown.accuracy
+            } else {
+                null
+            },
             altitudeMeters = if (lastKnown.hasAltitude()) {
                 lastKnown.altitude
             } else {

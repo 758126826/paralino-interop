@@ -138,7 +138,7 @@ fun PersonalAuthorizationInfoCard(
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "对方账号只露尾号，保存明示内容标识，不显示原图",
+                    text = "对方账号脱敏显示（手机号/邮箱掩码），保存明示内容标识，不显示原图",
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.62f),
@@ -274,11 +274,14 @@ private fun AuthorizationAuditRow(entry: AuditDisplayEntry) {
         buildString {
             append("对方：")
             if (name != null) append(name).append(" · ")
+            // 账号必显：有脱敏账号显掩码，没有明示未提供，
+            // 不只剩设备尾号让人对不上是谁。
             if (entry.peerAccountMasked.isNotBlank()) {
                 append("账号 ").append(entry.peerAccountMasked)
-                    .append(" · ")
+            } else {
+                append("账号未提供（旧记录/对方未绑定账号）")
             }
-            append("设备尾号 ").append(entry.deviceTail)
+            append(" · 设备尾号 ").append(entry.deviceTail)
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
