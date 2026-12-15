@@ -3,7 +3,6 @@ package app.paralino.android.interop.vault
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
-import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
@@ -39,12 +38,16 @@ class KeystoreVaultCrypto(
     private val keyAlias: String = KEY_ALIAS,
 ) : VaultCrypto {
 
-    private val secureRandom = SecureRandom()
 
     override fun encrypt(plain: ByteArray): ByteArray {
-        val iv = ByteArray(IV_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(), GCMParameterSpec(TAG_LENGTH_BITS, iv))
+        // Keystore AES-GCM 密钥默认 randomizedEncryptionRequired=true，
+        // 加密时自带 IV 会抛 Caller-provided IV not permitted（长期授权
+        // 保存失败根因）。不传 IV、由系统生成，再读 cipher.iv 前置存储；
+        // 解密时传 IV 是允许的，旧密文格式 IV||密文 完全兼容。
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
+        val iv = cipher.iv
+        require(iv != null && iv.size == IV_LENGTH_BYTES) { "系统未生成有效 IV" }
         val encrypted = cipher.doFinal(plain)
         return iv + encrypted
     }
