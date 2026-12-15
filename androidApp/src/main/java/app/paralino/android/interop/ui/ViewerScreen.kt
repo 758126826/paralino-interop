@@ -24,6 +24,11 @@ import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalConfiguration
@@ -45,6 +50,7 @@ import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
+import kotlinx.coroutines.delay
 
 /**
  * 摄像头 / 屏幕 / 麦克风观看页。
@@ -57,7 +63,9 @@ import app.paralino.core.ui.theme.AppTheme
  * - 底部红色停止按钮始终可见，一键停止；
  * - 对方拒绝 / 授权过期 / 已停止时整屏明确展示原因并给出返回，不黑屏装死。
  *
- * 无状态：静音、连接状态、时长均由调用方传入。
+ * 静音、连接状态由调用方传入；时长以调用方传入的开始时间戳
+ * 为准，本页内部每 250ms 走秒刷新（阶段64：旧版只在重组时
+ * 现算一次，摄像头/屏幕录制时长永远停在 00:00）。
  */
 
 /** 观看页连接状态。REJECTED / EXPIRED / STOPPED 为终态，整屏展示。 */
@@ -78,6 +86,20 @@ enum class ViewerConnectionState(val label: String) {
 
 private val ViewerControlBarColor = AppColors.darkSurface.copy(alpha = 0.70f) // 半透明深色控制栏
 private val ViewerBackground = AppColors.darkBackground // 观看页全屏深色底（深浅主题下一致）
+
+/**
+ * 由开始时间戳算已过秒数（阶段64 纯函数，可单测）：
+ * 时间戳未知（<=0）用兜底值；时钟回拨/未来时间戳不显示负数。
+ */
+internal fun elapsedSecondsSince(
+    startedAtMs: Long,
+    nowMs: Long,
+    fallbackSeconds: Long,
+): Long = if (startedAtMs > 0L) {
+    ((nowMs - startedAtMs) / 1000).coerceAtLeast(0L)
+} else {
+    fallbackSeconds.coerceAtLeast(0L)
+}
 
 /**
  * @param feature 正在观看的入口（CAMERA_FRONT / CAMERA_BACK / SCREEN_LIVE / MIC）。
@@ -131,6 +153,13 @@ fun ViewerScreen(
     isRecording: Boolean = false,
     recordingElapsedSeconds: Long = 0L,
     onToggleRecording: (() -> Unit)? = null,
+    /**
+     * 会话/录制开始时间戳（epoch ms，0=未知）：非 0 时本页内部
+     * 走秒计时显示，[elapsedSeconds]/[recordingElapsedSeconds]
+     * 只作未知时间戳时的兜底值。摄像头与屏幕共用本页，一并生效。
+     */
+    sessionStartedAtMs: Long = 0L,
+    recordingStartedAtMs: Long = 0L,
 ) {
     val isTerminal = connectionState == ViewerConnectionState.REJECTED ||
         connectionState == ViewerConnectionState.EXPIRED ||
@@ -142,6 +171,35 @@ fun ViewerScreen(
     // 顶部/底部栏收紧内边距与按钮尺寸，画面占比优先。
     val isLandscape = LocalConfiguration.current.orientation ==
         Configuration.ORIENTATION_LANDSCAPE
+    // 走秒计时（阶段64）：共享中或录制中时每 250ms 刷新当前
+    // 时间，显示时长随之逐秒增加；终态/未连接不空转。开始
+    // 时间戳变化（新会话/新一轮录制）时立即对齐，不沿用旧值。
+    val tickerActive = connectionState == ViewerConnectionState.LIVE ||
+        isRecording
+    var nowMs by remember(sessionStartedAtMs, recordingStartedAtMs) {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
+    LaunchedEffect(tickerActive, sessionStartedAtMs, recordingStartedAtMs) {
+        if (!tickerActive) return@LaunchedEffect
+        while (true) {
+            nowMs = System.currentTimeMillis()
+            delay(250)
+        }
+    }
+    val displayElapsedSeconds = elapsedSecondsSince(
+        startedAtMs = sessionStartedAtMs,
+        nowMs = nowMs,
+        fallbackSeconds = elapsedSeconds,
+    )
+    val displayRecordingElapsedSeconds = if (isRecording) {
+        elapsedSecondsSince(
+            startedAtMs = recordingStartedAtMs,
+            nowMs = nowMs,
+            fallbackSeconds = recordingElapsedSeconds,
+        )
+    } else {
+        recordingElapsedSeconds
+    }
 
     Box(
         modifier = modifier
@@ -226,12 +284,12 @@ fun ViewerScreen(
                 Text(
                     text = when {
                         isMasked ->
-                            "敏感内容已屏蔽 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
+                            "敏感内容已屏蔽 ${formatInteropDuration(displayElapsedSeconds)} · 对方同步可见"
                         connectionState == ViewerConnectionState.LIVE && isRecording ->
-                            "共享中 ${formatInteropDuration(elapsedSeconds)} · 正在录制画面（无声音）" +
-                                " ${formatInteropDuration(recordingElapsedSeconds)} · 对方同步可见"
+                            "共享中 ${formatInteropDuration(displayElapsedSeconds)} · 正在录制画面（无声音）" +
+                                " ${formatInteropDuration(displayRecordingElapsedSeconds)} · 对方同步可见"
                         connectionState == ViewerConnectionState.LIVE ->
-                            "共享中 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
+                            "共享中 ${formatInteropDuration(displayElapsedSeconds)} · 对方同步可见"
                         else -> connectionState.label
                     },
                     style = MaterialTheme.typography.caption.copy(
@@ -505,7 +563,7 @@ fun ViewerScreen(
                         Spacer(Modifier.height(5.dp))
                         Text(
                             text = if (isRecording) {
-                                "停录 ${formatInteropDuration(recordingElapsedSeconds)}"
+                                "停录 ${formatInteropDuration(displayRecordingElapsedSeconds)}"
                             } else {
                                 "录制"
                             },

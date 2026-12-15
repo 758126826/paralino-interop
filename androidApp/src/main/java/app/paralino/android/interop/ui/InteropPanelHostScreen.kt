@@ -1780,6 +1780,10 @@ private fun InteropViewerContent(
                         ((System.currentTimeMillis() - it) / 1000)
                             .coerceAtLeast(0)
                     } ?: 0L,
+                // 阶段64：传开始时间戳，观看页内部走秒刷新，
+                // 摄像头/屏幕录制时长不再停在 00:00。
+                sessionStartedAtMs = ui?.startedAtMs ?: 0L,
+                recordingStartedAtMs = ui?.recordingStartedAtMs ?: 0L,
                 onToggleRecording = if (
                     feature == InteropFeature.MIC || scope == null
                 ) {
