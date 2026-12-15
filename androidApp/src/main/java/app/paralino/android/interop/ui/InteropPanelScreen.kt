@@ -91,37 +91,37 @@ enum class InteropFeature(
     ),
     ALBUM(
         title = "相册",
-        description = "查看授权的照片",
+        description = "免费看前10张 · 付费看全部",
         consentDetail = "对方同意后，你只能看到对方授权范围内的照片。对方可随时收回授权。",
         scopeWireName = "album.read",
     ),
     SCREEN_LIVE(
         title = "屏幕",
-        description = "实时屏幕画面",
+        description = "免费流畅档 · 付费自由选清晰度",
         consentDetail = "对方同意后还要再点系统弹窗确认，你才能看到对方的实时屏幕。对方可随时停止。",
         scopeWireName = "screen.live",
     ),
     SCREEN_CAPTURE(
         title = "截屏",
-        description = "完整截屏 · 免费",
-        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，完整显示，截完立即停止。",
+        description = "免费半屏 · 付费完整显示",
+        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。未付费只显示右半边，付费后完整显示。",
         scopeWireName = "screen.capture",
     ),
     CAMERA_FRONT(
         title = "前置摄像头",
-        description = "实时前置画面",
+        description = "免费流畅档 · 付费自由选清晰度",
         consentDetail = "对方同意后，你可以看到对方前置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
         scopeWireName = "camera.front",
     ),
     CAMERA_BACK(
         title = "后置摄像头",
-        description = "实时后置画面",
+        description = "免费流畅档 · 付费自由选清晰度",
         consentDetail = "对方同意后，你可以看到对方后置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
         scopeWireName = "camera.back",
     ),
     MIC(
         title = "麦克风",
-        description = "实时声音",
+        description = "付费解锁 · 实时声音",
         consentDetail = "对方同意后，你可以听到对方麦克风的实时声音。对方手机上会常驻提示，可随时停止。",
         scopeWireName = "mic.live",
     ),
@@ -437,7 +437,7 @@ internal fun InteropErrorBanner(
  *
  * @param statuses 八个入口状态，缺失的入口按 IDLE 展示，顺序固定按 [InteropFeature] 枚举序。
  * @param activeSharingCount 正在共享的数量，>0 时顶部显示常驻提示条（详细状态条见 SharingStatusBar）。
- * @param paidFeaturesUnlocked 付费三项（前置 / 后置摄像头、实时屏幕）是否已解锁。
+ * @param paidFeaturesUnlocked 完整功能是否已开通（阶段44-2 分档）。
  *   默认 true（保持既有调用方与预览行为不变）；未购时传 false，三张卡右上角显示
  *   锁 + ¥50 角标（见 ui/billing/PaywallLockBadge.kt）。截屏不锁定，未购标注「免费半屏」。
  *   付费解锁的是功能使用权，不等于对方同意查看，授权流程不变。

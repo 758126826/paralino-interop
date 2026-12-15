@@ -23,6 +23,7 @@ import androidx.lifecycle.ProcessLifecycleOwner
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.album.AlbumAccessManager
+import app.paralino.android.interop.album.AlbumSaveMasker
 import app.paralino.android.interop.album.AlbumPermissionState
 import app.paralino.android.interop.apps.AppUsageSnapshot
 import app.paralino.android.interop.apps.UsageStatsAppUsageProvider
@@ -87,6 +88,7 @@ import app.paralino.android.interop.webrtc.TurnConfigClient
 import app.paralino.android.interop.webrtc.WebRtcPeerConnectionFactory
 import app.paralino.android.interop.vault.FileVaultRepository
 import app.paralino.android.interop.vault.KeystoreVaultCrypto
+import app.paralino.android.interop.vault.RemoteVideoVaultRecorder
 import app.paralino.android.interop.vault.VaultItem
 import app.paralino.android.interop.vault.VaultItemType
 import app.paralino.android.interop.webrtc.VideoQualityGroup
@@ -158,6 +160,9 @@ data class OutgoingSessionUi(
     val screenshotFullCipher: ByteArray? = null,
     val screenshotId: String? = null,
     val grantNonce: String = "",
+    /** 保险库录制中（阶段44-3，屏幕/摄像头画面，无声音）；观看页红点+计时据此显示。 */
+    val recording: Boolean = false,
+    val recordingStartedAtMs: Long = 0L,
     val albumPhotos: List<AlbumPhotoData> = emptyList(),
     val albumLoading: Boolean = false,
     val appsSnapshot: AppUsageSnapshot? = null,
@@ -215,6 +220,10 @@ data class IncomingRequestUi(
     val grantsAllStanding: Boolean = true,
     /** 常设授权未命中诊断（原因+本机授权摘要），弹窗小字显示。 */
     val standingDiag: String = "",
+    /** 提醒弹出时刻（未处理再次提醒计时，阶段44-1）。 */
+    val presentedAtMs: Long = 0L,
+    /** 提醒呈现方式回执码（prompt_*，超时回执带上供申请方明示）。 */
+    val presentationDetail: String = "",
 )
 
 data class SharingUi(
@@ -450,6 +459,13 @@ object InteropSessionManager {
          */
         @Volatile var videoQuality: VideoQualityTier =
             VideoQualityTier.DEFAULT,
+        /**
+         * 共享方缓存的请求方付费结论（阶段44-2 源头分档用）：
+         * null = 未查；查过后 60 秒内复用，会话中对方刚付费
+         * 最多等 60 秒或重进会话即放开，不永久锁死。
+         */
+        @Volatile var peerEntitledCache: Boolean? = null,
+        @Volatile var peerEntitledCheckedAtMs: Long = 0L,
         var webRtcPeer: WebRtcScreenPeer? = null,
         var started: Boolean = false,
         var locationJob: Job? = null,
@@ -484,6 +500,13 @@ object InteropSessionManager {
          * 旧实现 attach 时 peer 为 null 直接丢弃，远端轨到了也没处渲染。
          */
         @Volatile var pendingRemoteSink: org.webrtc.VideoSink? = null,
+        /**
+         * 保险库录制器（阶段44-3，仅发起方屏幕/摄像头会话）：
+         * 非空即正在录制；finishVaultRecording 原子摘走后置空，
+         * 手动停录/会话结束/失败多路并发只保存一次。
+         */
+        @Volatile var vaultRecorder: RemoteVideoVaultRecorder? = null,
+        @Volatile var vaultRecordingStartedAtMs: Long = 0L,
         /** 共享方：采集是否已真正开始（等申请方进入查看才开始）。 */
         @Volatile var sharingStarted: Boolean = false,
         /** 发起方：grant 是否已处理（WS 与邮箱双路到达去重）。 */
@@ -651,9 +674,19 @@ object InteropSessionManager {
             else -> null
         }
 
-    /** 本机持久化的档位选择（查看端）；未初始化/非视频回默认档。 */
+    /**
+     * 查看端有效档位（阶段44-2）：未付费恒流畅档（最低像素），
+     * 不读持久化选择；付费后取本机持久化选择，未选过回默认档，
+     * 之后可自由选择其它档位。未初始化/非视频回默认档。
+     */
     fun videoQualityFor(scope: ConsentScope): VideoQualityTier {
         val group = videoQualityGroup(scope) ?: return VideoQualityTier.DEFAULT
+        if (BillingFeatureSwitch.ENABLED &&
+            appContext != null &&
+            !paywallGate().hasEntitlement(scope)
+        ) {
+            return VideoQualityTier.SMOOTH
+        }
         val ctx = appContext ?: return VideoQualityTier.DEFAULT
         return runCatching { VideoQualityStore(ctx).load(group) }
             .getOrDefault(VideoQualityTier.DEFAULT)
@@ -673,9 +706,25 @@ object InteropSessionManager {
         tier: VideoQualityTier,
     ) {
         val group = videoQualityGroup(scope) ?: return
-        appContext?.let { ctx ->
-            runCatching { VideoQualityStore(ctx).save(group, tier) }
+        // 阶段44-2：未付费只能流畅档。高档点选不持久化、不通知
+        // 对方（UI 层另引导付费页）；付费后默认档起自由选择。
+        // 共享方源头还会按请求方权益再钳一次，改客户端绕不过。
+        val effectiveTier = if (
+            BillingFeatureSwitch.ENABLED &&
+            appContext != null &&
+            !paywallGate().hasEntitlement(scope)
+        ) {
+            VideoQualityTier.SMOOTH
+        } else {
+            tier
         }
+        if (effectiveTier == tier) {
+            appContext?.let { ctx ->
+                runCatching { VideoQualityStore(ctx).save(group, tier) }
+            }
+        }
+        @Suppress("NAME_SHADOWING")
+        val tier = effectiveTier
         val session = sessions[sessionKey(peerDeviceId, scope)]
             ?.takeIf { it.outgoing } ?: return
         session.videoQuality = tier
@@ -957,15 +1006,14 @@ object InteropSessionManager {
         PaywallGate(entitlementProvider = { entitlementStore().loadEntitlementOrNull() })
 
     /**
-     * 付费开关关（当前定版）恒为已解锁：面板不显示锁、不拦截；
-     * 开关开时按本机权益判定。开关见 BillingFeatureSwitch。
+     * 完整功能是否已开通（阶段44-2）：开关关恒 true；开关开按
+     * 本机验签权益是否覆盖全部权益项判定（相册全量/自由选档/
+     * 完整截屏/麦克风）。面板锁、入口小卡、相册与清晰度分档共用。
      */
     fun paidFeaturesUnlocked(): Boolean {
         if (!BillingFeatureSwitch.ENABLED) return true
         if (appContext == null) return false
-        val gate = paywallGate()
-        return gate.check(ConsentScope.SCREEN_LIVE) is PaywallDecision.Allowed &&
-            gate.check(ConsentScope.CAMERA_FRONT) is PaywallDecision.Allowed
+        return paywallGate().isFullyUnlocked()
     }
 
     // ---------------------------------------------------------------- 信令
@@ -1158,8 +1206,9 @@ object InteropSessionManager {
         saveRequested: Boolean,
     ) {
         check(ServerConfig.isConfigured) { "服务器地址还没配置好，暂时不能发起互通" }
-        // 付费开关关：不做付费门禁，屏幕/摄像头/截屏全免费发起；
-        // 同意流程不变（仍须对方同意+系统授权）。开关开恢复门禁。
+        // 阶段44-2 硬门禁只有麦克风：未付费发起麦克风先拦下进
+        // 付费页、不打扰对方；相册/摄像头/屏幕/截屏照常发起，
+        // 只受分档限制。同意流程不变（付费≠对方同意）。
         if (BillingFeatureSwitch.ENABLED) {
             when (val decision = paywallGate().check(scope)) {
                 is PaywallDecision.Allowed -> Unit
@@ -1280,9 +1329,11 @@ object InteropSessionManager {
             it.copy(
                 detail = when {
                     deliveryHint == "ws" || targetOnline ->
-                        "对方手机在线，请求已送达，等待对方点「同意」"
+                        "对方手机在线，请求已发出，正在等对方手机" +
+                            "确认收到（还不等于对方已看到）"
                     deliveryHint == "webhook" ->
-                        "请求已发出并已推送提醒对方，等待对方打开应用点「同意」"
+                        "请求已发出并已推送提醒对方，正在等对方手机" +
+                            "确认收到（还不等于对方已看到）"
                     else ->
                         "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
                             "请求已在服务器排队，对方打开应用后会收到；" +
@@ -1740,7 +1791,11 @@ object InteropSessionManager {
         peerEphemeralKeys[key] = payload.ephemeralPublicKey
         sessions[key] = session
         audit(fromDeviceId, scope, AuditAction.REQUESTED, "收到${scopeTitle(scope)}请求")
-        reportReceipt(commandId, "WOKEN", "")
+        // WOKEN 不在此提前上报（阶段44-1）：等判定走哪条路后带
+        // 真实呈现方式上报（长期授权自动/静默拒绝/提醒已弹出/
+        // 提醒没能弹出），申请方才能明示对方是否可能没看到。
+        // 注意状态机 DELIVERED 不能直达 CONSENTED/REJECTED，
+        // 三条路都须先报 WOKEN 再报终态，下方各分支已保证。
 
         // 长期授权命中免弹（系统授权仍需）；未命中弹同意/拒绝。
         // 判定异常也记诊断（此前 getOrNull 吞掉原因，只剩「每次弹窗」
@@ -1775,6 +1830,7 @@ object InteropSessionManager {
             "standing:diag $standingDiag",
         )
         if (standingDecision is StandingAuthorizer.Decision.AutoExecute) {
+            reportReceipt(commandId, "WOKEN", "standing_auto")
             val ticket = standingDecision.ticket
             val autoResult = runCatching {
                 approveIncoming(
@@ -1831,6 +1887,7 @@ object InteropSessionManager {
             ) ?: SharingFeatureSwitches.REJECT_STANDING_INVALID
             sessions.remove(key)
             peerEphemeralKeys.remove(key)
+            reportReceipt(commandId, "WOKEN", "silent_reject")
             reportReceipt(commandId, "REJECTED", rejectCode)
             audit(
                 fromDeviceId, scope, AuditAction.REJECTED,
@@ -1838,6 +1895,27 @@ object InteropSessionManager {
             )
             return
         }
+        // 首次互通请求系统通知（阶段44-1）：有全屏权限挂
+        // fullScreenIntent（锁屏拉起、解锁用其他软件改横幅），
+        // 无权限高优先级横幅+响铃振动；通知设置关了该类/没给
+        // 通知权限则弹不出来，应用内首次同意弹窗照常，超时
+        // 未处理按拒绝，绝不自动同意。实际呈现方式写进 WOKEN
+        // 回执回告申请方，对方没看到时申请方能明示提醒。
+        // 已授权自动开始与关闭静默拒绝都不发请求通知。
+        val queuedBehindOther = _state.value.incoming != null
+        val presentation = runCatching {
+            CategoryNotifiers.notifyInteropRequest(
+                context(), commandId, request.expiresAt,
+            )
+        }.getOrElse {
+            CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+        }
+        val presentationDetail = if (queuedBehindOther) {
+            "prompt_queued"
+        } else {
+            presentation.receiptDetail
+        }
+        reportReceipt(commandId, "WOKEN", presentationDetail)
         val incomingUi = IncomingRequestUi(
             commandId = commandId,
             peerDeviceId = fromDeviceId,
@@ -1852,16 +1930,11 @@ object InteropSessionManager {
             // 截屏/屏幕的安卓系统确认每次必弹，弹窗内明示。
             grantsAllStanding = true,
             standingDiag = standingDiag,
+            presentedAtMs = System.currentTimeMillis(),
+            presentationDetail = presentationDetail,
         )
-        // 首次互通请求系统通知（通知设置关了该类则不弹，应用内
-        // 首次同意弹窗照常；超时未处理按拒绝，绝不自动同意）。
-        // 已授权自动开始与关闭静默拒绝都不发请求通知。
-        runCatching {
-            CategoryNotifiers.notifyInteropRequest(
-                context(), commandId, request.expiresAt,
-            )
-        }
-        // 多个请求排队逐个弹，不互相覆盖；过期的在轮询里清掉。
+        // 多个请求排队逐个弹，不互相覆盖；排队过期的在轮询里
+        // 回执 TIMED_OUT 清掉（不再静默丢弃让申请方干等）。
         synchronized(incomingQueue) {
             if (_state.value.incoming == null) {
                 _state.update { it.copy(incoming = incomingUi) }
@@ -1871,17 +1944,57 @@ object InteropSessionManager {
         }
     }
 
+    /**
+     * 提醒被主人划掉（deleteIntent，阶段44-1）：回告申请方
+     * 「划掉未处理、不等于拒绝」；应用内同意弹窗保留，
+     * 未处理再次提醒与到期超时拒绝照常。
+     */
+    fun onInteropRequestNotificationDismissed(commandId: String) {
+        val known = _state.value.incoming?.commandId == commandId ||
+            synchronized(incomingQueue) {
+                incomingQueue.any { it.commandId == commandId }
+            }
+        if (!known) return
+        managerScope.launch {
+            reportReceipt(commandId, "WOKEN", "prompt_dismissed")
+        }
+    }
+
+    /** 未处理再次提醒已发阶段（commandId+阶段），防轮询重复轰炸。 */
+    private val remindedStages = mutableSetOf<String>()
+
     private val peerEphemeralKeys = ConcurrentHashMap<String, String>()
     private val incomingQueue = mutableListOf<IncomingRequestUi>()
 
-    /** 当前弹窗处理完后，弹出排队中的下一个未过期请求。 */
+    /**
+     * 当前弹窗处理完后，弹出排队中的下一个未过期请求。
+     * 轮到时重新发提醒（首发提醒可能已是几分钟前、早被划掉）
+     * 并回告申请方提醒已弹出；排队过期的由轮询
+     * checkOutgoingTimeouts 回执 TIMED_OUT，这里只做兜底过滤。
+     */
     private fun promoteNextIncoming() {
         val now = System.currentTimeMillis()
-        synchronized(incomingQueue) {
+        val next = synchronized(incomingQueue) {
             incomingQueue.removeAll { it.expiresAtMs <= now }
-            val next = incomingQueue.firstOrNull()
-            if (next != null) incomingQueue.remove(next)
-            _state.update { it.copy(incoming = next) }
+            val head = incomingQueue.firstOrNull()
+            if (head != null) incomingQueue.remove(head)
+            _state.update { it.copy(incoming = head) }
+            head
+        }
+        if (next != null) {
+            val presentation = runCatching {
+                CategoryNotifiers.notifyInteropRequest(
+                    context(), next.commandId, next.expiresAtMs,
+                    reminder = true,
+                )
+            }.getOrElse {
+                CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+            }
+            managerScope.launch {
+                reportReceipt(
+                    next.commandId, "WOKEN", presentation.receiptDetail,
+                )
+            }
         }
     }
 
@@ -2255,19 +2368,33 @@ object InteropSessionManager {
             sessions.remove(session.key)
             return
         }
-        // 付费开关关：被查看方不核对请求方权益，同意即放行；
-        // 开关开时核对请求方权益（防改客户端绕过付费）。
+        // 阶段44-2 共享方源头执行（防改观看端客户端绕过）：
+        // - 麦克风硬门禁：请求方未付费直接拒绝，不开始采集；
+        // - 摄像头/实时屏幕：未付费不拒绝，但档位钳到流畅档，
+        //   请求载荷带高档也不生效；付费后按请求档位（默认起）。
+        // 相册 10 张上限在 sendAlbumIndex 源头执行；截屏半屏在
+        // captureQualityFor 源头执行。以上都不替代对方同意：
+        // 本函数只在已同意/长期授权命中后调用。
         if (BillingFeatureSwitch.ENABLED &&
-            session.scope in setOf(
-                ConsentScope.SCREEN_LIVE, ConsentScope.CAMERA_FRONT,
-                ConsentScope.CAMERA_BACK,
-            ) && !verifyPeerEntitlement(session.peerDeviceId, session.scope)
+            session.scope == ConsentScope.MIC_LIVE &&
+            !peerEntitled(session, session.scope)
         ) {
             reportReceipt(session.commandId, "FAILED", "peer entitlement invalid")
-            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求方付费权益校验失败")
-            notice("${session.peerName}尚未付费解锁${scopeTitle(session.scope)}，已拒绝本次请求")
+            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求方未付费解锁麦克风")
+            notice("${session.peerName}尚未付费解锁麦克风，已拒绝本次请求")
             sessions.remove(session.key)
             return
+        }
+        if (BillingFeatureSwitch.ENABLED &&
+            videoQualityGroup(session.scope) != null &&
+            session.videoQuality != VideoQualityTier.SMOOTH &&
+            !peerEntitled(session, session.scope)
+        ) {
+            session.videoQuality = VideoQualityTier.SMOOTH
+            audit(
+                session.peerDeviceId, session.scope, AuditAction.STARTED,
+                "请求方未付费，清晰度按流畅档共享",
+            )
         }
         val effectiveSaveAllowed = saveAllowed && session.saveRequested
         val ticket = standingTicket ?: run {
@@ -2456,6 +2583,24 @@ object InteropSessionManager {
         }
     }
 
+    /**
+     * 共享方核对请求方权益（带 60 秒会话缓存）：结论只认 relay
+     * 状态 + 令牌验签（见 [verifyPeerEntitlement]），查不到/验不过
+     * 一律按未付费（fail-safe 受限，不误放开）。
+     */
+    private suspend fun peerEntitled(session: Session, scope: ConsentScope): Boolean {
+        if (!BillingFeatureSwitch.ENABLED) return true
+        val now = System.currentTimeMillis()
+        val cached = session.peerEntitledCache
+        if (cached != null && now - session.peerEntitledCheckedAtMs < 60_000L) {
+            return cached
+        }
+        val entitled = verifyPeerEntitlement(session.peerDeviceId, scope)
+        session.peerEntitledCache = entitled
+        session.peerEntitledCheckedAtMs = now
+        return entitled
+    }
+
     /** 核对请求方付费权益：查 relay 状态 + 验令牌签名与设备绑定。 */
     private suspend fun verifyPeerEntitlement(peerDeviceId: String, scope: ConsentScope): Boolean {
         return runCatching {
@@ -2482,7 +2627,7 @@ object InteropSessionManager {
         }.getOrDefault(false)
     }
 
-    /** 截屏完整度：付费开关关恒完整显示；开关开按请求方权益判定。 */
+    /** 截屏完整度：开关关恒完整；开关开按请求方权益，源头半屏/完整。 */
     private suspend fun captureQualityFor(peerDeviceId: String): CaptureQuality =
         if (!BillingFeatureSwitch.ENABLED ||
             verifyPeerEntitlement(peerDeviceId, ConsentScope.SCREEN_CAPTURE)
@@ -2754,13 +2899,24 @@ object InteropSessionManager {
             }
         }
 
+    /**
+     * 本机屏蔽门（截屏/实时屏幕/相册存库共用同一构造）：
+     * 设置读本机 MaskingSettings（默认全开、fail-closed），
+     * OCR 用进程级共用识别器。相册存库在保存方手机上执行，
+     * 认保存方本机的屏蔽设置（见 AlbumSaveMasker 说明）。
+     */
+    private fun obtainMaskingGate(
+        settingsStore: SharedPreferencesMaskingSettingsStore =
+            SharedPreferencesMaskingSettingsStore(context()),
+    ): DefaultMaskingGate = DefaultMaskingGate(
+        settingsStore = settingsStore,
+        ocrEngine = obtainSharedOcrEngine(),
+        ownPackageName = context().packageName,
+    )
+
     private suspend fun prepareScreenRuntime(session: Session) {
         val settingsStore = SharedPreferencesMaskingSettingsStore(context())
-        ScreenShareRuntime.maskingGate = DefaultMaskingGate(
-            settingsStore = settingsStore,
-            ocrEngine = obtainSharedOcrEngine(),
-            ownPackageName = context().packageName,
-        )
+        ScreenShareRuntime.maskingGate = obtainMaskingGate(settingsStore)
         ScreenShareRuntime.maskingSettingsProvider = { settingsStore.load() }
         val quality = captureQualityFor(session.peerDeviceId)
         ScreenShareRuntime.captureQualityProvider = { quality }
@@ -3043,6 +3199,25 @@ object InteropSessionManager {
     private val cameraControllers = ConcurrentHashMap<String, CameraShareController>()
     private val micControllers = ConcurrentHashMap<String, MicShareController>()
 
+    /**
+     * 相册源头分档（阶段44-2）：请求方未付费时，被查看手机只
+     * 回传前 10 张的索引/缩略图/原图，第 11 张起不发 id、不发图，
+     * 改观看端客户端也拿不到；付费后全量（仍受授权范围与
+     * [MAX_ALBUM_PHOTOS] 索引上限约束）。对方同意门禁不变。
+     */
+    private suspend fun albumEntriesForPeer(
+        session: Session,
+        entries: List<app.paralino.android.interop.album.AlbumIndexEntry>,
+    ): List<app.paralino.android.interop.album.AlbumIndexEntry> =
+        if (peerEntitled(session, ConsentScope.ALBUM_READ)) {
+            entries
+        } else {
+            entries.take(
+                app.paralino.android.interop.billing.PaidFeatureConfig
+                    .FREE_ALBUM_PHOTO_LIMIT,
+            )
+        }
+
     private suspend fun sendAlbumIndex(session: Session) {
         // 防重入：同意时发一次、对方 ready 未 ack 时重发，两路不能并发交错。
         if (!session.sendingData.compareAndSet(false, true)) return
@@ -3064,9 +3239,12 @@ object InteropSessionManager {
                 return
             }
             diag(session, DiagStage.COLLECTING, detail = "本机正在读取相册索引")
-            val entries = withContext(Dispatchers.IO) {
-                manager.queryIndex(MAX_ALBUM_PHOTOS)
-            }
+            val entries = albumEntriesForPeer(
+                session,
+                withContext(Dispatchers.IO) {
+                    manager.queryIndex(MAX_ALBUM_PHOTOS)
+                },
+            )
             // 不发本机 Uri；对方只能凭 id 请求缩略图/原图。
             val indexJson = json.encodeToString(
                 entries.map { it.copy(thumbnailRef = "") },
@@ -3114,9 +3292,12 @@ object InteropSessionManager {
         force: Boolean = false,
     ) {
         val manager = AlbumAccessManager(context())
-        val list = entries ?: withContext(Dispatchers.IO) {
-            manager.queryIndex(MAX_ALBUM_PHOTOS)
-        }
+        val list = albumEntriesForPeer(
+            session,
+            entries ?: withContext(Dispatchers.IO) {
+                manager.queryIndex(MAX_ALBUM_PHOTOS)
+            },
+        )
         val targets = list.filter { entry ->
             (onlyIds == null || entry.id in onlyIds) &&
                 (force || entry.id !in session.sentAlbumThumbIds)
@@ -3198,10 +3379,19 @@ object InteropSessionManager {
 
     private suspend fun sendAlbumPhotoLocked(session: Session, photoId: String) {
         val manager = AlbumAccessManager(context())
-        val entry = withContext(Dispatchers.IO) {
-            manager.queryIndex(MAX_ALBUM_PHOTOS).firstOrNull { it.id == photoId }
-        } ?: run {
-            sendAlbumPhotoError(session, photoId, "这张照片不在授权范围内")
+        // 源头分档：第 11 张起未付费不回原图（与索引截断同口径，
+        // 防观看端凭猜测 id 直取）。位置按授权索引顺序计。
+        val visible = albumEntriesForPeer(
+            session,
+            withContext(Dispatchers.IO) {
+                manager.queryIndex(MAX_ALBUM_PHOTOS)
+            },
+        )
+        val entry = visible.firstOrNull { it.id == photoId } ?: run {
+            sendAlbumPhotoError(
+                session, photoId,
+                "这张照片不在当前可查看范围内（未付费只显示前10张）",
+            )
             return
         }
         val bytes = withContext(Dispatchers.IO) {
@@ -3760,6 +3950,10 @@ object InteropSessionManager {
                 session.pendingRemoteSink = sink
                 runCatching { peer.remoteVideoSink = sink }
             }
+            // 录制先于 Peer 创建时（观看页先点录制），新 Peer 接上录制 sink。
+            session.vaultRecorder?.let { recorder ->
+                runCatching { peer.remoteVideoRecordingSink = recorder }
+            }
             peer
         }
     }
@@ -4222,10 +4416,16 @@ object InteropSessionManager {
                         updateOutgoing(session.key) {
                             it.copy(
                                 phase = OutgoingPhase.ACTIVE,
-                                // 免费开放验证期：截屏完整显示，不再半屏。
-                                detail = "截屏已回传（敏感内容已打码）",
+                                // 阶段44-2：未付费对方源头半屏马赛克，
+                                // 付费完整显示；敏感内容打码照常。
+                                detail = if (paidFeaturesUnlocked()) {
+                                    "截屏已回传（完整显示，敏感内容已打码）"
+                                } else {
+                                    "截屏已回传（免费半屏，左半马赛克）"
+                                },
                                 screenshotJpeg = assembled,
-                                screenshotFullPaid = true,
+                                screenshotFullPaid =
+                                    paidFeaturesUnlocked(),
                             )
                         }
                         setOutgoingDiag(
@@ -4574,6 +4774,25 @@ object InteropSessionManager {
                 }
                 pendingVoiceMeta[session.key] = meta
             }
+            "vault.recording" -> {
+                // 对方开始/停止把本机画面录制保存到其保险库
+                // （阶段44-3）：共享方必须同步可见，不静默录制。
+                // 保存本身已由对方票据 saveAllowed 授权，这里只做
+                // 明示 + 审计；旧版本对方不会发此消息。
+                if (!session.outgoing) {
+                    val text = when (message.text) {
+                        "start" -> "对方正在录制并保存你的${scopeTitle(session.scope)}画面到其保险库（无声音）"
+                        "saved" -> "对方已把刚才的${scopeTitle(session.scope)}录制保存到其保险库"
+                        else -> "对方已停止录制你的${scopeTitle(session.scope)}画面"
+                    }
+                    notice(text)
+                    diag(session, DiagStage.DISPLAYED, detail = text)
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.VAULT_SAVED, text,
+                    )
+                }
+            }
             "video.quality" -> {
                 // 查看端会话中切换清晰度（加密会话消息，身份已由
                 // 会话密钥保证）：更新本会话档位并即时应用到采集/
@@ -4582,7 +4801,19 @@ object InteropSessionManager {
                 // 未开轨时 applyVideoQuality 记 pending 档位。
                 val group = videoQualityGroup(session.scope)
                 if (!session.outgoing && group != null) {
-                    val tier = VideoQualityTier.fromWireName(message.text)
+                    // 源头钳制：请求方未付费时高档消息不生效，
+                    // 恒流畅档（改观看端客户端绕不过对方手机）。
+                    val requested =
+                        VideoQualityTier.fromWireName(message.text)
+                    val tier = if (
+                        BillingFeatureSwitch.ENABLED &&
+                        requested != VideoQualityTier.SMOOTH &&
+                        !peerEntitled(session, session.scope)
+                    ) {
+                        VideoQualityTier.SMOOTH
+                    } else {
+                        requested
+                    }
                     if (tier != session.videoQuality) {
                         session.videoQuality = tier
                         runCatching {
@@ -4746,9 +4977,22 @@ object InteropSessionManager {
                 notice("相册会话已结束，请重新进入相册")
                 return
             }
-        val current = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ)
-            ?.albumPhotos?.firstOrNull { it.id == photoId }
+        val albumPhotos = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ)
+            ?.albumPhotos.orEmpty()
+        val current = albumPhotos.firstOrNull { it.id == photoId }
         if (current?.fullJpeg != null) return
+        // 阶段44-2：未付费第 11 张起不请求原图（对方手机源头
+        // 同样截断）；付费后不限。付费不等于对方同意，授权照常。
+        val limit = if (appContext != null) {
+            paywallGate().albumPhotoLimit()
+        } else {
+            null
+        }
+        val position = albumPhotos.indexOfFirst { it.id == photoId }
+        if (limit != null && position >= limit) {
+            notice("未付费只显示前${limit}张，完整功能开通后可看更多")
+            return
+        }
         val jobKey = session.commandId + "|" + photoId
         if (albumPhotoRequestJobs[jobKey]?.isActive == true) return
         updateOutgoing(session.key) { ui ->
@@ -4951,7 +5195,12 @@ object InteropSessionManager {
         }
     }
 
-    /** 保存相册原图到保险库（同样要求对方同意保存）。 */
+    /**
+     * 保存相册原图到保险库（同样要求对方同意保存）。
+     * 阶段44-5 补接线：存库前先经 AlbumSaveMasker 打码（ALBUM_SAVE），
+     * 只存打码版；屏蔽启用而打码不可用/失败时取消保存，绝不存原文。
+     * 主人本机关闭屏蔽或单独关闭相册存库打码时按其设置原样保存。
+     */
     fun saveAlbumPhotoToVault(peerDeviceId: String, photoId: String) {
         val ui = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ) ?: return
         val photo = ui.albumPhotos.firstOrNull { it.id == photoId } ?: return
@@ -4965,6 +5214,11 @@ object InteropSessionManager {
         }
         managerScope.launch {
             runCatching {
+                val settingsStore = SharedPreferencesMaskingSettingsStore(context())
+                val maskedJpeg = AlbumSaveMasker(
+                    maskingGate = obtainMaskingGate(settingsStore),
+                    maskingSettingsProvider = { settingsStore.load() },
+                ).maskBytesForSave(jpeg)
                 val repository = FileVaultRepository(
                     context(), KeystoreVaultCrypto(), auditLog,
                 )
@@ -4979,7 +5233,7 @@ object InteropSessionManager {
                         saveAllowed = true,
                         title = photo.label,
                     ),
-                    plainBytes = jpeg,
+                    plainBytes = maskedJpeg,
                 )
             }.fold(
                 onSuccess = {
@@ -4991,6 +5245,197 @@ object InteropSessionManager {
         }
     }
 
+
+    // ---------------------------------------------------------------- 保险库录制（阶段44-3）
+
+    /**
+     * 开始录制对方屏幕/摄像头画面并保存到保险库（只录画面、无声音，
+     * 原因见 RemoteVideoVaultRecorder 类注释）。
+     * 门禁：仅发起方屏幕/摄像头会话 + 对方已同意保存（saveAllowed）
+     * + 票据 nonce 在手；任一不满足明示拒绝，不创建录制器。
+     * 开始后经会话消息通知对方「正在录制」（对方同步可见），
+     * 单次最长 5 分钟到时自动停录保存。
+     */
+    fun startVaultRecording(peerDeviceId: String, scope: ConsentScope) {
+        val key = sessionKey(peerDeviceId, scope)
+        val session = sessions[key]
+        val type = when (scope) {
+            ConsentScope.SCREEN_LIVE -> VaultItemType.SCREEN_RECORD
+            ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK ->
+                VaultItemType.CAMERA_RECORD
+            else -> null
+        }
+        if (session == null || !session.outgoing || type == null) {
+            notice("当前没有可录制的屏幕/摄像头会话")
+            return
+        }
+        if (session.vaultRecorder != null) {
+            notice("已经在录制了")
+            return
+        }
+        if (!session.saveAllowed || session.ticket?.nonce.isNullOrBlank()) {
+            notice("对方没有同意保存，只能观看，不能录制")
+            return
+        }
+        val output = File(
+            File(context().cacheDir, "vault-record-tmp"),
+            "record-${session.commandId.takeLast(8)}-" +
+                "${System.currentTimeMillis()}.mp4",
+        )
+        val recorder = RemoteVideoVaultRecorder(
+            outputFile = output,
+            onError = { message ->
+                // 编码失败：摘录制器、界面明示、通知对方已停止。
+                if (session.vaultRecorder != null) {
+                    session.vaultRecorder = null
+                    runCatching {
+                        session.webRtcPeer?.remoteVideoRecordingSink = null
+                    }
+                    updateOutgoing(session.key) {
+                        if (it.commandId == session.commandId) {
+                            it.copy(recording = false, recordingStartedAtMs = 0L)
+                        } else {
+                            it
+                        }
+                    }
+                    notice(message)
+                    notifyPeerRecording(session, "stop")
+                }
+            },
+            onLimitReached = {
+                notice("单次录制已满 5 分钟，自动停止并保存到保险库")
+                finishVaultRecording(session, "满 5 分钟自动保存")
+            },
+        )
+        session.vaultRecorder = recorder
+        session.vaultRecordingStartedAtMs = System.currentTimeMillis()
+        runCatching { session.webRtcPeer?.remoteVideoRecordingSink = recorder }
+        updateOutgoing(session.key) {
+            it.copy(
+                recording = true,
+                recordingStartedAtMs = session.vaultRecordingStartedAtMs,
+            )
+        }
+        audit(
+            peerDeviceId, scope, AuditAction.STARTED,
+            "开始录制${scopeTitle(scope)}画面到保险库（无声音，对方已同意保存）",
+        )
+        notifyPeerRecording(session, "start")
+        notice("正在录制${scopeTitle(scope)}画面（无声音），停止后保存到保险库")
+    }
+
+    /** 手动停止录制并保存到保险库（观看页录制按钮）。 */
+    fun stopVaultRecording(peerDeviceId: String, scope: ConsentScope) {
+        val session = sessions[sessionKey(peerDeviceId, scope)] ?: return
+        finishVaultRecording(session, "手动停止")
+    }
+
+    /**
+     * 停录入库（手动/满时长/会话结束共用）：原子摘走录制器防多路
+     * 并发重复保存；摘 sink → 封口 MP4 → 读字节加密入库（按类型
+     * 文件夹）→ 删明文临时文件 → 审计 + 通知对方已保存。
+     * 无帧/封口失败明示「没有录到内容」，不生成空条目。
+     */
+    private fun finishVaultRecording(session: Session, reason: String) {
+        val recorder = synchronized(session) {
+            val current = session.vaultRecorder
+            session.vaultRecorder = null
+            current
+        } ?: return
+        val startedAtMs = session.vaultRecordingStartedAtMs
+        session.vaultRecordingStartedAtMs = 0L
+        runCatching { session.webRtcPeer?.remoteVideoRecordingSink = null }
+        updateOutgoing(session.key) {
+            if (it.commandId == session.commandId) {
+                it.copy(recording = false, recordingStartedAtMs = 0L)
+            } else {
+                it
+            }
+        }
+        val type = when (session.scope) {
+            ConsentScope.SCREEN_LIVE -> VaultItemType.SCREEN_RECORD
+            else -> VaultItemType.CAMERA_RECORD
+        }
+        val grantNonce = session.ticket?.nonce.orEmpty()
+        managerScope.launch {
+            val result = withContext(Dispatchers.IO) {
+                runCatching { recorder.stop() }.getOrNull()
+            }
+            if (result == null) {
+                notice("录制没有录到内容，未保存（画面还没到或录制出错）")
+                notifyPeerRecording(session, "stop")
+                return@launch
+            }
+            runCatching {
+                val bytes = withContext(Dispatchers.IO) {
+                    result.file.readBytes()
+                }
+                val facing = when (session.scope) {
+                    ConsentScope.CAMERA_FRONT -> "front"
+                    ConsentScope.CAMERA_BACK -> "back"
+                    else -> "screen"
+                }
+                val repository = FileVaultRepository(
+                    context(), KeystoreVaultCrypto(), auditLog,
+                )
+                repository.save(
+                    item = VaultItem(
+                        id = "record-" +
+                            UUID.randomUUID().toString().replace("-", ""),
+                        type = type,
+                        peerDeviceId = session.peerDeviceId,
+                        peerName = session.peerName,
+                        createdAt = startedAtMs.takeIf { it > 0 }
+                            ?: System.currentTimeMillis(),
+                        durationMs = result.durationMs,
+                        grantNonce = grantNonce,
+                        saveAllowed = true,
+                        title = "${session.peerName}的${type.labelZh}",
+                        detailJson = "{\"facing\":\"$facing\"," +
+                            "\"width\":${result.width}," +
+                            "\"height\":${result.height}," +
+                            "\"frames\":${result.frameCount}," +
+                            "\"audio\":false}",
+                    ),
+                    plainBytes = bytes,
+                )
+            }.fold(
+                onSuccess = {
+                    audit(
+                        session.peerDeviceId, session.scope,
+                        AuditAction.VAULT_SAVED,
+                        "${type.labelZh}已存入保险库（$reason，" +
+                            "时长 ${result.durationMs / 1000} 秒，无声音）",
+                    )
+                    notice("${type.labelZh}已保存到保险库（设置 → 保险库 → ${type.labelZh}）")
+                    notifyPeerRecording(session, "saved")
+                },
+                onFailure = { error ->
+                    notice("录制保存失败：${error.message ?: "未知错误"}")
+                    notifyPeerRecording(session, "stop")
+                },
+            )
+            // 明文临时文件无论入库成败都删，不留未加密录制。
+            runCatching { result.file.delete() }
+        }
+    }
+
+    /** 通知对方录制状态（start/stop/saved）；旧版本对方忽略未知 kind。 */
+    private fun notifyPeerRecording(session: Session, state: String) {
+        managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "vault.recording",
+                        sessionKey = session.commandId,
+                        text = state,
+                    ),
+                    quiet = true,
+                )
+            }
+        }
+    }
 
     // ---------------------------------------------------------------- 阶段 F 新功能
 
@@ -5704,6 +6149,8 @@ object InteropSessionManager {
         // 时，重复 close Peer 与重复改界面状态都杜绝。
         if (!session.stopped.compareAndSet(false, true)) return
         // 停止/失败收尾每步兜底：任一释放抛错都不能阻断会话清理或闪退。
+        // 正在录制时先停录入库（已录部分不丢），再关 Peer 摘 sink。
+        runCatching { finishVaultRecording(session, "会话结束自动保存") }
         session.pendingRemoteSink = null
         runCatching { session.webRtcPeer?.close() }
         session.webRtcPeer = null
@@ -5810,9 +6257,83 @@ object InteropSessionManager {
         audit(session.peerDeviceId, session.scope, AuditAction.STOPPED, "停止共享${scopeTitle(session.scope)}：$reason")
     }
 
+    /**
+     * 首次同意未处理再次提醒（阶段44-1）：弹出后 60 秒、180 秒
+     * 仍未处理且应用不在前台（弹窗没在眼前）时，同 ID 重发
+     * 提醒重新横幅/响铃，并回告申请方已再次提醒仍未处理。
+     * 主人关了通知/没给权限时重发同样弹不出来，回执如实带
+     * 呈现方式，不冒充提醒成功。有效期 5 分钟内最多两次。
+     */
+    private suspend fun remindIncomingIfUnhandled(
+        incoming: IncomingRequestUi,
+        now: Long,
+    ) {
+        if (incoming.presentedAtMs <= 0L) return
+        val ageMs = now - incoming.presentedAtMs
+        val stage = when {
+            ageMs >= 180_000L -> 180
+            ageMs >= 60_000L -> 60
+            else -> return
+        }
+        val stageKey = incoming.commandId + ":" + stage
+        if (!remindedStages.add(stageKey)) return
+        val appInForeground = runCatching {
+            ProcessLifecycleOwner.get().lifecycle.currentState
+                .isAtLeast(Lifecycle.State.STARTED)
+        }.getOrDefault(false)
+        if (appInForeground) return
+        val presentation = runCatching {
+            CategoryNotifiers.notifyInteropRequest(
+                context(), incoming.commandId, incoming.expiresAtMs,
+                reminder = true,
+            )
+        }.getOrElse {
+            CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+        }
+        reportReceipt(
+            incoming.commandId, "WOKEN",
+            if (presentation ==
+                CategoryNotifiers.InteropRequestPresentation
+                    .FULL_SCREEN_INTENT ||
+                presentation ==
+                CategoryNotifiers.InteropRequestPresentation.HEADS_UP
+            ) {
+                "prompt_reminded_" + stage + "s"
+            } else {
+                presentation.receiptDetail
+            },
+        )
+    }
+
     private suspend fun checkOutgoingTimeouts() {
         val now = System.currentTimeMillis()
-        // 入coming 弹窗超时：回执 TIMED_OUT 并关弹窗。
+        // 排队中的首次同意请求过期：回执 TIMED_OUT 明示排队
+        // 过期，不再静默丢弃让申请方干等到自己判过期。
+        val expiredQueued = synchronized(incomingQueue) {
+            val expired = incomingQueue.filter { now >= it.expiresAtMs }
+            incomingQueue.removeAll(expired)
+            expired
+        }
+        for (queued in expiredQueued) {
+            runCatching {
+                CategoryNotifiers.cancelInteropRequest(
+                    context(), queued.commandId,
+                )
+            }
+            val key = sessionKey(queued.peerDeviceId, queued.scope)
+            sessions.remove(key)
+            peerEphemeralKeys.remove(key)
+            reportReceipt(
+                queued.commandId, "TIMED_OUT",
+                "consent_prompt_queued_timed_out",
+            )
+            audit(
+                queued.peerDeviceId, queued.scope, AuditAction.REJECTED,
+                "${scopeTitle(queued.scope)}请求排队超时未处理",
+            )
+        }
+        // 入coming 弹窗超时：回执 TIMED_OUT（带呈现方式，
+        // 申请方能区分提醒没弹出/划掉/弹出未处理）并关弹窗。
         _state.value.incoming?.let { incoming ->
             if (now >= incoming.expiresAtMs) {
                 runCatching {
@@ -5824,11 +6345,17 @@ object InteropSessionManager {
                 sessions.remove(key)
                 peerEphemeralKeys.remove(key)
                 promoteNextIncoming()
-                reportReceipt(incoming.commandId, "TIMED_OUT", "consent prompt timed out")
+                reportReceipt(
+                    incoming.commandId, "TIMED_OUT",
+                    "consent_prompt_timed_out:" +
+                        incoming.presentationDetail.ifBlank { "prompt_unknown" },
+                )
                 audit(
                     incoming.peerDeviceId, incoming.scope, AuditAction.REJECTED,
                     "${scopeTitle(incoming.scope)}请求超时未处理",
                 )
+            } else {
+                remindIncomingIfUnhandled(incoming, now)
             }
         }
         for (session in sessions.values.filter { it.outgoing }) {
@@ -5890,10 +6417,15 @@ object InteropSessionManager {
                     )
                 }
                 "TIMED_OUT" -> closeOutgoing(
-                    session, OutgoingPhase.EXPIRED, "对方没有在有效期内处理，请求已超时",
+                    session, OutgoingPhase.EXPIRED,
+                    ConsentPromptStatusText.timedOutDetail(
+                        statusResponse?.stringOrNull("detail"),
+                    ),
                 )
                 "EXPIRED" -> closeOutgoing(
-                    session, OutgoingPhase.EXPIRED, "请求已过期",
+                    session, OutgoingPhase.EXPIRED,
+                    "请求已过期：对方可能一直离线/没打开应用，" +
+                        "或没在有效期内处理，已按拒绝；请提醒对方后重试",
                 )
                 "FAILED" -> closeOutgoing(
                     session, OutgoingPhase.FAILED,
@@ -5901,15 +6433,16 @@ object InteropSessionManager {
                 )
                 "WOKEN", "DELIVERED" -> updateOutgoing(session.key) {
                     it.copy(
-                        detail = "对方手机已收到：已授权的直接开始，" +
-                            "只有首次才需要对方点「同意」" +
-                            if (session.scope == ConsentScope.SCREEN_LIVE ||
-                                session.scope == ConsentScope.SCREEN_CAPTURE
-                            ) {
-                                "；截屏/屏幕还要对方点安卓系统确认"
-                            } else {
-                                ""
-                            },
+                        detail = ConsentPromptStatusText.waitingDetail(
+                            status = status,
+                            detail = statusResponse?.stringOrNull("detail"),
+                            ageMs = now -
+                                (session.requestExpiresAtMs - REQUEST_TTL_MS),
+                            screenScope =
+                                session.scope == ConsentScope.SCREEN_LIVE ||
+                                    session.scope ==
+                                    ConsentScope.SCREEN_CAPTURE,
+                        ),
                     )
                 }
                 "CONSENTED" -> {

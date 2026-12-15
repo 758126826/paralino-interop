@@ -15,33 +15,59 @@ import kotlinx.serialization.Serializable
  * - 时间统一 epoch 毫秒（Long），与 model 包保持一致。
  */
 
-/** 保存条目类型。[labelZh] 为 UI 展示用中文名；[consentScope] 为审计时的 scope 映射。 */
+/**
+ * 保存条目类型。[labelZh] 为 UI 展示用中文名；[consentScope] 为审计时的
+ * scope 映射；[folderName] 为保险库内按类型分文件存放的子目录名
+ * （files/<folderName>/<id>.bin，见 FileVaultRepository），只用小写
+ * 字母与连字符，禁止改名——改名会让新旧条目分到两个目录。
+ */
 @Serializable
-enum class VaultItemType(val labelZh: String, val consentScope: ConsentScope) {
+enum class VaultItemType(
+    val labelZh: String,
+    val consentScope: ConsentScope,
+    val folderName: String,
+) {
     /** 定位快照（坐标等结构化数据存 detailJson，通常无文件）。 */
-    LOCATION("定位快照", ConsentScope.LOCATION_SHARE),
+    LOCATION("定位快照", ConsentScope.LOCATION_SHARE, "location"),
 
     /** 相册原图（对方同意保存后落盘的原图文件）。 */
-    ALBUM_PHOTO("相册照片", ConsentScope.ALBUM_READ),
+    ALBUM_PHOTO("相册照片", ConsentScope.ALBUM_READ, "album"),
 
     /** 单帧截屏图片。 */
-    SCREENSHOT("截屏", ConsentScope.SCREEN_CAPTURE),
+    SCREENSHOT("截屏", ConsentScope.SCREEN_CAPTURE, "screenshot"),
 
     /** 屏幕录制视频（MP4）。 */
-    SCREEN_RECORD("屏幕录制", ConsentScope.SCREEN_LIVE),
+    SCREEN_RECORD("屏幕录制", ConsentScope.SCREEN_LIVE, "screen-record"),
 
     /**
      * 摄像头录制视频（MP4）。前置/后置朝向写在 detailJson（如 {"facing":"front"}）；
      * 审计 scope 默认映射后置，朝向为前置时调用方可在 detail 中注明，
      * 待模型组扩展审计枚举时再细分。
      */
-    CAMERA_RECORD("摄像头录制", ConsentScope.CAMERA_BACK),
+    CAMERA_RECORD("摄像头录制", ConsentScope.CAMERA_BACK, "camera-record"),
 
     /** 麦克风录音（M4A / AAC）。 */
-    AUDIO_RECORD("录音", ConsentScope.MIC_LIVE),
+    AUDIO_RECORD("录音", ConsentScope.MIC_LIVE, "audio"),
 
     /** 应用使用情况快照（结构化数据存 detailJson，通常无文件）。 */
-    APP_USAGE("应用使用情况", ConsentScope.APPS_USAGE),
+    APP_USAGE("应用使用情况", ConsentScope.APPS_USAGE, "app-usage"),
+    ;
+
+    companion object {
+        /**
+         * 保险库文件夹式分组/筛选的展示顺序：录制类在前（用户最常找），
+         * 其次截屏、相册，最后快照类。必须覆盖全部类型（有单测锁定）。
+         */
+        val DISPLAY_ORDER: List<VaultItemType> = listOf(
+            SCREEN_RECORD,
+            CAMERA_RECORD,
+            AUDIO_RECORD,
+            SCREENSHOT,
+            ALBUM_PHOTO,
+            LOCATION,
+            APP_USAGE,
+        )
+    }
 }
 
 /**
@@ -69,7 +95,7 @@ enum class ScreenshotKeyState(val labelZh: String) {
  *   「对方那次同意」绑定，事后审计可追溯；为空视为无依据，仓库拒绝保存。
  * - [saveAllowed]：对方在确认弹窗中是否明示同意保存。false 时仓库 save()
  *   必须抛 IllegalStateException，UI 也不应提供保存入口（双重门禁）。
- * - [relativePath]：加密文件相对 vault 根目录的路径（如 `files/<id>.bin`）；
+ * - [relativePath]：加密文件相对 vault 根目录的路径（如 `files/screen-record/<id>.bin`，按类型分文件夹）；
  *   纯元数据条目（定位/应用情况）为 null，内容在 [detailJson]。
  * - [sha256]：明文字节的 SHA-256 十六进制小写；纯元数据条目为 detailJson 的哈希。
  *   读取解密后仓库会复核，不一致视为文件损坏/被篡改并报错，不返回数据。
@@ -79,7 +105,7 @@ enum class ScreenshotKeyState(val labelZh: String) {
  *   不要往里塞大块二进制或密钥。
  * - [screenshotId] / [fullImageCipherRelativePath] / [screenshotKeyState]：
  *   第十一阶段完整图托管字段（见 [ScreenshotKeyState]）。密文文件存
- *   vault 加密区（`files/<id>.fullcipher.bin`，保险库本机加密再套一层），
+ *   vault 加密区（`files/screenshot/<id>.fullcipher.bin`，保险库本机加密再套一层），
  *   删除条目连带删除。旧索引无此三字段时按默认值解析（NONE），不报错。
  */
 @Serializable

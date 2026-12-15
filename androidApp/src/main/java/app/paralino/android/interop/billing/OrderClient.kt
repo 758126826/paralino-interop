@@ -308,9 +308,16 @@ class OrderClient(
         return order
     }
 
-    /** 查订单状态（支付回调后 / 回前台 / 用户点刷新时调用）。 */
-    suspend fun getOrderStatus(orderId: String): OrderState {
-        val response = http.getJson("/order/status?orderId=${encodeQuery(orderId)}")
+    /**
+     * 查订单状态（支付回调后 / 回前台 / 用户点刷新时调用）。
+     * 必须带本机 [deviceId]：服务器凭 orderId+deviceId 双匹配才回
+     * 订单（含 paid 时的权益令牌），只知道 orderId 查不到（阶段44-4）。
+     */
+    suspend fun getOrderStatus(orderId: String, deviceId: String): OrderState {
+        val response = http.getJson(
+            "/order/status?orderId=${encodeQuery(orderId)}" +
+                "&deviceId=${encodeQuery(deviceId)}",
+        )
         return parseOrder(response, fallbackProvider = null, product = billingConfig.product)
     }
 
@@ -321,6 +328,7 @@ class OrderClient(
      */
     suspend fun pollOrderUntilFinal(
         orderId: String,
+        deviceId: String,
         timeoutMs: Long = 120_000,
         initialDelayMs: Long = 2_000,
         maxDelayMs: Long = 10_000,
@@ -330,7 +338,7 @@ class OrderClient(
         var delayMs = initialDelayMs
         var lastOrder: OrderState? = null
         while (true) {
-            val order = runCatching { getOrderStatus(orderId) }.getOrNull()
+            val order = runCatching { getOrderStatus(orderId, deviceId) }.getOrNull()
             if (order != null) {
                 lastOrder = order
                 onUpdate(order)
@@ -375,7 +383,8 @@ class OrderClient(
         val response = http.getJson(path)
         val rawStatus = response.stringOrNull("status")
         val kind = when (rawStatus?.lowercase()) {
-            "active", "paid" -> EntitlementServerStatus.Kind.ACTIVE
+            "active", "paid", "redeemed", "confirmed" ->
+                EntitlementServerStatus.Kind.ACTIVE
             "none", "not_purchased", "notpurchased" -> EntitlementServerStatus.Kind.NONE
             "revoked", "refunded" -> EntitlementServerStatus.Kind.REVOKED
             "expired" -> EntitlementServerStatus.Kind.EXPIRED
@@ -461,7 +470,7 @@ class OrderClient(
         store: EntitlementStore,
         onUpdate: (OrderState) -> Unit = {},
     ): RestoreResult {
-        val poll = pollOrderUntilFinal(orderId, onUpdate = onUpdate)
+        val poll = pollOrderUntilFinal(orderId, deviceId, onUpdate = onUpdate)
         val order = when (poll) {
             is OrderPollResult.Final -> poll.order
             is OrderPollResult.TimedOut ->

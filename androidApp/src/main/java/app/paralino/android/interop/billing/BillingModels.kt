@@ -4,7 +4,7 @@ import app.paralino.android.interop.model.ConsentScope
 import kotlinx.serialization.Serializable
 
 /**
- * 付费核心模型（第六阶段 B 组）：摄像头 / 屏幕录制收费 ¥50。
+ * 付费核心模型（第六阶段 B 组，阶段44-2 分档）：¥50 一次性权益。
  * 当前主方案为激活码兑换（用户无营业执照，官方商户暂不开通）；
  * 微信 / 支付宝官方支付保留骨架，[BillingConfig.officialPaymentEnabled]
  * 默认关，商户开通后启用。两种来源共用同一套令牌 / 验签 / 门禁。
@@ -36,19 +36,22 @@ enum class PayProvider(val wireName: String, val label: String) {
 }
 
 /**
- * 付费范围配置：哪些 [ConsentScope] 要付费，其余免费。
+ * 付费范围配置（阶段44-2 分档，Young 定版）：
+ * - 硬门禁（未付费不能发起）：只有麦克风（mic.live）；
+ * - 分档限制（未付费可用但受限，付费放开）：相册只显示前
+ *   [FREE_ALBUM_PHOTO_LIMIT] 张；前置/后置摄像头、实时屏幕
+ *   只能流畅档（最低像素），付费后默认清晰度并可自由选档；
+ * - 截屏（screen.capture）免费可用但未付费只给右半屏（左半马赛克，
+ *   见 [CaptureQuality]），付费完整显示。
+ * 免费：位置、应用情况、保存库动作本身（vault.save）等其余功能。
+ * 注意录制画面按会话 scope 判定，不是按 vault.save 判定，
+ * 见 [PaywallGate.checkRecording]；摄像头/屏幕录制随会话档位走，
+ * 未付费即流畅档录制，不另设硬门禁。
  *
- * 默认付费集（Young 2026-12-14 定版）：前置摄像头、后置摄像头、实时屏幕
- * （camera.front / camera.back / screen.live）。
- * 截屏（screen.capture）免费可用但未付费只给右半屏（左半马赛克，
- * 见 [CaptureQuality]）；付费权益令牌仍含 screen.capture，表示完整截屏。
- * 免费：位置、相册、麦克风、应用情况、保存库动作本身（vault.save）。
- * 注意录制付费画面（屏幕录制 / 摄像头录像）按会话 scope 判定，
- * 不是按 vault.save 判定，见 [PaywallGate.checkRecording]。
- *
- * 可配置：接入层可从远程配置 / 构建变体注入不同的付费集，
- * 但改付费集只影响「哪些功能要买」，不能改已售令牌里 features 的含义——
- * 令牌 features 是购买时服务器签发的权益快照，判定以令牌为准（见 [PaywallGate]）。
+ * [paidScopes] 只表示「硬门禁」集合；分档项不在此列，
+ * 其放开判定走 [PaywallGate.hasEntitlement]。
+ * 改集合只影响客户端判定，不能改已售令牌里 features 的含义——
+ * 令牌 features 是服务器签发的权益快照，判定以令牌为准。
  */
 data class PaidFeatureConfig(
     val paidScopes: Set<ConsentScope> = DEFAULT_PAID_SCOPES,
@@ -56,20 +59,29 @@ data class PaidFeatureConfig(
     fun isPaid(scope: ConsentScope): Boolean = scope in paidScopes
 
     companion object {
+        /** 硬门禁集：未付费直接拦下、进付费页的只有麦克风。 */
         val DEFAULT_PAID_SCOPES: Set<ConsentScope> = setOf(
+            ConsentScope.MIC_LIVE,
+        )
+
+        /** 未付费相册最多显示张数；付费后不限（仍受授权范围与索引上限约束）。 */
+        const val FREE_ALBUM_PHOTO_LIMIT: Int = 10
+
+        /**
+         * 权益令牌 features 全集（与 relay PRODUCTS 同步，排序后签发）：
+         * 相册全量、摄像头/屏幕自由选档、完整截屏、麦克风。
+         * 旧令牌只有其中四项时，relay 在权益状态查询时按当前商品
+         * 补齐 features 并重签（已购不重复收费），客户端判定仍只认
+         * 验签通过的令牌 covers 结果。
+         */
+        val ENTITLEMENT_FEATURES: Set<ConsentScope> = setOf(
+            ConsentScope.ALBUM_READ,
             ConsentScope.CAMERA_FRONT,
             ConsentScope.CAMERA_BACK,
             ConsentScope.SCREEN_LIVE,
+            ConsentScope.SCREEN_CAPTURE,
+            ConsentScope.MIC_LIVE,
         )
-
-        /**
-         * 权益令牌 features 全集：付费三项 + 完整截屏。
-         * 与服务器签发保持兼容：新旧令牌都含 screen.capture，
-         * 含此项且有效 = 完整截屏（[CaptureQuality.FULL_PAID]），
-         * 不含/无令牌 = 免费半屏，旧令牌解析不报错。
-         */
-        val ENTITLEMENT_FEATURES: Set<ConsentScope> =
-            DEFAULT_PAID_SCOPES + ConsentScope.SCREEN_CAPTURE
 
         val DEFAULT = PaidFeatureConfig()
 
@@ -127,7 +139,7 @@ data class Product(
             amountFen = 5000L,
             currency = "CNY",
             features = PaidFeatureConfig.ENTITLEMENT_FEATURES,
-            title = "摄像头与屏幕功能包",
+            title = "完整功能包",
         )
     }
 }

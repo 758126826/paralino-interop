@@ -98,6 +98,44 @@ fun AppSettingsScreen(
             Box(modifier = Modifier.padding(horizontal = 20.dp).padding(top = 20.dp)) {
                 LanguageSettingsItem()
             }
+            // 保险库（阶段44-3）：设置内第一张卡、显眼好找。
+            // 录制/截屏/相册等按类型文件夹存放，点开先过应用锁。
+            Row(
+                modifier = Modifier
+                    .padding(horizontal = 20.dp)
+                    .padding(top = 16.dp)
+                    .fillMaxWidth()
+                    .glassCard(RoundedCornerShape(16.dp))
+                    .clickable { showVault = true }
+                    .padding(horizontal = 16.dp, vertical = 14.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "保险库",
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                    )
+                    Spacer(modifier = Modifier.height(4.dp))
+                    Text(
+                        text = "屏幕录制 / 摄像头录制 / 录音 / 截屏 / 相册照片" +
+                            " · 按类型分文件夹 · 加密保存在本机，应用锁保护",
+                        style = MaterialTheme.typography.body2.copy(
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.82f),
+                        ),
+                    )
+                }
+                Spacer(modifier = Modifier.width(8.dp))
+                Text(
+                    text = "›",
+                    style = MaterialTheme.typography.h6.copy(
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.45f),
+                    ),
+                )
+            }
             // 长期授权管理（第二十七阶段 B）：原设置页内入口，
             // 一次授权、长期有效、随时可撤销；成员页也可逐人设置。
             Column(
@@ -118,29 +156,6 @@ fun AppSettingsScreen(
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
                     text = "一次授权、长期有效、随时可撤销 · 命中后免频繁点确定",
-                    style = MaterialTheme.typography.body2.copy(
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
-                    ),
-                )
-            }
-            Column(
-                modifier = Modifier
-                    .padding(horizontal = 20.dp)
-                    .padding(top = 16.dp)
-                    .fillMaxWidth()
-                    .glassCard(RoundedCornerShape(16.dp))
-                    .clickable { showVault = true }
-                    .padding(horizontal = 16.dp, vertical = 14.dp),
-            ) {
-                Text(
-                    text = "保险库",
-                    style = MaterialTheme.typography.subtitle1.copy(
-                        fontWeight = FontWeight.Bold,
-                    ),
-                )
-                Spacer(modifier = Modifier.height(4.dp))
-                Text(
-                    text = "查看已保存的相册 / 截屏 / 录制 · 加密保存在本机，应用锁保护",
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),

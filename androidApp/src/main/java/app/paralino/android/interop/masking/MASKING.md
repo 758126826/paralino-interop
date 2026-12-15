@@ -22,7 +22,8 @@
   │     短信/银行/支付/验证器/密码管理器 → 整帧占位图
   │     社交（微信/QQ/Telegram…）默认不整屏，靠 OCR 层（理由见下）
   ├─ 2. OCR 区域层 OcrEngine → CodePatternDetector
-  │     验证码语境 / 独立6位 / 银行卡Luhn / 身份证校验位 / 密码字段
+  │     验证码语境（含混合码）/ 独立6位 / 银行卡Luhn+卡号语境 /
+  │     身份证校验位+证件语境 / 密码字段 / 手机号座机 / 存款余额金额
   │     → 区域马赛克+半透明遮罩（FrameMasker，画在副本上）
   └─ 3. fail-closed：OCR 异常/超时 → 整帧占位图（OCR_UNCERTAIN）
 ```
@@ -50,13 +51,19 @@ SensitiveAppRegistry / MaskingAuditSink）。审计只记来源、判定类型�
   无关键词的短验证码可能漏检。订单号/邮编等 6 位数字会被误打码，可接受。
 - **前台包名是近似推断**：来自 UsageStatsManager（见 apps/AppUsageProvider），
   可能延迟/缺失。拿不到包名时整屏层不触发，靠 OCR + fail-closed；
-  切到银行应用的头一两帧若推断未跟上，靠 OCR 层挡卡号/验证码，余额数字
-  本身不在打码规则内——这是残余风险，接入时可在切应用瞬间先整帧一帧再恢复。
-- **摄像头画面不做 OCR**：摄像头拍的是物理世界（人脸、房间、纸质文件），
-  OCR 打码既不可靠（角度/光线/遮挡）也会误伤正常画面，且拍到证件时
-  文字区域检测成功率低、给人虚假安全感。摄像头共享靠同意弹窗明示、
-  常驻提示、随时停止，不靠内容屏蔽；保存摄像头内容同样只存主人同意的版本，
-  但不承诺打码。
+  切到银行应用的头一两帧若推断未跟上，靠 OCR 层挡卡号/验证码/手机号/
+  余额金额（阶段44-5 起金额已入规则），仍是残余风险，接入时可在
+  切应用瞬间先整帧一帧再恢复。
+- **摄像头画面不做 OCR（阶段44-5 核查结论，诚实标注）**：摄像头拍到
+  纸面证件/银行卡/另一块屏幕时，角度倾斜、反光、抖动、遮挡、距离使
+  OCR 漏识率远高于屏幕帧，区域复用窗口内纸面一移动就可能露出原文；
+  且现采集链 Camera2Capturer 直连 VideoSource、没有逐帧拦截点，
+  要 fail-closed 必须改成扣帧等 OCR 判定再放行（加延迟、耗电、发热，
+  还要处理 I420↔Bitmap 转换与帧率崩塌），做完仍不可靠、给人虚假
+  安全感。故明确不打码、不宣称打码：同意弹窗明示「摄像头画面不自动
+  打码、勿对着证件/屏幕」，靠常驻提示 + 随时停止。摄像头录制同理
+  （当前只有占位实现，start() 抛异常，不产生录像文件；真实接入时
+  保存同意文案须明示原文保存）。
 - **FLAG_SECURE 窗口系统已空白**：银行等应用设 FLAG_SECURE 的窗口在
   MediaProjection 捕获中由系统直接呈现为空白/黑屏，原文根本进不了帧，
   本模块无需也无法处理。它只覆盖设了标志的窗口，通知栏、未设标志的
@@ -72,10 +79,11 @@ SensitiveAppRegistry / MaskingAuditSink）。审计只记来源、判定类型�
 
 - 截屏/录屏/相册存库：逐帧完整 OCR（长边上限 1920，超时 3s），宁可慢不可漏。
 - 实时共享 `LiveMaskingPolicy`：OCR 输入降采样长边 720；两次检测至少间隔
-  500ms，间隔内复用上次区域（最长 1500ms）；切应用立即失效重检；
-  首帧先检测后放行；OCR 失败后 1s 内直接整帧不重试。
-  残余窗口：新验证码弹出到下次检测之间最多约 500ms 可能未打码；
-  缩短间隔降风险、增功耗，参数可调但调大间隔属于弱化，应走审计。
+  300ms（阶段44-5 由 500ms 缩短），间隔内复用上次区域（最长 1500ms）；
+  切应用立即失效重检；首帧先检测后放行；OCR 失败后 1s 内直接整帧不重试。
+  残余窗口：新验证码/短信横幅弹出到下次检测之间最多约 300ms+OCR 耗时
+  可能未打码（通知横幅不改变前台包名，不触发立即重检）；
+  再缩短间隔降风险、增功耗，参数可调但调大间隔属于弱化，应走审计。
 - 降采样降低小字识别率，与功耗的取舍写明在此；低端机接入时实测帧率再定参数。
 
 ## ML Kit 选型
@@ -111,9 +119,13 @@ implementation("com.google.mlkit:text-recognition-chinese:16.0.1") // 中文模�
    Regions/WholeFrame 时立即回收原帧。门抛异常 → 丢弃该帧并报错，禁止原样回传。
 3. 录屏：编码管线每帧 `process(frame, SCREEN_RECORD, pkg)`；
    实时共享：`SCREEN_LIVE` 且调用方单飞（上一帧未返回就丢新帧，不排队）。
-4. 相册存库：VaultRepository.save 前对图片 `process(img, ALBUM_SAVE, null)`，
-   只存返回图；`maskAlbumOnSave` 被主人关闭时门会放行原文——保存铁律的
-   最终责任在设置二次确认文案，接入层不要再加旁路。
+4. 相册存库（阶段44-5 已接线）：`saveAlbumPhotoToVault` 存库前经
+   `AlbumSaveMasker.maskBytesForSave`（内部 `process(img, ALBUM_SAVE, null)`，
+   认保存方本机屏蔽设置）只存打码版；打码不可用/失败取消保存不存原文。
+   `maskAlbumOnSave` 被主人关闭时门会放行原文——保存铁律的最终责任在
+   设置二次确认文案，接入层不要再加旁路。注意相册索引/缩略图/原图
+   实时查看传输不打码（主人授权范围内的查看，见 AlbumSaveMasker 说明），
+   只有落盘保存打码；截屏保存不重复打码（源头已打码，完整图密文亦然）。
 5. 前台包名：从 AppUsageProvider.currentForegroundApp() 取，
    无权限/推断不出传 null，不要用无障碍等旁路补齐。
 6. 设置 UI（C 组）：改开关先过 `MaskingSettingsPolicy.requiresSecondConfirmation`，
@@ -132,4 +144,18 @@ implementation("com.google.mlkit:text-recognition-chinese:16.0.1") // 中文模�
 | FrameMasker.kt | MaskResult / MaskingGate / MaskingAuditSink / LiveMaskingPolicy / 打码绘制 / DefaultMaskingGate |
 | MaskingSettings.kt | 设置模型 / SharedPreferences 存储 / 二次确认策略 / 审计事件名 |
 | test/CodePatternDetectorTest.kt | 纯 JVM 测试（kotlinc 可跑，待 CI） |
+| test/SensitiveAppRegistryTest.kt | 敏感应用清单/启发纯 JVM 测试（阶段44-5 新增） |
 | test/mirror_test.py | 同批用例的 Python 镜像（本机无 kotlinc 时验证规则逻辑） |
+
+## 接线现状核查（阶段44-5）
+
+| 路径 | 打码接线 | fail-closed |
+|---|---|---|
+| 单帧截屏 | ScreenShareService.maskAndEncodeScreenshot → prepareScreenshotBitmaps（SCREENSHOT），先屏蔽后半屏/编码 | gate 未注入/超时/异常 → 报错不发送 |
+| 实时屏幕 | WebRtcScreenPeer.onFrame → runtimeMaskingHook（SCREEN_LIVE），编码前打码；Service 逐帧查 gate+supportsMasking | 无 hook/gate → 丢帧；OCR 失败 → 整帧占位；残余窗口约 300ms |
+| 摄像头实时 | 无（直连采集，无逐帧拦截） | 不打码，同意弹窗明示，见上诚实边界 |
+| 屏幕录制 | 本机采集录制仅接口+maskScreenRecordingFrame（占位 start 抛异常）；观看端 RemoteVideoVaultRecorder 录源头已打码的远端帧 | 本机录制无产物，真实接入必须逐帧过 SCREEN_RECORD；观看端录到的即屏蔽后画面 |
+| 摄像头录制 | 本机占位实现；观看端 RemoteVideoVaultRecorder 可录远端摄像头帧 | 摄像头源头不打码，录像即原文保存，文案不得宣称已打码 |
+| 相册查看传输 | 索引/缩略图/原图不打码（授权范围内查看） | 靠同意+加密通道，不靠打码 |
+| 相册存库 | saveAlbumPhotoToVault → AlbumSaveMasker（ALBUM_SAVE），只存打码版 | 打码失败取消保存，不存原文 |
+| 截屏存库 | 源头已打码的预览/完整图密文直接存，不重复打码 | 源头 fail-closed 已覆盖 |

@@ -360,7 +360,10 @@ fun IncomingConsentDialogContent(
                     "例外：截屏/屏幕每次还会弹安卓系统确认（系统规则，" +
                         "无法免除），点系统弹窗的允许才开始。"
                 InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK ->
-                    "摄像头首次还会弹安卓系统权限，这是系统规则。"
+                    "摄像头首次还会弹安卓系统权限，这是系统规则。" +
+                        "注意：摄像头画面不自动打码（拍到纸面证件、" +
+                        "银行卡、另一块屏幕上的验证码都会被对方看到），" +
+                        "同意前请先把敏感物品移出镜头。"
                 InteropFeature.MIC, InteropFeature.VOICE_MESSAGE ->
                     "麦克风首次还会弹安卓系统权限，这是系统规则。"
                 else -> "相关系统权限首次还会弹安卓确认，这是系统规则。"

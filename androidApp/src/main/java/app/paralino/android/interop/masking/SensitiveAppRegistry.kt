@@ -80,21 +80,27 @@ class SensitiveAppRegistry(
 
         return when {
             segmentContains("authenticator") || segmentStartsWith("otp") ||
+                segmentContains("totp") ||
                 segmentContains("twofactor") || segmentContains("2fa") ->
                 SensitiveCategory.AUTHENTICATOR
 
             segmentContains("password") || segmentContains("passwd") ||
+                segmentContains("passkey") ||
                 segmentContains("keepass") || segmentContains("bitwarden") ->
                 SensitiveCategory.PASSWORD_MANAGER
 
-            segmentContains("bank") || segmentContains("banking") ->
+            segmentContains("bank") || segmentContains("mbank") ||
+                segmentContains("mobilebank") || segmentContains("ebank") ||
+                segmentContains("netbank") ->
                 SensitiveCategory.BANK
 
             segmentContains("wallet") || segmentContains("payment") ||
-                segmentStartsWith("pay") || segmentContains("alipay") ->
+                segmentStartsWith("pay") || segmentContains("alipay") ||
+                segmentContains("unionpay") ->
                 SensitiveCategory.PAYMENT
 
-            segmentContains("messaging") && segmentContains("sms") ->
+            segmentStartsWith("sms") || segmentStartsWith("mms") ||
+                (segmentContains("messaging") && segmentContains("sms")) ->
                 SensitiveCategory.SMS
 
             else -> null
@@ -132,6 +138,8 @@ class SensitiveAppRegistry(
             put("com.squareup.cash", SensitiveCategory.PAYMENT) // Cash App
             put("com.revolut.revolut", SensitiveCategory.PAYMENT) // Revolut
             put("com.transferwise.android", SensitiveCategory.PAYMENT) // Wise
+            put("com.google.android.apps.walletnfcrel", SensitiveCategory.PAYMENT) // Google 钱包
+            put("com.samsung.android.spay", SensitiveCategory.PAYMENT) // Samsung Pay
 
             // ---- 银行（国内主流）----
             put("com.icbc", SensitiveCategory.BANK) // 工商银行

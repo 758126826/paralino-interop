@@ -106,6 +106,12 @@ enum class MaskReason {
     /** 密码字段（圆点/星号串，或密码标签附近的口令样式文本）。 */
     PASSWORD_FIELD,
 
+    /** 手机号/座机号（大陆手机号式样、座机区号式样，或电话标签附近的号码）。 */
+    PHONE_NUMBER,
+
+    /** 存款/余额等金额（金融语境金额，或大额货币金额）。 */
+    MONEY_AMOUNT,
+
     /** OCR 失败/超时/结果不确定，fail-closed 整帧打码。 */
     OCR_UNCERTAIN,
 
@@ -140,9 +146,13 @@ sealed interface MaskDecision {
  * - [SCREEN_LIVE] 实时共享：检测节流 + 区域复用（LiveMaskingPolicy），
  *   但首帧/切应用/OCR 失败时仍 fail-closed。
  *
- * 注意：摄像头画面不走本管线、不做 OCR（理由见 MASKING.md）——
- * 摄像头拍到的是物理世界，OCR 打码既不可靠也会误伤正常画面；
- * 摄像头共享靠同意弹窗 + 常驻提示 + 随时停止，不靠内容屏蔽。
+ * 注意：摄像头画面不走本管线、不做 OCR（阶段44-5 核查结论，详见 MASKING.md）——
+ * 摄像头拍到纸面证件/另一块屏幕时，角度、反光、抖动、遮挡使 OCR 漏识率
+ * 远高于屏幕帧；且现采集链是 Camera2Capturer 直连 VideoSource，
+ * 没有逐帧拦截点，要 fail-closed 必须先扣帧等 OCR 判定（加延迟/耗电/发热），
+ * 区域复用窗口内纸面一移动就可能露出原文。做不到可靠打码就不假装能打：
+ * 摄像头共享靠同意弹窗明示「不自动打码、勿对着证件/屏幕」+ 常驻提示 +
+ * 随时停止，不靠内容屏蔽。切勿在文案里宣称摄像头画面已打码。
  */
 enum class MaskSource {
     SCREENSHOT,

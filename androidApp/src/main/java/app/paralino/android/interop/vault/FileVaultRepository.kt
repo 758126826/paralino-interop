@@ -22,12 +22,18 @@ import kotlinx.serialization.json.Json
  * ```
  * filesDir/interop-vault/
  *   index.json          条目索引（VaultItem 列表，kotlinx.serialization）
- *   files/<id>.bin      加密后的内容文件（VaultCrypto 密文）
- *   files/<id>.thumb.bin 加密后的缩略图（可选）
- *   files/<id>.fullcipher.bin 完整图密文（第十一阶段，VaultCrypto 再加密一层）
- *   files/<id>.unlocked.bin   解锁后的完整图（替换半屏预览为主图时写入）
+ *   files/<类型文件夹>/<id>.bin        加密后的内容文件（VaultCrypto 密文）
+ *   files/<类型文件夹>/<id>.thumb.bin  加密后的缩略图（可选）
+ *   files/screenshot/<id>.fullcipher.bin 完整图密文（第十一阶段，再加密一层）
+ *   files/screenshot/<id>.unlocked.bin   解锁后的完整图（替换半屏预览时写入）
  * ```
- * 索引中只存相对路径（files/<id>.bin），禁止绝对路径外泄。
+ * 按类型分文件夹存放（阶段44-3）：screen-record / camera-record / audio /
+ * screenshot / album / location / app-usage（见 VaultItemType.folderName），
+ * 主文件、缩略图、完整图密文都进所属类型文件夹，一类一个目录互不混放。
+ * 阶段44-3 之前的旧条目是扁平 files/<id>.bin：相对路径存在索引里，
+ * 读取/删除一律按索引相对路径走，旧条目照常可读可删，不做迁移
+ * （迁移要改索引+搬文件，中途崩溃风险大于收益）；新保存一律进类型文件夹。
+ * 索引中只存相对路径，禁止绝对路径外泄。
  *
  * 为什么不用 Room：
  * - androidApp 当前无 Room 依赖，为一个私有小索引引入 Room + KSP 编译链不划算；
@@ -91,7 +97,7 @@ class FileVaultRepository(
                 check(items.none { it.id == item.id }) { "条目 id 已存在：${item.id}" }
 
                 val stored = if (plainBytes != null) {
-                    val relativePath = "$FILES_DIR_NAME/${item.id}.bin"
+                    val relativePath = typeFilePath(item.type, "${item.id}.bin")
                     writeEncryptedLocked(relativePath, plainBytes)
                     item.copy(
                         relativePath = relativePath,
@@ -158,11 +164,11 @@ class FileVaultRepository(
             mutex.withLock {
                 val items = loadIndexLocked()
                 check(items.none { it.id == item.id }) { "条目 id 已存在：${item.id}" }
-                val relativePath = "$FILES_DIR_NAME/${item.id}.bin"
+                val relativePath = typeFilePath(item.type, "${item.id}.bin")
                 writeEncryptedLocked(relativePath, plainBytes)
                 // 完整图密文存保险库加密区：托管密文外再套本机 VaultCrypto，
                 // 拿到文件的人既无托管密钥、也过不了本机加密层。
-                val cipherRelativePath = "$FILES_DIR_NAME/${item.id}.fullcipher.bin"
+                val cipherRelativePath = typeFilePath(item.type, "${item.id}.fullcipher.bin")
                 writeEncryptedLocked(cipherRelativePath, fullImageCipher)
                 val stored = item.copy(
                     relativePath = relativePath,
@@ -219,7 +225,7 @@ class FileVaultRepository(
             }
             // 先写完整图新文件、再切索引、最后删旧半屏与密文：
             // 中途崩溃最多留孤儿文件，旧条目仍可打开半屏重试。
-            val unlockedRelativePath = "$FILES_DIR_NAME/$id.unlocked.bin"
+            val unlockedRelativePath = typeFilePath(item.type, "$id.unlocked.bin")
             writeEncryptedLocked(unlockedRelativePath, fullPlainBytes)
             val updated = item.copy(
                 relativePath = unlockedRelativePath,
@@ -252,13 +258,17 @@ class FileVaultRepository(
                 val items = loadIndexLocked()
                 val index = items.indexOfFirst { it.id == id }
                 if (index < 0) return@withLock false
-                val relativePath = "$FILES_DIR_NAME/$id.thumb.bin"
+                val relativePath = typeFilePath(items[index].type, "$id.thumb.bin")
                 writeEncryptedLocked(relativePath, thumbnailPlainBytes)
                 items[index] = items[index].copy(thumbnailRelativePath = relativePath)
                 persistIndexLocked(items)
                 true
             }
         }
+
+    /** 类型文件夹内相对路径：files/<folderName>/<fileName>（阶段44-3 分文件存放）。 */
+    private fun typeFilePath(type: VaultItemType, fileName: String): String =
+        "$FILES_DIR_NAME/${type.folderName}/$fileName"
 
     /** 解密读取缩略图明文（列表展示用）。不写查看审计——打开原内容才记 vault.view。 */
     suspend fun readThumbnailDecrypted(id: String): ByteArray? =

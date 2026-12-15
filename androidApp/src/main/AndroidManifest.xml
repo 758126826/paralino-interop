@@ -272,6 +272,13 @@
 
         <!-- 互通唤醒通知「拒绝」/划掉动作：只认本应用 PendingIntent
              （显式 Intent，无 intent-filter），外部应用发不进来。 -->
+        <!-- 互通请求提醒被划掉回告：只认本应用 deleteIntent
+             （显式 Intent，无 intent-filter），外部应用发不进来。 -->
+        <receiver
+            android:name=".interop.notification.InteropRequestDismissReceiver"
+            android:enabled="true"
+            android:exported="false" />
+
         <receiver
             android:name=".interop.wake.WakeActionReceiver"
             android:enabled="true"

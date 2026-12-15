@@ -19,8 +19,10 @@ import kotlinx.serialization.Serializable
  *   双重门禁。未获同意的会话禁止调用 start()，只能实时查看。
  * - 录制产物先写应用私有目录的临时文件，save() 成功后调用方删除临时明文文件，
  *   不得把明文录制文件留在共享存储。
- * - 真实编码随 WebRTC/MediaCodec 接入：屏幕/摄像头为 MP4（H.264 视频 + AAC 音频），
- *   录音为 M4A（AAC）。当前只有占位实现，调用即抛 UnsupportedOperationException，
+ * - 真实编码（阶段44-3 已补接屏幕/摄像头画面）：观看端远端轨帧经
+ *   [RemoteVideoVaultRecorder] 编 H.264 MP4（只录画面、无声音）入库；
+ *   本文件接口/占位实现保留作契约与录音占位——麦克风录音（M4A）仍
+ *   未接通，占位 start() 抛 UnsupportedOperationException，
  *   不假装录制、不生成空文件冒充产物。
  * - 屏蔽在源头（第五阶段）：屏幕录制每一帧在进编码器前必须经 MaskingGate
  *   打码（[MaskSource.SCREEN_RECORD]，见 [maskScreenRecordingFrame]）；
@@ -68,7 +70,7 @@ interface ScreenRecorder : SessionRecorder {
  * - 屏蔽启用而 [gate] 为 null 或打码抛异常：返回 null 丢帧；
  *   连续丢帧时录制层应暂停并提示「屏蔽不可用」，不要静默录出黑屏文件冒充正常。
  * - 敏感 App / OCR 不确定：gate 返回整帧占位图，录占位图保持时间轴连续。
- * - 节流同实时路径：OCR 判断至多每 500ms 一次、区间复用、前台包名变化
+ * - 节流同实时路径：OCR 判断至多每 300ms 一次、区间复用、前台包名变化
  *   立即重判（见 screen/ScreenMaskingPolicy）；本函数只做单帧决策，
  *   节流状态由录制管线持有。
  * - 返回图可能与 [bitmap] 相同或为新图；编码后调用方回收返回图，
@@ -91,7 +93,14 @@ suspend fun maskScreenRecordingFrame(
     }
 }
 
-/** 摄像头录制：前置/后置画面编码为 MP4；朝向须与票据 scope 一致，切换朝向须重新确认。 */
+/**
+ * 摄像头录制：前置/后置画面编码为 MP4；朝向须与票据 scope 一致，切换朝向须重新确认。
+ *
+ * 诚实边界（阶段44-5）：摄像头画面不做 OCR 打码（拍到纸面证件/另一块
+ * 屏幕也一样，理由见 masking/MASKING.md 摄像头一节）。真实录制接入时
+ * 不得宣称录像已打码；保存同意文案须明示摄像头录像为原文保存。
+ * 当前只有占位实现，start() 抛异常，不产生任何录像文件。
+ */
 interface CameraRecorder : SessionRecorder {
     /** 产物容器说明：MP4 / H.264 + AAC。 */
     val containerDescription: String get() = "MP4 (H.264 + AAC)"

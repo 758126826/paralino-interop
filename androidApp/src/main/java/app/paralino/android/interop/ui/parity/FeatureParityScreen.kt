@@ -3,7 +3,9 @@ package app.paralino.android.interop.ui.parity
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
+import android.app.NotificationManager
 import android.os.BatteryManager
+import android.os.Build
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -73,6 +75,7 @@ import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.FencePayload
 import app.paralino.android.interop.borrowed.PlaceFence
 import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.notification.CategoryNotifiers
 import app.paralino.android.interop.notification.FenceAlarmPrefs
 import app.paralino.android.interop.notification.NotificationCategory
 import app.paralino.android.interop.notification.NotificationChannelPrefs
@@ -889,6 +892,108 @@ fun FeatureParityScreen(
                                 "该类通知不再弹出；点保存同步到服务器"
                         },
                     )
+                }
+            }
+            // 首次同意提醒呈现保障（阶段44-1）：全屏通知/通知
+            // 权限/渠道重要性状态明示 + 跳系统设置引导。代码
+            // 不能代开任何一项，须主人在系统设置手动开；解锁
+            // 用其他软件时系统只给顶部横幅，不盖住其他软件
+            // （盖住须悬浮窗权限，本应用不申请），未处理会
+            // 在 60 秒、180 秒再次提醒，申请方也会收到
+            // 「对方可能没看到」的状态回告。
+            val interopNotifyAllowed =
+                CategoryNotifiers.hasNotificationPermission(context)
+            val fullScreenAllowed =
+                CategoryNotifiers.canUseFullScreenIntent(context)
+            val channelImportance =
+                CategoryNotifiers.interopRequestChannelImportance(context)
+            Text(
+                "首次同意提醒：系统通知" +
+                    (if (interopNotifyAllowed) "已允许" else "未允许（提醒发不出去）") +
+                    "；全屏通知" +
+                    (if (fullScreenAllowed) {
+                        "已允许（锁屏直接弹出，解锁用其他软件时顶部横幅）"
+                    } else {
+                        "未允许（只有顶部横幅，锁屏不会直接弹出）"
+                    }) +
+                    "；提醒渠道" +
+                    (when {
+                        channelImportance == null -> "尚未建立（首次提醒时自动建）"
+                        channelImportance >=
+                            NotificationManager.IMPORTANCE_HIGH ->
+                            "重要性正常（横幅+响铃振动）"
+                        else -> "重要性被调低（可能不横幅、不响）"
+                    }) +
+                    "。未处理会在 60 秒、180 秒再次提醒。",
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+            )
+            if (!interopNotifyAllowed) {
+                OutlinedButton(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(
+                                CategoryNotifiers
+                                    .appNotificationSettingsIntent(context),
+                            )
+                        }.onFailure {
+                            show("打不开系统通知设置，请到手机设置里手动开启", isError = true)
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("去系统设置允许通知")
+                }
+            }
+            if (!fullScreenAllowed &&
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val intent = CategoryNotifiers
+                            .fullScreenIntentSettingsIntent(context)
+                        if (intent == null) {
+                            show("当前系统不需要单独开启全屏通知")
+                        } else {
+                            runCatching { context.startActivity(intent) }
+                                .onFailure {
+                                    show(
+                                        "打不开全屏通知设置，请到手机设置里手动开启",
+                                        isError = true,
+                                    )
+                                }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("去系统设置开启全屏通知（锁屏直接弹出同意框）")
+                }
+            }
+            if (channelImportance != null &&
+                channelImportance < NotificationManager.IMPORTANCE_HIGH
+            ) {
+                OutlinedButton(
+                    onClick = {
+                        val intent = CategoryNotifiers
+                            .interopRequestChannelSettingsIntent(context)
+                        if (intent == null) {
+                            show("当前系统不支持单独设置提醒渠道")
+                        } else {
+                            runCatching { context.startActivity(intent) }
+                                .onFailure {
+                                    show(
+                                        "打不开提醒渠道设置，请到手机设置里手动调高",
+                                        isError = true,
+                                    )
+                                }
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                ) {
+                    Text("去系统设置把互通请求提醒调回横幅+响铃")
                 }
             }
             // 出圈警报铃：开关/音量/试听直写本机 FenceAlarmPrefs

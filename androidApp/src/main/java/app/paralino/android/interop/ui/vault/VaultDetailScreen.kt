@@ -207,7 +207,7 @@ fun VaultDetailScreen(
             item.screenshotKeyState == ScreenshotKeyState.ESCROWED
         ) {
             VaultScreenshotEscrowBanner(
-                // 定版全免费：旧半屏托管图按可解锁处理，不引导付费。
+                // 开关关闭时旧半屏托管图按可解锁；启用后付费才解锁。
                 paid = screenshotPaid || !BillingFeatureSwitch.ENABLED,
                 unlocking = screenshotUnlocking,
                 onRetryUnlock = onRetryScreenshotUnlock,

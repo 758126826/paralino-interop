@@ -723,7 +723,7 @@ fun BillingDisabledScreen(onBack: () -> Unit) {
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "当前所有功能都可以免费使用。",
+            text = "原订阅入口暂未开放；完整功能开通在互通面板下方小卡。",
             style = MaterialTheme.typography.body2,
         )
         Spacer(Modifier.height(24.dp))

@@ -97,6 +97,12 @@ fun AlbumGridScreen(
     onBack: (() -> Unit)? = null,
     /** 手动继续加载缺失缩略图；非空且仍有缺失时底部显示按钮。 */
     onRetryMissingThumbnails: (() -> Unit)? = null,
+    /**
+     * 阶段44-2 未付费分档：true 时网格只含前10张，底部小字
+     * 明示更多需开通完整功能（入口小卡由调用方放页面下方，
+     * 本页不弹营销、不遮挡已显示照片）。
+     */
+    freeLimitReached: Boolean = false,
     thumbnailContent: (@Composable (AlbumPhotoItem) -> Unit)? = null,
 ) {
     Column(
@@ -314,6 +320,21 @@ fun AlbumGridScreen(
                                         ),
                                 )
                             }
+                        }
+                    }
+                    if (freeLimitReached) {
+                        item(span = { GridItemSpan(maxLineSpan) }) {
+                            Text(
+                                text = "未付费只显示前10张 · 开通完整功能后可看全部",
+                                style = MaterialTheme.typography.caption.copy(
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.62f),
+                                ),
+                                textAlign = TextAlign.Center,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(top = 8.dp),
+                            )
                         }
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {

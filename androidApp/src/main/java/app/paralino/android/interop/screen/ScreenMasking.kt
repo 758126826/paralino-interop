@@ -132,7 +132,7 @@ fun interface LiveFrameMaskingHook {
  */
 object ScreenMaskingPolicy {
     /** OCR/敏感判断最小间隔。 */
-    const val OCR_INTERVAL_MS: Long = 500L
+    const val OCR_INTERVAL_MS: Long = 300L
 
     /** 单次判断超时：超时按失败处理（整帧占位/丢帧）。 */
     const val DECISION_TIMEOUT_MS: Long = 1_000L
@@ -214,7 +214,7 @@ suspend fun prepareScreenshotBitmaps(
         )
         activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
     }
-    // 定版全免费（BillingFeatureSwitch 关闭）：截屏完整显示，
+    // 开关关闭时截屏完整显示；阶段44-2 开关已启用，未付费半屏，
     // 调用方传入的半屏判定不生效；敏感内容屏蔽已在上面照常完成。
     val effectiveQuality = if (BillingFeatureSwitch.ENABLED) {
         quality

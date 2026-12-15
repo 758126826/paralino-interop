@@ -569,6 +569,59 @@ class WebRtcScreenPeer internal constructor(
             }
         }
 
+    /** 已真正 addSink 到 [remoteVideoTrack] 的录制 sink（阶段44-3）。 */
+    private var boundRemoteRecordingSink: VideoSink? = null
+
+    /**
+     * 观看端录制注入点（阶段44-3 保险库录制）：与渲染 sink 并行的
+     * 第二路 sink，同一远端轨同时喂渲染器与录制器，互不影响。
+     * 换绑/解绑同样 removeSink 旧录制器；轨还没到时先记下，
+     * bindRemoteVideoTrack 时自动接上。null = 不录制。
+     * 同意门禁在上层（saveAllowed），本层只管挂/摘 sink。
+     */
+    @Volatile
+    var remoteVideoRecordingSink: VideoSink? = null
+        set(value) {
+            synchronized(lock) {
+                val old = field
+                if (old === value && boundRemoteRecordingSink === value) return
+                field = value
+                val track = remoteVideoTrack
+                if (track != null && !closed.get()) {
+                    val bound = boundRemoteRecordingSink
+                    if (bound != null && bound !== value) {
+                        runCatching { track.removeSink(bound) }
+                        boundRemoteRecordingSink = null
+                    }
+                    if (value != null && boundRemoteRecordingSink !== value) {
+                        runCatching { track.addSink(value) }
+                            .onSuccess { boundRemoteRecordingSink = value }
+                            .onFailure { error ->
+                                reportError(
+                                    "录制初始化失败：" +
+                                        (error.message ?: "录制器不可用"),
+                                )
+                            }
+                    }
+                } else if (value == null) {
+                    boundRemoteRecordingSink = null
+                }
+            }
+        }
+
+    /** 把录制 sink 挂到指定远端轨（锁内调用，去重）。 */
+    private fun bindRecordingSinkLocked(track: VideoTrack) {
+        val recordingSink = remoteVideoRecordingSink ?: return
+        if (boundRemoteRecordingSink === recordingSink) return
+        runCatching { track.addSink(recordingSink) }
+            .onSuccess { boundRemoteRecordingSink = recordingSink }
+            .onFailure { error ->
+                reportError(
+                    "录制初始化失败：" + (error.message ?: "录制器不可用"),
+                )
+            }
+    }
+
     /**
      * 绑定远端视频轨（三路入口共用，锁内去重）：
      * 1) 观看端 addTransceiver(recvonly) 返回的 receiver.track()
@@ -602,12 +655,18 @@ class WebRtcScreenPeer internal constructor(
                             )
                         }
                 }
+                bindRecordingSinkLocked(old)
                 return
             }
             val bound = boundRemoteVideoSink
             if (old != null && bound != null) {
                 runCatching { old.removeSink(bound) }
                 boundRemoteVideoSink = null
+            }
+            val boundRecording = boundRemoteRecordingSink
+            if (old != null && boundRecording != null) {
+                runCatching { old.removeSink(boundRecording) }
+                boundRemoteRecordingSink = null
             }
             remoteVideoTrack = track
             val sink = remoteVideoSink
@@ -621,6 +680,7 @@ class WebRtcScreenPeer internal constructor(
                         )
                     }
             }
+            bindRecordingSinkLocked(track)
             CrashLog.note("远端视频轨已绑定（等待帧到达渲染器）")
         }
     }
@@ -1799,11 +1859,18 @@ class WebRtcScreenPeer internal constructor(
             if (sink != null && remoteTrack != null) {
                 runCatching { remoteTrack.removeSink(sink) }
             }
+            val recordingSink =
+                boundRemoteRecordingSink ?: remoteVideoRecordingSink
+            if (recordingSink != null && remoteTrack != null) {
+                runCatching { remoteTrack.removeSink(recordingSink) }
+            }
             // 直接写 backing field 语义：此处已手动 removeSink，
             // 再走 setter 会重复解绑；setter 锁内复查 closed
             // 已跳过 native 调用，故安全且只解绑一次。
             remoteVideoSink = null
             boundRemoteVideoSink = null
+            remoteVideoRecordingSink = null
+            boundRemoteRecordingSink = null
             remoteVideoTrack = null
             remoteAudioTrack = null
             pendingIceCandidates.clear()

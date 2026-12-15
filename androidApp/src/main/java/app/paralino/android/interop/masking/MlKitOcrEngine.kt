@@ -113,7 +113,7 @@ class MlKitOcrEngine : OcrEngine, Closeable {
     private companion object {
         val SENSITIVE_KEYWORDS = listOf(
             "验证码", "校验码", "动态码", "动态密码", "一次性密码",
-            "银行卡", "身份证", "密码",
+            "银行卡", "身份证", "密码", "手机号", "电话", "余额", "存款", "卡号", "账号",
             "otp", "verification", "passcode", "password",
         )
     }

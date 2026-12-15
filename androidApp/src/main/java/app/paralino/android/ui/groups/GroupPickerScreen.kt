@@ -52,7 +52,6 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.zIndex
-import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
@@ -417,7 +416,9 @@ private fun LazyListScope.groupCreateSection(
                             .padding(horizontal = 8.dp)
                             .weight(1f)
                     )
-                    if (BillingFeatureSwitch.ENABLED) {
+                    // 原软件套餐上限不恢复：与 My Love ¥50 收费开关
+                    // 解耦（阶段44-2），群组数量不设付费限制。
+                    if (false) {
                         PlanLimitCount(
                             count = groupsCount,
                             limit = groupsLimit,
@@ -426,7 +427,7 @@ private fun LazyListScope.groupCreateSection(
                         )
                     }
                 }
-                if (!canCreateGroup && BillingFeatureSwitch.ENABLED) {
+                if (!canCreateGroup && false) {
                     Row(
                         modifier = Modifier
                             .fillMaxWidth()

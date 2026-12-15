@@ -84,7 +84,7 @@ interface MaskingGate {
  * - OCR 失败后 [failureRetryMs] 内直接整帧屏蔽不重试，避免故障时逐帧空转耗电。
  */
 data class LiveMaskingPolicy(
-    val detectionIntervalMs: Long = 500L,
+    val detectionIntervalMs: Long = 300L,
     val regionReuseMs: Long = 1_500L,
     val ocrMaxDimension: Int = 720,
     val failureRetryMs: Long = 1_000L,

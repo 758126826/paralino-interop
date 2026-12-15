@@ -88,9 +88,13 @@ expectReasons(
 "银行卡Luhn对(银联样式)", listOf(MaskReason.BANK_CARD),
 "6222021234567894",
 )
-expectNone(
-"银行卡Luhn错不打码",
+expectReasons(
+"银行卡语境Luhn错也打码", listOf(MaskReason.BANK_CARD),
 "卡号 4242 4242 4242 4241",
+)
+expectNone(
+"无语境Luhn错不打码",
+"4242 4242 4242 4241",
 )
 
 // ---- 身份证校验位 ----
@@ -98,19 +102,23 @@ expectReasons(
 "身份证校验位对", listOf(MaskReason.ID_CARD),
 "身份证号 11010519491231002X",
 )
-expectNone(
-"身份证校验位错不打码",
+expectReasons(
+"身份证语境校验位错也打码", listOf(MaskReason.ID_CARD),
 "身份证号 110105194912310021",
+)
+expectNone(
+"无语境身份证校验位错不打码",
+"110105194912310021",
 )
 
 // ---- 普通数字不误伤 ----
 expectNone("年份日期", "2026年12月14日")
 expectNone("年月YYYYMM", "202612")
 expectNone("价格", "价格 ¥1299.00 元")
-expectNone("金额6位带小数", "金额 123456.78")
-expectNone("货币符号6位", "¥123456")
-expectNone("电话11位", "电话 13800138000")
-expectNone("电话分组", "138 0013 8000")
+expectReasons("金额语境6位带小数", listOf(MaskReason.MONEY_AMOUNT), "金额 123456.78")
+expectReasons("货币符号大额", listOf(MaskReason.MONEY_AMOUNT), "¥123456")
+expectReasons("电话11位", listOf(MaskReason.PHONE_NUMBER), "电话 13800138000")
+expectReasons("电话分组", listOf(MaskReason.PHONE_NUMBER), "138 0013 8000")
 expectNone("房间号4位无语境", "房间 1208")
 expectNone("普通文本无数字", "今天天气不错，适合出门散步")
 expectNone("空输入")
@@ -129,6 +137,60 @@ expectReasons(
 "密码 Abc12345",
 )
 expectNone("仅密码标签无口令", "请输入密码")
+
+
+// ---- 手机号/座机（阶段44-5）----
+expectReasons(
+"手机号带国家码", listOf(MaskReason.PHONE_NUMBER),
+"+86 138-0013-8000",
+)
+expectReasons(
+"座机区号", listOf(MaskReason.PHONE_NUMBER),
+"座机 010-87654321",
+)
+expectReasons(
+"脱敏手机号", listOf(MaskReason.PHONE_NUMBER),
+"138****8000",
+)
+expectReasons(
+"电话标签相邻块", listOf(MaskReason.PHONE_NUMBER),
+"联系电话", "87654321",
+)
+expectNone("非手机号11位", "编号 12345678901")
+
+// ---- 存款/余额金额（阶段44-5）----
+expectReasons(
+"余额相邻块金额", listOf(MaskReason.MONEY_AMOUNT),
+"账户余额", "12,345.67",
+)
+expectReasons(
+"存款万元", listOf(MaskReason.MONEY_AMOUNT),
+"定期存款 50万元",
+)
+expectReasons(
+"总资产逗号金额", listOf(MaskReason.MONEY_AMOUNT),
+"总资产 ¥1,234,567.89",
+)
+expectReasons(
+"余额脱敏星号", listOf(MaskReason.MONEY_AMOUNT),
+"账户余额 ****",
+)
+expectReasons(
+"大额元单位", listOf(MaskReason.MONEY_AMOUNT),
+"房价 500万元",
+)
+expectNone("小额售价", "售价 99 元")
+expectNone("余额宝年化率", "余额宝7日年化收益率1.85%")
+
+// ---- 语境补强（阶段44-5）----
+expectReasons(
+"字母数字混合验证码", listOf(MaskReason.VERIFICATION_CODE),
+"验证码 Ab3d9F，5分钟内有效",
+)
+expectReasons(
+"支付密码PIN", listOf(MaskReason.PASSWORD_FIELD),
+"支付密码 1234",
+)
 
 // ---- 区域外扩 ----
 val regions = detect("482913")

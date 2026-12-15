@@ -54,13 +54,11 @@ import app.paralino.android.interop.billing.InviteFreeActivateResult
 import app.paralino.android.interop.billing.InviteStatusResult
 import app.paralino.android.interop.billing.ParasodiumEntitlementVerifier
 import app.paralino.android.interop.billing.PayProvider as BillingPayProvider
-import app.paralino.android.interop.billing.PaywallDecision
 import app.paralino.android.interop.billing.PaywallGate
 import app.paralino.android.interop.billing.RedeemFailureKind
 import app.paralino.android.interop.billing.RedeemResult
 import app.paralino.android.interop.billing.RestoreResult
 import app.paralino.android.interop.group.DeviceIdentityStore
-import app.paralino.android.interop.model.ConsentScope
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -97,13 +95,11 @@ internal fun paywallEntitlementStore(context: android.content.Context): Entitlem
         EntitlementTokenCodec(ParasodiumEntitlementVerifier(ParasodiumAndroid())),
     )
 
-/** 本机是否已付费解锁付费三项（验签权益 + PaywallGate 判定，同步 IO，勿在主线程频繁调用）。 */
+/** 本机完整功能是否已开通（验签权益覆盖全部项，同步 IO，勿在主线程频繁调用）。 */
 internal fun loadPaidFeaturesUnlocked(context: android.content.Context): Boolean {
     val store = paywallEntitlementStore(context)
     val gate = PaywallGate(entitlementProvider = { store.loadEntitlementOrNull() })
-    return gate.check(ConsentScope.SCREEN_LIVE) is PaywallDecision.Allowed &&
-        gate.check(ConsentScope.CAMERA_FRONT) is PaywallDecision.Allowed &&
-        gate.check(ConsentScope.CAMERA_BACK) is PaywallDecision.Allowed
+    return gate.isFullyUnlocked()
 }
 
 /**

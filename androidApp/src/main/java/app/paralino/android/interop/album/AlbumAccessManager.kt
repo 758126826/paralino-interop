@@ -283,10 +283,17 @@ class AlbumSaveMasker(
             throw e
         }
         try {
-            return java.io.ByteArrayOutputStream().use { out ->
-                masked.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)
+            val encoded = java.io.ByteArrayOutputStream().use { out ->
+                // compress 返回 false/产出空字节时绝不把空图存进保存库冒充成功。
+                if (!masked.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)) {
+                    throw IllegalStateException("打码图片编码失败，已取消保存，未存入未打码图片")
+                }
                 out.toByteArray()
             }
+            if (encoded.isEmpty()) {
+                throw IllegalStateException("打码图片编码为空，已取消保存，未存入未打码图片")
+            }
+            return encoded
         } finally {
             if (masked !== bitmap && !bitmap.isRecycled) bitmap.recycle()
             if (!masked.isRecycled) masked.recycle()

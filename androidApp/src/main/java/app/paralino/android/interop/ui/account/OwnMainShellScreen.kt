@@ -337,8 +337,8 @@ fun OwnMainShellScreen(
             ClickableShellCard(
                 title = "互通",
                 body = "选一位群组成员，绑定对方设备后可在对方同意下查看" +
-                    "相册、屏幕、摄像头等。免费截屏只显示右半边，左半边" +
-                    "马赛克；付费 ¥50 解锁完整截屏与摄像头/屏幕功能。",
+                    "相册、屏幕、摄像头等。未付费相册前10张、画面流畅档、" +
+                    "截屏半屏；付费 ¥50 解锁完整功能（含麦克风）。",
                 actionHint = "点这里进入",
                 onClick = onInteropClick,
             )

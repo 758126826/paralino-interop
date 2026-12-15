@@ -148,7 +148,7 @@ tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
 Spacer(Modifier.width(12.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
-text = "摄像头与屏幕功能",
+text = "完整功能",
 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
 maxLines = 1,
 overflow = TextOverflow.Ellipsis,
@@ -323,14 +323,14 @@ style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(4.dp))
 Text(
-text = "位置、相册、麦克风、应用情况仍为免费；截屏免费半屏（右半显示、左半马赛克），付费后完整显示。",
+text = "未付费：相册看前10张、摄像头/屏幕流畅档、截屏半屏、麦克风锁定；位置、应用情况免费。付费后全部放开。",
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
 )
 Spacer(Modifier.height(14.dp))
 
-// 解锁项说明（付费三项 + 完整截屏，名称 + 说明与面板文案一致）
+// 解锁项说明（麦克风/相册全量/自由选档/完整截屏，文案与面板一致）
 Column(
 modifier = Modifier
 .fillMaxWidth()
@@ -636,8 +636,8 @@ private fun OwnedContent(order: PaywallOrderInfo?, actions: PaywallActions) {
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "前置摄像头、后置摄像头、实时屏幕已解锁，截屏完整显示，" +
-                "一次购买长期有效，没有自动续费。",
+            text = "麦克风已解锁，相册可看全部，摄像头/屏幕可自由选" +
+                "清晰度，截屏完整显示；一次购买长期有效，没有自动续费。",
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 20.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -1444,7 +1444,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "一次性解锁摄像头与实时屏幕，截屏由免费半屏升级为完整显示，长期有效，没有自动续费。" +
+            text = "一次性解锁完整功能：麦克风、相册全部照片、摄像头/屏幕自由选清晰度、完整截屏，长期有效，没有自动续费。" +
                 "付款前请核对金额为应付 ${state.inviteDiscount.payableText}。",
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,

@@ -53,7 +53,11 @@ import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
 
 /**
- * 保存库主页：标题 + 容量条 + 搜索 + 类型/成员筛选 + 按时间分组列表。
+ * 保险库主页：标题 + 容量条 + 搜索 + 类型/成员筛选 + 文件夹式分组列表
+ * （阶段44-3：「全部」按类型文件夹分组——屏幕录制/摄像头录制/录音/
+ * 截屏/相册照片/定位快照/应用使用情况，含空文件夹与每类数量/容量；
+ * 选定某一类后按今天/昨天/更早分组）。物理存放同样按类型分文件夹
+ * （files/<folderName>/，见 FileVaultRepository）。
  *
  * 铁律落地：
  * - 保存需对方事先同意：空状态与顶部说明都明示，只有对方在授权时明确同意保存
@@ -121,6 +125,29 @@ fun VaultHomeScreen(
         val groupItems = filtered.filter { vaultDayGroup(it.createdAt, nowMillis) == group }
         if (groupItems.isEmpty()) null else group to groupItems
     }
+    // 文件夹式分组（阶段44-3）：「全部」时按类型文件夹展示；
+    // 无搜索/成员筛选时连空文件夹一起显示，用户一眼知道每类存哪、
+    // 录制保存后去哪个文件夹找；有筛选时只显示有结果的文件夹。
+    val showEmptyFolders = searchQuery.isBlank() &&
+        selectedPeerDeviceId == null && items.isNotEmpty()
+    val folderGroups = VaultItemType.DISPLAY_ORDER.mapNotNull { type ->
+        val typeItems = filtered.filter { it.type == type }
+        if (typeItems.isEmpty() && !showEmptyFolders) {
+            null
+        } else {
+            type to typeItems
+        }
+    }
+    // 筛选 chip 计数口径：成员+搜索过滤后、类型过滤前。
+    val chipBaseItems = items
+        .filter { selectedPeerDeviceId == null || it.peerDeviceId == selectedPeerDeviceId }
+        .filter {
+            val query = searchQuery.trim()
+            query.isEmpty() ||
+                it.title.contains(query, ignoreCase = true) ||
+                it.peerName.contains(query, ignoreCase = true) ||
+                it.type.labelZh.contains(query)
+        }
 
     LazyColumn(
         modifier = modifier
@@ -151,7 +178,7 @@ fun VaultHomeScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "保存库",
+                        text = "保险库",
                         style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                     )
@@ -174,7 +201,7 @@ fun VaultHomeScreen(
                     ) {
                         Icon(
                             painter = CoreAppIcons.Settings.asPainterResource(),
-                            contentDescription = "保存库设置",
+                            contentDescription = "保险库设置",
                             modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                         )
@@ -208,7 +235,7 @@ fun VaultHomeScreen(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "保存需对方事先同意：只有对方授权时明确同意保存的内容，才会进入保存库。",
+                    text = "保存需对方事先同意：只有对方授权时明确同意保存的内容，才会进入保险库。",
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -278,13 +305,14 @@ fun VaultHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 VaultFilterChip(
-                    label = "全部",
+                    label = "全部 ${chipBaseItems.size}",
                     selected = selectedType == null,
                     onClick = { onTypeSelect(null) },
                 )
-                VaultItemType.entries.forEach { type ->
+                VaultItemType.DISPLAY_ORDER.forEach { type ->
                     VaultFilterChip(
-                        label = type.labelZh,
+                        label = "${type.labelZh} " +
+                            "${chipBaseItems.count { it.type == type }}",
                         selected = selectedType == type,
                         onClick = { onTypeSelect(type) },
                     )
@@ -322,9 +350,99 @@ fun VaultHomeScreen(
             Spacer(Modifier.height(18.dp))
         }
 
-        if (grouped.isEmpty()) {
+        if (filtered.isEmpty() && !showEmptyFolders) {
             item {
                 VaultEmptyState(hasAnyItem = items.isNotEmpty())
+            }
+        } else if (selectedType == null) {
+            // 文件夹式分组：每类一个文件夹段（图标+类名+数量+容量）。
+            folderGroups.forEach { (type, typeItems) ->
+                item(key = "folder-${type.name}") {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(bottom = 10.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(34.dp)
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(
+                                    AppColors.accent.copy(
+                                        alpha = if (MaterialTheme.colors.isLight) {
+                                            0.16f
+                                        } else {
+                                            0.30f
+                                        },
+                                    ),
+                                ),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Icon(
+                                painter = type.iconPainter(),
+                                contentDescription = null,
+                                modifier = Modifier.size(19.dp),
+                                tint = interopAccentContent(),
+                            )
+                        }
+                        Spacer(Modifier.width(9.dp))
+                        Text(
+                            text = type.labelZh,
+                            style = MaterialTheme.typography.subtitle1.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = "${typeItems.size} 项 · " +
+                                formatVaultBytes(typeItems.sumOf { it.sizeBytes }),
+                            style = MaterialTheme.typography.caption.copy(
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.5f),
+                            ),
+                        )
+                    }
+                }
+                if (typeItems.isEmpty()) {
+                    item(key = "folder-empty-${type.name}") {
+                        Text(
+                            text = when (type) {
+                                VaultItemType.SCREEN_RECORD ->
+                                    "暂无 · 观看对方屏幕时点「录制」，停录后存到这里"
+                                VaultItemType.CAMERA_RECORD ->
+                                    "暂无 · 观看对方摄像头时点「录制」，停录后存到这里"
+                                VaultItemType.AUDIO_RECORD ->
+                                    "暂无 · 麦克风录音保存尚未接通"
+                                VaultItemType.SCREENSHOT ->
+                                    "暂无 · 保存截屏后存到这里"
+                                VaultItemType.ALBUM_PHOTO ->
+                                    "暂无 · 保存相册照片后存到这里"
+                                else -> "暂无内容"
+                            },
+                            style = MaterialTheme.typography.body2.copy(
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.45f),
+                            ),
+                            modifier = Modifier.padding(
+                                start = 43.dp, bottom = 14.dp,
+                            ),
+                        )
+                    }
+                } else {
+                    items(typeItems, key = { it.id }) { item ->
+                        VaultItemRow(
+                            item = item,
+                            nowMillis = nowMillis,
+                            onClick = { onItemClick(item) },
+                            thumbnailContent = thumbnailContent,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                    }
+                    item(key = "folder-spacer-${type.name}") {
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
             }
         } else {
             grouped.forEach { (group, groupItems) ->
@@ -448,9 +566,9 @@ private fun VaultCapacityCard(usedBytes: Long, maxTotalBytes: Long) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = if (fraction >= 0.9f) {
-                        "保存库快满了，新的保存可能会失败，请清理或调大上限"
+                        "保险库快满了，新的保存可能会失败，请清理或调大上限"
                     } else {
-                        "保存库已用超过四分之三，可在设置里开启自动清理"
+                        "保险库已用超过四分之三，可在设置里开启自动清理"
                     },
                     style = MaterialTheme.typography.caption.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.66f),
@@ -610,7 +728,7 @@ private fun VaultEmptyState(hasAnyItem: Boolean) {
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            text = if (hasAnyItem) "没有符合条件的内容" else "保存库还是空的",
+            text = if (hasAnyItem) "没有符合条件的内容" else "保险库还是空的",
             style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
         )
@@ -689,7 +807,7 @@ fun VaultLockedScreen(
             }
             Spacer(Modifier.height(24.dp))
             Text(
-                text = "保存库已锁定",
+                text = "保险库已锁定",
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center,
             )

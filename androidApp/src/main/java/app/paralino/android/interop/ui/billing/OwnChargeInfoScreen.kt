@@ -93,14 +93,15 @@ fun OwnChargeInfoScreen(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "只有这一项收费：前置/后置摄像头查看、实时屏幕查看。" +
-                    "付一次，长期使用，不是订阅、没有年费、不会自动扣款。",
+                text = "只有这一项收费：麦克风、相册全部照片、摄像头/屏幕" +
+                    "自由选清晰度、完整截屏。付一次，长期使用，不是订阅、" +
+                    "没有年费、不会自动扣款。",
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "免费：截屏右半边（左半边马赛克）、相册、位置、群组、" +
-                    "地点等其它功能都不收费，也没有数量限制。",
+                text = "未付费可用：相册前10张、摄像头/屏幕流畅档、截屏" +
+                    "右半边（左半边马赛克）；位置、群组、地点等其它功能免费。",
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))
@@ -111,8 +112,8 @@ fun OwnChargeInfoScreen(
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "开通入口：进入群组后打开互通面板，点带 ¥50 标记的" +
-                    "摄像头/屏幕功能，按页面提示付款并提交交易单号即可自动开通。",
+                text = "开通入口：互通面板下方小卡「完整功能 ¥50」，或点带锁" +
+                    "的麦克风，按页面提示付款并提交交易单号即可自动开通。",
                 style = MaterialTheme.typography.body1,
             )
         }

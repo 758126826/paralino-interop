@@ -6,8 +6,13 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.content.BroadcastReceiver
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 
@@ -25,7 +30,32 @@ import androidx.core.content.ContextCompat
 object CategoryNotifiers {
 
     private const val CHANNEL_GROUP_CHAT = "interop_group_chat"
-    private const val CHANNEL_INTEROP_REQUEST = "interop_request"
+    const val CHANNEL_INTEROP_REQUEST = "interop_request"
+
+    /**
+     * 首次同意提醒实际以什么方式呈现（阶段44-1）。回执 detail 带
+     * [receiptDetail] 回告申请方：提醒没能弹出时申请方能明示原因，
+     * 不再一律「已送达等待同意」掩盖对方根本没看到。
+     */
+    enum class InteropRequestPresentation(val receiptDetail: String) {
+        /** 已挂 fullScreenIntent：锁屏/息屏系统拉起应用，解锁用其他软件时系统改横幅。 */
+        FULL_SCREEN_INTENT("prompt_fullscreen"),
+
+        /** 无全屏权限，普通高优先级横幅（heads-up）+ 通知栏。 */
+        HEADS_UP("prompt_heads_up"),
+
+        /** 主人关了互通请求通知：只剩应用内弹窗。 */
+        SUPPRESSED_BY_SETTING("prompt_suppressed_setting"),
+
+        /** 系统通知权限未授予/被关：提醒发不出去。 */
+        NO_NOTIFICATION_PERMISSION("prompt_no_permission"),
+
+        /** 渠道重要性被主人调低：发了但可能不横幅、不响。 */
+        CHANNEL_LOW_IMPORTANCE("prompt_channel_low"),
+
+        /** 发出过程异常：按没提醒到处理，绝不冒充已提醒。 */
+        SHOW_FAILED("prompt_show_failed"),
+    }
 
     /**
      * 群聊新消息通知（一群一条，新消息覆盖旧条，不叠屏）。
@@ -79,31 +109,76 @@ object CategoryNotifiers {
      * 都不发。关掉互通请求通知后不弹，应用内首次弹窗照常；
      * 超时未处理按拒绝，绝不因没通知就自动同意。
      * [expiresAtMs] 到期自动撤通知，不留过期提醒误导主人。
+     *
+     * 阶段44-1 合规呈现（不绕过任何系统权限）：
+     * - 有全屏通知权限时挂 fullScreenIntent：锁屏/息屏时系统
+     *   拉起应用到同意弹窗；解锁正在用其他软件时系统自动改
+     *   顶部横幅（heads-up），不会、也不能强行盖住其他软件
+     *   ——真要盖住其他软件须主人另授悬浮窗权限，本应用不
+     *   申请、不引导开启，只在通知设置明示这一边界。
+     * - 无全屏权限（Android 14+ 默认未授）降级高优先级横幅
+     *   + 声音/振动渠道；通知设置页有全屏权限引导入口，
+     *   跳系统设置由主人手动开，代码不能代开。
+     * - 返回实际呈现方式，调用方写进 WOKEN 回执 detail 回告
+     *   申请方（已弹出/被关/没权限/渠道调低），申请方据此
+     *   明示「对方可能没看到，请提醒对方」，不冒充已看到。
+     * - [reminder]=true 为未处理再次提醒（同 ID 重发、
+     *   onlyAlertOnce=false 重新横幅/响铃）；划掉通知走
+     *   deleteIntent 回告「划掉未处理」，不等于拒绝、不撤
+     *   应用内弹窗，到期仍按超时拒绝。
      */
     fun notifyInteropRequest(
         context: Context,
         commandId: String,
         expiresAtMs: Long,
-    ) {
+        reminder: Boolean = false,
+    ): InteropRequestPresentation {
         if (!NotificationChannelPrefs.isEnabled(
                 context, NotificationCategory.INTEROP_REQUEST,
             )
         ) {
-            return
+            return InteropRequestPresentation.SUPPRESSED_BY_SETTING
+        }
+        if (!hasNotificationPermission(context)) {
+            return InteropRequestPresentation.NO_NOTIFICATION_PERMISSION
         }
         val timeoutMs = (expiresAtMs - System.currentTimeMillis())
             .coerceAtLeast(1_000L)
-        show(
+        val fullScreen = canUseFullScreenIntent(context)
+        val shown = show(
             context = context,
             channelId = CHANNEL_INTEROP_REQUEST,
             channelName = "互通请求提醒",
             channelDescription = "对方发起互通请求时提醒确认；" +
                 "同意前不会开始任何共享，可在通知设置逐项关闭",
             notificationId = interopRequestNotificationId(commandId),
-            title = "互通请求 · 待确认",
-            body = "点开确认或拒绝",
+            title = if (reminder) {
+                "互通请求 · 仍在等待确认"
+            } else {
+                "互通请求 · 待确认"
+            },
+            body = if (reminder) {
+                "对方还在等你确认，点开同意或拒绝；不处理将按拒绝"
+            } else {
+                "点开确认或拒绝"
+            },
             timeoutMs = timeoutMs,
+            fullScreenIntent = fullScreen,
+            alertingChannel = true,
+            deleteIntent = dismissPendingIntent(context, commandId),
         )
+        if (!shown) return InteropRequestPresentation.SHOW_FAILED
+        val importance = interopRequestChannelImportance(context)
+        if (importance != null &&
+            importance < NotificationManager.IMPORTANCE_HIGH
+        ) {
+            return InteropRequestPresentation.CHANNEL_LOW_IMPORTANCE
+        }
+        return if (fullScreen) {
+            InteropRequestPresentation.FULL_SCREEN_INTENT
+        } else {
+            InteropRequestPresentation.HEADS_UP
+        }
     }
 
     /** 请求已处理（同意/拒绝/超时）后撤掉对应通知。 */
@@ -117,6 +192,97 @@ object CategoryNotifiers {
     private fun interopRequestNotificationId(commandId: String): Int =
         ("interop_request_" + commandId).hashCode()
 
+    /**
+     * 全屏通知权限是否可用。Android 14+ 须主人在系统设置
+     * 手动授予（默认只给来电/闹钟类）；低版本声明
+     * USE_FULL_SCREEN_INTENT 即授予。每次发通知前都查，
+     * 主人可能随时收回。
+     */
+    fun canUseFullScreenIntent(context: Context): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return true
+        }
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager ?: return false
+        return manager.canUseFullScreenIntent()
+    }
+
+    /** 互通请求渠道当前重要性（null=渠道还没建过，发第一条时按高重要性建）。 */
+    fun interopRequestChannelImportance(context: Context): Int? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager ?: return null
+        return manager.getNotificationChannel(CHANNEL_INTEROP_REQUEST)
+            ?.importance
+    }
+
+    fun hasNotificationPermission(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val manager = appContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager
+        if (manager != null && !manager.areNotificationsEnabled()) {
+            return false
+        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return true
+        return ContextCompat.checkSelfPermission(
+            appContext, Manifest.permission.POST_NOTIFICATIONS,
+        ) == PackageManager.PERMISSION_GRANTED
+    }
+
+    /** 跳系统「全屏通知」设置页（Android 14+）；低版本返回 null，无需引导。 */
+    fun fullScreenIntentSettingsIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            return null
+        }
+        return Intent(Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT)
+            .apply {
+                data = Uri.parse("package:${context.packageName}")
+            }
+    }
+
+    /** 跳本应用系统通知设置页（通知权限总开关）。 */
+    fun appNotificationSettingsIntent(context: Context): Intent =
+        Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).apply {
+            putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+        }
+
+    /** 跳互通请求渠道设置页（重要性/声音/振动被调低时引导调回）。 */
+    fun interopRequestChannelSettingsIntent(context: Context): Intent? {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return null
+        return Intent(Settings.ACTION_CHANNEL_NOTIFICATION_SETTINGS)
+            .apply {
+                putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName)
+                putExtra(Settings.EXTRA_CHANNEL_ID, CHANNEL_INTEROP_REQUEST)
+            }
+    }
+
+    const val EXTRA_COMMAND_ID =
+        "app.paralino.android.interop.notification.COMMAND_ID"
+    const val ACTION_DISMISSED =
+        "app.paralino.android.interop.notification.REQUEST_DISMISSED"
+
+    private fun dismissPendingIntent(
+        context: Context,
+        commandId: String,
+    ): PendingIntent {
+        val intent = Intent(
+            context.applicationContext,
+            InteropRequestDismissReceiver::class.java,
+        ).apply {
+            action = ACTION_DISMISSED
+            putExtra(EXTRA_COMMAND_ID, commandId)
+        }
+        return PendingIntent.getBroadcast(
+            context.applicationContext,
+            ("interop_dismiss_" + commandId).hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun show(
         context: Context,
         channelId: String,
@@ -126,17 +292,14 @@ object CategoryNotifiers {
         title: String,
         body: String,
         timeoutMs: Long?,
-    ) {
+        fullScreenIntent: Boolean = false,
+        alertingChannel: Boolean = false,
+        deleteIntent: PendingIntent? = null,
+    ): Boolean {
         val appContext = context.applicationContext
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(
-                appContext, Manifest.permission.POST_NOTIFICATIONS,
-            ) != PackageManager.PERMISSION_GRANTED
-        ) {
-            return
-        }
+        if (!hasNotificationPermission(appContext)) return false
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE)
-            as? NotificationManager ?: return
+            as? NotificationManager ?: return false
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O &&
             manager.getNotificationChannel(channelId) == null
         ) {
@@ -149,9 +312,29 @@ object CategoryNotifiers {
                     description = channelDescription
                     lockscreenVisibility =
                         android.app.Notification.VISIBILITY_PRIVATE
+                    if (alertingChannel) {
+                        // 首次同意提醒默认响铃+振动，避免后台漏过；
+                        // 渠道建好后主人可在系统设置改，代码不强行
+                        // 改回（改回须主人去渠道设置，见引导入口）。
+                        enableVibration(true)
+                        setSound(
+                            RingtoneManager.getDefaultUri(
+                                RingtoneManager.TYPE_NOTIFICATION,
+                            ),
+                            AudioAttributes.Builder()
+                                .setUsage(
+                                    AudioAttributes.USAGE_NOTIFICATION,
+                                )
+                                .setContentType(
+                                    AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                                )
+                                .build(),
+                        )
+                    }
                 },
             )
         }
+        val openIntent = openAppPendingIntent(appContext, notificationId)
         val notification = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title)
@@ -161,14 +344,24 @@ object CategoryNotifiers {
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(true)
+            // 再次提醒同 ID 重发时重新横幅/响铃，不被 onlyAlertOnce 吞掉。
+            .setOnlyAlertOnce(false)
             .apply {
-                timeoutMs?.let { setTimeoutAfter(it) }
-                openAppPendingIntent(appContext, notificationId)?.let {
-                    setContentIntent(it)
+                if (alertingChannel) {
+                    setDefaults(NotificationCompat.DEFAULT_ALL)
                 }
+                timeoutMs?.let { setTimeoutAfter(it) }
+                openIntent?.let { setContentIntent(it) }
+                if (fullScreenIntent && openIntent != null) {
+                    // highPriority=true：锁屏/息屏拉起应用；
+                    // 解锁使用中系统改横幅，不强行打断其他软件。
+                    setFullScreenIntent(openIntent, true)
+                }
+                deleteIntent?.let { setDeleteIntent(it) }
             }
             .build()
         manager.notify(notificationId, notification)
+        return true
     }
 
     private fun openAppPendingIntent(
@@ -187,5 +380,22 @@ object CategoryNotifiers {
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
+    }
+}
+
+/**
+ * 互通请求提醒被划掉的接收器（deleteIntent）：只回告申请方
+ * 「对方划掉了提醒但还没处理」，不等于拒绝、不撤应用内同意
+ * 弹窗；未处理再次提醒与到期超时拒绝照常。Manifest 声明
+ * exported=false，只认本应用 PendingIntent。
+ */
+class InteropRequestDismissReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        if (intent.action != CategoryNotifiers.ACTION_DISMISSED) return
+        val commandId = intent.getStringExtra(
+            CategoryNotifiers.EXTRA_COMMAND_ID,
+        ) ?: return
+        app.paralino.android.interop.session.InteropSessionManager
+            .onInteropRequestNotificationDismissed(commandId)
     }
 }

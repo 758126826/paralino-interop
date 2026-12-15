@@ -72,9 +72,16 @@ sealed interface GroupResult<out T> {
  * 自有群组客户端（第二十四阶段，最小实现）。
  *
  * 服务器契约（relay 已实现，字段以 server.js 为准）：
+ * - POST /device/challenge {deviceId} → {nonce, expiresAt}
+ *   注册前取一次性挑战（阶段44-4）。
  * - POST /device/register {deviceId, publicKey, displayName?,
- *   accountId?, accountToken?} → {token, expiresAt, ...}
- *   设备令牌 7 天；同 deviceId+同公钥幂等重发。
+ *   accountId?, accountToken?, keyProof:{nonce, signature}}
+ *   → {token, expiresAt, ...}
+ *   设备令牌 7 天；同 deviceId+同公钥幂等重发，但须带私钥对
+ *   挑战的签名证明持有私钥（公钥是公开的，只报公钥不能冒充
+ *   本机领令牌）。旧 relay 无 /device/challenge 时回退无证明
+ *   注册（服务器 REQUIRE_DEVICE_KEY_PROOF=1 后旧客户端将被拒，
+ *   须先升级两台手机再开）。
  * - POST /group/create {name} → 201 {groupId, name, inviteCode
  *   （8 位，只显示一次）, memberCount, role:"owner", ...}
  * - POST /group/join {inviteCode} → 群组视图 + alreadyMember；
@@ -563,6 +570,10 @@ class GroupClient(
         deviceToken = null
         deviceTokenExpiresAtMs = 0L
         deviceTokenAccountId = null
+        // 私钥持有证明（阶段44-4）：取一次性 nonce，用 Keystore
+        // 私钥签 canonical 串。旧 relay 无此接口（404）才回退无
+        // 证明；签名失败不回退（那是本机身份真出问题，报上去）。
+        val keyProof = fetchKeyProof(deviceId, publicKeyBase64)
         val response = http.postJson(
             "/device/register",
             buildJsonObject {
@@ -572,6 +583,12 @@ class GroupClient(
                 if (accountId != null && !accountToken.isNullOrBlank()) {
                     put("accountId", accountId)
                     put("accountToken", accountToken)
+                }
+                if (keyProof != null) {
+                    put("keyProof", buildJsonObject {
+                        put("nonce", keyProof.first)
+                        put("signature", keyProof.second)
+                    })
                 }
             },
         )
@@ -598,6 +615,41 @@ class GroupClient(
         }
     }
 
+    /**
+     * 取注册挑战并签名，返回 (nonce, signatureBase64)。
+     * canonical 与 relay 逐字节一致：
+     * `mylove-device-register-v1\n<deviceId>\n<publicKeyBase64>\n<nonce>`
+     * 旧 relay 无 /device/challenge（404）返回 null 回退无证明注册；
+     * 其余错误（网络/限速/签名失败）向上抛，不静默降级。
+     */
+    private suspend fun fetchKeyProof(
+        deviceId: String,
+        publicKeyBase64: String,
+    ): Pair<String, String>? {
+        val challenge = try {
+            http.postJson(
+                "/device/challenge",
+                buildJsonObject { put("deviceId", deviceId) },
+            )
+        } catch (error: BillingApiException) {
+            if (error.httpCode == 404) return null
+            throw error
+        }
+        val nonce = challenge.stringOrNull("nonce")
+            ?.takeIf { it.isNotBlank() }
+            ?: throw BillingApiException(
+                httpCode = -1,
+                serverCode = "bad_response",
+                message = "服务器返回的设备验证信息不完整，请重试",
+            )
+        val canonical = "mylove-device-register-v1\n$deviceId\n" +
+            "$publicKeyBase64\n$nonce"
+        val signature = identityStore.signBase64(
+            canonical.toByteArray(Charsets.UTF_8),
+        )
+        return nonce to signature
+    }
+
     private fun parseGroup(obj: JsonObject): OwnGroup? {
         val groupId = obj.stringOrNull("groupId") ?: return null
         return OwnGroup(
@@ -622,6 +674,8 @@ class GroupClient(
                 "本机设备身份与服务器记录冲突：请登录原账号自动恢复，" +
                     "或到群组页清理旧设备后重新加入（重启应用解决不了）"
             "account_device_limit" -> "这个账号绑定的设备太多了"
+            "device_key_proof_invalid" -> "设备身份验证失败，请重试"
+            "device_key_proof_required" -> "应用版本太旧，请更新应用后再试"
             "network_error" -> "网络连接失败，请检查网络后重试"
             else -> when {
                 error.httpCode == 401 -> "设备登录状态失效，请重试"

@@ -15,11 +15,17 @@ import app.paralino.android.interop.model.ConsentScope
  * - 判定依据是验签通过的 [Entitlement]（由 EntitlementStore 每次加载重验签），
  *   本类不读任何明文「已购」标记。
  *
- * 拦截点（接线细节见 INTEGRATION.md 第六阶段与 BILLING_ANDROID.md）：
- * 1. 互通面板八入口中三个付费项（屏幕 / 前置 / 后置）点击时；截屏免费半屏不拦截；
- * 2. 观看页进入与切换摄像头朝向时（防面板外深链 / 会话中途权益被撤销）；
- * 3. 录制开关开启时（按会话 scope 判定，见 [checkRecording]）；
- * 4. 会话真正启动前复核一次（防付费页返回后状态变化）。
+ * 阶段44-2 分档：硬门禁只有麦克风（[check] 拦截）；相册前 10 张、
+ * 摄像头/实时屏幕流畅档、截屏半屏是分档限制，不拦截发起，
+ * 放开判定走 [hasEntitlement] / [albumPhotoLimit] / [captureQuality]，
+ * 且共享方（对方手机）按请求方权益在源头执行同一上限，
+ * 改观看端客户端绕不过对方手机的源头限制（对方改机除外，
+ * 见清单边界说明）。
+ *
+ * 拦截点：
+ * 1. 互通面板麦克风卡点击时（锁标识）；相册/摄像头/屏幕不拦截；
+ * 2. 会话真正启动前复核一次（防付费页返回后状态变化）；
+ * 3. 录制开关开启时（按会话 scope 判定，见 [checkRecording]）。
  */
 class PaywallGate(
     private val config: PaidFeatureConfig = PaidFeatureConfig.DEFAULT,
@@ -31,9 +37,9 @@ class PaywallGate(
 ) {
 
     /**
-     * 该 scope 是否付费功能（按当前配置）。UI 用它决定卡片是否显示价格角标。
-     * [BillingFeatureSwitch] 关闭（当前定版全免费）时恒 false：不显示锁、
-     * 不显示价格文案，付费代码保留待开关恢复。
+     * 该 scope 是否硬门禁付费功能（阶段44-2 只有麦克风）。
+     * UI 用它决定卡片是否显示锁标识；相册/摄像头/屏幕是分档限制、
+     * 不显示锁，只在受限处小字提示。开关关闭时恒 false。
      */
     fun isPaidFeature(scope: ConsentScope): Boolean =
         BillingFeatureSwitch.ENABLED && config.isPaid(scope)
@@ -50,7 +56,7 @@ class PaywallGate(
      * 令牌覆盖该功能且有效 → 放行。
      */
     fun check(scope: ConsentScope): PaywallDecision {
-        // 定版全免费：开关关闭直接放行，不查令牌、不进付费页。
+        // 开关关闭直接放行，不查令牌、不进付费页。
         // 放行只代表付费层通过，对方同意 / 系统授权 / 屏蔽照常。
         if (!BillingFeatureSwitch.ENABLED) {
             return PaywallDecision.Allowed(scope, paid = false)
@@ -79,12 +85,10 @@ class PaywallGate(
     }
 
     /**
-     * 录制开关的付费判定：录的是哪路画面就按哪路 scope 判。
-     * 屏幕录制 = SCREEN_LIVE、摄像头录像 = CAMERA_FRONT/BACK，
-     * 这些都是付费功能，未购时录制开关应禁用并提示先购买，
-     * 且与对方保存同意（saveAllowed）是两道独立门禁，两个都过才能录：
-     * saveAllowed=false → 对方未同意保存；本判定 NeedsPayment → 本机未购买。
-     * 免费画面的录制（如相册存库）走 check(对应 scope) 自然放行。
+     * 录制开关的付费判定：录的是哪路就按哪路 scope 判。
+     * 阶段44-2 后摄像头/屏幕录制随会话档位走（未付费流畅档），
+     * 不另设硬门禁；与对方保存同意（saveAllowed）仍是两道独立
+     * 门禁：saveAllowed=false → 对方未同意保存，不得录制保存。
      */
     fun checkRecording(sessionScope: ConsentScope): PaywallDecision = check(sessionScope)
 
@@ -97,7 +101,7 @@ class PaywallGate(
      * 未能验签一律按 HALF_FREE（fail-safe，不给完整图）。
      */
     fun captureQuality(): CaptureQuality {
-        // 定版全免费：截屏完整显示，不走半屏马赛克（敏感屏蔽照常）。
+        // 开关关闭：截屏完整显示，不走半屏马赛克（敏感屏蔽照常）。
         if (!BillingFeatureSwitch.ENABLED) return CaptureQuality.FULL_PAID
         val entitlement = entitlementProvider() ?: return CaptureQuality.HALF_FREE
         val now = nowProvider()
@@ -110,6 +114,36 @@ class PaywallGate(
             CaptureQuality.HALF_FREE
         }
     }
+
+    /**
+     * 本机权益是否覆盖 [scope]（分档放开判定：相册全量、
+     * 摄像头/屏幕自由选档等）。开关关闭恒 true（全放开）；
+     * 开关开时只认验签通过、未撤销未过期的令牌 covers，
+     * 无令牌/不含该项一律 false（fail-safe 按未付费受限）。
+     * 注意这只判付费层，对方同意门禁另判、不可跳过。
+     */
+    fun hasEntitlement(scope: ConsentScope): Boolean {
+        if (!BillingFeatureSwitch.ENABLED) return true
+        val entitlement = entitlementProvider() ?: return false
+        return entitlement.status != EntitlementStatus.REVOKED &&
+            !entitlement.isExpiredAt(nowProvider()) &&
+            entitlement.covers(scope)
+    }
+
+    /** 完整功能是否已开通（令牌覆盖全部权益项）：入口小卡状态用。 */
+    fun isFullyUnlocked(): Boolean =
+        PaidFeatureConfig.ENTITLEMENT_FEATURES.all { hasEntitlement(it) }
+
+    /**
+     * 相册可见张数上限：未付费前 [PaidFeatureConfig.FREE_ALBUM_PHOTO_LIMIT]
+     * 张；已付费返回 null 表示不限（仍受对方授权范围约束）。
+     */
+    fun albumPhotoLimit(): Int? =
+        if (hasEntitlement(ConsentScope.ALBUM_READ)) {
+            null
+        } else {
+            PaidFeatureConfig.FREE_ALBUM_PHOTO_LIMIT
+        }
 
     /** 当前权益综合状态（付费页 / 设置页展示用；无令牌 = 未购）。 */
     fun currentStatus(): EntitlementStatus {

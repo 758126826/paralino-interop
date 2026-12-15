@@ -29,7 +29,9 @@ import java.util.UUID
  * - 公钥：Android Keystore EC P-256 密钥对（别名 [KEY_ALIAS]），
  *   私钥不出 Keystore；公钥 SPKI DER base64 发给 relay。
  *   同 deviceId + 同公钥重复注册是幂等的（relay 返回新令牌），
- *   换公钥无旧令牌会被 relay 拒绝，防冒充。
+ *   但须带私钥对一次性挑战的签名（阶段44-4，见 GroupClient
+ *   fetchKeyProof）：公钥公开，只报 deviceId+公钥领不到令牌。
+ *   换公钥无旧令牌/账号恢复会被 relay 拒绝，防冒充。
  * - 设备令牌本身不落盘：只在 [GroupClient] 内存里缓存，
  *   过期/401 时重新走 /device/register 取得。
  *

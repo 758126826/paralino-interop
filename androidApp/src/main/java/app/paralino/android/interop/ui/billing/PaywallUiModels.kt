@@ -17,7 +17,8 @@ import app.paralino.android.interop.ui.InteropFeature
  *   （NOT_PURCHASED→NotOwned，ACTIVE→Owned，REVOKED→Revoked）；
  * - [PaywallConfig.officialPaymentEnabled] 与核心组
  *   `BillingConfig.officialPaymentEnabled` 同名同义，默认关；
- * - 付费锁定三项与核心组 `PaidFeatureConfig.DEFAULT_PAID_SCOPES` 一致；截屏免费半屏。
+ * - 硬锁定只有麦克风（与核心组 `DEFAULT_PAID_SCOPES` 一致）；
+ *   相册前10张、摄像头/屏幕流畅档、截屏半屏为分档限制（阶段44-2）。
  *
  * 铁律（文案与逻辑都不得违背）：
  * - 付费解锁的是「功能使用权」，不等于对方同意查看；对方授权 / 屏蔽规则不变，
@@ -46,7 +47,7 @@ const val PAYWALL_PRICE_FEN: Int = PAYWALL_PRICE_YUAN * 100
 const val PAYWALL_PRICE_TEXT: String = "¥$PAYWALL_PRICE_YUAN"
 
 /** 商品名（订单信息展示用，须与服务端下单商品名一致）。 */
-const val PAYWALL_PRODUCT_NAME: String = "摄像头与屏幕功能解锁（一次性）"
+const val PAYWALL_PRODUCT_NAME: String = "完整功能解锁（一次性）"
 
 /** 分转展示文案：整元「¥40」，带角分「¥40.50」。金额一律以服务器返回分为准。 */
 fun formatFenText(fen: Long): String =
@@ -99,19 +100,23 @@ sealed interface FreeActivateUiState {
 }
 
 /**
- * 付费锁定三项：前置摄像头 / 后置摄像头 / 实时屏幕。
- * 截屏免费可用（未付费右半显示、左半马赛克，付费完整显示），不锁定。
- * 其余入口（位置 / 相册 / 麦克风 / 应用情况）免费，付费墙不得误导为收费。
+ * 硬锁定项（阶段44-2）：只有麦克风未付费不能发起、面板显示锁。
+ * 相册（前10张）、摄像头/实时屏幕（流畅档）、截屏（半屏）是
+ * 分档限制不锁定，只在受限处小字提示，入口保持低调。
  */
 val PAID_FEATURES: List<InteropFeature> = listOf(
+    InteropFeature.MIC,
+)
+
+/** 付费墙展示的解锁项：麦克风 + 相册全量 + 自由选档 + 完整截屏。 */
+val PAYWALL_UNLOCK_FEATURES: List<InteropFeature> = listOf(
+    InteropFeature.MIC,
+    InteropFeature.ALBUM,
     InteropFeature.CAMERA_FRONT,
     InteropFeature.CAMERA_BACK,
     InteropFeature.SCREEN_LIVE,
+    InteropFeature.SCREEN_CAPTURE,
 )
-
-/** 付费墙展示的解锁项：付费三项 + 完整截屏（截屏免费半屏，付费完整）。 */
-val PAYWALL_UNLOCK_FEATURES: List<InteropFeature> =
-    PAID_FEATURES + InteropFeature.SCREEN_CAPTURE
 
 /** 截屏是否处于免费半屏（未付费）：面板标注「免费半屏」用。 */
 fun InteropFeature.isFreeHalfCapture(paidUnlocked: Boolean): Boolean =

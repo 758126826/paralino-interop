@@ -15,7 +15,7 @@ data class MaskingSettings(
     val enabled: Boolean = true,
     /** 敏感应用整屏屏蔽（短信/银行/支付/验证器/密码管理器）。 */
     val maskSensitiveApps: Boolean = true,
-    /** OCR 区域打码（验证码/卡号/身份证/密码字段）。关掉后只剩整屏层。 */
+    /** OCR 区域打码（验证码/卡号/身份证/密码/手机号/存款金额）。关掉后只剩整屏层。 */
     val ocrEnabled: Boolean = true,
     /**
      * 相册存库前打码。保存库只存打码版是铁律，此开关默认开；

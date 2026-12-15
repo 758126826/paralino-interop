@@ -119,6 +119,22 @@ fun ViewerScreen(
      */
     videoQuality: VideoQualityTier? = null,
     onVideoQualityChange: ((VideoQualityTier) -> Unit)? = null,
+    /**
+     * 阶段44-2 未付费：只有流畅档可选，其余档位小字带锁、
+     * 点选走 [onLockedVideoQualityClick]（低调进付费页），
+     * 不切换档位；付费后默认档起自由选择。
+     */
+    videoQualityLocked: Boolean = false,
+    onLockedVideoQualityClick: (() -> Unit)? = null,
+    /**
+     * 保险库录制（阶段44-3，屏幕/摄像头画面、无声音）：非空时底部
+     * 控制栏显示录制按钮；[isRecording] 时红点+计时、点按停录保存。
+     * 对方未同意保存时按钮仍可点，由上层明示不能录（不静默无反应）。
+     * 麦克风页传 null 不显示（录音未接通，见清单诚实标注）。
+     */
+    isRecording: Boolean = false,
+    recordingElapsedSeconds: Long = 0L,
+    onToggleRecording: (() -> Unit)? = null,
 ) {
     val isTerminal = connectionState == ViewerConnectionState.REJECTED ||
         connectionState == ViewerConnectionState.EXPIRED ||
@@ -215,6 +231,9 @@ fun ViewerScreen(
                     text = when {
                         isMasked ->
                             "敏感内容已屏蔽 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
+                        connectionState == ViewerConnectionState.LIVE && isRecording ->
+                            "共享中 ${formatInteropDuration(elapsedSeconds)} · 正在录制画面（无声音）" +
+                                " ${formatInteropDuration(recordingElapsedSeconds)} · 对方同步可见"
                         connectionState == ViewerConnectionState.LIVE ->
                             "共享中 ${formatInteropDuration(elapsedSeconds)} · 对方同步可见"
                         else -> connectionState.label
@@ -298,7 +317,7 @@ fun ViewerScreen(
         }
 
         // 免费半屏引导：未付费截屏只显示右半边，引导付费解锁完整截屏
-        // 定版全免费：不显示半屏付费引导条（截屏完整显示）。
+        // 开关关闭时不显示半屏引导条；启用后未付费显示小字引导。
         if (BillingFeatureSwitch.ENABLED && captureFreeHalf && !isTerminal) {
             Row(
                 modifier = Modifier
@@ -362,6 +381,8 @@ fun ViewerScreen(
                 )
                 VideoQualityTier.entries.forEach { tier ->
                     val selected = tier == videoQuality
+                    val lockedTier = videoQualityLocked &&
+                        tier != VideoQualityTier.SMOOTH
                     Box(
                         modifier = Modifier
                             .clip(RoundedCornerShape(percent = 50))
@@ -369,14 +390,26 @@ fun ViewerScreen(
                                 if (selected) AppColors.accent
                                 else Color.White.copy(alpha = 0.12f),
                             )
-                            .clickable { onVideoQualityChange(tier) }
+                            .clickable {
+                                if (lockedTier) {
+                                    onLockedVideoQualityClick?.invoke()
+                                } else {
+                                    onVideoQualityChange(tier)
+                                }
+                            }
                             .padding(horizontal = 12.dp, vertical = 6.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = tier.label,
+                            text = if (lockedTier) {
+                                tier.label + " 🔒"
+                            } else {
+                                tier.label
+                            },
                             style = MaterialTheme.typography.caption.copy(
-                                color = Color.White,
+                                color = Color.White.copy(
+                                    alpha = if (lockedTier) 0.55f else 1f,
+                                ),
                                 fontWeight = if (selected) {
                                     FontWeight.Bold
                                 } else {
@@ -463,6 +496,61 @@ fun ViewerScreen(
                         label = if (BillingFeatureSwitch.ENABLED && captureFreeHalf) "半屏截屏" else "截屏",
                         onClick = onScreenshot,
                     )
+                }
+                if (onToggleRecording != null) {
+                    // 录制并保存到保险库：红点=可录，录制中变方块+计时。
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Box(
+                            modifier = Modifier
+                                .size(if (isLandscape) 44.dp else 52.dp)
+                                .clip(CircleShape)
+                                .background(
+                                    if (isRecording) {
+                                        AppColors.redMain
+                                    } else {
+                                        Color.White.copy(alpha = 0.14f)
+                                    },
+                                )
+                                .border(
+                                    1.dp, Color.White.copy(alpha = 0.25f),
+                                    CircleShape,
+                                )
+                                .clickable(onClick = onToggleRecording),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(if (isRecording) 16.dp else 18.dp)
+                                    .clip(
+                                        if (isRecording) {
+                                            RoundedCornerShape(4.dp)
+                                        } else {
+                                            CircleShape
+                                        },
+                                    )
+                                    .background(
+                                        if (isRecording) {
+                                            Color.White
+                                        } else {
+                                            AppColors.redMain
+                                        },
+                                    ),
+                            )
+                        }
+                        Spacer(Modifier.height(5.dp))
+                        Text(
+                            text = if (isRecording) {
+                                "停录 ${formatInteropDuration(recordingElapsedSeconds)}"
+                            } else {
+                                "录制"
+                            },
+                            style = MaterialTheme.typography.caption.copy(
+                                color = Color.White,
+                                fontWeight = FontWeight.Bold,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
                 }
             }
         } else {

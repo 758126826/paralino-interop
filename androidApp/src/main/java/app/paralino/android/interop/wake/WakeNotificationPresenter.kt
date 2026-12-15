@@ -38,6 +38,12 @@ import app.paralino.android.interop.notification.NotificationChannelPrefs
  *   撤通知、回睡；划掉通知（deleteIntent）同样按 TIMED_OUT 处理，
  *   绝不把「没看见/划掉」当同意。
  *
+ * 接线现状（阶段44-1 核查）：本类尚未接入实际流程（无实例化
+ * 调用），实际首次同意提醒走 CategoryNotifiers.notifyInteropRequest
+ * （已挂 fullScreenIntent + 高优先级横幅 + 未处理再次提醒 +
+ * 呈现方式回执）。本类划掉即 TIMED_OUT 的口径与实际流程
+ * 「划掉未处理、不等于拒绝」不同，接入前须先对齐，勿直接启用。
+ *
  * 全屏意图（USE_FULL_SCREEN_INTENT）：
  * - Manifest 须声明该权限（接入时手动加，见 WAKE.md，本骨架未改 Manifest）。
  * - Android 14+ 默认只有来电/闹钟类应用自动获得全屏意图权限，其他应用

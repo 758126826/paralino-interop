@@ -85,13 +85,11 @@ import org.koin.core.parameter.parametersOf
  * 成员数据复用既有 [GroupDetailViewModel]（与群组详情同一 VM），
  * 不新增数据层；排除自己（互通对象是对方设备）。
  *
- * 付费入口：成员选择页与互通面板底部都有低调小字
- * 「完整功能 ¥50 · 点此了解」入口卡（已开通显示低调状态）；未开通点付费三项
- * （实时屏幕/前置/后置摄像头）直接打开完整付费页（收款码、交易号
- * 提交、邀请减免），不再只弹说明找不到付款处。截屏免费半屏不受
- * 影响，截屏结果页同样有解锁完整截屏入口。paidFeaturesUnlocked
- * 按本机验签权益判定，不写死未购。本页不产生任何访问，
- * 不绕过同意、付费、屏蔽任一门禁。
+ * 付费入口（阶段44-2 启用）：成员选择页与互通面板底部都有低调
+ * 小字「完整功能 ¥50 · 点此了解」入口卡（已开通显示低调状态）。
+ * 分档：相册未付费前10张、摄像头/实时屏幕未付费流畅档、
+ * 截屏未付费半屏、麦克风未付费锁定点开付费页。paidFeaturesUnlocked
+ * 按本机验签权益判定。付费不等于对方同意，本页不绕过同意门禁。
  *
  * 自有账号入口（第十五阶段 B 组）：成员选择页顶部 + 成员面板内各一张
  * 账号卡。默认未登录态、点击弹接线说明（与邀请 / 绑定卡同口径，
@@ -241,7 +239,7 @@ private fun UpstreamInteropPanelHostContent(
                             "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
                     } else {
                         "选择一位成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
-                            "没有静默查看；全部功能免费开放，仍须对方同意。"
+                            "没有静默查看；付费不等于对方同意，仍须对方同意。"
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -552,7 +550,7 @@ private fun OwnInteropPanelHostContent(
                             "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
                     } else {
                         "选择一位好友或群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
-                            "没有静默查看；全部功能免费开放，仍须对方同意。"
+                            "没有静默查看；付费不等于对方同意，仍须对方同意。"
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -759,10 +757,7 @@ private fun PaywallEntrySection(
     onGuestBlock: () -> Unit,
     onOpenInvite: () -> Unit,
 ) {
-    // 免费开放验证期（方向定版）：付费入口全部隐藏停用，功能全免费。
-    // 收费恢复时删掉下面这行 return 即可恢复原入口。
-    @Suppress("UNREACHABLE_CODE")
-    if (true) return
+    // 阶段44-2 启用收费：入口恢复为页面下方低调小卡。
     var showPaywall by remember { mutableStateOf(false) }
     var refreshKey by remember { mutableStateOf(0) }
     val unlocked by rememberPaidFeaturesUnlockedState(refreshKey)
@@ -795,7 +790,7 @@ private fun PaywallEntrySection(
  * 理由/是否申请保存 → [InteropSessionManager.sendRequest] 经 relay
  * 命令队列送达对方 → 对方任意界面弹窗同意/拒绝 → 状态回本面板，
  * 同意后点卡片进查看界面（截屏图/相册/应用情况/位置/WebRTC 画面）。
- * 付费三项按真实权益解锁判定；没买只提示付费、不打扰对方。
+ * 分档按真实权益判定；麦克风没买只提示付费、不打扰对方。
  *
  * [memberDeviceId] 为 null（上游群组模式，成员 ID 不是自有 relay
  * deviceId）时明示不能真实互通，不发假请求。
@@ -861,6 +856,12 @@ private fun InteropPanelWithNotices(
         if (deviceId == null) {
             notice = "当前是上游群组模式，成员不是自有服务器设备，" +
                 "不能真实互通。请回群组页从功能宫格选自有群组成员。"
+            return@LaunchedEffect
+        }
+        // 阶段44-2：麦克风硬门禁。直达未付费先开付费页，
+        // 不发请求、不打扰对方；付费后回来再点即可发起。
+        if (feature == InteropFeature.MIC && !paidUnlocked) {
+            openPaywallOrGuestBlock(feature.title)
             return@LaunchedEffect
         }
         val ui = outgoing(feature)
@@ -1068,6 +1069,10 @@ private fun InteropPanelWithNotices(
                     memberDeviceId = memberDeviceId,
                     memberName = memberName,
                     ui = outgoing(viewing),
+                    paidFeaturesUnlocked = paidUnlocked,
+                    onOpenPaywall = {
+                        openPaywallOrGuestBlock("付费开通")
+                    },
                     onBack = { viewingFeature = null },
                     modifier = Modifier.fillMaxSize(),
                 )
@@ -1274,6 +1279,8 @@ private fun InteropViewerContent(
     memberDeviceId: String,
     memberName: String,
     ui: OutgoingSessionUi?,
+    paidFeaturesUnlocked: Boolean,
+    onOpenPaywall: () -> Unit,
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -1349,9 +1356,20 @@ private fun InteropViewerContent(
         }
         InteropFeature.ALBUM -> {
             var selectedPhotoId by remember { mutableStateOf<String?>(null) }
+            // 阶段44-2 分档：未付费只显示前10张（对方手机源头
+            // 同样只回传前10张；这里再截一次防旧版本对方全量
+            // 回传时超限展示）。付费后全量。入口小卡放页面下方。
+            val allPhotos = ui?.albumPhotos.orEmpty()
+            val visiblePhotos = if (paidFeaturesUnlocked) {
+                allPhotos
+            } else {
+                allPhotos.take(10)
+            }
+            Column(modifier = modifier.fillMaxSize()) {
+            Box(modifier = Modifier.weight(1f)) {
             AlbumGridScreen(
                 memberName = memberName,
-                photos = ui?.albumPhotos.orEmpty().map { photo ->
+                photos = visiblePhotos.map { photo ->
                     AlbumPhotoItem(
                         id = photo.id,
                         label = photo.label,
@@ -1366,8 +1384,10 @@ private fun InteropViewerContent(
                     InteropSessionManager.requestAlbumPhoto(memberDeviceId, item.id)
                 },
                 onStopViewing = { stop() },
-                modifier = modifier,
+                modifier = Modifier.fillMaxSize(),
                 isLoading = ui?.albumLoading == true,
+                freeLimitReached = !paidFeaturesUnlocked &&
+                    visiblePhotos.size >= 10,
                 onBack = onBack,
                 onRetryMissingThumbnails = {
                     InteropSessionManager
@@ -1402,11 +1422,26 @@ private fun InteropViewerContent(
                     }
                 },
             )
+            }
+            // 收费入口不显眼：相册页下方小卡（已开通显示低调状态），
+            // 点击走宿主全屏付费页，不在本页底部展开。
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 20.dp, vertical = 10.dp),
+            ) {
+                PaywallEntryCard(
+                    unlocked = paidFeaturesUnlocked,
+                    onClick = onOpenPaywall,
+                )
+            }
+            }
             // 点图全屏大图：左右滑动/双指缩放/保存到保险库，
             // 旧实现小弹窗 1:1 看不清（见 AlbumPhotoViewerScreen）。
             if (selectedPhotoId != null && ui != null) {
                 AlbumPhotoViewerScreen(
-                    photos = ui.albumPhotos,
+                    // 大图左右滑同样只在可见范围内（未付费前10张）。
+                    photos = visiblePhotos,
                     initialPhotoId = selectedPhotoId!!,
                     saveAllowed = ui.saveAllowed,
                     onRequestPhoto = { photoId ->
@@ -1528,12 +1563,27 @@ private fun InteropViewerContent(
             }
             // 清晰度档位：初值取本机持久化选择（屏幕/摄像头分开
             // 记），点选即持久化 + 通知对方采集端即时切换。
-            var videoQuality by remember(feature) {
+            // 未付费恒流畅档；付费后取持久化选择（未选过默认档）。
+            // paidFeaturesUnlocked 变化（刚开通回来）重新取档并
+            // 通知对方采集端，不用退出重进才生效。
+            var videoQuality by remember(feature, paidFeaturesUnlocked) {
                 mutableStateOf(
                     scope?.let {
                         InteropSessionManager.videoQualityFor(it)
                     } ?: VideoQualityTier.DEFAULT,
                 )
+            }
+            LaunchedEffect(feature, paidFeaturesUnlocked) {
+                if (paidFeaturesUnlocked &&
+                    feature != InteropFeature.MIC && scope != null
+                ) {
+                    val tier =
+                        InteropSessionManager.videoQualityFor(scope)
+                    videoQuality = tier
+                    InteropSessionManager.setVideoQuality(
+                        memberDeviceId, scope, tier,
+                    )
+                }
             }
             val connectionState = when {
                 ui == null -> ViewerConnectionState.WAITING_CONSENT
@@ -1570,10 +1620,46 @@ private fun InteropViewerContent(
                     null
                 } else {
                     { tier ->
-                        videoQuality = tier
-                        InteropSessionManager.setVideoQuality(
-                            memberDeviceId, scope, tier,
-                        )
+                        // 未付费高档不切换（ViewerScreen 已带锁
+                        // 分流，此处第二道守卫）；付费自由选择。
+                        if (!paidFeaturesUnlocked &&
+                            tier != VideoQualityTier.SMOOTH
+                        ) {
+                            onOpenPaywall()
+                        } else {
+                            videoQuality = tier
+                            InteropSessionManager.setVideoQuality(
+                                memberDeviceId, scope, tier,
+                            )
+                        }
+                    }
+                },
+                videoQualityLocked = !paidFeaturesUnlocked,
+                onLockedVideoQualityClick = onOpenPaywall,
+                // 保险库录制（阶段44-3）：屏幕/摄像头画面录制保存，
+                // 无声音；麦克风不显示（录音未接通）。未同意保存时
+                // 点按由会话层明示拒绝。
+                isRecording = ui?.recording == true,
+                recordingElapsedSeconds = ui?.recordingStartedAtMs
+                    ?.takeIf { it > 0 }?.let {
+                        ((System.currentTimeMillis() - it) / 1000)
+                            .coerceAtLeast(0)
+                    } ?: 0L,
+                onToggleRecording = if (
+                    feature == InteropFeature.MIC || scope == null
+                ) {
+                    null
+                } else {
+                    {
+                        if (ui?.recording == true) {
+                            InteropSessionManager.stopVaultRecording(
+                                memberDeviceId, scope,
+                            )
+                        } else {
+                            InteropSessionManager.startVaultRecording(
+                                memberDeviceId, scope,
+                            )
+                        }
                     }
                 },
                 videoContent = if (feature == InteropFeature.MIC) {
@@ -1743,7 +1829,7 @@ private fun InteropMemberRow(name: String, onClick: () -> Unit) {
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "对方同意后才能查看 · 全部免费",
+                text = "对方同意后才能查看",
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -1832,7 +1918,7 @@ fun InteropEntryCard(
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
             Text(
-                text = "对方同意后才能查看 · 全部免费",
+                text = "对方同意后才能查看",
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),

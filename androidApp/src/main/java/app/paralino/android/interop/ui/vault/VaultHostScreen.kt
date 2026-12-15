@@ -11,7 +11,10 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.material.Text
+import android.media.MediaPlayer
+import android.widget.VideoView
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -22,6 +25,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.content.FileProvider
 import app.paralino.android.interop.applock.AppLockManager
 import app.paralino.android.interop.applock.AuthResult
@@ -40,6 +44,8 @@ import app.paralino.android.interop.vault.VaultItem
 import app.paralino.android.interop.vault.VaultItemType
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import app.paralino.android.interop.applock.UnlockMethod as CoreUnlockMethod
@@ -156,8 +162,89 @@ fun VaultHostScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
 
     val currentDetail = detail
     if (currentDetail != null) {
+        val isImageDetail = currentDetail.type == VaultItemType.ALBUM_PHOTO ||
+            currentDetail.type == VaultItemType.SCREENSHOT
+        val isPlayableDetail = currentDetail.type ==
+            VaultItemType.SCREEN_RECORD ||
+            currentDetail.type == VaultItemType.CAMERA_RECORD ||
+            currentDetail.type == VaultItemType.AUDIO_RECORD
+        // 图片才解密成字节显示；录制/录音解密写私有缓存文件播放
+        // （阶段44-3，此前详情对视频也走图片解码、必然「解码失败」，
+        // 且播放回调无人接）。缓存明文离开详情即删。
+        var playbackFile by remember(currentDetail.id) {
+            mutableStateOf<File?>(null)
+        }
+        var playbackState by remember(currentDetail.id) {
+            mutableStateOf(VaultPlaybackState(isBuffering = isPlayableDetail))
+        }
+        var videoView by remember(currentDetail.id) {
+            mutableStateOf<VideoView?>(null)
+        }
+        var audioPlayer by remember(currentDetail.id) {
+            mutableStateOf<MediaPlayer?>(null)
+        }
         LaunchedEffect(currentDetail.id) {
-            detailBytes = runCatching { repository.readDecrypted(currentDetail.id) }.getOrNull()
+            if (isImageDetail) {
+                detailBytes = runCatching {
+                    repository.readDecrypted(currentDetail.id)
+                }.getOrNull()
+            } else if (isPlayableDetail) {
+                val ext = if (currentDetail.type ==
+                    VaultItemType.AUDIO_RECORD
+                ) {
+                    "m4a"
+                } else {
+                    "mp4"
+                }
+                playbackFile = runCatching {
+                    val bytes = repository.readDecrypted(currentDetail.id)
+                        ?: error("条目内容为空")
+                    val dir = File(context.cacheDir, "vault-play")
+                        .apply { mkdirs() }
+                    File(dir, "${currentDetail.id}.$ext").apply {
+                        writeBytes(bytes)
+                    }
+                }.onFailure {
+                    loadError = "录制内容读取失败：${it.message}"
+                }.getOrNull()
+                playbackState = playbackState.copy(isBuffering = false)
+            }
+        }
+        DisposableEffect(currentDetail.id) {
+            onDispose {
+                runCatching { videoView?.stopPlayback() }
+                runCatching { audioPlayer?.release() }
+                playbackFile?.let { runCatching { it.delete() } }
+            }
+        }
+        // 播放进度回填（详情进度条/播放按钮状态）。
+        LaunchedEffect(currentDetail.id, playbackFile) {
+            while (isActive && isPlayableDetail) {
+                val view = videoView
+                val player = audioPlayer
+                playbackState = when {
+                    view != null -> VaultPlaybackState(
+                        isPlaying = runCatching { view.isPlaying }
+                            .getOrDefault(false),
+                        positionMs = runCatching {
+                            view.currentPosition.toLong()
+                        }.getOrDefault(0L),
+                        durationMs = runCatching { view.duration.toLong() }
+                            .getOrDefault(0L).coerceAtLeast(0L),
+                    )
+                    player != null -> VaultPlaybackState(
+                        isPlaying = runCatching { player.isPlaying }
+                            .getOrDefault(false),
+                        positionMs = runCatching {
+                            player.currentPosition.toLong()
+                        }.getOrDefault(0L),
+                        durationMs = runCatching { player.duration.toLong() }
+                            .getOrDefault(0L).coerceAtLeast(0L),
+                    )
+                    else -> playbackState
+                }
+                delay(500)
+            }
         }
         VaultDetailScreen(
             item = currentDetail,
@@ -203,7 +290,70 @@ fun VaultHostScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     }
                 }
             },
-            imageContent = detailBytes?.let { bytes ->
+            playbackState = playbackState,
+            onTogglePlayPause = if (!isPlayableDetail) {
+                null
+            } else {
+                {
+                    val file = playbackFile
+                    if (file == null) {
+                        Toast.makeText(
+                            context, "录制内容还没准备好", Toast.LENGTH_SHORT,
+                        ).show()
+                    } else if (currentDetail.type ==
+                        VaultItemType.AUDIO_RECORD
+                    ) {
+                        val player = audioPlayer ?: MediaPlayer().apply {
+                            setDataSource(file.absolutePath)
+                            prepare()
+                            audioPlayer = this
+                        }
+                        if (player.isPlaying) player.pause() else player.start()
+                    } else {
+                        videoView?.let { view ->
+                            if (view.isPlaying) view.pause() else view.start()
+                        }
+                    }
+                }
+            },
+            onSeekToFraction = if (!isPlayableDetail) {
+                null
+            } else {
+                { fraction ->
+                    val duration = playbackState.durationMs
+                    if (duration > 0) {
+                        val target = (duration * fraction).toInt()
+                        videoView?.seekTo(target)
+                        runCatching { audioPlayer?.seekTo(target) }
+                    }
+                }
+            },
+            videoContent = playbackFile?.let { file ->
+                {
+                    AndroidView(
+                        factory = { ctx ->
+                            VideoView(ctx).apply {
+                                setVideoPath(file.absolutePath)
+                                setOnPreparedListener { player ->
+                                    // 首帧预览：停在 1ms 不自动播放，
+                                    // 点中央播放按钮才播。
+                                    seekTo(1)
+                                    playbackState = playbackState.copy(
+                                        durationMs = player.duration
+                                            .toLong().coerceAtLeast(0L),
+                                    )
+                                }
+                                videoView = this
+                            }
+                        },
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            },
+            imageContent = if (!isImageDetail) {
+                null
+            } else {
+                detailBytes?.let { bytes ->
                 {
                     val bitmap = remember(bytes) {
                         BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
@@ -218,6 +368,7 @@ fun VaultHostScreen(onBack: () -> Unit, modifier: Modifier = Modifier) {
                     } else {
                         Text("图片解码失败")
                     }
+                }
                 }
             },
             modifier = modifier,

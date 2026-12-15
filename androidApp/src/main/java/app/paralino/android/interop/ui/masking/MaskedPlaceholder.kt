@@ -59,6 +59,8 @@ internal fun MaskReason.maskedSubtitleZh(): String = when (this) {
     MaskReason.BANK_CARD -> "画面中有银行卡信息，已自动屏蔽"
     MaskReason.ID_CARD -> "画面中有身份证信息，已自动屏蔽"
     MaskReason.PASSWORD_FIELD -> "对方正在输入密码，画面已自动屏蔽"
+    MaskReason.PHONE_NUMBER -> "画面中有手机号码，已自动屏蔽"
+    MaskReason.MONEY_AMOUNT -> "画面中有存款/余额金额，已自动屏蔽"
     MaskReason.OCR_UNCERTAIN -> "画面内容无法确认安全，已自动屏蔽"
     MaskReason.FREE_TIER_HALF -> "免费半屏截屏，左半边已打码，付费解锁完整截屏"
 }
@@ -71,6 +73,8 @@ internal fun MaskReason.maskedIconPainter(): Painter = when (this) {
     MaskReason.BANK_CARD -> CoreAppIcons.LicenseTicket.asPainterResource()
     MaskReason.ID_CARD -> CoreAppIcons.PrivacyZone.asPainterResource()
     MaskReason.PASSWORD_FIELD -> CoreAppIcons.Key.asPainterResource()
+    MaskReason.PHONE_NUMBER -> CoreAppIcons.PrivacyZone.asPainterResource()
+    MaskReason.MONEY_AMOUNT -> CoreAppIcons.Lock.asPainterResource()
     MaskReason.OCR_UNCERTAIN -> CoreAppIcons.VisibilityOff.asPainterResource()
     MaskReason.FREE_TIER_HALF -> CoreAppIcons.Lock.asPainterResource()
 }
@@ -220,6 +224,8 @@ fun MaskedRegionBanner(
                 MaskReason.BANK_CARD -> "银行卡区域已打码"
                 MaskReason.ID_CARD -> "身份证区域已打码"
                 MaskReason.PASSWORD_FIELD -> "密码输入区域已打码"
+                MaskReason.PHONE_NUMBER -> "手机号码区域已打码"
+                MaskReason.MONEY_AMOUNT -> "存款/余额金额区域已打码"
                 else -> "部分敏感内容已打码"
             },
             style = MaterialTheme.typography.caption.copy(
