@@ -26,6 +26,7 @@ import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
@@ -38,6 +39,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.masking.MaskReason
+import app.paralino.android.interop.webrtc.VideoQualityTier
 import app.paralino.android.interop.ui.masking.MaskedPlaceholder
 import app.paralino.android.interop.ui.masking.MaskedRegionBanner
 import app.paralino.core.resources.CoreAppIcons
@@ -110,6 +112,13 @@ fun ViewerScreen(
     /** 未付费截屏免费半屏：显示「付费解锁完整截屏」引导条。 */
     captureFreeHalf: Boolean = false,
     onUpgradeCapture: (() -> Unit)? = null,
+    /**
+     * 清晰度档位（屏幕/摄像头）：非空时底部控制栏上方显示
+     * 流畅/默认/高清/超清选择条，切换即时通知对方采集端并
+     * 持久化（接线在调用方）；麦克风页传 null 不显示。
+     */
+    videoQuality: VideoQualityTier? = null,
+    onVideoQualityChange: ((VideoQualityTier) -> Unit)? = null,
 ) {
     val isTerminal = connectionState == ViewerConnectionState.REJECTED ||
         connectionState == ViewerConnectionState.EXPIRED ||
@@ -117,6 +126,10 @@ fun ViewerScreen(
     val isCamera = feature == InteropFeature.CAMERA_FRONT || feature == InteropFeature.CAMERA_BACK
     val isMasked = maskedReason != null &&
         connectionState == ViewerConnectionState.LIVE && !isTerminal
+    // 横屏（仅视频观看页放开，见 OrientationPolicy）：高度紧，
+    // 顶部/底部栏收紧内边距与按钮尺寸，画面占比优先。
+    val isLandscape = LocalConfiguration.current.orientation ==
+        Configuration.ORIENTATION_LANDSCAPE
 
     Box(
         modifier = modifier
@@ -147,7 +160,7 @@ fun ViewerScreen(
                     ),
                 )
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 14.dp),
+                .padding(horizontal = 16.dp, vertical = if (isLandscape) 6.dp else 14.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (onBack != null) {
@@ -315,17 +328,86 @@ fun ViewerScreen(
             }
         }
 
+        // 清晰度档位选择条：底部控制栏上方居中胶囊，四档点选。
+        // 切换即时生效（对方采集端改分辨率/帧率/码率上限，
+        // 不重连），并记住选择下次沿用；默认档 = 原清晰度。
+        if (!isTerminal && videoQuality != null &&
+            onVideoQualityChange != null
+        ) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.BottomCenter)
+                    .navigationBarsPadding()
+                    .padding(
+                        horizontal = 12.dp,
+                        vertical = if (isLandscape) 102.dp else 140.dp,
+                    )
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(ViewerControlBarColor)
+                    .border(
+                        1.dp, Color.White.copy(alpha = 0.14f),
+                        RoundedCornerShape(percent = 50),
+                    )
+                    .padding(horizontal = 6.dp, vertical = 5.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "清晰度",
+                    style = MaterialTheme.typography.caption.copy(
+                        color = Color.White.copy(alpha = 0.72f),
+                        fontSize = 11.sp,
+                    ),
+                    modifier = Modifier.padding(horizontal = 4.dp),
+                )
+                VideoQualityTier.entries.forEach { tier ->
+                    val selected = tier == videoQuality
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(
+                                if (selected) AppColors.accent
+                                else Color.White.copy(alpha = 0.12f),
+                            )
+                            .clickable { onVideoQualityChange(tier) }
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        contentAlignment = Alignment.Center,
+                    ) {
+                        Text(
+                            text = tier.label,
+                            style = MaterialTheme.typography.caption.copy(
+                                color = Color.White,
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                fontSize = 12.sp,
+                            ),
+                            maxLines = 1,
+                        )
+                    }
+                }
+            }
+        }
+
         // 底部控制栏：半透明深色胶囊，停止按钮红色居中放大
         if (!isTerminal) {
             Row(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .navigationBarsPadding()
-                    .padding(horizontal = 12.dp, vertical = 20.dp)
+                    .padding(
+                        horizontal = 12.dp,
+                        vertical = if (isLandscape) 8.dp else 20.dp,
+                    )
                     .clip(RoundedCornerShape(28.dp))
                     .background(ViewerControlBarColor)
                     .border(1.dp, Color.White.copy(alpha = 0.14f), RoundedCornerShape(28.dp))
-                    .padding(horizontal = 14.dp, vertical = 14.dp),
+                    .padding(
+                        horizontal = 14.dp,
+                        vertical = if (isLandscape) 8.dp else 14.dp,
+                    ),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -353,7 +435,7 @@ fun ViewerScreen(
                 Column(horizontalAlignment = Alignment.CenterHorizontally) {
                     Box(
                         modifier = Modifier
-                            .size(62.dp)
+                            .size(if (isLandscape) 50.dp else 62.dp)
                             .clip(CircleShape)
                             .background(AppColors.redMain)
                             .clickable(onClick = onStop),

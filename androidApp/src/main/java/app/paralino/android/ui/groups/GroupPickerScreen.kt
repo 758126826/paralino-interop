@@ -329,7 +329,7 @@ private fun GroupPickerScreen(
                         onMoreClick = {
                             onClick(GroupPickerAction.MoreFeatures)
                         },
-                        // 功能框下方设置项目宫格：直达对应设置区段。
+                        // 功能框下方设置项目宫格：直接进该项独立设置页。
                         onSettingsSectionClick = { section ->
                             onClick(
                                 GroupPickerAction.MoreSectionPicked(section)
@@ -526,7 +526,7 @@ sealed interface GroupPickerAction {
     data class FeaturePicked(val feature: InteropFeature) : GroupPickerAction
     /** 群组页功能宫格「更多功能」。 */
     object MoreFeatures : GroupPickerAction
-    /** 群组页功能框下方设置项目宫格：直达对应设置区段。 */
+    /** 群组页功能框下方设置项目宫格：直接进该项独立设置页。 */
     data class MoreSectionPicked(val section: MoreSection) : GroupPickerAction
     data class GroupPicked(val group: GroupItemState) : GroupPickerAction
     data class GroupEditPicked(val group: GroupItemState) : GroupPickerAction

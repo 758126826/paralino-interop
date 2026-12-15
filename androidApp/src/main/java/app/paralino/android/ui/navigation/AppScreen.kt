@@ -108,12 +108,22 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data class OwnInteropFeature(val featureWireName: String) : AppScreen
 
-        // 功能宫格「更多功能」/功能框下方设置项目宫格：
-        // 功能对照补齐页。sectionWireName 为设置区段枚举名，
-        // 点设置图标带名进页直达该区段；为空停在页顶部。
+        // 功能宫格「更多功能」：设置项目目录页（只有 12 项
+        // 设置宫格，点图标进该项独立页、返回回目录页）。
+        // sectionWireName 仅兼容旧版保存的返回栈（旧版带名
+        // 进长页定位）；新入口不再传，传了也直接显示该项
+        // 独立页，不再往下翻定位。
         @Serializable
         data class OwnMoreFeatures(
             val sectionWireName: String? = null,
+        ) : AppScreen
+
+        // 功能框下方设置项目宫格点图标：直接进该项独立设置页
+        // （sectionWireName 为设置项枚举名），不经过「更多
+        // 功能」目录页，返回回主页/群组页原处。
+        @Serializable
+        data class OwnSettingsSection(
+            val sectionWireName: String,
         ) : AppScreen
 
         // 已加入群组列表点成员：直达该成员互通面板（自有模式，
@@ -121,6 +131,18 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data class OwnInteropMember(
             val deviceId: String,
+            val memberName: String,
+        ) : AppScreen
+
+        /** 好友页：搜索添加/申请列表/好友列表（relay /friend/）。 */
+        @Serializable
+        data object OwnFriends : AppScreen
+
+        // 好友列表点好友：直达该好友互通面板（宿主按 accountId
+        // 复核好友关系、取当前代表设备，不信路由里的旧 deviceId）。
+        @Serializable
+        data class OwnInteropFriend(
+            val accountId: String,
             val memberName: String,
         ) : AppScreen
 

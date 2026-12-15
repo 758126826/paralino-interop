@@ -490,6 +490,27 @@ class WebRtcScreenPeer internal constructor(
     private var audioTrack: AudioTrack? = null
     private var audioSender: RtpSender? = null
     private var cameraCapturer: CameraVideoCapturer? = null
+
+    /**
+     * 当前清晰度档位参数（查看端选择，采集端执行）。屏幕帧在
+     * onFrame 按它限宽/限帧，摄像头按它开/改采集格式，两者都按
+     * 它给 sender 设帧率/码率上限。默认 = 旧写死参数。
+     */
+    @Volatile
+    private var videoQualitySpec: VideoQualitySpec =
+        VideoQualityTier.DEFAULT.screenSpec
+
+    /** 本地视频轨种类：applyVideoQuality 据此决定改哪条采集链。 */
+    @Volatile
+    private var videoTrackIsCamera: Boolean = false
+
+    /** 开轨前已收到会话中切换：开轨时以已记档位为准，不被请求档位覆盖。 */
+    @Volatile
+    private var qualityAppliedBeforeTrack: Boolean = false
+
+    /** 屏幕帧限帧：上次接受帧的时刻（nanoTime），0 = 还没接受过。 */
+    @Volatile
+    private var lastScreenFrameAcceptedAtNs: Long = 0L
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var remoteVideoTrack: VideoTrack? = null
     private var remoteAudioTrack: AudioTrack? = null
@@ -929,10 +950,15 @@ class WebRtcScreenPeer internal constructor(
     // 清理干净再抛中文原因给上层回传对方+界面明示，绝不留半成品
     // （半成品重试时 check 抛错、摄像头被占着不放，都是闪退/卡死源）。
 
-    override fun addScreenVideoTrack(width: Int, height: Int, fps: Int) {
+    override fun addScreenVideoTrack(spec: VideoQualitySpec) {
         synchronized(lock) {
             if (closed.get()) throw IllegalStateException("会话已结束，无法添加屏幕画面")
+            // 开轨前收到过 applyVideoQuality 时以最新档位为准：
+            // 调用方传的是请求时档位，会话中切换可能已先到。
             if (videoTrack != null) return
+            if (!qualityAppliedBeforeTrack) videoQualitySpec = spec
+            videoTrackIsCamera = false
+            lastScreenFrameAcceptedAtNs = 0L
             CrashLog.breadcrumb("添加屏幕视频轨")
             try {
                 // isScreencast=true：编码器按屏幕内容优化（保文字清晰优先于帧率）。
@@ -944,6 +970,7 @@ class WebRtcScreenPeer internal constructor(
                 videoTrack = track
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("屏幕视频轨加入会话失败")
+                applySenderQualityLocked(videoQualitySpec)
                 hasLocalTrack = true
                 startStaticFrameKeepalive()
                 CrashLog.stageDone("添加屏幕视频轨")
@@ -963,10 +990,12 @@ class WebRtcScreenPeer internal constructor(
      * 切换朝向须先校验目标朝向票据（CameraShareController），再调 [switchCamera]。
      * 朝向摄像头不存在时明确失败，绝不偷偷改开另一朝向（授权范围不同）。
      */
-    fun addCameraVideoTrack(facing: CameraFacing, width: Int, height: Int, fps: Int) {
+    fun addCameraVideoTrack(facing: CameraFacing, spec: VideoQualitySpec) {
         synchronized(lock) {
             if (closed.get()) throw IllegalStateException("会话已结束，无法打开摄像头")
             if (videoTrack != null) return
+            if (!qualityAppliedBeforeTrack) videoQualitySpec = spec
+            videoTrackIsCamera = true
             // 开轨前最后一道权限复查（与麦克风同规矩）：无 CAMERA
             // 权限硬开 Camera2，部分机型直接 native 崩，绝不硬开。
             if (context.checkSelfPermission(
@@ -999,15 +1028,26 @@ class WebRtcScreenPeer internal constructor(
                 videoTrack = track
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("摄像头视频轨加入会话失败")
+                applySenderQualityLocked(videoQualitySpec)
                 // 先加轨再开采集：开采集失败时上面清理路径能把轨一并撤掉。
                 // initialize/startCapture 是 native 崩溃高发点，单独面包屑：
                 // 闪退后崩溃日志最后一条停在这里即定位到开相机这一步。
                 CrashLog.breadcrumb("摄像头采集启动 startCapture")
                 capturer.initialize(helper, context, source.capturerObserver)
+                // 输出格式约束与采集格式同档位：采集器选不到精确
+                // 格式时，VideoSource 再按档位缩放/限帧兜底。
+                val effectiveSpec = videoQualitySpec
+                runCatching {
+                    source.adaptOutputFormat(
+                        effectiveSpec.width,
+                        effectiveSpec.height,
+                        effectiveSpec.fps,
+                    )
+                }
                 capturer.startCapture(
-                    width.coerceIn(160, 1920),
-                    height.coerceIn(160, 1920),
-                    fps.coerceIn(1, 30),
+                    effectiveSpec.width.coerceIn(160, 2560),
+                    effectiveSpec.height.coerceIn(160, 2560),
+                    effectiveSpec.fps.coerceIn(1, 30),
                 )
                 CrashLog.stageDone("摄像头采集启动 startCapture")
                 hasLocalTrack = true
@@ -1037,6 +1077,101 @@ class WebRtcScreenPeer internal constructor(
                     enumerator.isBackFacing(name)
                 }
             }.getOrDefault(false)
+        }
+    }
+
+    /**
+     * 会话中切换清晰度（查看端改档位时经加密会话消息到达）：
+     * 不换轨、不重协商 SDP，只改采集与编码参数，下一帧起生效。
+     * - 屏幕：更新帧宽上限/限帧间隔；静止画面把保留帧按新宽
+     *   重缩放后重推，否则静态页要等画面变化才看得出档位变化。
+     * - 摄像头：changeCaptureFormat 改采集格式（设备不支持时
+     *   保持原格式，只改码率/帧率上限，不中断画面）。
+     * - 两者：sender 编码参数改 maxFramerate/maxBitrateBps；
+     *   切回默认档时 maxBitrateBps 清回 null（不设上限，旧行为）。
+     * 轨还没加（等系统授权/权限中）时只记档位，开轨时生效。
+     */
+    override fun applyVideoQuality(spec: VideoQualitySpec) {
+        if (closed.get()) return
+        val retained: Bitmap?
+        val source: VideoSource?
+        val capturer: CameraVideoCapturer?
+        val isCamera: Boolean
+        synchronized(lock) {
+            videoQualitySpec = spec
+            if (videoTrack == null) qualityAppliedBeforeTrack = true
+            lastScreenFrameAcceptedAtNs = 0L
+            applySenderQualityLocked(spec)
+            isCamera = videoTrackIsCamera
+            retained = lastMaskedFrame
+            source = videoSource
+            capturer = cameraCapturer
+        }
+        if (isCamera) {
+            // 改采集格式在锁外做：changeCaptureFormat 内部停/重启
+            // 采集会话可能阻塞，持锁会与 close() 清理互等。
+            runCatching {
+                source?.adaptOutputFormat(spec.width, spec.height, spec.fps)
+            }
+            runCatching {
+                capturer?.changeCaptureFormat(
+                    spec.width.coerceIn(160, 2560),
+                    spec.height.coerceIn(160, 2560),
+                    spec.fps.coerceIn(1, 30),
+                )
+            }.onFailure { error ->
+                CrashLog.note(
+                    "摄像头改采集格式失败，保持原格式只改码率：" +
+                        (error.message ?: error.javaClass.simpleName),
+                )
+            }
+            return
+        }
+        if (retained == null || source == null) return
+        // 屏幕静止画面：保留的打码帧按新档位宽重缩放并重推。
+        // 缩放在锁外做（大图拷贝不堵信令/清理路径）。
+        scope.launch {
+            runCatching {
+                if (closed.get() || retained.isRecycled) return@runCatching
+                val scaled = downscaleForLive(retained.copy(
+                    Bitmap.Config.ARGB_8888, false,
+                ) ?: return@runCatching, spec.width)
+                synchronized(lock) {
+                    if (!closed.get()) lastMaskedFrame = scaled
+                }
+                if (!closed.get()) {
+                    pushBitmap(source, scaled, System.nanoTime())
+                    lastFramePushedAtMs = System.currentTimeMillis()
+                }
+            }.onFailure { error ->
+                if (error is CancellationException) throw error
+                CrashLog.note(
+                    "切换清晰度重推保留帧失败，等下一帧：" +
+                        (error.message ?: error.javaClass.simpleName),
+                )
+            }
+        }
+    }
+
+    /**
+     * 给视频 sender 设帧率/码率上限（锁内调用）。参数对象是
+     * 副本，改完必须 setParameters 才生效；失败只记日志不中断
+     * 会话（编码器保持原参数，画面照常）。
+     */
+    private fun applySenderQualityLocked(spec: VideoQualitySpec) {
+        val sender = videoSender ?: return
+        runCatching {
+            val params = sender.parameters ?: return
+            params.encodings?.forEach { encoding ->
+                encoding.maxFramerate = spec.fps
+                encoding.maxBitrateBps = spec.maxBitrateBps
+            }
+            sender.parameters = params
+        }.onFailure { error ->
+            CrashLog.note(
+                "设置编码帧率/码率上限失败，保持原参数：" +
+                    (error.message ?: error.javaClass.simpleName),
+            )
         }
     }
 
@@ -1160,9 +1295,21 @@ class WebRtcScreenPeer internal constructor(
             // 无 hook = 屏蔽链路没接通：丢帧，原文不进视频轨（fail-closed）。
             return
         }
+        // 档位限帧：超过档位 fps 的帧直接丢（默认 15fps 与旧
+        // 名义参数一致；旧实现该参数未真正执行，帧率只受打码
+        // 处理速度限制）。留 10% 容差防采集抖动把帧率压到档位下。
+        val spec = videoQualitySpec
+        val nowNs = System.nanoTime()
+        val minIntervalNs = 1_000_000_000L / spec.fps.coerceAtLeast(1)
+        if (lastScreenFrameAcceptedAtNs != 0L &&
+            nowNs - lastScreenFrameAcceptedAtNs < minIntervalNs * 9 / 10
+        ) {
+            return
+        }
         if (!frameBusy.compareAndSet(false, true)) return // 处理不过来丢帧，不阻塞采集
+        lastScreenFrameAcceptedAtNs = nowNs
         val bitmap = try {
-            imageToBitmap(image)
+            imageToBitmap(image, spec.width)
         } catch (error: Throwable) {
             frameBusy.set(false)
             if (!closed.get()) {
@@ -1858,7 +2005,7 @@ object TurnConfigClient {
 // 帧率/功耗未优化；真机验证后可换 libyuv/RenderScript 替代路径，
 // 但打码 hook 在编码前、失败丢帧的语义不得改变。
 
-private fun imageToBitmap(image: Image): Bitmap {
+private fun imageToBitmap(image: Image, maxWidth: Int = 720): Bitmap {
     // 格式必须分支：ScreenShareService 的 ImageReader 是 RGBA_8888
     // 单平面，旧实现无条件走 YUV 三平面路径 require(planes>=3)，
     // 每一帧都抛「平面数不足」——实时屏幕从来没通过一帧，
@@ -1876,7 +2023,7 @@ private fun imageToBitmap(image: Image): Bitmap {
         BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
             ?: error("屏幕帧解码失败")
     }
-    return downscaleForLive(raw)
+    return downscaleForLive(raw, maxWidth)
 }
 
 /** RGBA_8888 单平面帧转 Bitmap，处理 rowStride 行尾填充。 */
@@ -1899,13 +2046,14 @@ private fun rgbaImageToBitmap(image: Image): Bitmap {
 }
 
 /**
- * 实时帧降采样到宽 ≤720 再打码/编码：全分辨率（如 1080x2400）
- * Bitmap + 打码副本 + I420 逐帧分配，内存压力大、编码器负载高，
- * 低端机 OOM/native 崩溃风险随之上升；720 宽看清文字足够。
+ * 实时帧降采样到宽 ≤[maxWidth]（查看端所选档位，默认 720 与
+ * 旧行为一致）再打码/编码：全分辨率（如 1080x2400）Bitmap +
+ * 打码副本 + I420 逐帧分配，内存压力大、编码器负载高，低端机
+ * OOM/native 崩溃风险随之上升；高清/超清档是查看端明确选择
+ * 后才放宽。只缩小不放大，高度等比、不裁剪。
  * 缩放发生在打码之前不影响屏蔽语义（打码仍在编码前、失败丢帧）。
  */
-private fun downscaleForLive(bitmap: Bitmap): Bitmap {
-    val maxWidth = 720
+private fun downscaleForLive(bitmap: Bitmap, maxWidth: Int = 720): Bitmap {
     if (bitmap.width <= maxWidth) return bitmap
     val scaledHeight = (bitmap.height.toLong() * maxWidth / bitmap.width)
         .toInt().coerceAtLeast(2)

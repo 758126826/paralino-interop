@@ -54,6 +54,8 @@ import app.paralino.android.interop.audio.MicShareController
 import app.paralino.android.interop.audio.MicShareRuntime
 import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.group.DeviceIdentityStore
+import app.paralino.android.interop.friend.FriendPeer
+import app.paralino.android.interop.friend.FriendResult
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.masking.DefaultMaskingGate
@@ -87,6 +89,9 @@ import app.paralino.android.interop.vault.FileVaultRepository
 import app.paralino.android.interop.vault.KeystoreVaultCrypto
 import app.paralino.android.interop.vault.VaultItem
 import app.paralino.android.interop.vault.VaultItemType
+import app.paralino.android.interop.webrtc.VideoQualityGroup
+import app.paralino.android.interop.webrtc.VideoQualityStore
+import app.paralino.android.interop.webrtc.VideoQualityTier
 import app.paralino.android.interop.webrtc.WebRtcScreenPeer
 import app.paralino.parasodium.ParasodiumAndroid
 import java.io.ByteArrayOutputStream
@@ -270,6 +275,15 @@ internal data class RequestPayload(
     val requesterName: String,
     val ephemeralPublicKey: String,
     val signatureBase64: String = "",
+    /**
+     * 查看端所选清晰度档位 wireName（仅屏幕/摄像头，见
+     * VideoQualityTier）。故意不纳入 canonicalBytes 签名：纳入会让
+     * 旧版本对方验签失败整次请求被拒；旧版本解析时忽略未知字段、
+     * 按默认档采集。档位只决定采集分辨率/帧率/码率上限，查看端
+     * 本来就能在界面里选最高档，篡改不产生额外访问权限；采集端
+     * 解析时未知值一律回默认档（fromWireName 钳制）。
+     */
+    val videoQuality: String = "",
 ) {
     fun canonicalBytes(): ByteArray = (
         "mylove-interop-request-v1\n${request.id}\n${request.fromDeviceId}\n" +
@@ -429,6 +443,13 @@ object InteropSessionManager {
         var requestExpiresAtMs: Long = 0L,
         var saveRequested: Boolean = false,
         var reason: String = "",
+        /**
+         * 本会话清晰度档位：发起方取本机持久化选择，共享方取
+         * 请求载荷（会话中查看端切换经 video.quality 消息更新）。
+         * 非视频功能恒为默认档、不使用。
+         */
+        @Volatile var videoQuality: VideoQualityTier =
+            VideoQualityTier.DEFAULT,
         var webRtcPeer: WebRtcScreenPeer? = null,
         var started: Boolean = false,
         var locationJob: Job? = null,
@@ -621,6 +642,59 @@ object InteropSessionManager {
     private fun sessionKey(peerDeviceId: String, scope: ConsentScope): String =
         "$peerDeviceId|${scope.wireName}"
 
+    /** 视频功能对应的档位分组；非视频功能返回 null。 */
+    private fun videoQualityGroup(scope: ConsentScope): VideoQualityGroup? =
+        when (scope) {
+            ConsentScope.SCREEN_LIVE -> VideoQualityGroup.SCREEN
+            ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK ->
+                VideoQualityGroup.CAMERA
+            else -> null
+        }
+
+    /** 本机持久化的档位选择（查看端）；未初始化/非视频回默认档。 */
+    fun videoQualityFor(scope: ConsentScope): VideoQualityTier {
+        val group = videoQualityGroup(scope) ?: return VideoQualityTier.DEFAULT
+        val ctx = appContext ?: return VideoQualityTier.DEFAULT
+        return runCatching { VideoQualityStore(ctx).load(group) }
+            .getOrDefault(VideoQualityTier.DEFAULT)
+    }
+
+    /**
+     * 查看端切换清晰度：先持久化（下次会话沿用），再通知采集端
+     * 即时生效——会话已建立时经加密会话消息 video.quality 发送，
+     * 对方只改采集/编码参数不重协商；还在等待同意时请求载荷已
+     * 发出改不了，授权到达后 startOutgoingSession 会补发当前
+     * 档位。对方旧版本不认识该消息会忽略（保持请求时档位，
+     * 下次会话按新档位请求）。
+     */
+    fun setVideoQuality(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        tier: VideoQualityTier,
+    ) {
+        val group = videoQualityGroup(scope) ?: return
+        appContext?.let { ctx ->
+            runCatching { VideoQualityStore(ctx).save(group, tier) }
+        }
+        val session = sessions[sessionKey(peerDeviceId, scope)]
+            ?.takeIf { it.outgoing } ?: return
+        session.videoQuality = tier
+        if (session.sessionKey == null) return
+        managerScope.launch {
+            runCatching {
+                sendSessionData(
+                    session,
+                    SessionDataMessage(
+                        kind = "video.quality",
+                        sessionKey = session.commandId,
+                        text = tier.wireName,
+                    ),
+                    quiet = true,
+                )
+            }
+        }
+    }
+
     private fun context(): Context =
         checkNotNull(appContext) { "InteropSessionManager 未初始化" }
 
@@ -797,30 +871,56 @@ object InteropSessionManager {
         }
     }
 
-    /** 查对方在群组里的登记公钥 + 显示名（验签依据，不信消息自带公钥）。 */
+    /**
+     * 查对方登记公钥 + 显示名（验签依据，不信消息自带公钥）。
+     * 先查共同群组成员；不在同群时查好友列表（好友账号的已证明
+     * 设备含各设备公钥，仅已确认好友下发）——好友直接申请共享
+     * 不必先建群组。两边都没有则公钥为 null，上层明示无法核实
+     * 身份、绝不弹窗/不开始会话。
+     */
     private suspend fun peerIdentity(peerDeviceId: String): Pair<String, String?> {
         val client = groupClient
         val groups = (client.listGroups() as? GroupResult.Success)?.data
-            ?: return "家人" to null
-        for (group in groups) {
-            val members = (client.members(group.groupId) as? GroupResult.Success)?.data
-                ?: continue
-            // 任务 B：成员按账号合并，代表 deviceId 可能是对方另一台
-            // 设备；按 deviceIds 命中成员，验签用实际那台设备的公钥，
-            // 否则对方换设备后签名校验必失败、请求石沉大海没反应。
-            val member = members.firstOrNull {
-                it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
+        if (groups != null) {
+            for (group in groups) {
+                val members = (client.members(group.groupId) as? GroupResult.Success)?.data
+                    ?: continue
+                // 任务 B：成员按账号合并，代表 deviceId 可能是对方另一台
+                // 设备；按 deviceIds 命中成员，验签用实际那台设备的公钥，
+                // 否则对方换设备后签名校验必失败、请求石沉大海没反应。
+                val member = members.firstOrNull {
+                    it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
+                }
+                if (member != null) {
+                    val exactKey = member.devicePublicKeys[peerDeviceId]
+                        ?: member.publicKeyBase64
+                    return (member.displayName ?: "家人") to exactKey
+                }
             }
-            if (member != null) {
-                val exactKey = member.devicePublicKeys[peerDeviceId]
-                    ?: member.publicKeyBase64
-                return (member.displayName ?: "家人") to exactKey
-            }
+        }
+        val friend = friendPeerOfDevice(peerDeviceId)
+        if (friend != null) {
+            val exactKey = friend.devices
+                .firstOrNull { it.deviceId == peerDeviceId }
+                ?.publicKeyBase64
+                ?: friend.publicKeyBase64
+            return friend.displayTitle to exactKey
         }
         return "家人" to null
     }
 
-    /** 对方成员同账号全部 deviceIds（代表+旧设备），grant issuer 对齐校验用。 */
+    /** 好友列表里拥有该设备的已确认好友；查不到/未登录/失败为 null。 */
+    private suspend fun friendPeerOfDevice(peerDeviceId: String): FriendPeer? {
+        val result = runCatching {
+            ServerConfig.friendClient(context()).list()
+        }.getOrNull() as? FriendResult.Success ?: return null
+        return result.data.friends.firstOrNull { friend ->
+            friend.deviceId == peerDeviceId ||
+                friend.devices.any { it.deviceId == peerDeviceId }
+        }
+    }
+
+    /** 对方同账号全部 deviceIds（群成员或好友，代表+旧设备），grant issuer 对齐校验用。 */
     private suspend fun peerMemberDeviceIds(peerDeviceId: String): Set<String> {
         val client = groupClient
         val groups = (client.listGroups() as? GroupResult.Success)?.data
@@ -832,6 +932,13 @@ object InteropSessionManager {
                 it.deviceId == peerDeviceId || peerDeviceId in it.deviceIds
             }
             if (member != null) return member.deviceIds.toSet() + member.deviceId
+        }
+        // 好友（不在同群）：同账号全部已证明设备，grant issuer
+        // 可能是好友的另一台设备，同样要对齐校验。
+        val friend = friendPeerOfDevice(peerDeviceId)
+        if (friend != null) {
+            return friend.devices.map { it.deviceId }.toSet() +
+                setOfNotNull(friend.deviceId, peerDeviceId)
         }
         return setOf(peerDeviceId)
     }
@@ -1091,10 +1198,16 @@ object InteropSessionManager {
             saveRequested = saveRequested,
         )
         val ephemeral = InteropSessionCrypto.generateEphemeralKeyPair()
+        val videoQuality = videoQualityFor(scope)
         val unsigned = RequestPayload(
             request = request,
             requesterName = myDisplayName(),
             ephemeralPublicKey = InteropSessionCrypto.encodePublicKey(ephemeral.public),
+            videoQuality = if (videoQualityGroup(scope) != null) {
+                videoQuality.wireName
+            } else {
+                ""
+            },
         )
         val payload = unsigned.copy(
             signatureBase64 = identityStore.signBase64(unsigned.canonicalBytes()),
@@ -1114,6 +1227,7 @@ object InteropSessionManager {
             saveRequested = saveRequested,
             reason = request.reason,
         )
+        session.videoQuality = videoQuality
         sessions[key] = session
         _state.update { state ->
             state.copy(
@@ -1236,7 +1350,7 @@ object InteropSessionManager {
             null
         }) ?: peerIdentity(issuer).second
             ?: run {
-                failOutgoing(session, "无法核实对方身份（群组里没有对方公钥），会话未开始")
+                failOutgoing(session, "无法核实对方身份（群组/好友里没有对方公钥），会话未开始")
                 return
             }
         val verified = InteropSessionCrypto.verifyBase64(
@@ -1356,8 +1470,23 @@ object InteropSessionManager {
             ConsentScope.CAMERA_BACK, ConsentScope.MIC_LIVE,
             -> {
                 // ready 先行：共享方收到才开始采集（进入功能项才
-                // 共享），随后 offer 接通画面。
+                // 共享），随后 offer 接通画面。等待同意期间改过
+                // 档位时请求载荷还是旧档，先补发当前档位再 ready；
+                // 没改过时对方收到同档位重复应用，无副作用。
                 managerScope.launch {
+                    if (videoQualityGroup(session.scope) != null) {
+                        runCatching {
+                            sendSessionData(
+                                session,
+                                SessionDataMessage(
+                                    kind = "video.quality",
+                                    sessionKey = session.commandId,
+                                    text = session.videoQuality.wireName,
+                                ),
+                                quiet = true,
+                            )
+                        }
+                    }
                     repeat(6) {
                         if (sessions[session.key] !== session ||
                             session.stopped.get()
@@ -1593,6 +1722,10 @@ object InteropSessionManager {
             saveRequested = request.saveRequested,
             reason = request.reason,
         )
+        if (videoQualityGroup(scope) != null) {
+            session.videoQuality =
+                VideoQualityTier.fromWireName(payload.videoQuality)
+        }
         // 同项旧会话还在（对方重新进入/上次没停干净）：先停旧
         // 采集再接新请求，绝不覆盖 sessions[key] 让旧采集挂着
         // 无人管理、共享条持续计时。
@@ -2555,7 +2688,7 @@ object InteropSessionManager {
                         }
                         return@runCatching
                     }
-                    peer.addScreenVideoTrack(720, 1280, 15)
+                    peer.addScreenVideoTrack(session.videoQuality.screenSpec)
                     ScreenShareRuntime.frameSink = peer
                     ScreenShareRuntime.onSharingStateChanged = { sharing, _, reason ->
                         // 身份守卫：旧会话的迟到停止回调不得误杀新会话
@@ -2779,7 +2912,7 @@ object InteropSessionManager {
         }
         runCatching {
             val peer = ensureWebRtcPeer(session)
-            peer.addCameraVideoTrack(facing, 720, 1280, 24)
+            peer.addCameraVideoTrack(facing, session.videoQuality.cameraSpec)
             session.started = true
             session.lastViewerSeenMs = System.currentTimeMillis()
             diag(
@@ -4440,6 +4573,30 @@ object InteropSessionManager {
                     return
                 }
                 pendingVoiceMeta[session.key] = meta
+            }
+            "video.quality" -> {
+                // 查看端会话中切换清晰度（加密会话消息，身份已由
+                // 会话密钥保证）：更新本会话档位并即时应用到采集/
+                // 编码参数，不换轨不重协商。采集还没开始（等系统
+                // 授权/权限）时只记档位，开轨时按新档位；Peer 已建
+                // 未开轨时 applyVideoQuality 记 pending 档位。
+                val group = videoQualityGroup(session.scope)
+                if (!session.outgoing && group != null) {
+                    val tier = VideoQualityTier.fromWireName(message.text)
+                    if (tier != session.videoQuality) {
+                        session.videoQuality = tier
+                        runCatching {
+                            session.webRtcPeer?.applyVideoQuality(
+                                tier.specFor(group),
+                            )
+                        }
+                        audit(
+                            session.peerDeviceId, session.scope,
+                            AuditAction.STARTED,
+                            "对方切换清晰度为${tier.label}，已即时应用",
+                        )
+                    }
+                }
             }
             "webrtc.offer" -> {
                 if (!session.outgoing) {

@@ -76,6 +76,8 @@ fun OwnGroupsScreen(
     modifier: Modifier = Modifier,
     // 点成员（非本人）进其互通面板；null 时成员行不可点。
     onMemberClick: ((deviceId: String, memberName: String) -> Unit)? = null,
+    // 好友入口（搜索添加/申请/好友列表）；null 时不展示好友卡。
+    onFriendsClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) { ServerConfig.groupClient(context.applicationContext) }
@@ -227,6 +229,32 @@ fun OwnGroupsScreen(
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )
         Spacer(Modifier.height(16.dp))
+
+        // 好友入口：不用先建群组，搜对方手机号/邮箱添加好友，
+        // 对方同意后点好友直接申请共享（仍须对方同意/常设授权）。
+        if (onFriendsClick != null) {
+            SectionCard(title = "好友") {
+                Text(
+                    text = "搜索对方注册手机号/邮箱添加好友，对方同意后" +
+                        "点好友就能直接申请共享，不用先建群组。",
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                )
+                Spacer(Modifier.height(12.dp))
+                Button(
+                    onClick = onFriendsClick,
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        backgroundColor = AppColors.accentDark,
+                        contentColor = Color.White,
+                    ),
+                ) {
+                    Text("搜索添加好友 / 好友列表", fontSize = 15.sp)
+                }
+            }
+            Spacer(Modifier.height(14.dp))
+        }
 
         message?.let { text ->
             Box(

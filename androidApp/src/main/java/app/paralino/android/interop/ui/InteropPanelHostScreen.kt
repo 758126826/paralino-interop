@@ -53,6 +53,9 @@ import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.OutgoingPhase
 import app.paralino.android.interop.session.OutgoingSessionUi
+import app.paralino.android.interop.webrtc.VideoQualityTier
+import app.paralino.android.interop.friend.FriendPeer
+import app.paralino.android.interop.friend.FriendResult
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.ui.account.AccountEntryCard
 import app.paralino.android.interop.ui.map.OwnMapScreen
@@ -126,6 +129,11 @@ fun InteropPanelHostScreen(
     // 里则停在选成员页明示，不打开假面板。
     initialMemberDeviceId: String? = null,
     initialMemberName: String? = null,
+    // 好友列表点好友直达：自有模式按 accountId 复核好友关系后
+    // 打开其互通面板（代表设备以好友列表现查为准）。
+    initialFriendAccountId: String? = null,
+    // 选人页「搜索添加好友/好友申请」入口；null 时不展示按钮。
+    onFriendsClick: (() -> Unit)? = null,
 ) {
     if (groupId.isNullOrBlank()) {
         OwnInteropPanelHostContent(
@@ -136,6 +144,8 @@ fun InteropPanelHostScreen(
             initialFeature = initialFeature,
             initialMemberDeviceId = initialMemberDeviceId,
             initialMemberName = initialMemberName,
+            initialFriendAccountId = initialFriendAccountId,
+            onFriendsClick = onFriendsClick,
         )
     } else if (vm != null) {
         UpstreamInteropPanelHostContent(
@@ -359,10 +369,15 @@ private fun OwnInteropPanelHostContent(
     initialFeature: InteropFeature? = null,
     initialMemberDeviceId: String? = null,
     initialMemberName: String? = null,
+    initialFriendAccountId: String? = null,
+    onFriendsClick: (() -> Unit)? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) {
         ServerConfig.groupClient(context.applicationContext)
+    }
+    val friendClient = remember(context) {
+        ServerConfig.friendClient(context.applicationContext)
     }
     var selectedMember by remember { mutableStateOf<Triple<String, String, String?>?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -370,12 +385,35 @@ private fun OwnInteropPanelHostContent(
     var members by remember { mutableStateOf<List<Triple<String, String, String?>>>(emptyList()) }
     // 同账号任一旧 deviceId -> 当前代表 deviceId（直达对齐用）。
     var representativeByAnyId by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    // 好友（账号级）：与群组成员并列可选，点好友进同一互通面板；
+    // 好友关系只是申请前置，仍须对方同意/常设授权。
+    var friends by remember { mutableStateOf<List<FriendPeer>>(emptyList()) }
+    var friendsLoaded by remember { mutableStateOf(false) }
+    var friendsLoadError by remember { mutableStateOf<String?>(null) }
+    var incomingFriendRequests by remember { mutableStateOf(0) }
+    var initialFriendHandled by remember { mutableStateOf(false) }
     var hasAnyGroup by remember { mutableStateOf(false) }
     var loading by remember { mutableStateOf(true) }
     var loadError by remember { mutableStateOf<String?>(null) }
     var reloadKey by remember { mutableStateOf(0) }
     val guestWithoutSession =
         accountEntryState is AccountEntryUiState.LoggedOut
+
+    LaunchedEffect(friendClient, reloadKey, guestWithoutSession) {
+        if (guestWithoutSession) {
+            friendsLoaded = true
+            return@LaunchedEffect
+        }
+        when (val result = friendClient.list()) {
+            is FriendResult.Success -> {
+                friends = result.data.friends
+                incomingFriendRequests = result.data.incomingRequests.size
+                friendsLoadError = null
+            }
+            is FriendResult.Failed -> friendsLoadError = result.message
+        }
+        friendsLoaded = true
+    }
 
     LaunchedEffect(client, reloadKey) {
         loading = true
@@ -437,6 +475,35 @@ private fun OwnInteropPanelHostContent(
         }
     }
 
+    // 好友列表点好友直达：好友列表加载完复核仍是好友、且有代表
+    // 设备才打开面板；已删好友/暂无设备明示停在选人页，不开假面板。
+    // 只处理一次，从面板返回选人页不会被再次拉回。
+    LaunchedEffect(friends, friendsLoaded) {
+        val targetAccountId = initialFriendAccountId ?: return@LaunchedEffect
+        if (!friendsLoaded || initialFriendHandled || selectedMember != null) {
+            return@LaunchedEffect
+        }
+        initialFriendHandled = true
+        val friend = friends.firstOrNull { it.accountId == targetAccountId }
+        when {
+            friend == null -> notice =
+                "「${initialMemberName ?: "该好友"}」已不在你的好友列表里，" +
+                    "请从下方好友/成员列表重新选择。"
+            friend.deviceId == null -> notice =
+                "「${friend.displayTitle}」还没有在这台手机登录过" +
+                    "（账号下暂无设备），暂时不能发起共享。" +
+                    "让对方先打开软件登录一次。"
+            else -> {
+                selectedMember = Triple(
+                    friend.deviceId,
+                    friend.displayTitle,
+                    friend.publicKeyBase64,
+                )
+                InteropSessionManager.prewarm(friend.deviceId)
+            }
+        }
+    }
+
     Scaffold(
         modifier = Modifier
             .background(MaterialTheme.colors.background)
@@ -484,7 +551,7 @@ private fun OwnInteropPanelHostContent(
                         "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
                             "对方点「同意」或长期授权命中后才会开始，没有静默查看。"
                     } else {
-                        "选择一位群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
+                        "选择一位好友或群组成员。每一项都要对方点「同意」或长期授权命中后才会开始，" +
                             "没有静默查看；全部功能免费开放，仍须对方同意。"
                     },
                     style = MaterialTheme.typography.body2.copy(
@@ -533,10 +600,11 @@ private fun OwnInteropPanelHostContent(
                     members.isEmpty() -> InteropHostHint(
                         if (hasAnyGroup) {
                             "你的群组里还没有其他成员。先在「群组」页把邀请码" +
-                                "发给家人，对方加入后这里就能选人互通。"
+                                "发给家人，对方加入后这里就能选人互通；" +
+                                "也可以在下方选好友直接申请共享。"
                         } else {
-                            "还没有群组。先回主界面进「群组」创建群组或用" +
-                                "邀请码加入，成员加入后这里就能选人互通。"
+                            "还没有群组。可以先在下方选好友直接申请共享，" +
+                                "或回主界面进「群组」创建群组/用邀请码加入。"
                         },
                     )
                     else -> members.forEach { (deviceId, name, publicKey) ->
@@ -546,6 +614,79 @@ private fun OwnInteropPanelHostContent(
                                 selectedMember = Triple(deviceId, name, publicKey)
                                 // 阶段 F 预连接：提前建 WS+刷新令牌，点功能少等建连。
                                 InteropSessionManager.prewarm(deviceId)
+                            },
+                        )
+                        Spacer(Modifier.height(12.dp))
+                    }
+                }
+
+
+                // 好友区：与群组成员并列，点好友进同一互通面板
+                // 申请共享（带功能参数时选完直接发起，仍须对方
+                // 同意/常设授权）；搜索添加/申请处理进好友页。
+                Spacer(Modifier.height(20.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = "好友",
+                        style = MaterialTheme.typography.subtitle1.copy(
+                            fontWeight = FontWeight.Bold,
+                        ),
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (onFriendsClick != null) {
+                        TextButton(onClick = {
+                            if (guestWithoutSession) {
+                                guestNotice = guestBlockText("好友")
+                            } else {
+                                onFriendsClick()
+                            }
+                        }) {
+                            Text(
+                                if (incomingFriendRequests > 0) {
+                                    "好友申请（$incomingFriendRequests）· 搜索添加"
+                                } else {
+                                    "搜索添加好友"
+                                },
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(8.dp))
+                when {
+                    guestWithoutSession -> InteropHostHint(
+                        "注册/登录后可搜索添加好友，点好友直接申请共享。",
+                    )
+                    !friendsLoaded -> InteropHostHint("正在加载好友…")
+                    friendsLoadError != null -> {
+                        InteropHostHint(friendsLoadError ?: "好友加载失败，请重试。")
+                        Spacer(Modifier.height(8.dp))
+                        TextButton(onClick = { reloadKey += 1 }) {
+                            Text("重新加载")
+                        }
+                    }
+                    friends.isEmpty() -> InteropHostHint(
+                        "还没有好友。点「搜索添加好友」输入对方手机号/邮箱，" +
+                            "对方同意后这里就能选好友申请共享，不用先建群组。",
+                    )
+                    else -> friends.forEach { friend ->
+                        InteropMemberRow(
+                            name = friend.displayTitle +
+                                if (friend.online) "（在线）" else "",
+                            onClick = {
+                                val deviceId = friend.deviceId
+                                if (deviceId == null) {
+                                    notice = "「${friend.displayTitle}」还没有" +
+                                        "在这台手机登录过（账号下暂无设备），" +
+                                        "暂时不能发起共享。让对方先打开" +
+                                        "软件登录一次。"
+                                } else {
+                                    selectedMember = Triple(
+                                        deviceId,
+                                        friend.displayTitle,
+                                        friend.publicKeyBase64,
+                                    )
+                                    InteropSessionManager.prewarm(deviceId)
+                                }
                             },
                         )
                         Spacer(Modifier.height(12.dp))
@@ -1380,6 +1521,20 @@ private fun InteropViewerContent(
         InteropFeature.SCREEN_LIVE, InteropFeature.CAMERA_FRONT,
         InteropFeature.CAMERA_BACK, InteropFeature.MIC,
         -> {
+            // 横竖屏：仅视频观看页放开横屏（麦克风无画面不放开），
+            // 离开自动恢复竖屏锁定，见 OrientationPolicy。
+            if (feature != InteropFeature.MIC) {
+                VideoViewerOrientationEffect()
+            }
+            // 清晰度档位：初值取本机持久化选择（屏幕/摄像头分开
+            // 记），点选即持久化 + 通知对方采集端即时切换。
+            var videoQuality by remember(feature) {
+                mutableStateOf(
+                    scope?.let {
+                        InteropSessionManager.videoQualityFor(it)
+                    } ?: VideoQualityTier.DEFAULT,
+                )
+            }
             val connectionState = when {
                 ui == null -> ViewerConnectionState.WAITING_CONSENT
                 ui.phase == OutgoingPhase.WAITING ->
@@ -1404,6 +1559,23 @@ private fun InteropViewerContent(
                 onStop = { stop() },
                 modifier = modifier,
                 onBack = onBack,
+                videoQuality = if (feature == InteropFeature.MIC) {
+                    null
+                } else {
+                    videoQuality
+                },
+                onVideoQualityChange = if (
+                    feature == InteropFeature.MIC || scope == null
+                ) {
+                    null
+                } else {
+                    { tier ->
+                        videoQuality = tier
+                        InteropSessionManager.setVideoQuality(
+                            memberDeviceId, scope, tier,
+                        )
+                    }
+                },
                 videoContent = if (feature == InteropFeature.MIC) {
                     null
                 } else {

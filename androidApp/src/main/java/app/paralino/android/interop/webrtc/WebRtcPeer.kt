@@ -81,8 +81,19 @@ interface ScreenPeer : ScreenFrameSink {
 
     fun addIceCandidate(candidate: IceCandidateData)
 
-    /** 添加屏幕视频轨；必须在 createOffer/handleOffer 之前调用。 */
-    fun addScreenVideoTrack(width: Int, height: Int, fps: Int = 30)
+    /**
+     * 添加屏幕视频轨；必须在 createOffer/handleOffer 之前调用。
+     * [spec] 为查看端所选清晰度档位参数（帧宽上限/帧率/码率上限）。
+     */
+    fun addScreenVideoTrack(spec: VideoQualitySpec)
+
+    /**
+     * 会话中切换清晰度档位：只改采集/编码参数（分辨率、帧率、
+     * 码率上限），不换轨不重协商 SDP，下一帧起生效。
+     * 轨还没加时先记下，addScreenVideoTrack/addCameraVideoTrack
+     * 时按最新档位开轨。
+     */
+    fun applyVideoQuality(spec: VideoQualitySpec)
 
     /** 经 DataChannel 发送文件分片；通道未打开时返回 false，上层应排队重试。 */
     fun sendDataChannelMessage(data: ByteArray): Boolean
@@ -104,7 +115,8 @@ class PlaceholderScreenPeer : ScreenPeer {
     override fun handleOffer(offer: SdpDescription): Unit = notImplemented()
     override fun handleAnswer(answer: SdpDescription): Unit = notImplemented()
     override fun addIceCandidate(candidate: IceCandidateData): Unit = notImplemented()
-    override fun addScreenVideoTrack(width: Int, height: Int, fps: Int): Unit = notImplemented()
+    override fun addScreenVideoTrack(spec: VideoQualitySpec): Unit = notImplemented()
+    override fun applyVideoQuality(spec: VideoQualitySpec): Unit = notImplemented()
     override fun sendDataChannelMessage(data: ByteArray): Boolean = notImplemented()
     override fun close() = Unit
     override fun onFrame(image: android.media.Image, timestampNs: Long) = Unit

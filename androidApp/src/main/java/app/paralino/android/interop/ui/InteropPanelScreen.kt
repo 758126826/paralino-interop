@@ -774,8 +774,9 @@ private fun InteropFeatureCard(
         isProblem -> AppColors.redMain.copy(alpha = 0.06f)
         else -> MaterialTheme.colors.surface
     }
-    // 图标红色配色即使用状态：未使用浅色（未授权浅灰粉、已授权
-    // 浅粉），使用中深红呼吸+角标+小字；授权后不再全排深红。
+    // 图标与设置项目同一套红系：未使用闲置档（浅粉底深玫红
+    // 图标，未授权/已授权同色），使用中加深（深玫红底白图标）
+    // +呼吸+角标+小字；授权后不再全排深红。
     val iconState = when {
         isActive || status.sharingCaption != null -> FeatureIconState.ACTIVE
         status.authorized -> FeatureIconState.AUTHORIZED

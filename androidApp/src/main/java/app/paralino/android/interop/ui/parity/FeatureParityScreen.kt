@@ -4,11 +4,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.os.BatteryManager
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -20,7 +20,6 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
@@ -28,7 +27,6 @@ import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
 import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
@@ -40,7 +38,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -48,12 +45,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.painter.Painter
-import androidx.compose.ui.layout.onGloballyPositioned
-import androidx.compose.ui.layout.positionInParent
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -89,6 +82,7 @@ import app.paralino.android.interop.standing.StandingGrant
 import app.paralino.android.interop.standing.StandingGrantRepository
 import app.paralino.android.interop.standing.StandingSyncResult
 import app.paralino.android.interop.ui.InteropFeature
+import app.paralino.android.interop.ui.UnifiedRedIcon
 import app.paralino.android.interop.ui.borrowed.BorrowedSafetyCard
 import app.paralino.android.interop.ui.borrowed.FenceMapEditorDialog
 import app.paralino.core.resources.CoreAppIcons
@@ -98,16 +92,21 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 
 /**
- * 原软件功能对照补齐页：位置历史、地点围栏、隐私区、假位置修正、
+ * 原软件功能对照补齐设置：位置历史、地点围栏、隐私区、假位置修正、
  * 电量提醒、设备状态、个人空间、通知设置、共享时长/精度、群管理、
- * 头像昵称。全部接自有服务器（[ParityClient]），载荷本机加密后上送，
+ * 头像昵称。12 项各自独立成页（复用原有设置组件，一页只显示
+ * 一项、标题即该项名），不再是「更多功能」长页往下翻找：
+ * - 主页/群组页设置项目宫格点图标：带区段名直接进该项独立页，
+ *   返回回主页/群组页，不经过「更多功能」页；
+ * - 点「更多功能」进目录页（只有设置项目宫格），点图标进该项
+ *   独立页，返回（页内返回键与系统返回键）回目录页。
+ * 全部接自有服务器（[ParityClient]），载荷本机加密后上送，
  * 服务器只存密文。每个按钮都有反馈，失败中文提示可重试。
  *
  * 说明口径（与 FEATURE_PARITY.md 一致）：
@@ -120,28 +119,44 @@ import kotlinx.serialization.json.put
 fun FeatureParityScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
-    // 主页/群组页功能宫格下方「设置项目」宫格点图标直达：
-    // 进页后自动滚动到该区段；null（点「更多功能」进）停在顶部。
+    // 主页/群组页设置项目宫格点图标直达该项独立页；
+    // null（点「更多功能」进）只显示设置项目目录宫格。
     initialSection: MoreSection? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) { ParityClient(context.applicationContext) }
     val scope = rememberCoroutineScope()
-    // 顶部「设置项目」图标框的滚动定位：scrollState 供点击图标时
-    // animateScrollTo 到对应区段；sectionOffsets 记录各区段顶部
-    // 坐标（见 sectionAnchor），selectedSection 高亮刚点过的图标。
+    // 独立页状态：openSection 非空时只显示该项设置页，
+    // 为空时显示「更多功能」目录宫格。openedFromList 区分
+    // 返回去向——目录页点图标进来返回目录页；主页/群组页
+    // 直达进来返回直接退出本页回原处，不落到目录页。
+    // selectedSection 记住刚打开过哪项，回到目录页该图标
+    // 加深显示（与功能图标同一套红系加深档）。
     val scrollState = rememberScrollState()
-    val sectionOffsets = remember { mutableStateMapOf<MoreSection, Int>() }
+    var openSection by remember(initialSection) {
+        mutableStateOf(initialSection)
+    }
+    var openedFromList by remember(initialSection) { mutableStateOf(false) }
     var selectedSection by remember(initialSection) {
         mutableStateOf(initialSection)
     }
-    // 直达区段只滚一次：加载完成（群组已判定，群管理才知道
-    // 有没有群）且区段坐标已量好后滚动，之后刷新/用户滑动
-    // 不再抢滚动位置。
-    var initialScrollDone by remember(initialSection) { mutableStateOf(false) }
 
     var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
-    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    // 所选群组跨独立页记住（本机偏好）：在「选择群组」页选了
+    // 哪个群，之后打开群管理/电量提醒/共享设置等按群设置的
+    // 独立页都作用于同一个群，不因每项独立成页就重置回第一个
+    // 群、改错群。只存群 id，不存任何密钥/令牌；换账号后旧 id
+    // 不在新账号群列表里时 refreshAll 会自动落回第一个群。
+    val groupSelectionPrefs = remember(context) {
+        context.applicationContext.getSharedPreferences(
+            "more_settings_selection", Context.MODE_PRIVATE,
+        )
+    }
+    var selectedGroupId by remember {
+        mutableStateOf(
+            groupSelectionPrefs.getString("selected_group_id", null),
+        )
+    }
     var members by remember { mutableStateOf<List<OwnGroupMember>>(emptyList()) }
     var loading by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
@@ -166,6 +181,17 @@ fun FeatureParityScreen(
     var personalSettings by remember { mutableStateOf<ParityRecord?>(null) }
     var blocklist by remember { mutableStateOf<ParityRecord?>(null) }
 
+    fun selectGroup(groupId: String?) {
+        selectedGroupId = groupId
+        groupSelectionPrefs.edit().apply {
+            if (groupId == null) {
+                remove("selected_group_id")
+            } else {
+                putString("selected_group_id", groupId)
+            }
+        }.apply()
+    }
+
     fun show(text: String, isError: Boolean = false) {
         message = text
         messageIsError = isError
@@ -182,7 +208,11 @@ fun FeatureParityScreen(
         loading = true
         unwrap(client.listGroups()) { list ->
             groups = list
-            if (selectedGroupId == null) selectedGroupId = list.firstOrNull()?.groupId
+            // 记住的群已退出/被移除/换了账号：落回第一个群，
+            // 没有群则清空，按群设置的独立页会明示先加入群组。
+            if (list.none { it.groupId == selectedGroupId }) {
+                selectGroup(list.firstOrNull()?.groupId)
+            }
         }
         val gid = selectedGroupId
         if (gid != null) {
@@ -256,63 +286,34 @@ fun FeatureParityScreen(
     val selectedGroup = groups.firstOrNull { it.groupId == gid }
     val isOwner = selectedGroup?.role == "owner"
 
-    // 区段锚点：记录区段顶部在整页中的坐标。positionInParent 含
-    // 当前滚动偏移，加回 scrollState.value 后与滚动位置无关；
-    // 页面顶部 24dp 内边距让滚到的区段标题不贴屏幕顶。
-    // 只写不读（点击时才读），不触发重组；值没变不重复写。
-    fun Modifier.sectionAnchor(section: MoreSection): Modifier =
-        onGloballyPositioned { coordinates ->
-            val top = coordinates.positionInParent().y.toInt() +
-                scrollState.value
-            if (sectionOffsets[section] != top) {
-                sectionOffsets[section] = top
-            }
-        }
-
-    // 点顶部图标直达对应设置区段（同一页滚动定位，不跳路由，
-    // 区段内容与原有设置完全一致）。群管理区没群组时不存在，
-    // 不做死点击：提示并定位到「选择群组」。
-    fun scrollToSection(section: MoreSection) {
-        if (section == MoreSection.GROUP_MANAGE &&
-            (gid == null || selectedGroup == null)
-        ) {
-            show(
-                "群管理要先加入群组：先在「选择群组」创建或用邀请码加入，" +
-                    "再回来管理成员。",
-                isError = true,
-            )
-            selectedSection = MoreSection.GROUP_SELECT
-            sectionOffsets[MoreSection.GROUP_SELECT]?.let { target ->
-                scope.launch {
-                    scrollState.animateScrollTo(target.coerceAtLeast(0))
-                }
-            }
-            return
-        }
-        val target = sectionOffsets[section]
-        if (target == null) {
-            show("「${section.label}」还在加载，稍等一下再点。", isError = true)
-            return
-        }
+    // 目录页点图标：打开该项独立页（同一实例内切换，
+    // 已加载数据与所选群组保留，不重新拉取、不闪屏）。
+    fun openSectionPage(section: MoreSection) {
+        // 上一项的保存/错误提示不带进新页，免得误认是本页结果。
+        message = null
         selectedSection = section
-        scope.launch { scrollState.animateScrollTo(target.coerceAtLeast(0)) }
+        openSection = section
+        openedFromList = true
     }
 
-    LaunchedEffect(initialSection, loading) {
-        val section = initialSection ?: return@LaunchedEffect
-        if (loading || initialScrollDone) return@LaunchedEffect
-        // 等区段完成布局量到坐标（群管理无群组时落到选择群组）。
-        var attempts = 0
-        while (sectionOffsets[section] == null &&
-            !(section == MoreSection.GROUP_MANAGE &&
-                sectionOffsets[MoreSection.GROUP_SELECT] != null) &&
-            attempts < 20
-        ) {
-            delay(50)
-            attempts++
+    // 切目录页/独立页都从顶部看起，不停留在上一页的滚动位置。
+    LaunchedEffect(openSection) { scrollState.scrollTo(0) }
+
+    // 返回：目录页打开的独立页回目录页；主页/群组页直达的
+    // 独立页与目录页本身退出本页回原处。
+    fun handleBack() {
+        if (openSection != null && openedFromList) {
+            openSection = null
+            openedFromList = false
+        } else {
+            onBack()
         }
-        initialScrollDone = true
-        scrollToSection(section)
+    }
+
+    // 系统返回键与页内返回键同一去向：目录页打开的独立页
+    // 先回目录页，不直接跳过目录页退出。
+    BackHandler(enabled = openSection != null && openedFromList) {
+        handleBack()
     }
 
     Column(
@@ -323,7 +324,7 @@ fun FeatureParityScreen(
             .padding(horizontal = 20.dp, vertical = 24.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack, modifier = Modifier.heightIn(min = 48.dp)) {
+            TextButton(onClick = { handleBack() }, modifier = Modifier.heightIn(min = 48.dp)) {
                 Text("← 返回", fontSize = 15.sp)
             }
             Spacer(Modifier.weight(1f))
@@ -333,17 +334,38 @@ fun FeatureParityScreen(
             ) { Text(if (loading) "刷新中…" else "刷新") }
         }
         Text(
-            text = "更多功能",
+            // 独立页标题即该项名；目录页标题「更多功能」。
+            text = openSection?.label ?: "更多功能",
             style = MaterialTheme.typography.h5.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "位置历史、地点围栏、隐私区、电量提醒、设备状态、个人空间、" +
-                "通知与共享设置都在自己的服务器上；坐标与设置在本机加密后上送，" +
-                "服务器只存密文。",
+            text = if (openSection == null) {
+                "点任意图标直接进入该项设置页修改，返回回到这里；" +
+                    "全部设置都在自己的服务器上，坐标与设置在本机加密后上送，" +
+                    "服务器只存密文。"
+            } else {
+                "在本页直接修改，改完点返回；设置保存在自己的服务器上，" +
+                    "坐标与设置在本机加密后上送，服务器只存密文。"
+            },
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
         )
+        // 按群设置的独立页明示当前作用于哪个群，防改错群；
+        // 切换在「选择群组」页，选择跨独立页记住。
+        if (openSection?.let { it in groupScopedSections } == true) {
+            Spacer(Modifier.height(6.dp))
+            Text(
+                text = "当前群组：" + when {
+                    selectedGroup != null -> selectedGroup.name
+                    loading -> "加载中…"
+                    else -> "未加入群组"
+                } + "（在「选择群组」里切换）",
+                style = MaterialTheme.typography.body2,
+                color = AppColors.accentDark,
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
         if (loading) {
             Spacer(Modifier.height(16.dp))
             CircularProgressIndicator(color = AppColors.accentDark)
@@ -361,24 +383,24 @@ fun FeatureParityScreen(
             )
         }
 
-        // 设置项目宫格：与主页功能宫格下方同一组件，本页顶部
-        // 保留一份，点图标滚动直达下方对应设置区段；
-        // 从主页点图标进来时已自动滚到该区段并高亮。
-        Spacer(Modifier.height(16.dp))
-        MoreSettingsGridBox(
-            selectedSection = selectedSection,
-            onSectionClick = { section -> scrollToSection(section) },
-        )
+        // 目录页：只有设置项目宫格（与主页功能框下方同一组件），
+        // 点图标打开该项独立页，不再同页往下翻定位。
+        // 独立页不显示宫格，一页只改一项。
+        if (openSection == null) {
+            Spacer(Modifier.height(16.dp))
+            MoreSettingsGridBox(
+                selectedSection = selectedSection,
+                onSectionClick = { section -> openSectionPage(section) },
+            )
+        }
 
+        if (openSection == MoreSection.GROUP_SELECT) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(
-            title = "选择群组",
-            modifier = Modifier.sectionAnchor(MoreSection.GROUP_SELECT),
-        ) {
+        SectionCard(title = "选择群组") {
             if (groups.isEmpty()) {
                 Text(
                     "还没有群组：先到「群组」页创建或用邀请码加入；" +
-                        "个人地点、隐私区、通知设置不依赖群组，可直接在下面用。",
+                        "个人地点、隐私区、通知设置不依赖群组，返回后点对应图标即可使用。",
                     style = MaterialTheme.typography.body2,
                 )
             } else {
@@ -386,18 +408,17 @@ fun FeatureParityScreen(
                     ChoiceRow(
                         label = group.name + if (group.role == "owner") "（群主）" else "",
                         selected = group.groupId == selectedGroupId,
-                        onClick = { selectedGroupId = group.groupId },
+                        onClick = { selectGroup(group.groupId) },
                     )
                 }
             }
         }
 
-        // ---------------- 位置历史 ----------------
+        }
+        // ---------------- 位置历史（独立页） ----------------
+        if (openSection == MoreSection.HISTORY) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(
-            title = "位置历史",
-            modifier = Modifier.sectionAnchor(MoreSection.HISTORY),
-        ) {
+        SectionCard(title = "位置历史") {
             if (gid == null) {
                 Text("加入群组后，这里显示群内位置上报历史。", style = MaterialTheme.typography.body2)
             } else if (history.isEmpty()) {
@@ -438,10 +459,11 @@ fun FeatureParityScreen(
             }
         }
 
-        // ---------------- 地点围栏 ----------------
+        }
+        // ---------------- 地点围栏（独立页） ----------------
+        if (openSection == MoreSection.FENCE) {
         Spacer(Modifier.height(12.dp))
         PlaceSection(
-            modifier = Modifier.sectionAnchor(MoreSection.FENCE),
             places = places,
             pendingFences = localFences.filter { local ->
                 local.pendingSync &&
@@ -548,17 +570,17 @@ fun FeatureParityScreen(
             },
         )
 
-        // ---------------- 安全与轨迹（阶段 G 借鉴开源） ----------------
+        }
+        // ---------------- 安全与轨迹（阶段 G 借鉴开源）（独立页） ----------------
+        if (openSection == MoreSection.SAFETY) {
         Spacer(Modifier.height(12.dp))
-        BorrowedSafetyCard(
-            groupId = gid,
-            modifier = Modifier.sectionAnchor(MoreSection.SAFETY),
-        )
+        BorrowedSafetyCard(groupId = gid)
 
-        // ---------------- 隐私区 ----------------
+        }
+        // ---------------- 隐私区（独立页） ----------------
+        if (openSection == MoreSection.PRIVACY_ZONE) {
         Spacer(Modifier.height(12.dp))
         PrivacyZoneSection(
-            modifier = Modifier.sectionAnchor(MoreSection.PRIVACY_ZONE),
             zones = zones,
             busy = busy,
             onCreate = { name, lat, lng, radius, notifyOthers, zoneMessage, days ->
@@ -591,10 +613,11 @@ fun FeatureParityScreen(
             },
         )
 
-        // ---------------- 假位置修正 ----------------
+        }
+        // ---------------- 假位置修正（独立页） ----------------
+        if (openSection == MoreSection.FALSE_LOCATION) {
         Spacer(Modifier.height(12.dp))
         FalseLocationSection(
-            modifier = Modifier.sectionAnchor(MoreSection.FALSE_LOCATION),
             records = falseLocations,
             busy = busy,
             onCreate = { label, lat, lng ->
@@ -621,12 +644,11 @@ fun FeatureParityScreen(
             },
         )
 
-        // ---------------- 电量提醒 + 设备状态 ----------------
+        }
+        // ---------------- 电量提醒 + 设备状态（独立页） ----------------
+        if (openSection == MoreSection.BATTERY) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(
-            title = "电量提醒与设备状态",
-            modifier = Modifier.sectionAnchor(MoreSection.BATTERY),
-        ) {
+        SectionCard(title = "电量提醒与设备状态") {
             var alertEnabled by remember(batteryAlert?.recordId) {
                 mutableStateOf(batteryAlert?.payload.parityBoolean("enabled", true) ?: true)
             }
@@ -717,12 +739,11 @@ fun FeatureParityScreen(
             ) { Text("上报本机设备状态") }
         }
 
-        // ---------------- 个人空间 + 头像昵称 ----------------
+        }
+        // ---------------- 个人空间 + 头像昵称（独立页） ----------------
+        if (openSection == MoreSection.PROFILE) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(
-            title = "个人空间与头像昵称",
-            modifier = Modifier.sectionAnchor(MoreSection.PROFILE),
-        ) {
+        SectionCard(title = "个人空间与头像昵称") {
             val s = summary
             if (s == null) {
                 Text("正在加载个人空间…", style = MaterialTheme.typography.body2)
@@ -812,16 +833,15 @@ fun FeatureParityScreen(
             }
         }
 
-        // ---------------- 通知设置 ----------------
+        }
+        // ---------------- 通知设置（独立页） ----------------
         // 逐项渠道开关：SOS/群聊/互通请求/到达离开/低电量/
         // 群组动态/隐私区/账号安全。拨动即落本机
         // NotificationChannelPrefs 立刻生效（关后该类不弹），
         // 「保存」再把同一份开关同步到自己的服务器作备份/换机种子。
+        if (openSection == MoreSection.NOTIFICATIONS) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(
-            title = "通知设置",
-            modifier = Modifier.sectionAnchor(MoreSection.NOTIFICATIONS),
-        ) {
+        SectionCard(title = "通知设置") {
             val p = notificationSettings?.payload
             var noticeStates by remember(notificationSettings?.recordId) {
                 mutableStateOf(
@@ -961,10 +981,11 @@ fun FeatureParityScreen(
             }
         }
 
-        // ---------------- 共享时长 / 精度 ----------------
+        }
+        // ---------------- 共享时长 / 精度（独立页） ----------------
+        if (openSection == MoreSection.SHARING) {
         Spacer(Modifier.height(12.dp))
         SharingSection(
-            modifier = Modifier.sectionAnchor(MoreSection.SHARING),
             contract = sharingContract,
             hasGroup = gid != null,
             busy = busy,
@@ -985,22 +1006,24 @@ fun FeatureParityScreen(
             },
         )
 
-        // ---------------- 互通功能共享开关 ----------------
+        }
+        // ---------------- 互通功能共享开关（独立页） ----------------
         // 与长期授权同一数据源：开关直写 StandingGrantRepository，
         // 长期授权管理读同一份记录，两处同步；关后对方请求该项
         // 不再自动共享，直接静默拒绝不弹窗（见 SharingFeatureSwitches）。
+        if (openSection == MoreSection.FEATURE_SHARING) {
         Spacer(Modifier.height(12.dp))
         FeatureSharingSection(
-            modifier = Modifier.sectionAnchor(MoreSection.FEATURE_SHARING),
             members = members,
             onMessage = { text, isError -> show(text, isError) },
         )
 
-        // ---------------- 群管理 + 拉黑 ----------------
+        }
+        // ---------------- 群管理 + 拉黑（独立页） ----------------
+        if (openSection == MoreSection.GROUP_MANAGE) {
+        Spacer(Modifier.height(12.dp))
         if (gid != null && selectedGroup != null) {
-            Spacer(Modifier.height(12.dp))
             GroupManageSection(
-                modifier = Modifier.sectionAnchor(MoreSection.GROUP_MANAGE),
                 group = selectedGroup,
                 members = members,
                 isOwner = isOwner,
@@ -1032,7 +1055,7 @@ fun FeatureParityScreen(
                 onDeleteGroup = {
                     runBusy {
                         unwrap(client.deleteGroup(gid)) {
-                            selectedGroupId = null
+                            selectGroup(null)
                             show("群组已删除，群内地点与位置记录一并清除")
                         }
                         refreshAll()
@@ -1062,6 +1085,30 @@ fun FeatureParityScreen(
                     }
                 },
             )
+        } else {
+            // 没加入群组点群管理不死点：明示并给直达选择群组的按钮。
+            SectionCard(title = "群管理与成员") {
+                Text(
+                    if (loading) {
+                        "正在加载群组…"
+                    } else {
+                        "群管理要先加入群组：先在「选择群组」创建或用" +
+                            "邀请码加入，再回来管理成员。"
+                    },
+                    style = MaterialTheme.typography.body2,
+                )
+                if (!loading) {
+                    Spacer(Modifier.height(8.dp))
+                    PrimaryButton("去选择群组", busy) {
+                        // 替换当前独立页；返回去向不变
+                        // （目录页进来回目录页，直达进来回原处）。
+                        message = null
+                        selectedSection = MoreSection.GROUP_SELECT
+                        openSection = MoreSection.GROUP_SELECT
+                    }
+                }
+            }
+        }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -2059,11 +2106,12 @@ private fun GroupManageSection(
 // ------------------------------------------------------------ 设置项目框
 
 /**
- * 设置区段，与「更多功能」页下方区段一一对应、顺序一致。
- * 主页/群组页功能宫格下方的「设置项目」宫格与本页顶部宫格
- * 共用同一组件（[MoreSettingsGridBox]）：主页点图标带区段名
- * 进本页直达滚动定位，本页点图标同页滚动（见 scrollToSection），
- * 区段本身仍是原有设置界面，不另建路由、不复制设置逻辑。
+ * 设置项目 12 项，每项一个独立设置页（复用原有设置组件，
+ * 一页只显示一项）。主页/群组页功能框下方的「设置项目」
+ * 宫格与「更多功能」目录页宫格共用同一组件
+ * （[MoreSettingsGridBox]）：主页点图标带区段名直接进该项
+ * 独立页、返回回原处；目录页点图标进该项独立页、返回回
+ * 目录页。不再切到「更多功能」长页往下翻定位。
  */
 enum class MoreSection(val label: String) {
     GROUP_SELECT("选择群组"),
@@ -2081,11 +2129,26 @@ enum class MoreSection(val label: String) {
     ;
 
     companion object {
-        /** 路由参数（枚举名）还原区段；无效/为空返回 null 停顶部。 */
+        /** 路由参数（枚举名）还原设置项；无效/为空返回 null 显示目录页。 */
         fun fromWireName(name: String?): MoreSection? =
             entries.firstOrNull { it.name == name }
     }
 }
+
+/**
+ * 按群设置的项：独立页顶部明示当前群组，作用对象与
+ * 「选择群组」页的选择一致（跨独立页记住）。
+ */
+private val groupScopedSections = setOf(
+    MoreSection.HISTORY,
+    MoreSection.FENCE,
+    MoreSection.SAFETY,
+    MoreSection.BATTERY,
+    MoreSection.SHARING,
+    MoreSection.FEATURE_SHARING,
+    MoreSection.GROUP_MANAGE,
+)
+
 
 @Composable
 private fun MoreSection.iconPainter(): Painter = when (this) {
@@ -2106,12 +2169,13 @@ private fun MoreSection.iconPainter(): Painter = when (this) {
 }
 
 /**
- * 设置项目宫格：主页/群组页功能宫格下方与「更多功能」页顶部
+ * 设置项目宫格：主页/群组页功能框下方与「更多功能」目录页
  * 共用同一组件，样式与功能宫格一致——白玉洁白毛玻璃圆角框、
  * 4 列红色圆形图标 + 图标下小字，两框同宽同圆角同描边、
- * 上下间隔 12dp，整体成套。点任一图标直达对应设置区段；
- * 刚点过的图标变深玫红，回到顶部能看出上次去了哪项
- * （主页那份不传选中态，恒浅色）。
+ * 上下间隔 12dp，整体成套。点任一图标直接进入该项独立
+ * 设置页修改；刚打开过的图标加深（深玫红底白图标，与功能
+ * 图标使用中同一加深档，但不呼吸不带角标），回到目录页能
+ * 看出上次去了哪项（主页那份不传选中态，恒闲置浅色）。
  */
 @Composable
 fun MoreSettingsGridBox(
@@ -2143,7 +2207,7 @@ fun MoreSettingsGridBox(
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "点图标直达对应设置",
+                text = "点图标进入该项设置页",
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -2184,7 +2248,14 @@ private fun MoreSettingsGridCell(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        MoreSectionGlassIcon(section = section, selected = selected)
+        // 与功能图标同一组件同一套红系：未选中闲置档
+        // （浅粉底深玫红图标），选中加深档（深玫红底白图标）。
+        UnifiedRedIcon(
+            painter = section.iconPainter(),
+            deepened = selected,
+            size = 38.dp,
+            iconSize = 21.dp,
+        )
         Spacer(Modifier.height(4.dp))
         Text(
             text = section.label,
@@ -2197,78 +2268,6 @@ private fun MoreSettingsGridCell(
             },
             textAlign = TextAlign.Center,
             maxLines = 1,
-        )
-    }
-}
-
-/**
- * 红色圆形图标，与功能宫格 FeatureStateIcon 同一配色：
- * 未选中浅粉底 + 深玫红图标，已选中深玫红底 + 白图标，
- * 细描边 + 柔和阴影 + 顶部高光。
- * 不直接复用 FeatureStateIcon：它的深浅与无障碍文案是
- * 「未授权/已授权/使用中」的授权状态口径，套到设置导航会误报；
- * 这里只有未选中（浅色）/已选中（深玫红）两档。
- */
-@Composable
-private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
-    val glassBrush = if (selected) {
-        Brush.linearGradient(
-            colors = listOf(
-                AppColors.accentDark,
-                AppColors.accentDark.copy(alpha = 0.92f),
-                Color(0xFF7A0E2E),
-            ),
-        )
-    } else {
-        Brush.linearGradient(
-            colors = listOf(
-                AppColors.roseLight,
-                AppColors.roseLight.copy(alpha = 0.85f),
-                AppColors.accentLight.copy(alpha = 0.55f),
-            ),
-        )
-    }
-    Box(
-        modifier = Modifier
-            .size(38.dp)
-            .shadow(
-                elevation = 4.dp,
-                shape = CircleShape,
-                spotColor = AppColors.accentDark.copy(alpha = 0.30f),
-            )
-            .clip(CircleShape)
-            .background(brush = glassBrush)
-            .border(
-                width = 1.dp,
-                color = if (selected) {
-                    Color.White.copy(alpha = 0.75f)
-                } else {
-                    AppColors.accent.copy(alpha = 0.45f)
-                },
-                shape = CircleShape,
-            ),
-        contentAlignment = Alignment.Center,
-    ) {
-        Box(
-            modifier = Modifier
-                .fillMaxSize()
-                .background(
-                    brush = Brush.verticalGradient(
-                        colors = listOf(
-                            Color.White.copy(alpha = 0.30f),
-                            Color.White.copy(alpha = 0.08f),
-                            Color.Transparent,
-                        ),
-                        startY = 0f,
-                        endY = Float.POSITIVE_INFINITY,
-                    ),
-                ),
-        )
-        Icon(
-            painter = section.iconPainter(),
-            contentDescription = null,
-            modifier = Modifier.size(21.dp),
-            tint = if (selected) Color.White else AppColors.accentDark,
         )
     }
 }

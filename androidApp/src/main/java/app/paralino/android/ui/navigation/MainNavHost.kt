@@ -31,6 +31,7 @@ import app.paralino.android.interop.ui.InteropPanelHostScreen
 import app.paralino.android.interop.ui.account.AccountAuthHostScreen
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.account.OwnMainShellScreen
+import app.paralino.android.interop.ui.friend.FriendsScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
@@ -202,8 +203,56 @@ fun EntryProviderScope<NavKey>.homeEntries(
                         AppScreen.MainHome.OwnInteropMember(deviceId, memberName)
                     )
                 },
+                onFriendsClick = {
+                    appState.navController.navigate(AppScreen.MainHome.OwnFriends)
+                },
             )
         }
+    }
+    // 好友页：搜索添加/申请/好友列表；点好友直达其互通面板。
+    entry<AppScreen.MainHome.OwnFriends> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+        } else {
+            FriendsScreen(
+                onBack = { appState.navController.popBackStack() },
+                onFriendClick = { accountId, displayTitle ->
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnInteropFriend(accountId, displayTitle)
+                    )
+                },
+            )
+        }
+    }
+    entry<AppScreen.MainHome.OwnInteropFriend> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+            return@entry
+        }
+        val context = LocalContext.current
+        val sessionStore = remember(context) {
+            AccountSessionStore(context.applicationContext)
+        }
+        InteropPanelHostScreen(
+            groupId = null,
+            onBack = { appState.navController.popBackStack() },
+            accountEntryState = AccountEntryUiState.fromSession(sessionStore.load()),
+            onAccountClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnAccount)
+            },
+            onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
+            initialFriendAccountId = it.accountId,
+            initialMemberName = it.memberName,
+            onFriendsClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnFriends)
+            },
+        )
     }
     entry<AppScreen.MainHome.OwnMap> {
         OwnMapScreen(
@@ -231,6 +280,9 @@ fun EntryProviderScope<NavKey>.homeEntries(
                 appState.navController.navigate(AppScreen.MainHome.OwnAccount)
             },
             onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
+            onFriendsClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnFriends)
+            },
         )
     }
     // 群组页功能宫格直达：带功能参数进互通
@@ -258,11 +310,32 @@ fun EntryProviderScope<NavKey>.homeEntries(
             },
             onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
             initialFeature = InteropFeature.fromWireName(it.featureWireName),
+            onFriendsClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnFriends)
+            },
         )
     }
-    // 功能宫格「更多功能」/功能框下方设置项目宫格：功能对照
-    // 补齐页，游客拦截注册；带区段名时进页直达该设置区段。
+    // 功能宫格「更多功能」：设置项目目录页，游客拦截注册；
+    // 点目录图标在页内打开该项独立页，返回回目录页。
+    // 旧返回栈带区段名时直接显示该项独立页（兼容，不定位滚动）。
     entry<AppScreen.MainHome.OwnMoreFeatures> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+        } else {
+            FeatureParityScreen(
+                onBack = { appState.navController.popBackStack() },
+                initialSection = MoreSection.fromWireName(it.sectionWireName),
+            )
+        }
+    }
+    // 功能框下方设置项目宫格点图标：直接进该项独立设置页，
+    // 不经过「更多功能」目录页；游客拦截注册（宫格内已拦，
+    // 这里兜底）；返回弹出本路由回主页/群组页原处。
+    // 区段名无效时 initialSection 为空，退回目录页不崩溃。
+    entry<AppScreen.MainHome.OwnSettingsSection> {
         if (isGuest) {
             GuestRegisterPromptScreen(
                 onRegisterLogin = onGuestRegisterLogin,
@@ -298,6 +371,9 @@ fun EntryProviderScope<NavKey>.homeEntries(
             onAccountLogoutClick = { sessionStore.clear(); onOwnAccountLogout() },
             initialMemberDeviceId = it.deviceId,
             initialMemberName = it.memberName,
+            onFriendsClick = {
+                appState.navController.navigate(AppScreen.MainHome.OwnFriends)
+            },
         )
     }
     entry<AppScreen.MainHome.GroupSettings> {
@@ -757,6 +833,66 @@ fun OwnShellNavHost(
                             AppScreen.MainHome.OwnInteropMember(deviceId, memberName)
                         )
                     },
+                    onFriendsClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnFriends
+                        )
+                    },
+                )
+            }
+            entry<AppScreen.MainHome.OwnFriends> {
+                if (isGuest) {
+                    GuestRegisterPromptScreen(
+                        onRegisterLogin = onRegisterLoginClick,
+                        onBack = { appState.navController.popBackStack() },
+                    )
+                } else {
+                    FriendsScreen(
+                        onBack = { appState.navController.popBackStack() },
+                        onFriendClick = { accountId, displayTitle ->
+                            appState.navController.navigate(
+                                AppScreen.MainHome.OwnInteropFriend(
+                                    accountId, displayTitle,
+                                )
+                            )
+                        },
+                    )
+                }
+            }
+            entry<AppScreen.MainHome.OwnInteropFriend> {
+                if (isGuest) {
+                    GuestRegisterPromptScreen(
+                        onRegisterLogin = onRegisterLoginClick,
+                        onBack = { appState.navController.popBackStack() },
+                    )
+                    return@entry
+                }
+                val context = LocalContext.current
+                val sessionStore = remember(context) {
+                    AccountSessionStore(context.applicationContext)
+                }
+                InteropPanelHostScreen(
+                    groupId = null,
+                    onBack = { appState.navController.popBackStack() },
+                    accountEntryState = AccountEntryUiState.fromSession(
+                        sessionStore.load(),
+                    ),
+                    onAccountClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnAccount
+                        )
+                    },
+                    onAccountLogoutClick = {
+                        sessionStore.clear()
+                        onOwnAccountLogout()
+                    },
+                    initialFriendAccountId = it.accountId,
+                    initialMemberName = it.memberName,
+                    onFriendsClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnFriends
+                        )
+                    },
                 )
             }
             entry<AppScreen.MainHome.OwnInteropMember> {
@@ -786,6 +922,11 @@ fun OwnShellNavHost(
                     },
                     initialMemberDeviceId = it.deviceId,
                     initialMemberName = it.memberName,
+                    onFriendsClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnFriends
+                        )
+                    },
                 )
             }
             entry<AppScreen.MainHome.OwnMap> {
@@ -811,6 +952,11 @@ fun OwnShellNavHost(
                     onAccountLogoutClick = {
                         sessionStore.clear()
                         onOwnAccountLogout()
+                    },
+                    onFriendsClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnFriends
+                        )
                     },
                 )
             }

@@ -156,10 +156,15 @@
                 android:resource="@xml/file_paths" />
         </provider>
 
+        <!-- 横竖屏口径：全应用竖屏锁定，仅实时视频观看页运行时
+             放开横屏（OrientationPolicy）；configChanges 让旋转
+             不重建 Activity，观看会话不被误停。 -->
         <activity
             android:name=".ui.main.MainActivity"
             android:exported="true"
             android:launchMode="singleTask"
+            android:screenOrientation="portrait"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden"
             android:windowSoftInputMode="adjustResize">
 
             <intent-filter>

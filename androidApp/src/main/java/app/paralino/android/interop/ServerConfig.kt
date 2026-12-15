@@ -4,6 +4,7 @@ import android.content.Context
 import app.paralino.android.interop.account.AccountClient
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.bind.BindClient
+import app.paralino.android.interop.friend.FriendClient
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.billing.BillingServerConfig
 import app.paralino.android.interop.billing.ClaimClient
@@ -113,6 +114,17 @@ object ServerConfig {
     fun bindClient(
         authTokenProvider: () -> String? = { null },
     ): BindClient = BindClient(serverConfig(authTokenProvider))
+
+    /**
+     * 好友客户端：账号令牌从本机会话取（每次请求现读，登录/退出
+     * 后自动跟随）；未登录时令牌为空，服务器回 401，UI 拦截注册。
+     */
+    fun friendClient(context: Context): FriendClient {
+        val sessionStore = AccountSessionStore(context.applicationContext)
+        return FriendClient(
+            serverConfig(authTokenProvider = { sessionStore.load()?.token }),
+        )
+    }
 
     fun inviteClient(
         context: Context? = null,
