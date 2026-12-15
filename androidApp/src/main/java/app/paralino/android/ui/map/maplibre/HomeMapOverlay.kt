@@ -1,6 +1,7 @@
 package app.paralino.android.ui.map.maplibre
 
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -10,6 +11,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
@@ -105,14 +107,15 @@ fun HomeMapSearchRow(
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(10.dp),
     ) {
         OutlinedTextField(
             value = query,
             onValueChange = onQueryChange,
             modifier = Modifier
                 .weight(1f)
-                .shadow(elevation = 4.dp, shape = RoundedCornerShape(14.dp)),
+                .heightIn(min = 56.dp)
+                .shadow(elevation = 3.dp, shape = RoundedCornerShape(16.dp)),
             placeholder = {
                 Text(
                     text = "搜地名，或输入经纬度 39.90,116.40",
@@ -163,7 +166,7 @@ fun HomeMapSearchRow(
                 }
             },
             singleLine = true,
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
             colors = TextFieldDefaults.outlinedTextFieldColors(
                 backgroundColor = MaterialTheme.colors.surface.copy(alpha = 0.96f),
                 focusedBorderColor = AppColors.accentDark,
@@ -176,10 +179,16 @@ fun HomeMapSearchRow(
         Button(
             onClick = onLayerButtonClick,
             modifier = Modifier.heightIn(min = 56.dp),
-            shape = RoundedCornerShape(14.dp),
+            shape = RoundedCornerShape(16.dp),
+            contentPadding = PaddingValues(horizontal = 16.dp, vertical = 0.dp),
+            border = if (layerMenuExpanded) {
+                null
+            } else {
+                BorderStroke(1.dp, AppColors.accent.copy(alpha = 0.45f))
+            },
             elevation = ButtonDefaults.elevation(
-                defaultElevation = 4.dp,
-                pressedElevation = 4.dp,
+                defaultElevation = 3.dp,
+                pressedElevation = 3.dp,
             ),
             colors = ButtonDefaults.buttonColors(
                 backgroundColor = if (layerMenuExpanded) {
@@ -217,16 +226,16 @@ fun HomeMapLayerMenu(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        elevation = 4.dp,
+        shape = RoundedCornerShape(16.dp),
+        elevation = 3.dp,
     ) {
-        Column(modifier = Modifier.padding(10.dp)) {
+        Column(modifier = Modifier.padding(14.dp)) {
             Text(
                 text = "选择地图（只影响主页地图）",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
             )
-            Spacer(Modifier.height(8.dp))
+            Spacer(Modifier.height(10.dp))
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
@@ -237,8 +246,8 @@ fun HomeMapLayerMenu(
                         onClick = { onSelectLayer(layer) },
                         modifier = Modifier
                             .weight(1f)
-                            .heightIn(min = 44.dp),
-                        shape = RoundedCornerShape(10.dp),
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
                         elevation = ButtonDefaults.elevation(
                             defaultElevation = 0.dp,
                             pressedElevation = 0.dp,
@@ -273,7 +282,7 @@ fun HomeMapLayerMenu(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(10.dp))
             Text(
                 text = "标准/卫星/路况为高德地图，谷歌为谷歌卫星图（加载较慢，" +
                     "失败会自动切回高德卫星）。",
@@ -293,8 +302,8 @@ fun HomeMapSearchResults(
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(14.dp),
-        elevation = 4.dp,
+        shape = RoundedCornerShape(16.dp),
+        elevation = 3.dp,
     ) {
         Column(modifier = Modifier.padding(vertical = 6.dp)) {
             results.forEachIndexed { index, result ->
@@ -302,7 +311,7 @@ fun HomeMapSearchResults(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clickable { onResultClick(result) }
-                        .padding(horizontal = 14.dp, vertical = 10.dp),
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
                 ) {
                     Text(
                         text = result.title,
@@ -326,7 +335,7 @@ fun HomeMapSearchResults(
                     Box(
                         modifier = Modifier
                             .fillMaxWidth()
-                            .padding(horizontal = 14.dp)
+                            .padding(horizontal = 16.dp)
                             .height(1.dp)
                             .background(
                                 MaterialTheme.colors.onSurface.copy(alpha = 0.08f),
@@ -362,10 +371,10 @@ fun HomeMapMarkerCard(
     var copied by remember(marker.latLngWgs) { mutableStateOf(false) }
     Card(
         modifier = modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        elevation = 6.dp,
+        shape = RoundedCornerShape(20.dp),
+        elevation = 4.dp,
     ) {
-        Column(modifier = Modifier.padding(14.dp)) {
+        Column(modifier = Modifier.padding(18.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -424,13 +433,13 @@ fun HomeMapMarkerCard(
                     color = AppColors.accentDark,
                 )
             }
-            Spacer(Modifier.height(10.dp))
+            Spacer(Modifier.height(14.dp))
             Button(
                 onClick = onNavigate,
                 modifier = Modifier
                     .fillMaxWidth()
                     .heightIn(min = 48.dp),
-                shape = RoundedCornerShape(12.dp),
+                shape = RoundedCornerShape(14.dp),
                 colors = ButtonDefaults.buttonColors(
                     backgroundColor = AppColors.accentDark,
                     contentColor = Color.White,
@@ -497,7 +506,7 @@ fun HomeMarkModeButton(
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .shadow(elevation = 6.dp, shape = RoundedCornerShape(24.dp))
+            .shadow(elevation = 3.dp, shape = RoundedCornerShape(24.dp))
             .clip(RoundedCornerShape(24.dp))
             .background(
                 if (active) AppColors.accentDark else MaterialTheme.colors.surface,
@@ -511,7 +520,7 @@ fun HomeMarkModeButton(
             .semantics {
                 contentDescription = if (active) "正在标记，点地图放标记" else "标记"
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(

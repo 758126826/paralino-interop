@@ -531,7 +531,7 @@ fun HomeScreenMapLibreMapComposable(
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(
-                        end = mapContentPadding.calculateEndPadding(layoutDirection) + 8.dp,
+                        end = mapContentPadding.calculateEndPadding(layoutDirection) + 20.dp,
                         bottom = mapContentPadding.calculateBottomPadding() + 64.dp,
                     ),
                 horizontalAlignment = Alignment.End,
@@ -545,15 +545,15 @@ fun HomeScreenMapLibreMapComposable(
                             .clickable(enabled = !locating) {
                                 myLocationStatus = null
                             },
-                        shape = RoundedCornerShape(14.dp),
-                        elevation = 4.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = 3.dp,
                     ) {
                         Text(
                             text = status,
                             style = MaterialTheme.typography.body2,
                             modifier = Modifier.padding(
-                                horizontal = 12.dp,
-                                vertical = 8.dp,
+                                horizontal = 14.dp,
+                                vertical = 10.dp,
                             ),
                         )
                     }
@@ -561,16 +561,16 @@ fun HomeScreenMapLibreMapComposable(
                 if (markMode) {
                     Card(
                         modifier = Modifier.widthIn(max = 280.dp),
-                        shape = RoundedCornerShape(14.dp),
-                        elevation = 4.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = 3.dp,
                     ) {
                         Text(
                             text = "点地图任意位置放标记，标记后可直接高德导航；" +
                                 "再点一次按钮取消。长按地图也可以直接标记。",
                             style = MaterialTheme.typography.body2,
                             modifier = Modifier.padding(
-                                horizontal = 12.dp,
-                                vertical = 8.dp,
+                                horizontal = 14.dp,
+                                vertical = 10.dp,
                             ),
                         )
                     }
@@ -603,8 +603,9 @@ fun HomeScreenMapLibreMapComposable(
             }
         }
 
-        // 上方搜索框 + 地图切换按钮（任务 4）：顶部栏下方，右侧
-        // 留出原卫星缩略图钮的位置不遮挡；切换按钮点开选地图源，
+        // 上方搜索框 + 地图切换按钮：顶部栏下方，左右各留 20dp
+        // 对称空余，与下方抽屉卡片同一页边距、左右缘对齐；
+        // 切换按钮点开选地图源，
         // 地名结果/搜索状态在搜索行下方展开。位置历史模式隐藏，
         // 避免盖住历史查看的顶部控件。
         if (historyUiState == null) {
@@ -613,11 +614,11 @@ fun HomeScreenMapLibreMapComposable(
                     .align(Alignment.TopStart)
                     .fillMaxWidth()
                     .padding(
-                        top = mapContentPadding.calculateTopPadding() + 8.dp,
-                        start = 8.dp,
-                        end = 56.dp,
+                        top = mapContentPadding.calculateTopPadding() + 12.dp,
+                        start = 20.dp,
+                        end = 20.dp,
                     ),
-                verticalArrangement = Arrangement.spacedBy(8.dp),
+                verticalArrangement = Arrangement.spacedBy(10.dp),
             ) {
                 HomeMapSearchRow(
                     query = searchQuery,
@@ -659,14 +660,14 @@ fun HomeScreenMapLibreMapComposable(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clickable { searchStatus = null },
-                        shape = RoundedCornerShape(14.dp),
-                        elevation = 4.dp,
+                        shape = RoundedCornerShape(16.dp),
+                        elevation = 3.dp,
                     ) {
                         Text(
                             text = status,
                             style = MaterialTheme.typography.body2,
                             modifier = Modifier.padding(
-                                horizontal = 12.dp,
+                                horizontal = 14.dp,
                                 vertical = 10.dp,
                             ),
                         )
@@ -710,8 +711,8 @@ fun HomeScreenMapLibreMapComposable(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .padding(
-                        start = 16.dp,
-                        end = 16.dp,
+                        start = 20.dp,
+                        end = 20.dp,
                         bottom = mapContentPadding.calculateBottomPadding() +
                             120.dp,
                     ),
@@ -726,13 +727,13 @@ fun HomeScreenMapLibreMapComposable(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(
-                        top = mapContentPadding.calculateTopPadding() + 72.dp,
-                        start = 24.dp,
-                        end = 24.dp,
+                        top = mapContentPadding.calculateTopPadding() + 76.dp,
+                        start = 20.dp,
+                        end = 20.dp,
                     )
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
-                elevation = 4.dp,
+                elevation = 3.dp,
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
@@ -779,7 +780,7 @@ private fun HomeMyLocationButton(
     Row(
         modifier = Modifier
             .heightIn(min = 48.dp)
-            .shadow(elevation = 6.dp, shape = RoundedCornerShape(24.dp))
+            .shadow(elevation = 3.dp, shape = RoundedCornerShape(24.dp))
             .clip(RoundedCornerShape(24.dp))
             .background(MaterialTheme.colors.surface)
             .border(
@@ -791,7 +792,7 @@ private fun HomeMyLocationButton(
             .semantics {
                 contentDescription = if (locating) "正在定位" else "我的位置"
             }
-            .padding(horizontal = 14.dp, vertical = 10.dp),
+            .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         if (locating) {

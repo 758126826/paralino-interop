@@ -161,7 +161,7 @@ fun HomeFeatureGrid(
                     color = AppColors.accent.copy(alpha = 0.35f),
                     shape = RoundedCornerShape(20.dp),
                 )
-                .padding(horizontal = 10.dp, vertical = 10.dp),
+                .padding(horizontal = 14.dp, vertical = 14.dp),
         ) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -191,7 +191,7 @@ fun HomeFeatureGrid(
                 homeGridItems.firstOrNull { it.feature == feature }
             }
             if (!isGuest && pinnedItems.isNotEmpty()) {
-                Spacer(Modifier.height(6.dp))
+                Spacer(Modifier.height(8.dp))
                 Text(
                     text = "常用置顶 · 长按取消",
                     style = MaterialTheme.typography.caption.copy(
@@ -201,7 +201,7 @@ fun HomeFeatureGrid(
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     pinnedItems.forEach { item ->
                         HomeGridCell(
@@ -217,11 +217,11 @@ fun HomeFeatureGrid(
                     }
                 }
             }
-            Spacer(Modifier.height(6.dp))
+            Spacer(Modifier.height(8.dp))
             homeGridItems.chunked(4).forEach { rowItems ->
                 Row(
                     modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
                 ) {
                     rowItems.forEach { item ->
                         HomeGridCell(

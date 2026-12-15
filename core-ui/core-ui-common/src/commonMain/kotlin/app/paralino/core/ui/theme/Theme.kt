@@ -83,10 +83,12 @@ private val PitchBlackThemeColors = darkColors(
 	onSurface = AppColors.pitchBlackOnBackground
 )
 
+// 全局圆角阶梯：小控件 12 / 卡片 18 / 大面板 24，替代原
+// 25% / 20 / 直角混排，全仓 Material 组件一处统一。
 private val shapes = Shapes(
-	small = RoundedCornerShape(percent = 25),
-	medium = RoundedCornerShape(20.dp),
-	large = RoundedCornerShape(percent = 0)
+	small = RoundedCornerShape(12.dp),
+	medium = RoundedCornerShape(18.dp),
+	large = RoundedCornerShape(24.dp)
 )
 
 sealed interface ButtonStyle {

@@ -184,6 +184,7 @@ private fun UpstreamInteropPanelHostContent(
     onAccountClick: (() -> Unit)? = null,
     onAccountLogoutClick: (() -> Unit)? = null,
     initialFeature: InteropFeature? = null,
+    peerStatusMode: Boolean = false,
 ) {
     val uiState by vm.uiState.collectAsState()
     var selectedMember by remember { mutableStateOf<Pair<String, String>?>(null) }
