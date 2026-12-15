@@ -76,6 +76,16 @@ data class PlaceFence(
     /** 来源范围：personal / group（本机缓存与编辑回写用；旧记录默认 personal）。 */
     val scopeType: String = "personal",
     val groupId: String? = null,
+    /**
+     * 监测对象：null = 监测我自己（旧记录默认）；非空 = 监测指定
+     * 群组的这一位成员，他进出围栏时提醒我（检测见任务 B）。
+     * [watchName]/[watchGroupName] 是选择时的昵称/群名快照，
+     * 群改名、成员改昵称或退出后列表仍能如实显示当时选的是谁。
+     */
+    val watchDeviceId: String? = null,
+    val watchName: String? = null,
+    val watchGroupId: String? = null,
+    val watchGroupName: String? = null,
     /** true = 已存本机、还没同步到 relay（断网时建/改的），列表明示可重试。 */
     val pendingSync: Boolean = false,
 ) {
@@ -85,6 +95,19 @@ data class PlaceFence(
 
     val isPolygon: Boolean
         get() = shape == FenceShape.POLYGON && polygon.count { it.isValid() } >= 3
+
+    /** true = 监测指定群组成员；false = 监测我自己。 */
+    val isWatchingMember: Boolean
+        get() = !watchDeviceId.isNullOrBlank()
+
+    /** 列表/编辑器展示用的一句监测对象说明。 */
+    fun watchText(): String = if (!isWatchingMember) {
+        "监测：我自己"
+    } else {
+        val group = watchGroupName?.takeIf { it.isNotBlank() } ?: "群组"
+        val member = watchName?.takeIf { it.isNotBlank() } ?: "群成员"
+        "监测：$group·$member"
+    }
 
     /** 列表展示用的一句形状说明。 */
     fun shapeText(): String = if (isPolygon) {
@@ -113,6 +136,10 @@ data class PlaceFence(
             enabled: Boolean = true,
             scopeType: String = "personal",
             groupId: String? = null,
+            watchDeviceId: String? = null,
+            watchName: String? = null,
+            watchGroupId: String? = null,
+            watchGroupName: String? = null,
         ): PlaceFence {
             val clean = GeoTrack.simplifyPolygon(vertices)
             val centroid = GeoTrack.polygonCentroid(clean)
@@ -130,6 +157,10 @@ data class PlaceFence(
                 polygon = clean,
                 scopeType = scopeType,
                 groupId = groupId,
+                watchDeviceId = watchDeviceId,
+                watchName = watchName,
+                watchGroupId = watchGroupId,
+                watchGroupName = watchGroupName,
             )
         }
     }

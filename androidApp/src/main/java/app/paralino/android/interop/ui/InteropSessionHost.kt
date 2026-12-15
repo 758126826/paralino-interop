@@ -75,6 +75,13 @@ fun InteropSessionHost(loggedIn: Boolean) {
             // 待结束确认的只补传收尾，不再开记录。游客不启动。
             app.paralino.android.interop.borrowed.SosTrackController
                 .resumeIfActive(context.applicationContext)
+            // 成员围栏监测：已登录才启动（幂等），前台进程内
+            // 每 60 秒巡检成员围栏、订阅对方位置判定进出；
+            // 登出停掉，不再发起位置请求。游客不启动。
+            app.paralino.android.interop.borrowed.FenceWatchMonitor
+                .start(context.applicationContext)
+        } else {
+            app.paralino.android.interop.borrowed.FenceWatchMonitor.stop()
         }
     }
     // ---- 崩溃日志（界面可看）：上次闪退未确认则启动自动弹窗，

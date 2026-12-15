@@ -7,9 +7,12 @@ import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.media.AudioAttributes
+import android.media.RingtoneManager
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.notification.FenceAlarmPrefs
 import app.paralino.android.interop.notification.NotificationCategory
 import app.paralino.android.interop.notification.NotificationChannelPrefs
 import java.text.SimpleDateFormat
@@ -21,7 +24,11 @@ import java.util.Locale
  * - [notifyEvent] 本机事件（自己发出 SOS / 到达时在本机确认一条）；
  * - [notifyReceived] 家人事件（从 relay 群事件信箱拉到对方的
  *   SOS / 到达 / 离开后弹，含来源成员与时间，点开进应用）。
- * SOS 走高优先级渠道，其余默认优先级；同一事件用同一通知 id，
+ * SOS 走高优先级渠道；出圈（FENCE_EXIT，本机离开与收到家人
+ * 离开、成员围栏检测都算）走独立高优先级「出圈警报」渠道
+ * （带系统 alarm 声音）并响警报铃（开关/音量/试听见
+ * [FenceAlarmPrefs]，开关关时只弹普通通知不响铃）；进圈/到达
+ * 普通提醒不响铃。其余默认优先级；同一事件用同一通知 id，
  * 重复拉取不叠多条（另有 BorrowedStore 已见集合防重复弹）。
  * 通知设置逐项开关在此拦截：SOS 类关后家人 SOS 与自己发出
  * 确认都不弹、到达/离开类关后不弹；事件本身照常落盘进
@@ -32,12 +39,43 @@ object BorrowedNotifier {
     private const val CHANNEL_ID = "interop_borrowed_safety"
     private const val CHANNEL_ID_SOS = "interop_borrowed_safety_sos"
 
+    /** 出圈警报渠道：高优先级 + alarm 声音，见 [show]。 */
+    private const val CHANNEL_ID_FENCE_EXIT = "interop_borrowed_fence_exit"
+
     /** 点通知打开应用时携带的事件标识（供界面定位到对应群组/事件）。 */
     const val EXTRA_GROUP_EVENT_ID = "extra_group_event_id"
     const val EXTRA_GROUP_ID = "extra_group_event_group_id"
     const val EXTRA_GROUP_EVENT_KIND = "extra_group_event_kind"
 
     fun notifyEvent(context: Context, event: BorrowedEvent) {
+        // 成员围栏本机检测事件（senderDeviceId = 被盯成员，
+        // placeName 已带成员名，如「妈妈·学校」）：标题直说
+        // 出圈/进圈，正文明示只提醒本机、不上传群组。真正的
+        // 家人事件走 notifyReceived，不进这里。
+        if (event.senderDeviceId != null &&
+            (event.kind == BorrowedEventKind.FENCE_EXIT ||
+                event.kind == BorrowedEventKind.FENCE_ENTER)
+        ) {
+            val place = event.placeName?.takeIf { it.isNotBlank() } ?: "地点"
+            val isExit = event.kind == BorrowedEventKind.FENCE_EXIT
+            show(
+                context = context,
+                notificationId = event.id.hashCode(),
+                title = if (isExit) "$place 出圈" else "$place 进圈",
+                body = if (isExit) {
+                    "本机检测到对方已离开围栏范围，请留意。" +
+                        "这条只提醒你，不会上传群组。"
+                } else {
+                    "本机检测到对方已进入围栏范围。" +
+                        "这条只提醒你，不会上传群组。"
+                },
+                isSos = false,
+                groupId = event.groupId,
+                eventId = event.id,
+                kind = event.kind,
+            )
+            return
+        }
         val body = when (event.kind) {
             BorrowedEventKind.SOS ->
                 "SOS 已记录在本机发件箱，正在投递给群组成员；" +
@@ -144,18 +182,57 @@ object BorrowedNotifier {
         }
         val manager = appContext.getSystemService(Context.NOTIFICATION_SERVICE)
             as? NotificationManager ?: return
-        val channelId = if (isSos) CHANNEL_ID_SOS else CHANNEL_ID
+        // 出圈警报：开关开走「出圈警报」渠道（高优先级、带
+        // alarm 声音）并响警报铃；开关关只走普通渠道弹通知、
+        // 不响铃（渠道声音在 Android O+ 不能逐条静音，关铃
+        // 必须换渠道）。进圈/到达永远普通渠道、不响铃。
+        val isFenceExit = kind == BorrowedEventKind.FENCE_EXIT
+        val alarmEnabled = isFenceExit && FenceAlarmPrefs.isEnabled(appContext)
+        val channelId = when {
+            isSos -> CHANNEL_ID_SOS
+            alarmEnabled -> CHANNEL_ID_FENCE_EXIT
+            else -> CHANNEL_ID
+        }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 channelId,
-                if (isSos) "SOS 求助提醒" else "到达与安全提醒",
-                if (isSos) {
+                when {
+                    isSos -> "SOS 求助提醒"
+                    alarmEnabled -> "出圈警报"
+                    else -> "到达与安全提醒"
+                },
+                if (isSos || alarmEnabled) {
                     NotificationManager.IMPORTANCE_HIGH
                 } else {
                     NotificationManager.IMPORTANCE_DEFAULT
                 },
             ).apply {
-                description = "家人 SOS、地点到达/离开提醒"
+                description = when {
+                    isSos -> "家人 SOS 求助提醒"
+                    alarmEnabled -> "自己或家人离开地点围栏时的警报提醒"
+                    else -> "家人 SOS、地点到达/离开提醒"
+                }
+                if (alarmEnabled) {
+                    // 渠道带 alarm 声音：进程不在/铃声播放失败时
+                    // 仍有声音兜底；音量与 30 秒自动停由
+                    // FenceAlarmPrefs 的铃声播放控制。
+                    val alarmUri = RingtoneManager
+                        .getDefaultUri(RingtoneManager.TYPE_ALARM)
+                        ?: RingtoneManager
+                            .getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+                    if (alarmUri != null) {
+                        setSound(
+                            alarmUri,
+                            AudioAttributes.Builder()
+                                .setUsage(AudioAttributes.USAGE_ALARM)
+                                .setContentType(
+                                    AudioAttributes.CONTENT_TYPE_SONIFICATION,
+                                )
+                                .build(),
+                        )
+                    }
+                    enableVibration(true)
+                }
             }
             manager.createNotificationChannel(channel)
         }
@@ -165,7 +242,7 @@ object BorrowedNotifier {
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(
-                if (isSos) {
+                if (isSos || isFenceExit) {
                     NotificationCompat.PRIORITY_HIGH
                 } else {
                     NotificationCompat.PRIORITY_DEFAULT
@@ -180,6 +257,11 @@ object BorrowedNotifier {
             }
             .build()
         manager.notify(notificationId, notification)
+        // 出圈响警报铃（开关关时 alarmEnabled=false，只通知
+        // 不响铃；进圈/到达 kind 不是 FENCE_EXIT，永不响铃）。
+        if (alarmEnabled) {
+            FenceAlarmPrefs.ring(appContext)
+        }
     }
 
     /**

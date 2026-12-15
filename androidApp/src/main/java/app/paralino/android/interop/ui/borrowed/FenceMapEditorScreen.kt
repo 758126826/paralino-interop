@@ -36,7 +36,9 @@ import androidx.compose.material.Switch
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
@@ -63,6 +65,14 @@ import app.paralino.android.interop.borrowed.FenceShape
 import app.paralino.android.interop.borrowed.FenceVertex
 import app.paralino.android.interop.borrowed.GeoTrack
 import app.paralino.android.interop.borrowed.PlaceFence
+import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.group.OwnGroupMember
+import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.session.InteropSessionManager
+import app.paralino.android.interop.session.OutgoingPhase
+import app.paralino.android.ui.map.MyLocationResult
+import app.paralino.android.ui.map.OneShotMyLocationLocator
+import app.paralino.android.ui.map.hasMyLocationPermission
 import app.paralino.android.ui.map.maplibre.GenericMapLibreMapWrapper
 import app.paralino.android.ui.map.maplibre.MapLayer
 import app.paralino.android.ui.map.maplibre.MapLayerStore
@@ -105,8 +115,15 @@ import org.maplibre.spatialk.geojson.Position
  *   512dp 世界宽），漏除会把离中心距离放大密度倍、围栏与手指
  *   位置对不上（2026-12-15 真机）；进入描画先把地图回正北、去
  *   倾斜，透视下屏幕点无法用平面墨卡托反算。
+ * - 监测对象可选我自己或指定群组的某一位成员（先选群再选人，
+ *   排除自己）；选中成员即按 LOCATION_SHARE 向他请求一次位置
+ *   （常设授权命中免弹，否则对方手机弹窗明示理由），收到位置后
+ *   地图移到他那里、圆形围栏标记直接放到他位置；他进出围栏的
+ *   提醒检测不在本页（任务 B）。监测对象随草稿 watch* 一并保存。
+ * - 「定位到我」走 OneShotMyLocationLocator 现场新定位（不再只读
+ *   lastKnown 旧位置），定位中按钮禁用，失败原因明示在顶部卡片。
  * - 保存只回交草稿给调用方（更多功能页），由调用方写 relay parity
- *   记录 + 本机缓存；本页不直接联网。
+ *   记录 + 本机缓存；本页除成员定位请求外不直接联网。
  */
 private enum class EditorInteraction { MOVE, TAP, DRAW }
 
@@ -115,6 +132,11 @@ fun FenceMapEditorDialog(
     initial: PlaceFence?,
     hasGroup: Boolean,
     startWithPolygon: Boolean = false,
+    /** 可选监测对象的群组列表（调用方已拉到的群组）。 */
+    groups: List<OwnGroup> = emptyList(),
+    /** 按群组拉成员（调用方接 ParityClient.members）；抛错时本页明示。 */
+    onLoadMembers: suspend (String) -> List<OwnGroupMember> =
+        { emptyList() },
     onDismiss: () -> Unit,
     onSave: (PlaceFence) -> Unit,
 ) {
@@ -126,6 +148,8 @@ fun FenceMapEditorDialog(
             initial = initial,
             hasGroup = hasGroup,
             startWithPolygon = startWithPolygon,
+            groups = groups,
+            onLoadMembers = onLoadMembers,
             onDismiss = onDismiss,
             onSave = onSave,
         )
@@ -138,6 +162,8 @@ private fun FenceMapEditorScreen(
     initial: PlaceFence?,
     hasGroup: Boolean,
     startWithPolygon: Boolean,
+    groups: List<OwnGroup>,
+    onLoadMembers: suspend (String) -> List<OwnGroupMember>,
     onDismiss: () -> Unit,
     onSave: (PlaceFence) -> Unit,
 ) {
@@ -188,6 +214,39 @@ private fun FenceMapEditorScreen(
     var groupScope by remember {
         mutableStateOf(initial?.scopeType == "group")
     }
+    // 监测对象：false = 我自己；true = 指定群组成员（编辑已有回填）。
+    var watchMemberMode by remember {
+        mutableStateOf(initial?.isWatchingMember == true)
+    }
+    var watchDeviceId by remember { mutableStateOf(initial?.watchDeviceId) }
+    var watchName by remember { mutableStateOf(initial?.watchName) }
+    var watchGroupId by remember { mutableStateOf(initial?.watchGroupId) }
+    var watchGroupName by remember {
+        mutableStateOf(initial?.watchGroupName)
+    }
+    // 同账号合并成员的全部设备 id：对方实际回位置的设备可能不是
+    // 代表 deviceId，匹配 peerLocation 时一并认。
+    var watchDeviceIds by remember {
+        mutableStateOf(
+            listOfNotNull(initial?.watchDeviceId),
+        )
+    }
+    var watchPickerExpanded by remember { mutableStateOf(false) }
+    var watchMembers by remember {
+        mutableStateOf<List<OwnGroupMember>>(emptyList())
+    }
+    var watchMembersLoading by remember { mutableStateOf(false) }
+    var watchMessage by remember { mutableStateOf<String?>(null) }
+    // 已向哪位成员发了定位请求、还没把地图移到他那里；收到
+    // peerLocation 后只移一次，不跟随后续更新抢地图。
+    var pendingWatchLocateDeviceId by remember {
+        mutableStateOf<String?>(null)
+    }
+    // 本次请求发出时刻：区分旧会话的拒绝/旧位置，避免误判本次结果。
+    var pendingWatchLocateSinceMs by remember { mutableLongStateOf(0L) }
+    // 「定位到我」状态与顶部明示文案（底部 message 容易被面板挡住）。
+    var locatingMe by remember { mutableStateOf(false) }
+    var locateMessage by remember { mutableStateOf<String?>(null) }
     var message by remember {
         mutableStateOf(
             when {
@@ -220,33 +279,62 @@ private fun FenceMapEditorScreen(
     )
     val darkTheme = isSystemInDarkTheme()
 
+    val myLocator = remember(context) { OneShotMyLocationLocator(context) }
+    DisposableEffect(myLocator) {
+        onDispose { myLocator.cancel() }
+    }
+
+    fun startLocateMe() {
+        if (locatingMe) return
+        locatingMe = true
+        locateMessage = "正在定位你的位置…"
+        myLocator.fetch { result ->
+            locatingMe = false
+            when (result) {
+                is MyLocationResult.Success -> {
+                    cameraTarget = result.latLng
+                    if (shape == FenceShape.CIRCLE) {
+                        center = result.latLng
+                    }
+                    val text = buildString {
+                        append("已定位到你的位置")
+                        if (shape == FenceShape.CIRCLE) {
+                            append("，圆形标记已放到这里，可点地图改位置")
+                        } else {
+                            append("，可手指描出围栏范围")
+                        }
+                        append("。")
+                        result.staleNote?.let { append(it) }
+                    }
+                    locateMessage = text
+                    message = text
+                }
+                is MyLocationResult.Failure -> {
+                    val text = result.message +
+                        "也可以手动拖动地图点选围栏。"
+                    locateMessage = text
+                    message = text
+                }
+            }
+        }
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->
         if (grants.values.any { it }) {
-            val mine = lastKnownLatLng(context)
-            if (mine != null) {
-                cameraTarget = mine
-                if (center == null && shape == FenceShape.CIRCLE) {
-                    center = mine
-                }
-                message = "已定位到你的位置，可点地图改标记点。"
-            } else {
-                message = "暂时取不到本机位置，请手动拖动地图点选。"
-            }
+            startLocateMe()
         } else {
-            message = "没有定位权限也可以手动拖动地图点选围栏。"
+            val text = "没有定位权限，定不到你的位置；" +
+                "也可以手动拖动地图点选围栏。"
+            locateMessage = text
+            message = text
         }
     }
 
     fun locateMe() {
-        val granted = ContextCompat.checkSelfPermission(
-            context, Manifest.permission.ACCESS_FINE_LOCATION,
-        ) == PackageManager.PERMISSION_GRANTED ||
-            ContextCompat.checkSelfPermission(
-                context, Manifest.permission.ACCESS_COARSE_LOCATION,
-            ) == PackageManager.PERMISSION_GRANTED
-        if (!granted) {
+        if (locatingMe) return
+        if (!hasMyLocationPermission(context)) {
             permissionLauncher.launch(
                 arrayOf(
                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -255,13 +343,151 @@ private fun FenceMapEditorScreen(
             )
             return
         }
-        val mine = lastKnownLatLng(context)
-        if (mine != null) {
-            cameraTarget = mine
-            if (center == null && shape == FenceShape.CIRCLE) center = mine
-            message = "已定位到你的位置，可点地图改标记点。"
-        } else {
-            message = "暂时取不到本机位置，请手动拖动地图点选。"
+        startLocateMe()
+    }
+
+    // 选中监测成员后向他请求一次位置：常设授权命中免弹，否则
+    // 对方手机弹窗明示理由，同意后 peerLocation 回到这里移地图。
+    fun requestWatchLocation(member: OwnGroupMember) {
+        val memberName = member.displayName?.takeIf { it.isNotBlank() }
+            ?: "群成员"
+        pendingWatchLocateDeviceId = member.deviceId
+        pendingWatchLocateSinceMs = System.currentTimeMillis()
+        watchMessage = "正在向「$memberName」请求位置：" +
+            "对方有常设授权会直接回位置，没有的话对方手机会弹窗，" +
+            "他同意后地图自动移到他那里。"
+        InteropSessionManager.sendRequest(
+            peerDeviceId = member.deviceId,
+            peerName = memberName,
+            scope = ConsentScope.LOCATION_SHARE,
+            reason = "围栏监测定位：为「" +
+                name.trim().ifBlank { "新围栏" } +
+                "」定位到你当前位置，确认围栏范围",
+            saveRequested = false,
+        )
+    }
+
+    fun selectWatchSelf() {
+        watchMemberMode = false
+        watchPickerExpanded = false
+        watchDeviceId = null
+        watchName = null
+        watchGroupId = null
+        watchGroupName = null
+        watchDeviceIds = emptyList()
+        pendingWatchLocateDeviceId = null
+        watchMessage = "监测对象：我自己，我进出围栏时提醒。"
+    }
+
+    fun selectWatchGroup(group: OwnGroup) {
+        if (group.groupId != watchGroupId) {
+            // 换了群，原来选的人不算数，必须在新群里重新选。
+            watchDeviceId = null
+            watchName = null
+            watchDeviceIds = emptyList()
+            pendingWatchLocateDeviceId = null
+        }
+        watchGroupId = group.groupId
+        watchGroupName = group.name
+        watchMessage = "已选群组「${group.name}」，再选要监测的成员。"
+    }
+
+    fun selectWatchMember(member: OwnGroupMember) {
+        watchDeviceId = member.deviceId
+        watchName = member.displayName?.takeIf { it.isNotBlank() }
+            ?: "群成员"
+        watchDeviceIds = member.deviceIds.ifEmpty {
+            listOf(member.deviceId)
+        }
+        watchPickerExpanded = false
+        requestWatchLocation(member)
+    }
+
+    // 选了群就拉该群成员（排除自己）；拉取失败明示，不假装没人。
+    LaunchedEffect(watchMemberMode, watchGroupId) {
+        val gid = watchGroupId
+        if (!watchMemberMode || gid == null) {
+            watchMembers = emptyList()
+            watchMembersLoading = false
+            return@LaunchedEffect
+        }
+        watchMembersLoading = true
+        try {
+            watchMembers = onLoadMembers(gid).filter { !it.isMe }
+        } catch (error: Exception) {
+            watchMembers = emptyList()
+            watchMessage = "拉取群成员失败：" +
+                (error.message ?: "网络异常") + "，请稍后重新选群重试。"
+        } finally {
+            watchMembersLoading = false
+        }
+    }
+
+    // 对方位置回来（或拒绝/失败）时处理：只在本次请求未落点时
+    // 移一次相机，圆形时把标记直接放到他位置。
+    val interopState by InteropSessionManager.state.collectAsState()
+    val watchUi = interopState.outgoing.values.firstOrNull { ui ->
+        ui.scope == ConsentScope.LOCATION_SHARE &&
+            (ui.peerDeviceId in watchDeviceIds ||
+                ui.peerLocation?.deviceId in watchDeviceIds)
+    }
+    LaunchedEffect(
+        watchUi?.phase,
+        watchUi?.peerLocation?.capturedAtMs,
+        pendingWatchLocateDeviceId,
+        pendingWatchLocateSinceMs,
+    ) {
+        pendingWatchLocateDeviceId ?: return@LaunchedEffect
+        val ui = watchUi ?: return@LaunchedEffect
+        val location = ui.peerLocation
+        // 旧会话留下的过时位置不算本次结果，等新位置回来再落点；
+        // 1 分钟内的位置够新（常设授权/已在共享时直接用）。
+        if (location != null &&
+            location.capturedAtMs >= pendingWatchLocateSinceMs - 60_000L
+        ) {
+            val target = LatLng(location.lat, location.lng)
+            cameraTarget = target
+            if (shape == FenceShape.CIRCLE) {
+                center = target
+            }
+            pendingWatchLocateDeviceId = null
+            val memberName = watchName ?: "群成员"
+            val ageSeconds = location.ageSeconds()
+            val text = buildString {
+                append("已定位到「$memberName」")
+                if (ageSeconds > 60) {
+                    append("（这是约 ${ageSeconds / 60} 分钟前的位置）")
+                }
+                if (shape == FenceShape.CIRCLE) {
+                    append("，圆形标记已放到他位置，可点地图微调")
+                } else {
+                    append("，地图已移到他位置，可手指描围栏")
+                }
+                append("。")
+            }
+            watchMessage = text
+            message = text
+            return@LaunchedEffect
+        }
+        when (ui.phase) {
+            OutgoingPhase.REJECTED,
+            OutgoingPhase.EXPIRED,
+            OutgoingPhase.FAILED,
+            -> {
+                // 旧会话的终态不算本次失败，等本次请求的新会话替换。
+                if (ui.startedAtMs < pendingWatchLocateSinceMs) {
+                    return@LaunchedEffect
+                }
+                pendingWatchLocateDeviceId = null
+                val memberName = watchName ?: "群成员"
+                val text = "定位到「$memberName」没成功：" +
+                    ui.detail.ifBlank { "对方未同意或请求已过期" } +
+                    "。围栏仍可手动在地图上标记后保存，" +
+                    "也可点「重新定位到他」再试。"
+                watchMessage = text
+                message = text
+            }
+            else -> Unit
         }
     }
 
@@ -297,6 +523,12 @@ private fun FenceMapEditorScreen(
             message = "请先填围栏名称（如：家、公司、学校）。"
             return
         }
+        if (watchMemberMode && watchDeviceId.isNullOrBlank()) {
+            message = "监测对象选了群组成员但还没选人：" +
+                "先选群组再选成员，或改回监测我自己。"
+            watchPickerExpanded = true
+            return
+        }
         val draft = when (shape) {
             FenceShape.CIRCLE -> {
                 val c = center
@@ -317,6 +549,22 @@ private fun FenceMapEditorScreen(
                     scopeType = if (groupScope && hasGroup) "group" else "personal",
                     groupId = if (groupScope && hasGroup) {
                         initial?.groupId
+                    } else {
+                        null
+                    },
+                    watchDeviceId = if (watchMemberMode) {
+                        watchDeviceId
+                    } else {
+                        null
+                    },
+                    watchName = if (watchMemberMode) watchName else null,
+                    watchGroupId = if (watchMemberMode) {
+                        watchGroupId
+                    } else {
+                        null
+                    },
+                    watchGroupName = if (watchMemberMode) {
+                        watchGroupName
                     } else {
                         null
                     },
@@ -341,6 +589,22 @@ private fun FenceMapEditorScreen(
                     scopeType = if (groupScope && hasGroup) "group" else "personal",
                     groupId = if (groupScope && hasGroup) {
                         initial?.groupId
+                    } else {
+                        null
+                    },
+                    watchDeviceId = if (watchMemberMode) {
+                        watchDeviceId
+                    } else {
+                        null
+                    },
+                    watchName = if (watchMemberMode) watchName else null,
+                    watchGroupId = if (watchMemberMode) {
+                        watchGroupId
+                    } else {
+                        null
+                    },
+                    watchGroupName = if (watchMemberMode) {
+                        watchGroupName
                     } else {
                         null
                     },
@@ -556,9 +820,26 @@ private fun FenceMapEditorScreen(
                                 .copy(alpha = 0.65f),
                         )
                     }
-                    TextButton(onClick = { locateMe() }) {
-                        Text("定位到我", fontSize = 15.sp)
+                    TextButton(
+                        onClick = { locateMe() },
+                        enabled = !locatingMe,
+                    ) {
+                        Text(
+                            if (locatingMe) "定位中…" else "定位到我",
+                            fontSize = 15.sp,
+                        )
                     }
+                }
+                locateMessage?.let { text ->
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
+                        modifier = Modifier.padding(
+                            horizontal = 8.dp,
+                            vertical = 4.dp,
+                        ),
+                    )
                 }
                 Row(
                     modifier = Modifier
@@ -748,6 +1029,175 @@ private fun FenceMapEditorScreen(
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.65f),
+                    )
+                }
+
+                // 监测对象：我自己 / 指定群组成员（先选群再选人）
+                Spacer(Modifier.height(12.dp))
+                Text(
+                    text = "监测对象（谁进出这个围栏时提醒）",
+                    style = MaterialTheme.typography.subtitle2
+                        .copy(fontWeight = FontWeight.Bold),
+                )
+                Spacer(Modifier.height(4.dp))
+                Text(
+                    text = when {
+                        !watchMemberMode -> "监测：我自己"
+                        watchDeviceId.isNullOrBlank() ->
+                            "监测：还没选人（先选群组再选成员）"
+                        else -> "监测：" +
+                            (watchGroupName?.takeIf { it.isNotBlank() }
+                                ?: "群组") +
+                            "·" +
+                            (watchName?.takeIf { it.isNotBlank() }
+                                ?: "群成员")
+                    },
+                    style = MaterialTheme.typography.body2,
+                    color = AppColors.accentDark,
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    ChoiceButton(
+                        label = "我自己",
+                        selected = !watchMemberMode,
+                        modifier = Modifier.weight(1f),
+                    ) { selectWatchSelf() }
+                    ChoiceButton(
+                        label = "群组成员",
+                        selected = watchMemberMode,
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        watchMemberMode = true
+                        watchPickerExpanded = true
+                        if (groups.isEmpty()) {
+                            watchMessage = "还没有群组：先到「群组」页" +
+                                "创建或加入群组，才能选成员监测；" +
+                                "也可以先监测我自己。"
+                        } else if (watchGroupId == null) {
+                            watchMessage = "先选群组，再选要监测的成员。"
+                        }
+                    }
+                }
+                if (watchMemberMode && watchPickerExpanded) {
+                    if (groups.isEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "还没有群组，暂时选不了成员。",
+                            style = MaterialTheme.typography.body2,
+                        )
+                    } else {
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            "1. 选群组",
+                            style = MaterialTheme.typography.body2,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Spacer(Modifier.height(4.dp))
+                        groups.forEach { group ->
+                            ChoiceButton(
+                                label = group.name +
+                                    "（${group.memberCount} 人）",
+                                selected = group.groupId == watchGroupId,
+                                modifier = Modifier.fillMaxWidth(),
+                            ) { selectWatchGroup(group) }
+                            Spacer(Modifier.height(6.dp))
+                        }
+                        if (watchGroupId != null) {
+                            Text(
+                                "2. 选成员（选中后自动定位到他）",
+                                style = MaterialTheme.typography.body2,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(4.dp))
+                            when {
+                                watchMembersLoading -> Text(
+                                    "正在拉取群成员…",
+                                    style = MaterialTheme.typography.body2,
+                                )
+                                watchMembers.isEmpty() -> Text(
+                                    "这个群里除你之外还没有其他成员。",
+                                    style = MaterialTheme.typography.body2,
+                                )
+                                else -> watchMembers.forEach { member ->
+                                    val memberName = member.displayName
+                                        ?.takeIf { it.isNotBlank() }
+                                        ?: "群成员"
+                                    ChoiceButton(
+                                        label = memberName +
+                                            if (member.online) {
+                                                "（在线）"
+                                            } else {
+                                                ""
+                                            },
+                                        selected = member.deviceId ==
+                                            watchDeviceId,
+                                        modifier = Modifier.fillMaxWidth(),
+                                    ) { selectWatchMember(member) }
+                                    Spacer(Modifier.height(6.dp))
+                                }
+                            }
+                        }
+                    }
+                }
+                if (watchMemberMode && !watchPickerExpanded &&
+                    !watchDeviceId.isNullOrBlank()
+                ) {
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                val member = watchMembers.firstOrNull {
+                                    it.deviceId == watchDeviceId
+                                }
+                                if (member != null) {
+                                    requestWatchLocation(member)
+                                } else {
+                                    // 成员列表还没拉到（编辑回填）：
+                                    // 用已存的设备 id 直接再请求。
+                                    requestWatchLocation(
+                                        OwnGroupMember(
+                                            deviceId = watchDeviceId!!,
+                                            displayName = watchName,
+                                            role = null,
+                                            joinedAtMs = null,
+                                            isMe = false,
+                                            deviceIds = watchDeviceIds
+                                                .ifEmpty {
+                                                    listOf(watchDeviceId!!)
+                                                },
+                                        ),
+                                    )
+                                }
+                            },
+                            enabled = pendingWatchLocateDeviceId == null,
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) {
+                            Text(
+                                if (pendingWatchLocateDeviceId != null) {
+                                    "定位他中…"
+                                } else {
+                                    "重新定位到他"
+                                },
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = { watchPickerExpanded = true },
+                            modifier = Modifier
+                                .weight(1f)
+                                .heightIn(min = 48.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        ) { Text("更换监测对象") }
+                    }
+                }
+                watchMessage?.let { text ->
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
                     )
                 }
 

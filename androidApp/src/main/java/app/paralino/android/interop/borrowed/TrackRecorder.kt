@@ -343,7 +343,10 @@ object TrackRecorder {
         borrowedStore: BorrowedStore,
         point: TrackPoint,
     ) {
-        val fences = borrowedStore.loadLocalFences().filter { it.enabled }
+        // 只判定监测我自己的围栏：成员围栏由 FenceWatchMonitor
+        // 用对方位置判定，绝不用本机位置误判对方进出。
+        val fences = borrowedStore.loadLocalFences()
+            .filter { it.enabled && !it.isWatchingMember }
         if (fences.isEmpty()) return
         val previous = borrowedStore.loadFencePresence()
         val transitions = GeofenceEngine.evaluateAll(fences, point, previous)

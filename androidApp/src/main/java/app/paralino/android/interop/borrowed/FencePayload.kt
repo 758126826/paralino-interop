@@ -21,7 +21,10 @@ import kotlinx.serialization.json.put
  *   notifyOnExit / enabled（旧圆形记录只有这些，向后兼容）；
  * - 多边形追加：shape="polygon"、polygon=[{lat,lng},…]，
  *   lat/lng 为质心、radiusMeters 为等效半径，老版本读到仍能按
- *   圆形近似判定，不崩、不丢。
+ *   圆形近似判定，不崩、不丢；
+ * - 监测对象追加：watchDeviceId / watchName / watchGroupId /
+ *   watchGroupName（监测指定群组成员时才写；缺失 = 监测我自己，
+ *   旧记录向后兼容）。
  * 坐标一律 WGS-84 存储口径；地图点选/手画回来的坐标已由地图层
  * 转回 WGS-84（见 Gcj02.fromMapLatLng），这里不再转换。
  */
@@ -35,6 +38,18 @@ object FencePayload {
         put("notifyOnEnter", fence.notifyOnEnter)
         put("notifyOnExit", fence.notifyOnExit)
         put("enabled", fence.enabled)
+        fence.watchDeviceId?.takeIf { it.isNotBlank() }?.let {
+            put("watchDeviceId", it)
+        }
+        fence.watchName?.takeIf { it.isNotBlank() }?.let {
+            put("watchName", it)
+        }
+        fence.watchGroupId?.takeIf { it.isNotBlank() }?.let {
+            put("watchGroupId", it)
+        }
+        fence.watchGroupName?.takeIf { it.isNotBlank() }?.let {
+            put("watchGroupName", it)
+        }
         if (fence.isPolygon) {
             put("shape", "polygon")
             put(
@@ -103,6 +118,14 @@ object FencePayload {
             polygon = if (shape == FenceShape.POLYGON) polygon else emptyList(),
             scopeType = scopeType,
             groupId = groupId,
+            watchDeviceId = payload.parityString("watchDeviceId")
+                ?.takeIf { it.isNotBlank() },
+            watchName = payload.parityString("watchName")
+                ?.takeIf { it.isNotBlank() },
+            watchGroupId = payload.parityString("watchGroupId")
+                ?.takeIf { it.isNotBlank() },
+            watchGroupName = payload.parityString("watchGroupName")
+                ?.takeIf { it.isNotBlank() },
         )
     }
 

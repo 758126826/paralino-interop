@@ -27,11 +27,13 @@ import androidx.compose.material.CircularProgressIndicator
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedButton
 import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Slider
 import androidx.compose.material.Switch
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -64,6 +66,7 @@ import app.paralino.android.interop.borrowed.BorrowedStore
 import app.paralino.android.interop.borrowed.FencePayload
 import app.paralino.android.interop.borrowed.PlaceFence
 import app.paralino.android.interop.model.ConsentScope
+import app.paralino.android.interop.notification.FenceAlarmPrefs
 import app.paralino.android.interop.notification.NotificationCategory
 import app.paralino.android.interop.notification.NotificationChannelPrefs
 import app.paralino.android.interop.session.InteropSessionManager
@@ -340,6 +343,14 @@ fun FeatureParityScreen(
             hasGroup = gid != null,
             busy = busy,
             myDeviceId = client.myDeviceId(),
+            groups = groups,
+            onLoadMembers = { groupId ->
+                when (val result = client.members(groupId)) {
+                    is ParityResult.Success -> result.data
+                    is ParityResult.Failed ->
+                        throw IllegalStateException(result.message)
+                }
+            },
             onSaveFence = { draft ->
                 runBusy {
                     // 编辑已有群组围栏时沿用它原来的群组，不因页面当前
@@ -739,6 +750,76 @@ fun FeatureParityScreen(
                     )
                 }
             }
+            // 出圈警报铃：开关/音量/试听直写本机 FenceAlarmPrefs
+            // 立刻生效（不进服务器通知设置备份，换机恢复默认
+            // 开+80）。关后出圈只弹通知不响铃；进圈不响铃。
+            var fenceAlarmEnabled by remember {
+                mutableStateOf(
+                    FenceAlarmPrefs.isEnabled(context.applicationContext),
+                )
+            }
+            var fenceAlarmVolume by remember {
+                mutableStateOf(
+                    FenceAlarmPrefs.volumePercent(
+                        context.applicationContext,
+                    ).toFloat(),
+                )
+            }
+            val fenceAlarmPlaying by FenceAlarmPrefs.playing.collectAsState()
+            SwitchRow(
+                label = "出圈警报铃",
+                checked = fenceAlarmEnabled,
+                subtitle = "自己或家人离开地点围栏时响铃提醒" +
+                    "（默认开，最长响 30 秒自动停）；" +
+                    "关后只弹通知不响铃，进圈不响铃。",
+            ) { enabled ->
+                fenceAlarmEnabled = enabled
+                FenceAlarmPrefs.setEnabled(context.applicationContext, enabled)
+                show(
+                    if (enabled) {
+                        "出圈警报铃已打开，立刻生效"
+                    } else {
+                        "出圈警报铃已关闭，出圈只弹通知不响铃"
+                    },
+                )
+            }
+            Text(
+                "警报音量 ${fenceAlarmVolume.toInt()}%",
+                style = MaterialTheme.typography.body2,
+            )
+            Slider(
+                value = fenceAlarmVolume,
+                onValueChange = { value ->
+                    fenceAlarmVolume = value
+                    FenceAlarmPrefs.setVolumePercent(
+                        context.applicationContext, value.toInt(),
+                    )
+                },
+                valueRange = 0f..100f,
+                modifier = Modifier.fillMaxWidth(),
+            )
+            OutlinedButton(
+                onClick = {
+                    if (fenceAlarmPlaying) {
+                        FenceAlarmPrefs.stop()
+                    } else if (!FenceAlarmPrefs.preview(
+                            context.applicationContext,
+                        )
+                    ) {
+                        show("试听没响起来：系统闹钟铃声不可用", isError = true)
+                    }
+                },
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) {
+                Text(
+                    if (fenceAlarmPlaying) {
+                        "停止试听"
+                    } else {
+                        "试听警报铃（最长 30 秒自动停）"
+                    },
+                )
+            }
             SwitchRow("通知分组合并", grouping) { grouping = it }
             PrimaryButton("保存通知设置", busy) {
                 runBusy {
@@ -871,6 +952,9 @@ private fun PlaceSection(
     hasGroup: Boolean,
     busy: Boolean,
     myDeviceId: String,
+    groups: List<OwnGroup> = emptyList(),
+    onLoadMembers: suspend (String) -> List<OwnGroupMember> =
+        { emptyList() },
     onSaveFence: (PlaceFence) -> Unit,
     onDelete: (ParityRecord) -> Unit,
     onDeletePending: (PlaceFence) -> Unit,
@@ -889,6 +973,8 @@ private fun PlaceSection(
             initial = editorInitial,
             hasGroup = hasGroup,
             startWithPolygon = editorStartPolygon,
+            groups = groups,
+            onLoadMembers = onLoadMembers,
             onDismiss = { editorOpen = false },
             onSave = { draft ->
                 editorOpen = false
@@ -1053,10 +1139,18 @@ private fun PlaceSection(
                         )
                         Text(
                             "  " + listOfNotNull(
+                                fence.watchText(),
                                 if (fence.notifyOnEnter) "到达提醒" else null,
                                 if (fence.notifyOnExit) "离开提醒" else null,
+                                if (!fence.notifyOnEnter &&
+                                    !fence.notifyOnExit
+                                ) {
+                                    "提醒已关"
+                                } else {
+                                    null
+                                },
                                 if (!fence.enabled) "已关闭" else null,
-                            ).joinToString(" · ").ifBlank { "提醒已关" },
+                            ).joinToString(" · "),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.65f),
@@ -1113,7 +1207,7 @@ private fun PlaceSection(
                         style = MaterialTheme.typography.body2,
                     )
                     Text(
-                        "  已存本机，待同步到服务器",
+                        "  ${fence.watchText()} · 已存本机，待同步到服务器",
                         style = MaterialTheme.typography.body2,
                         color = AppColors.accentDark,
                     )

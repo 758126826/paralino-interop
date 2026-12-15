@@ -237,9 +237,12 @@ fun BorrowedSafetyCard(
     }
 
     fun evaluateFences(point: TrackPoint) {
-        if (fences.isEmpty()) return
+        // 只判定监测我自己的围栏：成员围栏由 FenceWatchMonitor
+        // 用对方位置判定，绝不用本机位置误判对方进出。
+        val ownFences = fences.filter { !it.isWatchingMember }
+        if (ownFences.isEmpty()) return
         val previous = store.loadFencePresence()
-        val transitions = GeofenceEngine.evaluateAll(fences, point, previous)
+        val transitions = GeofenceEngine.evaluateAll(ownFences, point, previous)
         val nextPresence = previous.toMutableMap()
         val battery = deviceStatus?.batteryPercent?.takeIf { it in 0..100 }
         var newEvents = 0
@@ -306,7 +309,8 @@ fun BorrowedSafetyCard(
         if (fences.isEmpty()) {
             message = "还没有可检测的地点：先在上面「地点围栏」里添加家/公司等地点。"
         } else if (message == null || message!!.startsWith("暂时")) {
-            message = "已按当前位置检测 ${fences.size} 个地点。"
+            message = "已按当前位置检测 ${fences.count { !it.isWatchingMember }} 个地点" +
+                if (fences.any { it.isWatchingMember }) "（成员围栏由监测自动判定）" else "。"
         }
     }
 
@@ -1185,6 +1189,8 @@ fun BorrowedSafetyCard(
                     Text(
                         "· ${formatTime(event.createdAtMs)} ${event.titleText()}" +
                             when {
+                                event.isReceived ->
+                                    "（本机监测提醒，不上传群组）"
                                 event.recipientCount == 0 ->
                                     "（已上传到" +
                                         (deliveredText.ifEmpty {
