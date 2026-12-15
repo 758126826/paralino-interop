@@ -40,8 +40,10 @@ class LegalConsentStore(context: Context) {
          * v2：补全用户协议/隐私告知十四节（服务、账号、同意、
          * 用途、禁止行为、收集清单、权限、存储安全、保存责任、
          * 未成年人、权利、免责、变更、联系方式 JL39023）。
+         * v3：明确不得在手机主人不知情下安装使用、非本人安装
+         * 不能使用，私自未告知主人安装偷偷使用承担法律责任。
          */
-        const val CURRENT_VERSION = 2
+        const val CURRENT_VERSION = 3
         private const val PREFS_NAME = "interop_legal_consent"
         private const val KEY_VERSION = "legal_consent_version"
         private const val KEY_TIME = "legal_consent_time"
