@@ -179,6 +179,7 @@ private fun MapHomeContent(
                 readyState = readyState,
                 historyUiState = historyUiState,
                 bottomOffset = bottomOffset,
+                isGuest = isGuest,
                 onMainEvent = vm::onEvent,
                 onHistoryEvent = vm::onEvent
             )
@@ -203,12 +204,12 @@ private fun MapHomeContent(
         }
     )
 
-    // SOS 红卡 + 群聊入口只叠加在地图主页顶部（登录时）：地图页
-    // 是登录后真实落点，SOS 接收器在此启动同步，接收方不进更多
-    // 功能也能在主页看到 SOS；无 SOS 时红卡不占位，只剩群聊
-    // 紧凑小条（未读徽标数字）。这是群聊入口/对话框唯一挂载点，
-    // 其它界面不显示、不挡操作；叠加层只占顶部一列，其余区域
-    // 不拦截地图触摸。
+    // SOS 红卡只叠加在地图主页顶部（登录时）：地图页是登录后
+    // 真实落点，SOS 接收器在此启动同步，接收方不进更多功能也
+    // 能在主页看到 SOS；无 SOS 时红卡不占位。群聊入口已移到
+    // 顶部与群组/设置图标同排（见 HomeScreenMapWithElements
+    // 的 topHeaderExtra），点图标切换聊天界面。叠加层只占顶部
+    // 一列，其余区域不拦截地图触摸。
     if (!isGuest) {
         Box(modifier = Modifier.fillMaxSize()) {
             Column(
@@ -222,7 +223,6 @@ private fun MapHomeContent(
                     ),
             ) {
                 SosHomeSection(compact = true)
-                GroupChatEntryCard(compact = true)
             }
         }
     }
@@ -302,6 +302,7 @@ internal fun HomeScreenMapWithElements(
     sheetState: SwipeableSheetState,
     readyState: MapHomeScreenState.Ready?,
     bottomOffset: Dp,
+    isGuest: Boolean = false,
     onMainEvent: (MapHomeScreenUiEvent) -> Unit,
     onHistoryEvent: (LocationHistoryUiEvent) -> Unit,
 ) {
@@ -466,6 +467,14 @@ internal fun HomeScreenMapWithElements(
                 to = BottomSheetPosition.EXPANDED
             ),
             onEvent = onMainEvent,
+            // 群聊入口：顶部与群组/个人空间、设置图标同排的
+            // 聊天图标（未读徽标），点它切换到聊天界面；游客
+            // 不挂。这是群聊入口/对话框唯一挂载点。
+            topHeaderExtra = {
+                if (!isGuest) {
+                    GroupChatEntryCard(compact = true)
+                }
+            },
             bottomCards = { sheetPeekHeight ->
                 if (historyUiState != null) {
                     LocationHistoryMapCardUi(

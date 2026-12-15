@@ -1,6 +1,7 @@
 package app.paralino.android.interop.session
 
 import android.Manifest
+import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -11,9 +12,14 @@ import android.location.LocationManager
 import android.os.Bundle
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.provider.MediaStore
 import android.util.Base64
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.album.AlbumAccessManager
@@ -181,6 +187,8 @@ data class ExtrasInboxItem(
     val filePath: String? = null,
     val voiceSeconds: Int = 0,
     val sensitive: Boolean = false,
+    /** 剪贴板条目的回传状态（ClipboardPayload.STATE_*），非剪贴板为空串。 */
+    val clipboardState: String = "",
     val atMs: Long = System.currentTimeMillis(),
 )
 
@@ -393,6 +401,10 @@ object InteropSessionManager {
 
     private var pollJob: Job? = null
 
+    /** 切回前台补发剪贴板的前台观察者是否已注册（只注册一次）。 */
+    @Volatile
+    private var clipboardForegroundObserverInstalled = false
+
     @Volatile
     private var currentDeviceToken: String? = null
 
@@ -475,6 +487,17 @@ object InteropSessionManager {
         val albumSendMutex: Mutex = Mutex(),
         /** 发起方自动补发缩略图已用轮数（新索引到达时清零）。 */
         @Volatile var albumThumbRequestRounds: Int = 0,
+        /** 剪贴板共享方：本机剪贴板变化监听（停止共享时注销）。 */
+        @Volatile var clipboardListener:
+            ClipboardManager.OnPrimaryClipChangedListener? = null,
+        /** 剪贴板变化补发防抖任务（连续复制只发最后一次）。 */
+        @Volatile var clipboardPushJob: Job? = null,
+        /**
+         * 剪贴板共享方上次已回传内容的指纹（状态+哈希，不存原文）：
+         * 变化监听/切前台补发时与当前比对，相同不重复发；
+         * 对方点「立即刷新」时强制重发并更新同步时间。
+         */
+        @Volatile var lastClipboardSentKey: String? = null,
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
@@ -671,6 +694,7 @@ object InteropSessionManager {
         appContext = context.applicationContext
         // 崩溃日志兜底安装（AppClass 已装则幂等无副作用）。
         runCatching { CrashLog.install(context.applicationContext) }
+        installClipboardForegroundObserver()
         // 读回对方授权镜像，重启后已授权图标仍亮粉红（仅显示，见 peerStanding）。
         if (_state.value.peerStanding.isEmpty()) {
             _state.update { it.copy(peerStanding = loadPeerStanding()) }
@@ -2375,9 +2399,7 @@ object InteropSessionManager {
                 }
             }
             ConsentScope.DEVICE_STATUS -> startDeviceStatusSharing(session)
-            ConsentScope.CLIPBOARD_SHARE -> {
-                managerScope.launch { runCatching { sendOwnClipboard(session) } }
-            }
+            ConsentScope.CLIPBOARD_SHARE -> startClipboardSharing(session)
             ConsentScope.FILE_SEND, ConsentScope.VOICE_MESSAGE -> {
                 diag(
                     session, DiagStage.CONSENTED,
@@ -3729,7 +3751,9 @@ object InteropSessionManager {
                                 sendDeviceStatusOnce(session)
                             ConsentScope.CLIPBOARD_SHARE -> {
                                 if ("clipboard" !in session.ackedKinds) {
-                                    sendOwnClipboard(session)
+                                    // 上一帧没被确认：按当下内容强制重发，
+                                    // 不受指纹去重挡住。
+                                    sendOwnClipboard(session, force = true)
                                 }
                             }
                             else -> Unit
@@ -4132,30 +4156,83 @@ object InteropSessionManager {
                     }
                 }
             }
+            "clipboard.request" -> {
+                // 对方点「立即刷新」：按本机当下剪贴板强制回传一帧
+                // （后台读不到时回 unreadable 状态明示，不假报为空）。
+                if (!session.outgoing &&
+                    session.scope == ConsentScope.CLIPBOARD_SHARE
+                ) {
+                    managerScope.launch {
+                        runCatching { sendOwnClipboard(session, force = true) }
+                    }
+                }
+            }
             "clipboard" -> {
-                val payload = runCatching {
+                val decoded = runCatching {
                     json.decodeFromString<ClipboardPayload>(message.text)
                 }.getOrNull() ?: return
+                // 接收端复检敏感：不只信发送端标记（旧版/漏检时
+                // 验证码、卡号仍默认打码显示）。
+                val sensitive = decoded.sensitive ||
+                    (decoded.text.isNotEmpty() &&
+                        ClipboardGuard.looksSensitive(decoded.text))
+                // 旧版对端不带 state：空 text 按空处理。
+                val state = if (decoded.state == ClipboardPayload.STATE_TEXT &&
+                    decoded.text.isEmpty()
+                ) {
+                    ClipboardPayload.STATE_EMPTY
+                } else {
+                    decoded.state
+                }
+                val payload = decoded.copy(sensitive = sensitive, state = state)
                 // 审计只记动作，绝不记剪贴板内容。
                 audit(
                     session.peerDeviceId, session.scope, AuditAction.VIEWED,
-                    "收到剪贴板${if (payload.sensitive) "（含敏感内容，已打码显示）" else ""}",
+                    when (state) {
+                        ClipboardPayload.STATE_TEXT ->
+                            "收到剪贴板${if (sensitive) "（含敏感内容，已打码显示）" else ""}"
+                        ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
+                            "对方剪贴板含敏感内容，未自动发送"
+                        else -> "对方${clipboardStateText(state)}"
+                    },
                 )
                 if (session.outgoing) {
                     updateOutgoing(session.key) {
-                        it.copy(clipboard = payload, detail = "对方剪贴板已同步")
+                        it.copy(
+                            clipboard = payload,
+                            detail = when (state) {
+                                ClipboardPayload.STATE_TEXT -> "对方剪贴板已同步"
+                                ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
+                                    "对方${clipboardStateText(state)}"
+                                else -> "对方${clipboardStateText(state)}"
+                            },
+                        )
                     }
                     setOutgoingDiag(
                         session.key, DiagStage.DISPLAYED,
-                        detail = "剪贴板已显示${if (payload.sensitive) "（敏感内容打码）" else ""}",
+                        detail = when (state) {
+                            ClipboardPayload.STATE_TEXT ->
+                                "剪贴板已显示${if (sensitive) "（敏感内容打码）" else ""}"
+                            else -> "对方${clipboardStateText(state)}"
+                        },
                     )
                 } else {
                     addInbox(
                         session, title = "${session.peerName}的剪贴板",
-                        body = payload.text, sensitive = payload.sensitive,
+                        body = payload.text, sensitive = sensitive,
+                        clipboardState = state,
                     )
-                    notice("收到${session.peerName}的剪贴板，在互通面板查看")
+                    notice(
+                        if (state == ClipboardPayload.STATE_TEXT) {
+                            "收到${session.peerName}的剪贴板，在互通面板查看"
+                        } else {
+                            "${session.peerName}${clipboardStateText(state)}"
+                        },
+                    )
                 }
+                // 每帧都回 ack：清掉上一帧的 ack 记录再发，
+                // 对方才能确认本帧已收到（旧实现只 ack 第一帧）。
+                session.ackedKinds.remove("clipboard")
                 sendAck(session, "clipboard")
             }
             "file.meta" -> {
@@ -4589,6 +4666,7 @@ object InteropSessionManager {
         filePath: String? = null,
         voiceSeconds: Int = 0,
         sensitive: Boolean = false,
+        clipboardState: String = "",
     ) {
         val item = ExtrasInboxItem(
             id = UUID.randomUUID().toString(),
@@ -4600,6 +4678,7 @@ object InteropSessionManager {
             filePath = filePath,
             voiceSeconds = voiceSeconds,
             sensitive = sensitive,
+            clipboardState = clipboardState,
         )
         _state.update { state ->
             state.copy(extrasInbox = (listOf(item) + state.extrasInbox).take(20))
@@ -4662,43 +4741,88 @@ object InteropSessionManager {
 
     /**
      * 本机剪贴板预览（面板点「发送我的剪贴板」时才读，前台用户动作）。
-     * 返回载荷含敏感标记；UI 敏感时必须打码预览+二次确认。
+     * 永远返回载荷：无文字时 state 明示空/不可读/非文字，UI 据此
+     * 提示，不再用 null 把三种情况混成「是空的」。
+     * 敏感时 UI 必须打码预览+二次确认。
      */
-    fun localClipboardPreview(): ClipboardPayload? {
-        val text = runCatching {
-            ClipboardGuard.readClipboardText(context())
-        }.getOrNull() ?: return null
-        return ClipboardGuard.payloadFor(text)
+    fun localClipboardPreview(): ClipboardPayload =
+        when (val read = ClipboardGuard.readClipboard(context())) {
+            is ClipboardGuard.ClipboardRead.Text ->
+                ClipboardGuard.payloadFor(read.text)
+            ClipboardGuard.ClipboardRead.Empty ->
+                ClipboardGuard.statePayload(ClipboardPayload.STATE_EMPTY)
+            ClipboardGuard.ClipboardRead.NonText ->
+                ClipboardGuard.statePayload(ClipboardPayload.STATE_NON_TEXT)
+            ClipboardGuard.ClipboardRead.Unreadable ->
+                ClipboardGuard.statePayload(ClipboardPayload.STATE_UNREADABLE)
+        }
+
+    /** 无文字状态的人话说明（本机提示/诊断共用，不含剪贴板内容）。 */
+    private fun clipboardStateText(state: String): String = when (state) {
+        ClipboardPayload.STATE_EMPTY -> "剪贴板是空的（没有文字）"
+        ClipboardPayload.STATE_NON_TEXT -> "剪贴板里不是文字（图片/文件等）"
+        ClipboardPayload.STATE_UNREADABLE ->
+            "系统不让后台读取剪贴板（安卓 10+ 限制），" +
+                "请把 My Love 打开到前台再同步"
+        ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
+            "剪贴板含敏感内容（疑似验证码/卡号），未自动发送"
+        else -> "剪贴板已同步"
     }
 
-    /** 同意回传本机剪贴板（共享方同意后自动发一次）。 */
-    private suspend fun sendOwnClipboard(session: Session) {
-        val payload = localClipboardPreview()
-        if (payload == null) {
-            sendSessionData(
-                session,
-                SessionDataMessage(
-                    kind = "clipboard",
-                    sessionKey = session.commandId,
-                    text = json.encodeToString(
-                        ClipboardPayload(text = "", sentAtMs = System.currentTimeMillis()),
-                    ),
-                ),
-                quiet = true,
+    /**
+     * 回传本机当前剪贴板（共享方）：同意后首发、对方点「立即刷新」、
+     * 本机剪贴板变化、本机切回前台时调用，读的都是调用当下的内容。
+     * 旧实现只在同意时发一次快照且 ack 后永不重发：对方之后复制的
+     * 新内容永远同步不过去，界面一直停在旧快照（如之前复制的
+     * 崩溃日志），看起来像「同步无效」。
+     *
+     * [force]=true（首发/对方手动刷新）即使内容没变也重发并更新
+     * 对方显示的同步时间；自动补发靠指纹去重，相同不重复发。
+     * 敏感内容不自动发原文：只回 sensitive_blocked 状态让对方
+     * 明示原因，等本机用户在面板打码确认后手动发送。
+     */
+    private suspend fun sendOwnClipboard(session: Session, force: Boolean = false) {
+        if (sessions[session.key] !== session) return
+        val preview = localClipboardPreview()
+        val payload = if (preview.sensitive &&
+            preview.state == ClipboardPayload.STATE_TEXT
+        ) {
+            ClipboardGuard.statePayload(
+                ClipboardPayload.STATE_SENSITIVE_BLOCKED,
+                sensitive = true,
             )
-            diag(session, DiagStage.SENT, detail = "本机剪贴板为空，已告知对方")
-            return
+        } else {
+            preview
         }
-        // 敏感内容不自动发：等本机用户在面板确认后手动发送。
-        if (payload.sensitive) {
-            diag(
-                session, DiagStage.CONSENTED,
-                detail = "本机剪贴板含敏感内容，未自动发送；请在面板确认后再发",
+        // 指纹只含状态+哈希，原文不落会话字段/日志。
+        val fingerprint = payload.state + "|" +
+            preview.text.hashCode() + "|" + preview.text.length
+        if (!force && fingerprint == session.lastClipboardSentKey) return
+        val changed = fingerprint != session.lastClipboardSentKey
+        // 新一轮回传：清掉上一轮 ack，对方 ready 补发与 ack 诊断
+        // 才能按本轮重新走，不被旧 ack 挡住。
+        session.ackedKinds.remove("clipboard")
+        val sent = sendClipboardPayload(session, payload)
+        if (!sent) return
+        session.lastClipboardSentKey = fingerprint
+        when (payload.state) {
+            ClipboardPayload.STATE_TEXT -> Unit // sendClipboardPayload 已写诊断
+            ClipboardPayload.STATE_SENSITIVE_BLOCKED -> {
+                diag(
+                    session, DiagStage.CONSENTED,
+                    detail = "本机${clipboardStateText(payload.state)}；" +
+                        "已告知对方，请在面板确认后再发",
+                )
+                // 同一份敏感内容被对方反复刷新时不反复弹窗打扰本机。
+                if (changed) {
+                    notice("你的剪贴板含敏感内容（疑似验证码/卡号），未自动发送")
+                }
+            }
+            else -> diag(
+                session, DiagStage.SENT,
+                detail = "本机${clipboardStateText(payload.state)}，已告知对方",
             )
-            notice("你的剪贴板含敏感内容（疑似验证码/卡号），未自动发送")
-            return
         }
-        sendClipboardPayload(session, payload)
     }
 
     private suspend fun sendClipboardPayload(
@@ -4712,29 +4836,158 @@ object InteropSessionManager {
                 sessionKey = session.commandId,
                 text = json.encodeToString(payload),
             ),
+            quiet = payload.state != ClipboardPayload.STATE_TEXT,
         )
         if (sent) {
             audit(
                 session.peerDeviceId, session.scope, AuditAction.VIEWED,
-                "发送剪贴板${if (payload.sensitive) "（敏感内容，已确认）" else ""}",
+                when (payload.state) {
+                    ClipboardPayload.STATE_TEXT ->
+                        "发送剪贴板${if (payload.sensitive) "（敏感内容，已确认）" else ""}"
+                    ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
+                        "剪贴板含敏感内容，未自动发送"
+                    else -> "回传剪贴板状态：${clipboardStateText(payload.state)}"
+                },
             )
-            diag(session, DiagStage.SENT, detail = "剪贴板已发送，等待对方确认")
+            if (payload.state == ClipboardPayload.STATE_TEXT) {
+                diag(session, DiagStage.SENT, detail = "剪贴板已发送，等待对方确认")
+            }
         }
         return sent
     }
 
     /**
-     * 面板手动发送本机剪贴板（任一方向会话内）。
-     * [confirmedSensitive]=false 且内容敏感时拒绝发送并提示，防误发验证码。
+     * 发起方点「立即刷新」：请对方按当下剪贴板重新回传一帧
+     * （与 device.request 同路）。对方应用在后台时系统不让读，
+     * 对方会回 unreadable 状态明示，而不是假报为空。
      */
-    fun sendClipboardToPeer(peerDeviceId: String, confirmedSensitive: Boolean) {
+    fun requestClipboardRefresh(peerDeviceId: String) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.CLIPBOARD_SHARE)]
             ?: run {
                 notice("剪贴板会话还没建立，请先发起并等对方同意")
                 return
             }
-        val payload = localClipboardPreview() ?: run {
-            notice("本机剪贴板是空的")
+        managerScope.launch {
+            val sent = sendSessionData(
+                session,
+                SessionDataMessage(
+                    kind = "clipboard.request",
+                    sessionKey = session.commandId,
+                ),
+                quiet = true,
+            )
+            if (!sent) {
+                notice("刷新请求没发出去，请检查网络后重试")
+            }
+        }
+    }
+
+    /**
+     * 剪贴板共享开始：注册本机剪贴板变化监听，本机复制新内容
+     * （应用在前台时系统才回调）即自动补发当前内容给对方。
+     * 监听注册/注销必须在主线程（回调绑主 Looper），会话协程在
+     * Default 线程池，直接注册可能收不到回调。
+     */
+    private fun startClipboardSharing(session: Session) {
+        stopClipboardListener(session)
+        val listener = ClipboardManager.OnPrimaryClipChangedListener {
+            if (sessions[session.key] !== session || !session.sharingStarted) {
+                return@OnPrimaryClipChangedListener
+            }
+            // 防抖：连续复制/应用连写剪贴板只发最后一次的当前内容。
+            session.clipboardPushJob?.cancel()
+            session.clipboardPushJob = managerScope.launch {
+                delay(400)
+                runCatching { sendOwnClipboard(session) }
+            }
+        }
+        session.clipboardListener = listener
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val manager = context().getSystemService(
+                    Context.CLIPBOARD_SERVICE,
+                ) as? ClipboardManager
+                manager?.addPrimaryClipChangedListener(listener)
+            }
+        }
+        managerScope.launch {
+            runCatching { sendOwnClipboard(session, force = true) }
+        }
+    }
+
+    /** 注销剪贴板变化监听（停止共享/重新开始前调用，幂等）。 */
+    private fun stopClipboardListener(session: Session) {
+        session.clipboardPushJob?.cancel()
+        session.clipboardPushJob = null
+        val listener = session.clipboardListener ?: return
+        session.clipboardListener = null
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                val manager = appContext?.getSystemService(
+                    Context.CLIPBOARD_SERVICE,
+                ) as? ClipboardManager
+                manager?.removePrimaryClipChangedListener(listener)
+            }
+        }
+    }
+
+    /**
+     * 本机切回前台时补发当前剪贴板：对方在别的软件里复制后切回
+     * My Love，此时应用获得焦点、系统才允许读，自动把当下内容
+     * 同步给正在查看的对方（指纹去重，内容没变不重复发）。
+     * 只注册一次；无剪贴板共享会话时回调直接返回。
+     */
+    private fun installClipboardForegroundObserver() {
+        if (clipboardForegroundObserverInstalled) return
+        clipboardForegroundObserverInstalled = true
+        Handler(Looper.getMainLooper()).post {
+            runCatching {
+                ProcessLifecycleOwner.get().lifecycle.addObserver(
+                    LifecycleEventObserver { _, event ->
+                        if (event != Lifecycle.Event.ON_START) {
+                            return@LifecycleEventObserver
+                        }
+                        val targets = sessions.values.filter {
+                            !it.outgoing &&
+                                it.scope == ConsentScope.CLIPBOARD_SHARE &&
+                                it.sharingStarted
+                        }
+                        if (targets.isEmpty()) return@LifecycleEventObserver
+                        managerScope.launch {
+                            // 等窗口真正拿到焦点再读，太早读仍被系统拦截。
+                            delay(350)
+                            targets.forEach { session ->
+                                runCatching { sendOwnClipboard(session) }
+                            }
+                        }
+                    },
+                )
+            }.onFailure {
+                clipboardForegroundObserverInstalled = false
+            }
+        }
+    }
+
+    /**
+     * 面板手动发送本机剪贴板（任一方向会话内）。
+     * [confirmedSensitive]=false 且内容敏感时拒绝发送并提示，防误发验证码。
+     * [confirmedPayload] 是用户刚在打码预览里确认的那一份：确认后
+     * 只发这一份，不重新读——防确认与发送之间剪贴板被换成另一段
+     * 敏感内容、没预览就发出去。
+     */
+    fun sendClipboardToPeer(
+        peerDeviceId: String,
+        confirmedSensitive: Boolean,
+        confirmedPayload: ClipboardPayload? = null,
+    ) {
+        val session = sessions[sessionKey(peerDeviceId, ConsentScope.CLIPBOARD_SHARE)]
+            ?: run {
+                notice("剪贴板会话还没建立，请先发起并等对方同意")
+                return
+            }
+        val payload = confirmedPayload ?: localClipboardPreview()
+        if (payload.state != ClipboardPayload.STATE_TEXT) {
+            notice("本机${clipboardStateText(payload.state)}")
             return
         }
         if (payload.sensitive && !confirmedSensitive) {
@@ -4742,8 +4995,19 @@ object InteropSessionManager {
             return
         }
         managerScope.launch {
-            runCatching { sendClipboardPayload(session, payload) }
-                .onFailure { notice("剪贴板发送失败：${SpeedPolicy.friendlyError(it, "请检查网络后重试")}") }
+            runCatching {
+                if (sendClipboardPayload(session, payload)) {
+                    // 手动发出的就是当前内容：更新指纹，变化监听/
+                    // 切前台补发不把同一份再自动发一遍。
+                    session.lastClipboardSentKey = payload.state + "|" +
+                        payload.text.hashCode() + "|" + payload.text.length
+                }
+            }.onFailure {
+                notice(
+                    "剪贴板发送失败：" +
+                        SpeedPolicy.friendlyError(it, "请检查网络后重试"),
+                )
+            }
         }
     }
 
@@ -5113,6 +5377,7 @@ object InteropSessionManager {
         runCatching { session.ackTimeoutJob?.cancel() }
         runCatching { session.viewerHeartbeatJob?.cancel() }
         runCatching { session.grantResendJob?.cancel() }
+        runCatching { stopClipboardListener(session) }
         runCatching { stopLocationUpdates(session) }
         // 身份守卫：只摘自己这条会话、只改自己这条界面状态。
         // 旧实现按 key 摘/改，退出后立刻重新进入时，旧会话异步
@@ -5153,6 +5418,7 @@ object InteropSessionManager {
         runCatching { session.ackTimeoutJob?.cancel() }
         runCatching { session.viewerHeartbeatJob?.cancel() }
         runCatching { session.grantResendJob?.cancel() }
+        runCatching { stopClipboardListener(session) }
         runCatching { stopLocationUpdates(session) }
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.SCREEN_CAPTURE -> {

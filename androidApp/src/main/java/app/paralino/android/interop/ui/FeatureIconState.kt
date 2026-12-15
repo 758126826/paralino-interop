@@ -27,12 +27,15 @@ import androidx.compose.ui.unit.dp
 import app.paralino.core.ui.theme.AppColors
 
 /**
- * 功能图标明亮状态（仿手机快捷开关，圆形图标）：
- * - [NORMAL] 未授权/未查看：灰色底、正常色图标；
- * - [AUTHORIZED] 已授权（对方已同意全部功能，或本项在常设授权内）：
- *   明显粉红色底（accentDark 深玫红）、白图标；
- * - [ACTIVE] 正在查看/共享中：更亮的嫩粉底（accent）呼吸 + 右上角角标点，
- *   一眼区分「已授权」与「正在看」。
+ * 功能图标深浅状态（仿手机快捷开关，圆形图标）：未使用一律浅色，
+ * 只有真正在使用才深色——授权后不再全排深红，看不出谁在用。
+ * - [NORMAL] 未授权、未使用：浅灰粉底、灰色图标；
+ * - [AUTHORIZED] 已授权但未使用（对方已同意全部功能，或本项在
+ *   常设授权内）：浅粉底（roseLight）、深玫红图标，只比未授权
+ *   多一层粉，不抢眼；
+ * - [ACTIVE] 正在查看/共享中：深玫红底（accentDark）呼吸 +
+ *   白图标 + 右上角角标点，调用处再配一行小字（正在查看谁 /
+ *   正在向谁共享），一眼认出在用哪项。
  *
  * 功能宫格（HomeFeatureGrid）与互通面板（InteropPanelScreen）共用本组件，
  * 状态口径统一；点图标仍走原有发起/进入查看/停止流程，本组件只管样子。
@@ -40,9 +43,9 @@ import app.paralino.core.ui.theme.AppColors
  * 共享中常驻通知、随时停止/撤销、审计、敏感打码都不受影响）。
  */
 enum class FeatureIconState(val label: String) {
-    NORMAL("未授权"),
-    AUTHORIZED("已授权"),
-    ACTIVE("查看中"),
+    NORMAL("未授权，未使用"),
+    AUTHORIZED("已授权，未使用"),
+    ACTIVE("使用中"),
 }
 
 @Composable
@@ -55,7 +58,7 @@ fun FeatureStateIcon(
     /** 无障碍描述前缀，如功能名；为空只读状态。 */
     featureTitle: String = "",
 ) {
-    // 查看中呼吸：底色透明度 0.72↔1 缓慢往返，不闪烁刺眼。
+    // 使用中呼吸：深红底透明度 0.72↔1 缓慢往返，不闪烁刺眼。
     val breathAlpha = if (state == FeatureIconState.ACTIVE) {
         val transition = rememberInfiniteTransition(label = "featureIconBreath")
         val alpha by transition.animateFloat(
@@ -72,15 +75,18 @@ fun FeatureStateIcon(
         1f
     }
     val background = when (state) {
+        // 未使用浅色：未授权浅灰粉，已授权浅粉；使用中才深红。
         FeatureIconState.NORMAL ->
-            MaterialTheme.colors.onSurface.copy(alpha = 0.08f)
-        FeatureIconState.AUTHORIZED -> AppColors.accentDark
-        FeatureIconState.ACTIVE -> AppColors.accent.copy(alpha = breathAlpha)
+            MaterialTheme.colors.onSurface.copy(alpha = 0.06f)
+        FeatureIconState.AUTHORIZED -> AppColors.roseLight
+        FeatureIconState.ACTIVE ->
+            AppColors.accentDark.copy(alpha = breathAlpha)
     }
     val tint = when (state) {
         FeatureIconState.NORMAL ->
-            MaterialTheme.colors.onSurface.copy(alpha = 0.72f)
-        FeatureIconState.AUTHORIZED, FeatureIconState.ACTIVE -> Color.White
+            MaterialTheme.colors.onSurface.copy(alpha = 0.55f)
+        FeatureIconState.AUTHORIZED -> AppColors.accentDark
+        FeatureIconState.ACTIVE -> Color.White
     }
     Box(modifier = modifier.size(size)) {
         Box(
@@ -89,10 +95,15 @@ fun FeatureStateIcon(
                 .clip(CircleShape)
                 .background(background)
                 .then(
-                    if (state == FeatureIconState.NORMAL) {
+                    if (state != FeatureIconState.ACTIVE) {
                         Modifier.border(
                             width = 1.dp,
-                            color = MaterialTheme.colors.onSurface.copy(alpha = 0.14f),
+                            color = if (state == FeatureIconState.AUTHORIZED) {
+                                AppColors.accent.copy(alpha = 0.45f)
+                            } else {
+                                MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.12f)
+                            },
                             shape = CircleShape,
                         )
                     } else {
@@ -113,7 +124,7 @@ fun FeatureStateIcon(
             )
         }
         if (state == FeatureIconState.ACTIVE) {
-            // 查看中角标：白边小圆点，呼吸之外再给一个静态可辨标记。
+            // 使用中角标：白边小圆点，呼吸之外再给一个静态可辨标记。
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)

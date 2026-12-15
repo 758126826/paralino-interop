@@ -151,10 +151,15 @@
 # 下面就是全部保障，删任何一条都可能真机闪退而编译不报错。
 # 根因（SM-S9080 / Android 13，Native SIGABRT，JNI DETECTED ERROR
 # java_class==null GetStaticMethodID，Runtime.nativeLoad 阶段）：
-# WebRTC 150 的 JNI_OnLoad 先按名 FindClass("org/jni_zero/JniInit") 等
+# WebRTC 150 的 JNI_OnLoad 按名 FindClass org.jni_zero.JniZero 等
 # org.jni_zero.* 胶水类（Java 代码从不直接引用，R8 看不到调用方），
 # 旧规则只保 org.webrtc.**，jni_zero 被改名/删除后 FindClass 返回 null，
 # native 拿 null 调 GetStaticMethodID 直接 abort，Java 层 catch 不住。
+# 类名已对照 io.github.webrtc-sdk:android:150.7871.10 AAR 核实：
+# classes.jar 共 441 类（org.webrtc.* 419 + org.jni_zero.* 22），
+# jni_zero 里没有 JniInit（旧预检误写该名致永远失败，
+# 见 WebRtcPeerImpl.preflightNativeClasses），胶水入口是
+# org.jni_zero.JniZero / CommonApis；AAR 不自带 consumer rules。
 -keep class org.webrtc.** { *; }
 # -keep class 不匹配 interface 声明：EglBase/VideoSink/PeerConnection$Observer
 # 等接口同样被 native 按名查找，必须单独保。
@@ -164,12 +169,19 @@
 -dontwarn org.webrtc.**
 -dontwarn org.jni_zero.**
 # @CalledByNative 是 native 回调标记：注解本身和被标记成员都不能丢/改名。
+# 150 里 org.webrtc 与 org.jni_zero 两套注解并存，两套都保。
 -keepattributes *Annotation*
 -keepclassmembers class * {
     @org.webrtc.CalledByNative <methods>;
 }
 -keepclassmembers class * {
     @org.webrtc.CalledByNative <init>(...);
+}
+-keepclassmembers class * {
+    @org.jni_zero.CalledByNative <methods>;
+}
+-keepclassmembers class * {
+    @org.jni_zero.CalledByNative <init>(...);
 }
 # native 方法按名绑定 JNI 符号，声明类与方法名不可改。
 -keepclasseswithmembernames class * {

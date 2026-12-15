@@ -479,9 +479,18 @@ object GroupChatSync {
     private const val MAX_PAGES = 10
 
     /**
+     * 当前正在查看会话的群（会话页登记/注销）。查看期间任何
+     * 一路同步都按已读处理：ack + 不弹通知，防人正看着还被
+     * 入口/选群列表的后台同步提醒、未读徽标反复出现。
+     */
+    @Volatile
+    var viewingGroupId: String? = null
+
+    /**
      * 同步一群：since 游标增量拉取翻页合并。[ackRead] 为 true
      * 时（会话打开期间）同步后标已读并 POST ack upToSeq，
-     * relay 停重投未读；入口卡/群组页同步传 false 保未读数。
+     * relay 停重投未读；入口/群组页同步传 false 保未读数，
+     * 但正在查看的群（[viewingGroupId]）一律按已读。
      */
     suspend fun syncGroup(
         context: Context,
@@ -529,15 +538,19 @@ object GroupChatSync {
                 }
             }
         }
-        if (ackRead && failure == null) {
+        // 正在查看该群时，后台同步也按已读：清未读、ack、
+        // 撤通知；查看后徽标清零不再提示。
+        val effectiveAckRead = ackRead || viewingGroupId == groupId
+        if (effectiveAckRead && failure == null) {
             store.markRead(groupId)
+            CategoryNotifiers.cancelGroupChat(appContext, groupId)
             val upToSeq = store.loadMessages(groupId)
                 .maxOfOrNull { it.seq } ?: 0L
             client.ack(groupId, upToSeq)
         }
         // 群聊新消息通知：会话打开期间不弹（人就在看），
         // 首次拉取只建基线不弹；开关拦截在 CategoryNotifiers。
-        if (!ackRead && !firstPull && failure == null &&
+        if (!effectiveAckRead && !firstPull && failure == null &&
             freshFromOthers.isNotEmpty()
         ) {
             val latest = freshFromOthers.maxWithOrNull(

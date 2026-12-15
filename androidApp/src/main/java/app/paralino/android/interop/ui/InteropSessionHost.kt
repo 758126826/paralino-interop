@@ -32,13 +32,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.crash.CrashLog
+import app.paralino.android.interop.extras.ClipboardGuard
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.PendingSystemAction
 import app.paralino.android.interop.session.SystemAction
@@ -96,7 +95,6 @@ fun InteropSessionHost(loggedIn: Boolean) {
         }
     }
     if (showCrashLog) {
-        val clipboard = LocalClipboardManager.current
         val pending = remember { CrashLog.pendingCrashText(context) }
         val logText = remember {
             if (pending != null) {
@@ -133,7 +131,11 @@ fun InteropSessionHost(loggedIn: Boolean) {
             dismissButton = {
                 Row {
                     TextButton(onClick = {
-                        clipboard.setText(AnnotatedString(logText))
+                        // 带标签+敏感标记写入：系统剪贴板里能认出这是
+                        // 崩溃日志（不是普通复制内容），预览打码显示。
+                        ClipboardGuard.writeClipboardText(
+                            context, logText, label = "My Love 崩溃日志",
+                        )
                     }) { Text("复制") }
                     TextButton(onClick = {
                         CrashLog.clear(context)

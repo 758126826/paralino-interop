@@ -774,7 +774,8 @@ private fun InteropFeatureCard(
         isProblem -> AppColors.redMain.copy(alpha = 0.06f)
         else -> MaterialTheme.colors.surface
     }
-    // 图标明亮状态即权限状态：正常色=未授权，粉红=已授权，查看中更亮+呼吸+角标。
+    // 图标深浅即使用状态：未使用浅色（未授权浅灰粉、已授权
+    // 浅粉），使用中深红呼吸+角标+小字；授权后不再全排深红。
     val iconState = when {
         isActive || status.sharingCaption != null -> FeatureIconState.ACTIVE
         status.authorized -> FeatureIconState.AUTHORIZED
@@ -833,10 +834,13 @@ private fun InteropFeatureCard(
             maxLines = 1,
             overflow = TextOverflow.Ellipsis,
         )
-        if (status.sharingCaption != null) {
+        // 使用中必有小字：共享说明优先，其次查看中兜底。
+        val activeCaption = status.sharingCaption
+            ?: if (iconState == FeatureIconState.ACTIVE) "使用中" else null
+        if (activeCaption != null) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = status.sharingCaption,
+                text = activeCaption,
                 style = MaterialTheme.typography.caption.copy(
                     fontSize = 11.sp,
                     fontWeight = FontWeight.SemiBold,

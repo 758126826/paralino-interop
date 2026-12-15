@@ -55,12 +55,23 @@ object CategoryNotifiers {
             channelId = CHANNEL_GROUP_CHAT,
             channelName = "群聊新消息",
             channelDescription = "群组聊天的新消息提醒，可在通知设置逐项关闭",
-            notificationId = ("group_chat_" + groupId).hashCode(),
+            notificationId = groupChatNotificationId(groupId),
             title = "群聊新消息",
             body = body,
             timeoutMs = null,
         )
     }
+
+    /** 该群消息已查看后撤掉群聊通知，不再提示。 */
+    fun cancelGroupChat(context: Context, groupId: String) {
+        val manager = context.applicationContext
+            .getSystemService(Context.NOTIFICATION_SERVICE)
+            as? NotificationManager ?: return
+        manager.cancel(groupChatNotificationId(groupId))
+    }
+
+    private fun groupChatNotificationId(groupId: String): Int =
+        ("group_chat_" + groupId).hashCode()
 
     /**
      * 首次互通请求待确认通知：只有从未授权过、需要主人首次

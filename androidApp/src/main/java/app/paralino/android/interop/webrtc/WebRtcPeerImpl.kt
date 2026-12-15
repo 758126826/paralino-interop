@@ -46,9 +46,11 @@ import org.webrtc.IceCandidate
 import org.webrtc.JavaI420Buffer
 import org.webrtc.MediaConstraints
 import org.webrtc.MediaStream
+import org.webrtc.MediaStreamTrack
 import org.webrtc.PeerConnection
 import org.webrtc.PeerConnectionFactory
 import org.webrtc.RtpReceiver
+import org.webrtc.RtpTransceiver
 import org.webrtc.SdpObserver
 import org.webrtc.SessionDescription
 import org.webrtc.SurfaceTextureHelper
@@ -303,32 +305,57 @@ class WebRtcPeerConnectionFactory(
 
         /**
          * 加载 native 库前的 Java 层预检（防 SIGABRT 降级）：
-         * JNI_OnLoad 按名 FindClass org.jni_zero.JniInit 等类，
+         * JNI_OnLoad 按名 FindClass org.jni_zero.JniZero 等类，
          * 若 R8 keep 规则回归（类被改名/删除），FindClass 返回
          * null 后 native 直接 abort，任何 try/catch 都兜不住。
          * 先用本类类加载器逐个 Class.forName（不触发静态初始化、
          * 不加载 native 库）确认类名原样存在；缺任何一个就抛
          * 中文错误明示、绝不调用 initialize，应用不闪退，
          * 屏幕/摄像头/麦克风会话以失败收场并提示看崩溃日志。
+         *
+         * 名单铁律：只能写 150 AAR 里真实存在的类。旧名单写了
+         * org.jni_zero.JniInit——该类在 io.github.webrtc-sdk
+         * 150.7871.10 的 classes.jar 里根本不存在（jni_zero 胶水
+         * 类是 JniZero/CommonApis 等 22 个，native .so 里按名
+         * 引用的也是 org.jni_zero.JniZero），pkg17 APK 里
+         * JniInit 唯一出现处就是旧预检字符串本身。结果预检
+         * 永远失败、initialize 从不执行，屏幕/摄像头/麦克风
+         * 全部报「视频组件不完整」（WEBRTC_FAILED）——不是
+         * keep 规则问题（APK 里 jni_zero 引用 27 处都在）。
+         * 改名单前必须先解 AAR 核类名，禁止凭印象写。
          */
         private fun preflightNativeClasses() {
             val loader = WebRtcPeerConnectionFactory::class.java.classLoader
+                ?: ClassLoader.getSystemClassLoader()
+            // 全部已对照 150.7871.10 AAR classes.jar 核实存在，
+            // 且为 native 按名查找或初始化链必需类。
             val required = listOf(
-                "org.jni_zero.JniInit",
+                "org.jni_zero.JniZero",
+                "org.jni_zero.CommonApis",
                 "org.webrtc.PeerConnectionFactory",
+                "org.webrtc.NativeLibrary",
+                "org.webrtc.ContextUtils",
                 "org.webrtc.SurfaceViewRenderer",
                 "org.webrtc.EglBase",
                 "org.webrtc.audio.JavaAudioDeviceModule",
             )
-            val missing = required.filter { name ->
-                runCatching { Class.forName(name, false, loader) }.isFailure
+            val missing = required.mapNotNull { name ->
+                runCatching { Class.forName(name, false, loader) }
+                    .exceptionOrNull()
+                    ?.let { error ->
+                        // 区分真缺失与父类/接口被删的链接错误，
+                        // 诊断里带上具体类名+错误类型，不再只报
+                        // 一句「组件不完整」让人无从下手。
+                        "$name（${error.javaClass.simpleName}）"
+                    }
             }
             if (missing.isNotEmpty()) {
                 CrashLog.note(
                     "WebRTC native 预检失败，缺失类：${missing.joinToString()}",
                 )
                 throw IllegalStateException(
-                    "视频组件不完整，屏幕/摄像头/麦克风暂时不能用" +
+                    "视频组件不完整，缺失类：${missing.joinToString()}，" +
+                        "屏幕/摄像头/麦克风暂时不能用" +
                         "（请更新或重装应用，仍失败请看「崩溃日志」）",
                 )
             }
@@ -503,6 +530,68 @@ class WebRtcScreenPeer internal constructor(
         runCatching { listener.onError(IllegalStateException(message)) }
     }
 
+    // 音频路由：WebRTC ADM 不改 AudioManager 模式/路由，
+    // 全仓此前无人设置，远端声音默认走听筒（小到听不见）、
+    // 本地麦克风也可能不在通话模式。首次需要时保存原状态、
+    // 切 MODE_IN_COMMUNICATION + 扬声器，close() 时恢复，
+    // 不污染其他应用的音频状态。全部兜底，失败只记日志：
+    // 路由失败是声音小，不是会话失败，绝不拖垮连接。
+    @Volatile
+    private var audioRouteApplied = false
+    private var previousAudioMode: Int? = null
+
+    @Suppress("DEPRECATION")
+    private fun routeAudioToSpeaker() {
+        if (audioRouteApplied) return
+        audioRouteApplied = true
+        runCatching {
+            val audioManager = context.getSystemService(
+                android.media.AudioManager::class.java,
+            ) ?: return
+            previousAudioMode = audioManager.mode
+            audioManager.mode =
+                android.media.AudioManager.MODE_IN_COMMUNICATION
+            if (android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.S
+            ) {
+                audioManager.availableCommunicationDevices
+                    .firstOrNull { device ->
+                        device.type ==
+                            android.media.AudioDeviceInfo.TYPE_BUILTIN_SPEAKER
+                    }
+                    ?.let { speaker ->
+                        audioManager.setCommunicationDevice(speaker)
+                    }
+            } else {
+                audioManager.isSpeakerphoneOn = true
+            }
+        }.onFailure { error ->
+            CrashLog.note(
+                "扬声器路由设置失败（声音可能走听筒）：${error.message}",
+            )
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun restoreAudioRoute() {
+        if (!audioRouteApplied) return
+        audioRouteApplied = false
+        runCatching {
+            val audioManager = context.getSystemService(
+                android.media.AudioManager::class.java,
+            ) ?: return
+            if (android.os.Build.VERSION.SDK_INT >=
+                android.os.Build.VERSION_CODES.S
+            ) {
+                audioManager.clearCommunicationDevice()
+            } else {
+                audioManager.isSpeakerphoneOn = false
+            }
+            previousAudioMode?.let { audioManager.mode = it }
+            previousAudioMode = null
+        }
+    }
+
     @Volatile
     private var lastFrameErrorAtMs: Long = 0L
 
@@ -597,6 +686,11 @@ class WebRtcScreenPeer internal constructor(
                             }
                         }
                     }
+                    if (track is AudioTrack) {
+                        // 远端声音到达：切通话模式+扬声器，
+                        // 否则默认路由常走听筒，声音小到听不见。
+                        routeAudioToSpeaker()
+                    }
                     runCatching { track?.setEnabled(true) }
                 }
             }
@@ -612,18 +706,41 @@ class WebRtcScreenPeer internal constructor(
     private val peerConnection: PeerConnection
 
     init {
-        val rtcConfig = PeerConnection.RTCConfiguration(
-            iceServers.mapNotNull { config ->
-                // 脏 ICE 配置（空 urls 等）逐条跳过，不让一条坏配置崩整个会话。
+        val configuredIceServers = iceServers.mapNotNull { config ->
+            // 脏 ICE 配置（空 urls 等）逐条跳过，不让一条坏配置崩整个会话。
+            runCatching {
+                PeerConnection.IceServer.builder(config.urls)
+                    .apply {
+                        config.username?.let { setUsername(it) }
+                        config.credential?.let { setPassword(it) }
+                    }
+                    .createIceServer()
+            }.getOrNull()
+        }
+        // 中继 /turn/config 未配置 TURN（iceServers 为空）或拉取
+        // 失败时兜底公共 STUN：无 STUN 只有 host 候选，同 WiFi
+        // 能通、跨网（流量↔WiFi）必失败，表现为一直「正在建立
+        // 连接」。STUN 只帮发现公网映射、不转发媒体，媒体仍
+        // DTLS-SRTP 直连；代价是 STUN 服务器能看到本机公网 IP。
+        // 中继配好自建 coturn（TURN_URLS/TURN_SECRET）后下发
+        // 非空列表，此兜底自动不触发。relayOnly 时不兜底：
+        // 只走 TURN 是明确的隐藏 IP 决定，不能偷偷直连。
+        val effectiveIceServers = if (configuredIceServers.isEmpty() && !relayOnly) {
+            CrashLog.note("中继未下发 ICE 服务器，已兜底公共 STUN（跨网直连）")
+            listOf(
+                "stun:stun.l.google.com:19302",
+                "stun:stun1.l.google.com:19302",
+                "stun:stun.cloudflare.com:3478",
+            ).mapNotNull { url ->
                 runCatching {
-                    PeerConnection.IceServer.builder(config.urls)
-                        .apply {
-                            config.username?.let { setUsername(it) }
-                            config.credential?.let { setPassword(it) }
-                        }
-                        .createIceServer()
+                    PeerConnection.IceServer.builder(url).createIceServer()
                 }.getOrNull()
-            },
+            }
+        } else {
+            configuredIceServers
+        }
+        val rtcConfig = PeerConnection.RTCConfiguration(
+            effectiveIceServers,
         ).apply {
             sdpSemantics = PeerConnection.SdpSemantics.UNIFIED_PLAN
             bundlePolicy = PeerConnection.BundlePolicy.MAXBUNDLE
@@ -826,6 +943,7 @@ class WebRtcScreenPeer internal constructor(
                 audioSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("麦克风音频轨加入会话失败")
                 hasLocalTrack = true
+                routeAudioToSpeaker()
                 CrashLog.stageDone("打开麦克风音频轨")
             } catch (error: Throwable) {
                 cleanupAudioTrackLocked()
@@ -945,15 +1063,48 @@ class WebRtcScreenPeer internal constructor(
     // 全部入口兜底：信令来自网络（可能重复/乱序/损坏），
     // 任一异常只经 onError 明示，绝不抛回 native 回调线程或信令线程崩进程。
 
+    @Volatile
+    private var receiveTransceiversAdded = false
+
     override fun createOffer() {
         if (closed.get() || offerCreated) return
         offerCreated = true
         runCatching {
+            ensureReceiveTransceivers()
             peerConnection.createOffer(sdpObserver(isLocal = true), offerConstraints())
         }.onFailure { error ->
             offerCreated = false
             reportError("建立连接失败：${error.message ?: "创建连接请求失败"}")
         }
+    }
+
+    /**
+     * 观看端 offer 必须先建 recvonly 音/视频 transceiver：
+     * Unified Plan 下 OfferToReceiveAudio/Video 约束是旧
+     * Plan-B 遗留、被 native 忽略；观看端不加本地轨直接
+     * createOffer，offer 里只有 DataChannel 的 application
+     * m-line，对方 addTrack 后 answer 也加不出 offer 里没有
+     * 的音/视频 m-line——连接能建、画面声音永远不通。
+     * 已有本地轨（采集端发起）时轨自带 m-line，不重复建。
+     * 麦克风会话多一条 recvonly 视频 m-line、屏幕会话多一条
+     * recvonly 音频 m-line，对方 answer 为 inactive，无害。
+     */
+    private fun ensureReceiveTransceivers() {
+        if (hasLocalTrack || receiveTransceiversAdded) return
+        receiveTransceiversAdded = true
+        val init = RtpTransceiver.RtpTransceiverInit(
+            RtpTransceiver.RtpTransceiverDirection.RECV_ONLY,
+        )
+        peerConnection.addTransceiver(
+            MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
+            init,
+        ) ?: throw IllegalStateException("视频接收通道创建失败")
+        peerConnection.addTransceiver(
+            MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
+            RtpTransceiver.RtpTransceiverInit(
+                RtpTransceiver.RtpTransceiverDirection.RECV_ONLY,
+            ),
+        ) ?: throw IllegalStateException("音频接收通道创建失败")
     }
 
     override fun handleOffer(offer: SdpDescription) {
@@ -1128,6 +1279,7 @@ class WebRtcScreenPeer internal constructor(
 
     override fun close() {
         if (!closed.compareAndSet(false, true)) return
+        restoreAudioRoute()
         runCatching { scope.cancel() }
         synchronized(lock) {
             // 先解绑渲染器再释放轨，避免释放途中帧喂给已销毁页面。

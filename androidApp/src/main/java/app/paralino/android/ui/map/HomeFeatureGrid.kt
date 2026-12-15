@@ -180,8 +180,9 @@ private fun HomeGridCell(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 图标明亮状态与互通面板统一：正常色=未授权，粉红=已授权，
-        // 查看中更亮+呼吸+角标。宫格未选成员，按任一对方的授权/会话显示；
+        // 图标深浅与互通面板统一：未使用浅色（未授权浅灰粉、
+        // 已授权浅粉），使用中深红呼吸+角标+下方小字。
+        // 宫格未选成员，按任一对方的授权/会话显示；
         // 点图标仍先选成员发起/进入查看。只改图标组件，不动宫格布局。
         val sessionState by InteropSessionManager.state.collectAsState()
         val scopes = when (item.feature) {

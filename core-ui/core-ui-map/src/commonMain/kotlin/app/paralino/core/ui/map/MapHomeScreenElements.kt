@@ -96,6 +96,9 @@ fun MapHomeScreenElements(
     sheetFullProgress: Float,
     isSheetHidden: Boolean,
     onEvent: (MapHomeScreenUiEvent) -> Unit,
+    // 顶部同排插槽：与群组/个人空间图标、设置图标同一行
+    // （聊天入口挂这里），随顶部栏一起收起/展开；默认空。
+    topHeaderExtra: @Composable () -> Unit = {},
     bottomCards: @Composable BoxScope.(sheetPeekHeight: Dp) -> Unit
 ) {
     val minBottomValue = when (DeviceType.current) {
@@ -180,9 +183,14 @@ fun MapHomeScreenElements(
                             }
                         )
 
-                        Box(
-                            modifier = Modifier.padding(end = 8.dp)
+                        Row(
+                            modifier = Modifier.padding(end = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
                         ) {
+                        topHeaderExtra()
+
+                        Box {
                             FilledButton(
                                 modifier = Modifier
                                     .size(42.dp),
@@ -235,6 +243,7 @@ fun MapHomeScreenElements(
                                     tint = MaterialTheme.colors.primary
                                 )
                             }
+                        }
                         }
                     }
                 }

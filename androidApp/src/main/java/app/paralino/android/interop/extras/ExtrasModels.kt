@@ -71,7 +71,20 @@ return "$battery$temp\n$net"
 }
 }
 
-/** 剪贴板载荷。敏感内容发送端先打码预览并二次确认，见 ClipboardGuard。 */
+/**
+ * 剪贴板载荷。敏感内容发送端先打码预览并二次确认，见 ClipboardGuard。
+ *
+ * [state] 区分「读到的结果」而不是只靠 text 是否为空猜：
+ * - [STATE_TEXT]：[text] 是对方当前剪贴板文字；
+ * - [STATE_EMPTY]：对方剪贴板确实没有文字（前台可读且为空）；
+ * - [STATE_UNREADABLE]：安卓 10+ 后台/无焦点时系统不让读，
+ *   旧实现把这种情况误报成「剪贴板是空的」；
+ * - [STATE_NON_TEXT]：剪贴板里是图片/文件等非文字内容；
+ * - [STATE_SENSITIVE_BLOCKED]：含敏感内容未自动发送（[text] 为空，
+ *   原文不发出），等对方本机确认后再发。
+ * 旧版对端不带 state 时默认 [STATE_TEXT]，空 text 仍按空处理；
+ * 新字段对旧版接收端是未知键，Json ignoreUnknownKeys 忽略。
+ */
 @Serializable
 data class ClipboardPayload(
 val text: String,
@@ -79,7 +92,16 @@ val text: String,
 val sensitive: Boolean = false,
 val truncated: Boolean = false,
 val sentAtMs: Long = 0L,
-)
+val state: String = STATE_TEXT,
+) {
+companion object {
+const val STATE_TEXT = "text"
+const val STATE_EMPTY = "empty"
+const val STATE_UNREADABLE = "unreadable"
+const val STATE_NON_TEXT = "non_text"
+const val STATE_SENSITIVE_BLOCKED = "sensitive_blocked"
+}
+}
 
 /** 文件发送元信息（内容走既有分片通道 kind=file.data）。 */
 @Serializable

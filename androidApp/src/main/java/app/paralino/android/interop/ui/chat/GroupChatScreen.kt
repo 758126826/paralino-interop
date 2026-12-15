@@ -12,7 +12,9 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -24,11 +26,13 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
+import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -40,6 +44,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -52,6 +58,9 @@ import app.paralino.android.interop.chat.GroupChatResult
 import app.paralino.android.interop.chat.GroupChatStore
 import app.paralino.android.interop.chat.GroupChatSync
 import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.notification.CategoryNotifiers
+import app.paralino.core.resources.CoreAppIcons
+import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -60,10 +69,15 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
- * 群聊界面（自研）：入口只挂地图主页（紧凑小条 + 未读徽标）→
- * 选群（每群未读徽标数字）→ 会话（文字消息、增量接收、
- * 已读/未读）。白玉嫩粉与全站一致。其它界面不挂入口/对话框，
- * 不挡操作（群组页只留未读提示行，见 OwnGroupsScreen）。
+ * 群聊界面（自研）：入口是地图主页顶部与群组/设置图标同排
+ * 的聊天图标（未读徽标数字），点它切换到聊天界面（只有一个
+ * 群或只有一个群有未读时直达该群会话，否则先选群），返回
+ * 切回地图。会话（文字消息、增量接收、已读/未读）。白玉
+ * 嫩粉与全站一致。其它界面不挂入口/对话框，不挡操作
+ * （群组页只留未读提示行，见 OwnGroupsScreen）。
+ * 点开会话查看即清该群未读：本机水位推进 + 服务器 ack +
+ * 撤系统通知，入口/选群/群组页徽标随之清零，不再提示；
+ * 查看期间新到的消息直接算已读，不再弹通知。
  *
  * 接收：WS 提示（group.message）先把新消息同步落本机，入口
  * 每 3 秒读本机未读数上徽标（对方在指定群组发消息，本方
@@ -96,8 +110,8 @@ fun GroupChatUnreadBadge(count: Int) {
 fun GroupChatEntryCard(
     modifier: Modifier = Modifier,
     /**
-     * 紧凑模式（地图主页叠加）：只挂一条小入口 + 未读徽标，
-     * 不占整宽卡片挡地图；完整卡片仅作兼容保留。
+     * 紧凑模式（地图主页顶部同排）：42dp 圆形聊天图标 +
+     * 未读徽标，与群组/设置图标同一行；完整卡片仅作兼容保留。
      */
     compact: Boolean = false,
 ) {
@@ -108,6 +122,8 @@ fun GroupChatEntryCard(
     var unreadByGroup by remember { mutableStateOf<Map<String, Int>>(emptyMap()) }
     var loadFailed by remember { mutableStateOf(false) }
     var open by remember { mutableStateOf(false) }
+    // 本次打开直达的群（null 先选群）：点入口时按未读/群数定。
+    var openGroupId by remember { mutableStateOf<String?>(null) }
 
     val unreadTotal = unreadByGroup.values.sum()
     // 有未读的群（按未读数降序）：入口点名提示指定群组新消息几条。
@@ -159,54 +175,82 @@ fun GroupChatEntryCard(
         }
     }
 
+    // 从聊天界面切回地图立刻刷新：看过的群未读已清，徽标
+    // 当场消失，不等下一轮 3 秒轮询。
+    LaunchedEffect(open) {
+        if (!open) refreshUnread()
+    }
+
+    // 点顶部聊天图标切换界面：只有一个群有未读直达该群会话
+    // 查看清零；只有一个群也直达；多群无未读先选群。
+    fun toggleChat() {
+        if (open) {
+            open = false
+            return
+        }
+        openGroupId = when {
+            unreadGroups.size == 1 -> unreadGroups[0].first.groupId
+            groups.size == 1 -> groups[0].groupId
+            else -> null
+        }
+        open = true
+    }
+
     if (compact) {
-        Card(
-            modifier = modifier
-                .clip(RoundedCornerShape(percent = 50))
-                .border(
-                    1.dp,
-                    if (unreadTotal > 0) {
-                        AppColors.roseStrong
-                    } else {
-                        AppColors.jadeBorder
-                    },
-                    RoundedCornerShape(percent = 50),
-                )
-                .clickable { open = true },
-            shape = RoundedCornerShape(percent = 50),
-            elevation = 2.dp,
-        ) {
-            Row(
-                modifier = Modifier.padding(
-                    horizontal = 14.dp, vertical = 9.dp,
-                ),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Text(
-                    text = "群聊",
-                    style = MaterialTheme.typography.body1.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
-                if (unreadHint != null) {
-                    Spacer(Modifier.width(8.dp))
-                    Text(
-                        text = unreadHint,
-                        style = MaterialTheme.typography.body2.copy(
-                            fontWeight = FontWeight.SemiBold,
-                        ),
-                        color = AppColors.roseStrong,
+        // 顶部同排聊天图标：与设置图标同尺寸（42dp）同白底圆，
+        // 未读时右上角徽标数字 + 图标转深玫红；点它切换到
+        // 聊天界面，返回切回地图。
+        Box(modifier = modifier.size(42.dp)) {
+            Box(
+                modifier = Modifier
+                    .size(42.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colors.surface)
+                    .border(
+                        1.dp,
+                        if (unreadTotal > 0) {
+                            AppColors.roseStrong
+                        } else {
+                            AppColors.jadeBorder
+                        },
+                        CircleShape,
                     )
-                }
-                if (unreadTotal > 0) {
-                    Spacer(Modifier.width(8.dp))
+                    .clickable { toggleChat() }
+                    .semantics {
+                        contentDescription = if (unreadTotal > 0) {
+                            "群聊，$unreadTotal 条未读" +
+                                (unreadHint?.let { "，$it" } ?: "")
+                        } else {
+                            "群聊"
+                        }
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = CoreAppIcons.Communication
+                        .asPainterResource(),
+                    contentDescription = null,
+                    modifier = Modifier.size(22.dp),
+                    tint = if (unreadTotal > 0) {
+                        AppColors.accentDark
+                    } else {
+                        MaterialTheme.colors.onSurface.copy(alpha = 0.7f)
+                    },
+                )
+            }
+            if (unreadTotal > 0) {
+                Box(
+                    modifier = Modifier
+                        .align(Alignment.TopEnd)
+                        .offset(x = 4.dp, y = (-4).dp),
+                ) {
                     GroupChatUnreadBadge(unreadTotal)
                 }
             }
         }
         if (open) {
             GroupChatHost(
-                initialGroupId = null,
+                initialGroupId = openGroupId,
                 onClose = {
                     open = false
                     refreshUnread()
@@ -221,7 +265,7 @@ fun GroupChatEntryCard(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
-            .clickable { open = true },
+            .clickable { toggleChat() },
         shape = RoundedCornerShape(16.dp),
         elevation = 1.dp,
     ) {
@@ -269,7 +313,7 @@ fun GroupChatEntryCard(
 
     if (open) {
         GroupChatHost(
-            initialGroupId = null,
+            initialGroupId = openGroupId,
             onClose = {
                 open = false
                 refreshUnread()
@@ -465,7 +509,23 @@ private fun GroupChatConversation(
 
     fun refreshFromStore() {
         messages = store.loadMessages(group.groupId)
+        // 正在看即已读：水位推进清未读，并撤该群系统通知，
+        // 入口/选群/群组页徽标随之清零，不再提示。
         store.markRead(group.groupId)
+        CategoryNotifiers.cancelGroupChat(
+            context.applicationContext, group.groupId,
+        )
+    }
+
+    // 登记正在查看的群：期间任何一路同步（入口/选群列表的
+    // 后台同步）都按已读 ack、不弹新消息通知，防查看中还提示。
+    DisposableEffect(group.groupId) {
+        GroupChatSync.viewingGroupId = group.groupId
+        onDispose {
+            if (GroupChatSync.viewingGroupId == group.groupId) {
+                GroupChatSync.viewingGroupId = null
+            }
+        }
     }
 
     // 打开先显本机记录并标已读，随后每 5 秒增量同步。

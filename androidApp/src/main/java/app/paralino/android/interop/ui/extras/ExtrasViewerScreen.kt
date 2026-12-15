@@ -131,18 +131,48 @@ private fun DeviceStatusSection(memberDeviceId: String, ui: OutgoingSessionUi?) 
 
 @Composable
 private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
-    var reveal by remember { mutableStateOf(false) }
-    var confirmSensitive by remember { mutableStateOf<ClipboardPayload?>(null) }
     val received = ui?.clipboard
+    // 每帧新内容重置「查看原文」：上一帧展开过，下一帧敏感内容
+    // 不能跟着直接明文显示。
+    var reveal by remember(received?.sentAtMs, received?.text) {
+        mutableStateOf(false)
+    }
+    var confirmSensitive by remember { mutableStateOf<ClipboardPayload?>(null) }
+    var myClipboardHint by remember { mutableStateOf<String?>(null) }
     Text("对方的剪贴板", style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold))
     Spacer(Modifier.height(8.dp))
     when {
         received == null ->
             Text("等待对方同步剪贴板…", style = MaterialTheme.typography.body2)
-        received.text.isEmpty() ->
-            Text("对方剪贴板是空的。", style = MaterialTheme.typography.body2)
+        received.state == ClipboardPayload.STATE_EMPTY ||
+            (received.text.isEmpty() &&
+                received.state != ClipboardPayload.STATE_UNREADABLE &&
+                received.state != ClipboardPayload.STATE_NON_TEXT &&
+                received.state != ClipboardPayload.STATE_SENSITIVE_BLOCKED) ->
+            Text("对方剪贴板是空的（没有文字）。", style = MaterialTheme.typography.body2)
+        received.state == ClipboardPayload.STATE_UNREADABLE ->
+            Text(
+                "对方手机系统不让后台读取剪贴板（安卓 10+ 限制）。" +
+                    "请对方把 My Love 打开到前台——切回前台会自动同步；" +
+                    "或对方打开后点下面「立即刷新」。",
+                style = MaterialTheme.typography.body2,
+            )
+        received.state == ClipboardPayload.STATE_NON_TEXT ->
+            Text(
+                "对方剪贴板里不是文字（图片/文件等），没有可同步的文字。",
+                style = MaterialTheme.typography.body2,
+            )
+        received.state == ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
+            Text(
+                "对方剪贴板含敏感内容（疑似验证码/卡号），未自动发送。" +
+                    "请对方在自己手机的剪贴板页确认后再发。",
+                style = MaterialTheme.typography.body2,
+            )
         else -> {
-            if (received.sensitive && !reveal) {
+            // 接收端复检：发送端标记漏检时仍默认打码。
+            val sensitive = received.sensitive ||
+                ClipboardGuard.looksSensitive(received.text)
+            if (sensitive && !reveal) {
                 Text(
                     "含敏感内容（疑似验证码/卡号），已打码：\n" +
                         ClipboardGuard.maskForPreview(received.text),
@@ -160,20 +190,48 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
             }) { Text("复制到本机剪贴板") }
         }
     }
+    if (received != null && received.sentAtMs > 0L) {
+        Text(
+            "同步于 " + java.text.SimpleDateFormat(
+                "HH:mm:ss",
+                java.util.Locale.CHINA,
+            ).format(java.util.Date(received.sentAtMs)) +
+                "；对方复制新内容（My Love 在前台时）或切回 My Love 前台会自动更新。",
+            style = MaterialTheme.typography.body2,
+        )
+    }
+    TextButton(onClick = {
+        InteropSessionManager.requestClipboardRefresh(memberDeviceId)
+    }) { Text("立即刷新对方剪贴板") }
     Spacer(Modifier.height(16.dp))
     Text("我的剪贴板", style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold))
     Text(
         "点下面按钮才读取本机剪贴板发送；含敏感内容会先打码预览、确认后才发。",
         style = MaterialTheme.typography.body2,
     )
+    myClipboardHint?.let { hint ->
+        Spacer(Modifier.height(4.dp))
+        Text(hint, style = MaterialTheme.typography.body2)
+    }
     TextButton(onClick = {
         val preview = InteropSessionManager.localClipboardPreview()
         when {
-            preview == null -> Unit
-            preview.sensitive -> confirmSensitive = preview
-            else -> InteropSessionManager.sendClipboardToPeer(
-                memberDeviceId, confirmedSensitive = false,
-            )
+            preview.state == ClipboardPayload.STATE_EMPTY ->
+                myClipboardHint = "本机剪贴板是空的（没有文字），先复制一段文字再发送。"
+            preview.state == ClipboardPayload.STATE_NON_TEXT ->
+                myClipboardHint = "本机剪贴板里不是文字（图片/文件等），没有可发送的文字。"
+            preview.state == ClipboardPayload.STATE_UNREADABLE ->
+                myClipboardHint = "系统不让后台读取剪贴板，请把 My Love 打开到前台再点发送。"
+            preview.sensitive -> {
+                myClipboardHint = null
+                confirmSensitive = preview
+            }
+            else -> {
+                myClipboardHint = null
+                InteropSessionManager.sendClipboardToPeer(
+                    memberDeviceId, confirmedSensitive = false,
+                )
+            }
         }
     }) { Text("发送我的剪贴板") }
 
@@ -191,8 +249,11 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
             confirmButton = {
                 TextButton(onClick = {
                     confirmSensitive = null
+                    // 只发刚预览确认的这一份，不重新读剪贴板。
                     InteropSessionManager.sendClipboardToPeer(
-                        memberDeviceId, confirmedSensitive = true,
+                        memberDeviceId,
+                        confirmedSensitive = true,
+                        confirmedPayload = payload,
                     )
                 }) { Text("确认发送") }
             },
@@ -366,21 +427,55 @@ fun ExtrasInboxSection(
             Text(item.title, style = MaterialTheme.typography.body1)
             when (item.scope) {
                 ConsentScope.CLIPBOARD_SHARE -> {
-                    if (item.sensitive && item.id !in revealedIds) {
-                        Text(
-                            "含敏感内容，已打码：\n" +
-                                ClipboardGuard.maskForPreview(item.body),
-                            style = MaterialTheme.typography.body2,
-                        )
-                        TextButton(onClick = { revealedIds = revealedIds + item.id }) {
-                            Text("查看原文")
+                    when (item.clipboardState) {
+                        ClipboardPayload.STATE_EMPTY ->
+                            Text(
+                                "对方剪贴板是空的（没有文字）。",
+                                style = MaterialTheme.typography.body2,
+                            )
+                        ClipboardPayload.STATE_UNREADABLE ->
+                            Text(
+                                "对方手机系统不让后台读取剪贴板（安卓 10+ 限制），" +
+                                    "请对方把 My Love 打开到前台后重新同步。",
+                                style = MaterialTheme.typography.body2,
+                            )
+                        ClipboardPayload.STATE_NON_TEXT ->
+                            Text(
+                                "对方剪贴板里不是文字（图片/文件等）。",
+                                style = MaterialTheme.typography.body2,
+                            )
+                        ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
+                            Text(
+                                "对方剪贴板含敏感内容（疑似验证码/卡号），" +
+                                    "未自动发送，请对方确认后再发。",
+                                style = MaterialTheme.typography.body2,
+                            )
+                        else -> {
+                            // 接收端复检：发送端标记漏检时仍默认打码。
+                            val sensitive = item.sensitive ||
+                                ClipboardGuard.looksSensitive(item.body)
+                            if (sensitive && item.id !in revealedIds) {
+                                Text(
+                                    "含敏感内容，已打码：\n" +
+                                        ClipboardGuard.maskForPreview(item.body),
+                                    style = MaterialTheme.typography.body2,
+                                )
+                                TextButton(
+                                    onClick = { revealedIds = revealedIds + item.id },
+                                ) {
+                                    Text("查看原文")
+                                }
+                            } else {
+                                Text(item.body, style = MaterialTheme.typography.body2)
+                            }
+                            if (item.body.isNotEmpty()) {
+                                TextButton(onClick = {
+                                    InteropSessionManager
+                                        .copyTextToLocalClipboard(item.body)
+                                }) { Text("复制到本机剪贴板") }
+                            }
                         }
-                    } else {
-                        Text(item.body, style = MaterialTheme.typography.body2)
                     }
-                    TextButton(onClick = {
-                        InteropSessionManager.copyTextToLocalClipboard(item.body)
-                    }) { Text("复制到本机剪贴板") }
                 }
                 ConsentScope.VOICE_MESSAGE -> {
                     Text(item.body, style = MaterialTheme.typography.body2)
