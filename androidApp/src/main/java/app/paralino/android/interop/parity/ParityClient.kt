@@ -226,12 +226,15 @@ class ParityClient(context: Context) {
         isCharging: Boolean?,
         statusType: String,
         network: String?,
+        targetGroupId: String? = null,
     ): ParityResult<ParityDeviceStatus> = request { http ->
         val body = buildJsonObject {
             if (batteryLevel != null) put("batteryLevel", batteryLevel)
             if (isCharging != null) put("isCharging", isCharging)
             put("statusType", statusType)
             if (network != null) put("network", network)
+            // 空字符串=全部已加入群组可见；指定群组 id=只该群成员可见。
+            put("targetGroupId", targetGroupId ?: "")
         }
         parseStatus(http.postJson("/device/status/report", body))
             ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")

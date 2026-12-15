@@ -128,6 +128,7 @@ fun BorrowedSafetyCard(
     }
     var message by remember { mutableStateOf<String?>(null) }
     var showSosConfirm by remember { mutableStateOf(false) }
+    var showDeviceStatusConfirm by remember { mutableStateOf(false) }
     var deviceStatus by remember {
         mutableStateOf<DeviceStatusSnapshot?>(null)
     }
@@ -164,7 +165,7 @@ fun BorrowedSafetyCard(
                 chooseUploadTarget(SafetyUploadTarget.ALL)
                 message = "上次选的上传目标群组「${current.groupName ?: "所选群组"}」" +
                     "已不在你的群组里，上传目标已改回全部群组；" +
-                    "需要指定群组请在下面重新选。"
+                    "需要指定群组请点 SOS 或上报设备状态时重新选。"
             } else if (!current.isAllGroups) {
                 // 群改名后刷新记住的群名快照，显示以新名为准。
                 val freshName = result.data
@@ -494,6 +495,92 @@ fun BorrowedSafetyCard(
         )
     }
 
+    if (showDeviceStatusConfirm) {
+        AlertDialog(
+            onDismissRequest = { showDeviceStatusConfirm = false },
+            title = { Text("上报设备状态到哪个群组？") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        "先选上报到哪个群组（默认全部群组，会记住这次选择，" +
+                            "下次打开还是这个；与 SOS 共用同一个目标选择）：",
+                    )
+                    UploadTargetSelector(
+                        groups = joinedGroups,
+                        groupsLoaded = groupsLoaded,
+                        target = uploadTarget,
+                        onChoose = { chooseUploadTarget(it) },
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        (deviceStatus?.summaryText() ?: "") + "\n" +
+                            if (uploadTarget.isAllGroups) {
+                                "确认后把电量和网络上报到自己的服务器，" +
+                                    "全部已加入群组" +
+                                    allGroupsNamesSuffix(joinedGroups) +
+                                    "的成员都能看到。"
+                            } else {
+                                "确认后把电量和网络上报到自己的服务器，" +
+                                    "只指定群组「${uploadTarget.groupName ?: "所选群组"}」" +
+                                    "的成员能看到，其它群组看不到。"
+                            },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    showDeviceStatusConfirm = false
+                    val snapshot = deviceStatus
+                    val target = uploadTarget
+                    if (snapshot == null) {
+                        message = "还没读到本机状态，请先点「刷新本机状态」。"
+                    } else {
+                        scope.launch {
+                            when (
+                                val result = parityClient.reportDeviceStatus(
+                                    batteryLevel = snapshot.batteryPercent
+                                        .takeIf { it in 0..100 },
+                                    isCharging = snapshot.charging,
+                                    statusType = "ACTIVE",
+                                    network = snapshot.networkText,
+                                    targetGroupId = target.groupId,
+                                )
+                            ) {
+                                is ParityResult.Success ->
+                                    message = if (target.isAllGroups) {
+                                        "设备状态已上报到全部群组" +
+                                            allGroupsNamesSuffix(joinedGroups) +
+                                            "，这些群的成员都能看到电量和网络。"
+                                    } else {
+                                        "设备状态已上报到指定群组" +
+                                            "「${target.groupName ?: "所选群组"}」" +
+                                            "，只这个群的成员能看到电量和网络，" +
+                                            "其它群组看不到。"
+                                    }
+                                is ParityResult.Failed ->
+                                    message = result.message
+                            }
+                        }
+                    }
+                }) {
+                    Text(
+                        "确认上报到${uploadTarget.text()}",
+                        color = AppColors.roseStrong,
+                    )
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { showDeviceStatusConfirm = false }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
     viewingSession?.let { session ->
         TrackMapDialog(
             session = session,
@@ -588,9 +675,10 @@ fun BorrowedSafetyCard(
                     "只用你自己的位置：位置共享开启时自动记录轨迹" +
                     "（默认开，下面可关；记录时通知栏常驻明示），" +
                     "轨迹只存本机，唯一例外是 SOS：确认发出后实时轨迹" +
-                    "同步到下面选的上传目标群组，点「结束 SOS」才停。" +
-                    "到达/SOS 事件经群组信箱通知成员，上传前可选目标群组" +
-                    "（默认全部），上传后会明示上传到了哪个群；" +
+                    "同步到发送前选的目标群组，点「结束 SOS」才停。" +
+                    "到达/SOS 事件经群组信箱通知成员；点 SOS 或上报设备状态时" +
+                    "才弹出选择目标群组（默认全部、记住上次选择），" +
+                    "上传后会明示上传到了哪个群；" +
                     "还没上传成功的会如实显示「待上传」。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -601,53 +689,6 @@ fun BorrowedSafetyCard(
                     text,
                     style = MaterialTheme.typography.body2,
                     color = AppColors.accentDark,
-                )
-            }
-
-            // ---------------- 上传目标群组 ----------------
-            Spacer(Modifier.height(12.dp))
-            SectionTitle("上传目标群组")
-            Text(
-                "SOS、SOS 实时轨迹和到达/离开事件上传到哪里，先在这里选：" +
-                    "默认全部群组，也可以只上传到一个指定群组" +
-                    "（其它群组收不到）。选择会记住，下次打开还是这个；" +
-                    "SOS 确认框里发送前也能改。上传后会明示上传到了哪个群。",
-                style = MaterialTheme.typography.body2,
-            )
-            UploadTargetSelector(
-                groups = joinedGroups,
-                groupsLoaded = groupsLoaded,
-                target = uploadTarget,
-                onChoose = { chosen ->
-                    chooseUploadTarget(chosen)
-                    message = if (chosen.isAllGroups) {
-                        "上传目标已设为全部群组" +
-                            allGroupsNamesSuffix(joinedGroups) +
-                            "，之后的 SOS/轨迹/到达事件都上传到全部群组。"
-                    } else {
-                        "上传目标已设为指定群组「${chosen.groupName}」，" +
-                            "之后的 SOS/轨迹/到达事件只上传到这个群，" +
-                            "其它群组收不到。"
-                    }
-                },
-            )
-            Text(
-                "当前上传目标：" + uploadTarget.text() +
-                    if (uploadTarget.isAllGroups) {
-                        allGroupsNamesSuffix(joinedGroups)
-                    } else {
-                        "（只这个群能收到）"
-                    },
-                style = MaterialTheme.typography.body2
-                    .copy(fontWeight = FontWeight.Bold),
-                color = AppColors.accentDark,
-            )
-            if (groupsLoaded && joinedGroups.isEmpty()) {
-                Text(
-                    "你还没加入任何群组，上传无处可投；先创建或加入群组，" +
-                        "加入后待上传事件会自动补投。",
-                    style = MaterialTheme.typography.body2,
-                    color = AppColors.roseStrong,
                 )
             }
 
@@ -683,30 +724,12 @@ fun BorrowedSafetyCard(
                 Spacer(Modifier.padding(horizontal = 4.dp))
                 OutlinedButton(
                     onClick = {
-                        val snapshot = deviceStatus
-                        if (snapshot == null) {
+                        // 与 SOS 一致：点击上报才弹出选择目标群组，
+                        // 页面上方不再常驻显示群组选择。
+                        if (deviceStatus == null) {
                             message = "还没读到本机状态，请先点「刷新本机状态」。"
                         } else {
-                            scope.launch {
-                                when (
-                                    val result = parityClient.reportDeviceStatus(
-                                        batteryLevel = snapshot.batteryPercent
-                                            .takeIf { it in 0..100 },
-                                        isCharging = snapshot.charging,
-                                        statusType = "ACTIVE",
-                                        network = snapshot.networkText,
-                                    )
-                                ) {
-                                    is ParityResult.Success ->
-                                        message = "设备状态已上报到自己的服务器，" +
-                                            "全部已加入群组" +
-                                            allGroupsNamesSuffix(joinedGroups) +
-                                            "的成员都能看到电量和网络" +
-                                            "（设备状态不按指定群组区分）。"
-                                    is ParityResult.Failed ->
-                                        message = result.message
-                                }
-                            }
+                            showDeviceStatusConfirm = true
                         }
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
