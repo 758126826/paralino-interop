@@ -401,13 +401,16 @@ class UsageStatsAppUsageProvider(
         isCurrentForeground: Boolean,
     ): AppUsageInfo = AppUsageInfo(
         packageName = packageName,
-        appName = appLabelOrPackageName(packageName),
+        // 名称为主：QQ/微信/抖音中文映射 > PackageManager label >
+        // 包名回退（见 AppDisplayNames），不以包名为主显示。
+        appName = AppDisplayNames.resolve(packageName, packageManagerLabel(packageName)),
         lastTimeUsedMs = stat?.lastTimeUsed ?: 0L,
         totalTimeInForegroundMs = stat?.totalTimeInForeground ?: 0L,
         isCurrentForeground = isCurrentForeground,
     )
 
-    private fun appLabelOrPackageName(packageName: String): String {
+    /** PackageManager label；包不可见/未安装/为空时返回 null，由映射/包名回退。 */
+    private fun packageManagerLabel(packageName: String): String? {
         val packageManager = appContext.packageManager
         return runCatching {
             val appInfo = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
@@ -421,7 +424,8 @@ class UsageStatsAppUsageProvider(
                 packageManager.getApplicationInfo(packageName, 0)
             }
             packageManager.getApplicationLabel(appInfo).toString()
-        }.getOrDefault(packageName)
+                .trim().takeIf { it.isNotEmpty() }
+        }.getOrNull()
     }
 
     private fun usageStatsManager(): UsageStatsManager? =

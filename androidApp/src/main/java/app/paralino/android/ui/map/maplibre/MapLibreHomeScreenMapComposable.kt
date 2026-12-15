@@ -36,6 +36,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -85,26 +86,60 @@ fun HomeScreenMapLibreMapComposable(
 ) {
     var isMapLoaded by remember { mutableStateOf(false) }
     val isDarkTheme = isSystemInDarkTheme()
+    val context = LocalContext.current
+    // 主界面地图图层四选一（标准/卫星/谷歌/路况）：与共享位置、
+    // 围栏、轨迹地图共用同一持久化选择（MapLayerStore），没选过
+    // 默认高德卫星；点选立即生效并记住，切路况刷新时间戳拿最新
+    // 路况（已在路况再点一次同样刷新）。
+    val mapLayerStore = remember(context) { MapLayerStore(context) }
+    var selectedLayer by remember { mutableStateOf(mapLayerStore.load()) }
+    var trafficTimestampMs by remember {
+        mutableLongStateOf(System.currentTimeMillis())
+    }
     // 瓦片探活与自动切备用源：此前主页既不探活也不接超时回调，
     // 瓦片连不上时遮罩撤掉后只剩空白、没有任何中文说明或重试。
-    // 默认卫星（isSatelliteModeActive），开关切标准；探活失败先换
-    // 域名族，卫星仍失败自动落标准图，全部失败显示中文重试。
-    val requestedLayer = if (uiState.isSatelliteModeActive) {
-        MapLayer.SATELLITE
-    } else {
-        MapLayer.STANDARD
-    }
+    // 探活失败先换域名族，卫星仍失败自动落标准图，全部失败
+    // 显示中文重试。
     var reloadNonce by remember { mutableIntStateOf(0) }
     var savedCamera by remember { mutableStateOf<CameraPosition?>(null) }
     val tileFallback = rememberMapTileFallback(
-        requestedLayer = requestedLayer,
+        requestedLayer = selectedLayer,
         reloadNonce = reloadNonce,
     )
+
+    fun selectLayer(layer: MapLayer) {
+        if (tileFallback.failed) {
+            isMapLoaded = false
+        }
+        selectedLayer = layer
+        mapLayerStore.save(layer)
+        if (layer == MapLayer.TRAFFIC) {
+            trafficTimestampMs = System.currentTimeMillis()
+        }
+    }
+
+    // 原右上卫星缩略图钮仍是快捷开关：它翻转 isSatelliteModeActive
+    // 时同步切到卫星/标准图，与四选一不打架。只响应进入页面后的
+    // 翻转，初始值不覆盖用户上次选的图层（如谷歌/路况）。
+    var lastSatelliteToggle by remember {
+        mutableStateOf(uiState.isSatelliteModeActive)
+    }
+    LaunchedEffect(uiState.isSatelliteModeActive) {
+        if (uiState.isSatelliteModeActive != lastSatelliteToggle) {
+            lastSatelliteToggle = uiState.isSatelliteModeActive
+            selectLayer(
+                if (uiState.isSatelliteModeActive) {
+                    MapLayer.SATELLITE
+                } else {
+                    MapLayer.STANDARD
+                },
+            )
+        }
+    }
 
     // 「我的位置」（主页地图）：一次性定位只在本机显示箭头标记并
     // 居中，不上传坐标；权限拒绝 / 定位失败 / 超时一律中文提示，
     // 定位中状态最长 15 秒（见 OneShotMyLocationLocator），不无限转圈。
-    val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var myLocation by remember { mutableStateOf<LatLng?>(null) }
     var myAccuracy by remember { mutableStateOf(0f) }
@@ -157,6 +192,7 @@ fun HomeScreenMapLibreMapComposable(
             isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
             isSystemInDarkTheme = isDarkTheme,
             mapLayer = tileFallback.effectiveLayer,
+            trafficTimestampMs = trafficTimestampMs,
             tileSource = tileFallback.source,
             initialCameraPosition = savedCamera,
             content = {
@@ -266,10 +302,14 @@ fun HomeScreenMapLibreMapComposable(
                 tileFallback.onMapLoaded()
             },
             onMapLoadTimeout = {
-                tileFallback.onLoadTimeout()
+                // 探活已通只是 Idle 没等到：按已加载处理，不误报
+                // 「地图还没加载出来」，定位居中也不干等。
+                if (tileFallback.onLoadTimeout()) {
+                    isMapLoaded = true
+                }
             },
             loadAttemptKey = tileFallback.effectiveLayer.name +
-                tileFallback.source.name + reloadNonce,
+                tileFallback.source.name + reloadNonce + trafficTimestampMs,
             onMapAttributionExpanded = {
                 onMainEvent(MapHomeScreenUiEvent.OnMapAttributionExpanded(it))
             }
@@ -380,6 +420,61 @@ fun HomeScreenMapLibreMapComposable(
             }
         }
 
+        // 图层切换（标准/卫星/谷歌/路况）：顶部栏下方一排，右侧
+        // 留出原卫星缩略图钮的位置不遮挡；位置历史模式隐藏，
+        // 避免盖住历史查看的顶部控件。
+        if (historyUiState == null) {
+            Row(
+                modifier = Modifier
+                    .align(Alignment.TopStart)
+                    .fillMaxWidth()
+                    .padding(
+                        top = mapContentPadding.calculateTopPadding() + 8.dp,
+                        start = 8.dp,
+                        end = 56.dp,
+                    ),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+            ) {
+                MapLayer.entries.forEach { layer ->
+                    val selected = layer == selectedLayer
+                    Button(
+                        onClick = { selectLayer(layer) },
+                        modifier = Modifier
+                            .weight(1f)
+                            .heightIn(min = 40.dp),
+                        shape = RoundedCornerShape(10.dp),
+                        elevation = ButtonDefaults.elevation(
+                            defaultElevation = 4.dp,
+                            pressedElevation = 4.dp,
+                        ),
+                        colors = ButtonDefaults.buttonColors(
+                            backgroundColor = if (selected) {
+                                AppColors.accentDark
+                            } else {
+                                MaterialTheme.colors.surface
+                                    .copy(alpha = 0.92f)
+                            },
+                            contentColor = if (selected) {
+                                Color.White
+                            } else {
+                                MaterialTheme.colors.onSurface
+                            },
+                        ),
+                    ) {
+                        Text(
+                            text = layer.label,
+                            fontSize = 15.sp,
+                            fontWeight = if (selected) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                        )
+                    }
+                }
+            }
+        }
+
         // 瓦片状态中文提示：已切备用源、已落标准图或全部失败时显示，
         // 失败时给重试（重建地图并保留相机视角）。
         val tileStatus = tileFallback.statusText
@@ -387,7 +482,11 @@ fun HomeScreenMapLibreMapComposable(
             Card(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
-                    .padding(top = 108.dp, start = 24.dp, end = 24.dp)
+                    .padding(
+                        top = mapContentPadding.calculateTopPadding() + 56.dp,
+                        start = 24.dp,
+                        end = 24.dp,
+                    )
                     .fillMaxWidth(),
                 shape = RoundedCornerShape(16.dp),
                 elevation = 4.dp,

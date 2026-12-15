@@ -51,6 +51,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
@@ -99,7 +100,11 @@ import org.maplibre.spatialk.geojson.Position
  *   也可逐点点选；≥3 点后「闭合围栏」预览填充，保存。
  * - 坐标口径：地图点选回来的已是 WGS-84（GenericMapLibreMapWrapper
  *   内转回），手描的屏幕点先按墨卡托反算出 GCJ-02 展示坐标再转回
- *   WGS-84；上图预览统一转 GCJ-02。存储永远 WGS-84。
+ *   WGS-84；上图预览统一转 GCJ-02。存储永远 WGS-84。手描反算必须
+ *   把触摸的物理像素除以屏幕密度换成 dp（MapLibre 缩放口径是
+ *   512dp 世界宽），漏除会把离中心距离放大密度倍、围栏与手指
+ *   位置对不上（2026-12-15 真机）；进入描画先把地图回正北、去
+ *   倾斜，透视下屏幕点无法用平面墨卡托反算。
  * - 保存只回交草稿给调用方（更多功能页），由调用方写 relay parity
  *   记录 + 本机缓存；本页不直接联网。
  */
@@ -195,6 +200,8 @@ private fun FenceMapEditorScreen(
     var mapLoaded by remember { mutableStateOf(false) }
     var reloadNonce by remember { mutableIntStateOf(0) }
     var mapSize by remember { mutableStateOf(IntSize.Zero) }
+    // 触摸坐标是物理像素，手描反算要除以密度换 dp，见文件头注释。
+    val density = LocalDensity.current.density
     var cameraTarget by remember {
         mutableStateOf(
             initial?.let { LatLng(it.lat, it.lng) }
@@ -380,6 +387,26 @@ private fun FenceMapEditorScreen(
         )
     }
 
+    // 进入手指描画：先把地图回正北、去倾斜（中心与缩放不变）。
+    // 旋转靠反算公式处理，倾斜是透视投影、平面反算对不上手指，
+    // 必须归零，否则描出的围栏与地图实际位置不一致。
+    fun enterDrawMode() {
+        interaction = EditorInteraction.DRAW
+        runCatching {
+            val camera = mapState.cameraPosition
+            if (camera.bearing != 0.0 || camera.pitch != 0.0) {
+                mapState.setCameraPosition(
+                    CameraPosition(
+                        center = camera.center,
+                        zoom = camera.zoom,
+                        bearing = 0.0,
+                        pitch = 0.0,
+                    ),
+                )
+            }
+        }
+    }
+
     LaunchedEffect(cameraTarget, mapLoaded) {
         val target = cameraTarget ?: return@LaunchedEffect
         if (!mapLoaded) return@LaunchedEffect
@@ -447,7 +474,9 @@ private fun FenceMapEditorScreen(
                     tileFallback.onMapLoaded()
                 },
                 onMapAttributionExpanded = {},
-                onMapLoadTimeout = { tileFallback.onLoadTimeout() },
+                onMapLoadTimeout = {
+                    if (tileFallback.onLoadTimeout()) mapLoaded = true
+                },
                 loadAttemptKey = tileFallback.effectiveLayer.name +
                     tileFallback.source.name + reloadNonce + trafficTimestampMs,
             )
@@ -461,13 +490,14 @@ private fun FenceMapEditorScreen(
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
-                        .pointerInput(mapState, mapSize) {
+                        .pointerInput(mapState, mapSize, density) {
                             detectDragGestures(
                                 onDragStart = { offset ->
                                     lastScreenPoint = offset
                                     screenOffsetToWgs84(
                                         offset = offset,
                                         mapSize = mapSize,
+                                        density = density,
                                         camera = mapState.cameraPosition,
                                     )?.let { addVertex(it) }
                                 },
@@ -480,6 +510,7 @@ private fun FenceMapEditorScreen(
                                         screenOffsetToWgs84(
                                             offset = change.position,
                                             mapSize = mapSize,
+                                            density = density,
                                             camera = mapState.cameraPosition,
                                         )?.let { addVertex(it) }
                                     }
@@ -680,7 +711,7 @@ private fun FenceMapEditorScreen(
                         modifier = Modifier.weight(1f),
                     ) {
                         shape = FenceShape.POLYGON
-                        interaction = EditorInteraction.DRAW
+                        enterDrawMode()
                         message = "手指在地图上描出范围，描完点「闭合围栏」。"
                     }
                 }
@@ -707,7 +738,7 @@ private fun FenceMapEditorScreen(
                             label = "手指描画",
                             selected = interaction == EditorInteraction.DRAW,
                             modifier = Modifier.weight(1f),
-                        ) { interaction = EditorInteraction.DRAW }
+                        ) { enterDrawMode() }
                     }
                 }
                 if (interaction == EditorInteraction.DRAW) {
@@ -1058,26 +1089,43 @@ internal fun fenceCirclePolygon(centerDisplay: LatLng, radiusMeters: Double): Po
 
 /**
  * 手描屏幕点 → WGS-84：按 Web 墨卡托以相机中心/缩放反算出
- * GCJ-02 展示坐标，再转回 WGS-84。编辑器不旋转地图（bearing=0），
- * 瓦片 512px 口径与 MapLibre 一致。
+ * GCJ-02 展示坐标，再转回 WGS-84。
+ *
+ * 单位是关键：[offset] 与 [mapSize] 是 Compose 的物理像素，
+ * MapLibre 缩放口径是 512dp 世界宽（zoom 0 时世界宽 512dp），
+ * 必须先除以 [density] 换成 dp 再反算。此前直接拿像素除以
+ * 512×2^zoom，离屏幕中心的地理距离被放大密度倍（真机密度
+ * 约 2.75 即偏 2.75 倍），描出的围栏与手指位置对不上。
+ *
+ * 地图旋转（bearing≠0）时先把屏幕位移旋回正北坐标系再反算；
+ * 倾斜（pitch）是透视投影无法平面反算，进入描画时已归零
+ * （见 enterDrawMode），这里按 pitch=0 处理。
  */
-private fun screenOffsetToWgs84(
+internal fun screenOffsetToWgs84(
     offset: Offset,
     mapSize: IntSize,
+    density: Float,
     camera: CameraPosition,
 ): LatLng? {
-    if (mapSize.width <= 0 || mapSize.height <= 0) return null
+    if (mapSize.width <= 0 || mapSize.height <= 0 || density <= 0f) {
+        return null
+    }
     val centerLat = camera.center.latitude
     val centerLng = camera.center.longitude
-    val worldSizePx = 512.0 * 2.0.pow(camera.zoom)
-    val dx = offset.x - mapSize.width / 2.0
-    val dy = offset.y - mapSize.height / 2.0
-    val lng = centerLng + dx / worldSizePx * 360.0
+    val worldSizeDp = 512.0 * 2.0.pow(camera.zoom)
+    // 像素 → dp，再取相对地图正中心的位移（右/下为正）。
+    val dxDp = offset.x / density - mapSize.width / density / 2.0
+    val dyDp = offset.y / density - mapSize.height / density / 2.0
+    // bearing 为相机朝向（顺时针离北角度）：屏幕右向在正北坐标系
+    // 为 (cos, -sin)、屏幕下向为 (-sin, -cos)（东/北分量）。
+    val bearingRad = Math.toRadians(camera.bearing)
+    val eastDp = dxDp * cos(bearingRad) - dyDp * sin(bearingRad)
+    val northDp = -dxDp * sin(bearingRad) - dyDp * cos(bearingRad)
+    val lng = centerLng + eastDp / worldSizeDp * 360.0
     val centerMercatorY = asinh(
         kotlin.math.tan(Math.toRadians(centerLat)),
     ) / (2 * PI)
-    // 屏幕 y 向下为正、墨卡托 y 向北为正，故相减。
-    val mercatorY = centerMercatorY - dy / worldSizePx
+    val mercatorY = centerMercatorY + northDp / worldSizeDp
     val lat = Math.toDegrees(atan(sinh(2 * PI * mercatorY)))
     if (lat !in -85.0..85.0 || lng !in -180.0..180.0) return null
     return LatLng(lat = lat, lng = lng).fromMapLatLng()

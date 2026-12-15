@@ -43,8 +43,10 @@ import app.paralino.android.interop.extras.ReceivedFileStore
 import app.paralino.android.interop.extras.SpeedPolicy
 import app.paralino.android.interop.extras.VoiceMeta
 import app.paralino.android.interop.camera.CameraShareController
+import app.paralino.android.interop.camera.CameraShareRuntime
 import app.paralino.android.interop.audio.MicShareController
 import app.paralino.android.interop.audio.MicShareRuntime
+import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.group.DeviceIdentityStore
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
@@ -184,7 +186,7 @@ data class IncomingRequestUi(
     val saveRequested: Boolean,
     val expiresAtMs: Long,
     /**
-     * 本次点「同意」同时开通/补齐全功能常设授权（八项全开 + 保存开、
+     * 本次点「同意」同时开通/补齐全功能常设授权（十二项全开 + 保存开、
      * 直至撤销、全天），弹窗明示。已有部分授权（旧版只开几项/限时/
      * 限时间段/验签不过）也一并补齐修复——否则旧授权会让未开项
      * 每次弹窗、永远免不了。之后想关哪项在设置里逐项关。
@@ -623,6 +625,8 @@ object InteropSessionManager {
     /** 宿主（主壳/任意界面）调用：登录后启用轮询拉取请求，游客/退出停用。 */
     fun start(context: Context, loggedIn: Boolean) {
         appContext = context.applicationContext
+        // 崩溃日志兜底安装（AppClass 已装则幂等无副作用）。
+        runCatching { CrashLog.install(context.applicationContext) }
         // 读回对方授权镜像，重启后已授权图标仍亮粉红（仅显示，见 peerStanding）。
         if (_state.value.peerStanding.isEmpty()) {
             _state.update { it.copy(peerStanding = loadPeerStanding()) }
@@ -1608,10 +1612,10 @@ object InteropSessionManager {
 
     /**
      * 弹窗点「同意」：一次同意全部功能 + 保存，不再逐项点。
-     * 先开通/补齐全功能常设授权（八项全开 + 保存开、直至撤销、全天，
+     * 先开通/补齐全功能常设授权（十二项全开 + 保存开、直至撤销、全天，
      * 签名落盘 + 同步 relay，复用 StandingGrantRepository；已有部分/
      * 限时/验签不过的旧授权一并补齐修复，见 ensureAllStanding），
-     * 之后对方八项任意功能免弹（系统弹窗仍按系统规则），想关哪项
+     * 之后对方十二项任意功能免弹（系统弹窗仍按系统规则），想关哪项
      * 事后在设置里逐项关。保存随同意一并获准
      * （[saveAllowed] 入参保留兼容，实际恒 true；对方没申请保存的旧版本
      * 请求本次仍只看不存，保存权限从下一次请求起生效）。
@@ -1667,7 +1671,7 @@ object InteropSessionManager {
             repository.verify(grant)
 
     /**
-     * 一次同意开通/补齐全功能常设授权（八项全开 + 保存开、直至撤销、
+     * 一次同意开通/补齐全功能常设授权（十二项全开 + 保存开、直至撤销、
      * 全天）。
      *
      * 根因修复：旧实现「已有生效授权直接返回、不扩大」——真机上若先
@@ -1676,7 +1680,8 @@ object InteropSessionManager {
      * OUTSIDE_TIME_WINDOW/NO_GRANT 弹窗，同意后又原样返回旧授权，
      * 永远补不齐、永远弹窗。现在同意即经 repository.save 改版补齐
      * （version+1、重签名、清时间段、换长期档；已撤销走复活新版），
-     * 之后八项全免弹；想关哪项事后在设置里逐项关。已是全量且验签
+     * 之后十二项全免弹；想关哪项事后在设置里逐项关（关掉的项
+     * 回到逐次确认，其余项继续免弹）。已是全量且验签
      * 通过才直接返回，不无谓改版。
      * 保存失败返回 null 并弹窗告知，本次会话照常开始。
      */
@@ -1688,7 +1693,8 @@ object InteropSessionManager {
             _state.update {
                 it.copy(
                     standingDiag = "授权诊断：已是全功能授权 " +
-                        "v${existing.version} · 已开 8/8 项 · 保存开 · " +
+                        "v${existing.version} · 已开 " +
+                        "${existing.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
                         "验签通过，下次请求免弹",
                 )
             }
@@ -1734,7 +1740,8 @@ object InteropSessionManager {
             it.copy(
                 standingDiag = "授权诊断：" +
                     (if (existing == null) "已开通" else "已补齐") +
-                    "全功能授权 v${grant.version} · 已开 8/8 项 · 保存开 · " +
+                    "全功能授权 v${grant.version} · 已开 " +
+                    "${grant.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
                     if (hit) "自检命中，下次请求免弹" else "自检未命中，请看审计",
             )
         }
@@ -1782,7 +1789,8 @@ object InteropSessionManager {
         } else {
             val problems = grant.validate(requireSignature = true)
             val verified = repository.verify(grant)
-            "本机授权 v${grant.version} · 已开 ${grant.scopes.size}/8 项 · " +
+            "本机授权 v${grant.version} · 已开 ${grant.scopes.size}/" +
+                "${StandingGrant.STANDING_SCOPES.size} 项 · " +
                 "保存${if (grant.saveAllowed) "开" else "关"} · " +
                 when {
                     problems.isNotEmpty() -> "记录不完整"
@@ -1809,7 +1817,7 @@ object InteropSessionManager {
                     StandingAuthorizer.Reason.REVOKED -> "授权已撤销"
                 }
                 "授权诊断：未命中（$reason）· $summary · 对方尾号 $tail · " +
-                    "本次同意将补齐八项全开"
+                    "本次同意将补齐十二项全开"
             }
             null -> "授权诊断：未命中（判定无结果）· $summary · 对方尾号 $tail"
         }
@@ -2271,7 +2279,9 @@ object InteropSessionManager {
                     peer.addScreenVideoTrack(720, 1280, 15)
                     ScreenShareRuntime.frameSink = peer
                     ScreenShareRuntime.onSharingStateChanged = { sharing, _, reason ->
-                        if (!sharing) {
+                        // 身份守卫：旧会话的迟到停止回调不得误杀新会话
+                        // （回调是全局单槽，旧闭包捕获旧 session）。
+                        if (!sharing && sessions[session.key] === session) {
                             managerScope.launch { stopSharing(session, reason ?: "屏幕共享已停止") }
                         }
                     }
@@ -2414,6 +2424,39 @@ object InteropSessionManager {
             return
         }
         cameraControllers[session.key] = controller
+        // 服务运行中死亡（被系统杀/权限收回）回调停会话；启动期
+        // 失败由下方就绪闩处理，started 前不重复停。身份守卫防
+        // 旧会话迟到回调误杀新会话（全局单槽回调）。
+        CameraShareRuntime.onSharingStateChanged = { sharing, _, reason ->
+            if (!sharing && session.started && sessions[session.key] === session) {
+                managerScope.launch {
+                    notice("摄像头共享已停止：${reason ?: "服务被系统停止"}（已通知对方）")
+                    runCatching {
+                        sendSessionError(session, "对方摄像头共享已停止：${reason ?: "服务被系统停止"}")
+                    }
+                    stopSharing(session, reason ?: "摄像头服务停止")
+                }
+            }
+        }
+        // 等 camera 前台服务真正进入再开 Camera2：服务异步启动，
+        // 立刻 startCapture 时 Android 14+ 常设授权/后台下摄像头
+        // while-in-use 资格未就绪，打开被拒甚至 native 崩。
+        // 麦克风此前已加就绪闩，摄像头漏了——本次补齐同规矩。
+        // 捕获闩实例再 await，防新会话 reset 后等错闩。
+        val cameraLatch = CameraShareRuntime.foregroundLatch
+        val cameraForegroundReady = withTimeoutOrNull(5_000) {
+            cameraLatch?.await()
+        } ?: false
+        if (!cameraForegroundReady) {
+            val reason = "摄像头共享启动被系统拒绝" +
+                "（请保持应用在前台、确认摄像头权限已允许后重新请求）"
+            CrashLog.note("摄像头前台服务未就绪，未开 Camera2")
+            diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
+            notice("$reason（已通知对方）")
+            runCatching { sendSessionError(session, "对方$reason") }
+            stopSharing(session, "摄像头前台服务未就绪")
+            return
+        }
         runCatching {
             val peer = ensureWebRtcPeer(session)
             peer.addCameraVideoTrack(facing, 720, 1280, 24)
@@ -2466,11 +2509,24 @@ object InteropSessionManager {
             return
         }
         micControllers[session.key] = controller
+        // 服务运行中死亡回调停会话（同摄像头，启动期失败走就绪闩）。
+        MicShareRuntime.onSharingStateChanged = { sharing, _, reason ->
+            if (!sharing && session.started && sessions[session.key] === session) {
+                managerScope.launch {
+                    notice("麦克风共享已停止：${reason ?: "服务被系统停止"}（已通知对方）")
+                    runCatching {
+                        sendSessionError(session, "对方麦克风共享已停止：${reason ?: "服务被系统停止"}")
+                    }
+                    stopSharing(session, reason ?: "麦克风服务停止")
+                }
+            }
+        }
         // 等 microphone 前台服务真正进入再开轨：服务异步启动，
         // 立刻开轨时 Android 14+ 后台录音被拒，ADM 录音线程
         // 抛错闪退（摄像头 Camera2 走错误回调故不闪退）。
+        val micLatch = MicShareRuntime.foregroundLatch
         val foregroundReady = withTimeoutOrNull(5_000) {
-            MicShareRuntime.foregroundLatch?.await()
+            micLatch?.await()
         } ?: false
         if (!foregroundReady) {
             val reason = "麦克风共享启动被系统拒绝" +
@@ -3006,7 +3062,12 @@ object InteropSessionManager {
                 ensureToken(),
             ).iceServers
         }.getOrDefault(emptyList())
-        val peer = factory.createPeer(
+        // 创建段串行化：ICE 先到、开轨、观看端发起可能并发进这里，
+        // 旧实现无锁双建 Peer，一个泄漏、一个接渲染器、offer 发在
+        // 另一个上，画面永远不通且 native 对象重复释放风险上升。
+        return synchronized(session) {
+            session.webRtcPeer?.let { return@synchronized it }
+            val peer = factory.createPeer(
             iceServers = iceServers,
             listener = object : app.paralino.android.interop.webrtc.ScreenPeer.Listener {
                 override fun onLocalDescription(description: SdpDescription) {
@@ -3107,12 +3168,13 @@ object InteropSessionManager {
                 null
             },
         )
-        session.webRtcPeer = peer
-        // 观看页先就绪暂存的渲染器现在接上（旧实现直接丢弃致黑屏）。
-        session.pendingRemoteSink?.let { sink ->
-            runCatching { peer.remoteVideoSink = sink }
+            session.webRtcPeer = peer
+            // 观看页先就绪暂存的渲染器现在接上（旧实现直接丢弃致黑屏）。
+            session.pendingRemoteSink?.let { sink ->
+                runCatching { peer.remoteVideoSink = sink }
+            }
+            peer
         }
-        return peer
     }
 
     private suspend fun startWebRtcAsViewer(session: Session) {
@@ -4553,17 +4615,32 @@ object InteropSessionManager {
         runCatching { stopLocationUpdates(session) }
         when (session.scope) {
             ConsentScope.SCREEN_LIVE, ConsentScope.SCREEN_CAPTURE -> {
-                runCatching { ScreenShareService.stop(context()) }
+                // 只停自己这条会话的服务：旧会话异步收尾时若新会话
+                // 已接管 frameSink，无条件 stopService 会把新共享杀掉。
+                if (ScreenShareRuntime.frameSink === session.webRtcPeer ||
+                    sessions[session.key] === session
+                ) {
+                    runCatching { ScreenShareService.stop(context()) }
+                }
                 if (ScreenShareRuntime.frameSink === session.webRtcPeer) {
                     ScreenShareRuntime.frameSink = null
                 }
             }
             ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK ->
                 runCatching {
-                    cameraControllers.remove(session.key)?.stop(reason)
+                    // 身份守卫同屏幕：同 key 已是新会话时不误停新控制器。
+                    val owner = sessions[session.key]
+                    if (owner == null || owner === session) {
+                        cameraControllers.remove(session.key)?.stop(reason)
+                    }
                 }
             ConsentScope.MIC_LIVE ->
-                runCatching { micControllers.remove(session.key)?.stop(reason) }
+                runCatching {
+                    val owner = sessions[session.key]
+                    if (owner == null || owner === session) {
+                        micControllers.remove(session.key)?.stop(reason)
+                    }
+                }
             else -> Unit
         }
         runCatching { session.webRtcPeer?.close() }

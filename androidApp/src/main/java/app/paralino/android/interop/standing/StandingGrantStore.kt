@@ -2,6 +2,8 @@ package app.paralino.android.interop.standing
 
 import java.io.File
 import java.io.FileOutputStream
+import java.io.RandomAccessFile
+import java.util.UUID
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.decodeFromString
 import kotlinx.serialization.encodeToString
@@ -118,8 +120,15 @@ abstract class AbstractStandingGrantStore(
     /** 子类实现：读回全部记录。文件不存在返回空列表；损坏抛异常（见 File 实现的 fail-closed 处理）。 */
     protected abstract fun loadAll(): List<StandingGrant>
 
-    /** 子类实现：全量原子落盘。抛异常表示未落盘，调用方回滚内存。 */
-    protected abstract fun persistAll(grants: List<StandingGrant>)
+    /**
+     * 子类实现：全量原子落盘。抛异常表示未落盘，调用方回滚内存。
+     * [ownerAuthoritative] 为 true 时（主人本机写入）允许隔离损坏的
+     * 旧文件后重写；镜像写入不允许（防外部副本抹掉墓碑防回放）。
+     */
+    protected abstract fun persistAll(
+        grants: List<StandingGrant>,
+        ownerAuthoritative: Boolean,
+    )
 
     @Synchronized
     private fun ensureLoaded() {
@@ -139,71 +148,78 @@ abstract class AbstractStandingGrantStore(
         }
     }
 
-    @Synchronized
-    override fun get(ownerDeviceId: String, granteeDeviceId: String): StandingGrant? {
-        ensureLoaded()
-        return records[ownerDeviceId to granteeDeviceId]
-    }
-
-    @Synchronized
-    override fun listIssuedBy(ownerDeviceId: String): List<StandingGrant> {
-        ensureLoaded()
-        return records.values.filter { it.ownerDeviceId == ownerDeviceId }
-    }
-
-    @Synchronized
-    override fun listGrantedTo(granteeDeviceId: String): List<StandingGrant> {
-        ensureLoaded()
-        return records.values.filter { it.granteeDeviceId == granteeDeviceId }
-    }
-
-    @Synchronized
-    override fun putLocalAuthoritative(grant: StandingGrant): StandingPutResult {
-        if (grant.ownerDeviceId != localDeviceId) {
-            return StandingPutResult.RejectedNotOwner(
-                "authoritative write requires owner == local device",
-            )
+    // 进程级全局锁：仓储/判定侧/界面各建一份 store 实例，旧代码
+    // @Synchronized 只锁单实例，并发保存会互相覆盖全量文件、版本
+    // 冲突被拒（「未保存成功」根因之一）。所有实例共用 GLOBAL_LOCK；
+    // synchronized 可重入，revokeLocal 内调用 get/put 不死锁。
+    override fun get(ownerDeviceId: String, granteeDeviceId: String): StandingGrant? =
+        synchronized(GLOBAL_LOCK) {
+            ensureLoaded()
+            records[ownerDeviceId to granteeDeviceId]
         }
-        return putInternal(grant)
-    }
 
-    @Synchronized
-    override fun putVerifiedMirror(grant: StandingGrant): StandingPutResult {
-        if (grant.ownerDeviceId == localDeviceId) {
-            return StandingPutResult.RejectedNotOwner(
-                "mirror must not overwrite local authoritative record",
-            )
+    override fun listIssuedBy(ownerDeviceId: String): List<StandingGrant> =
+        synchronized(GLOBAL_LOCK) {
+            ensureLoaded()
+            records.values.filter { it.ownerDeviceId == ownerDeviceId }
         }
-        if (grant.granteeDeviceId != localDeviceId) {
-            return StandingPutResult.RejectedNotOwner(
-                "mirror grant is not addressed to local device",
-            )
-        }
-        return putInternal(grant)
-    }
 
-    @Synchronized
+    override fun listGrantedTo(granteeDeviceId: String): List<StandingGrant> =
+        synchronized(GLOBAL_LOCK) {
+            ensureLoaded()
+            records.values.filter { it.granteeDeviceId == granteeDeviceId }
+        }
+
+    override fun putLocalAuthoritative(grant: StandingGrant): StandingPutResult =
+        synchronized(GLOBAL_LOCK) {
+            if (grant.ownerDeviceId != localDeviceId) {
+                return@synchronized StandingPutResult.RejectedNotOwner(
+                    "authoritative write requires owner == local device",
+                )
+            }
+            putInternal(grant, ownerAuthoritative = true)
+        }
+
+    override fun putVerifiedMirror(grant: StandingGrant): StandingPutResult =
+        synchronized(GLOBAL_LOCK) {
+            if (grant.ownerDeviceId == localDeviceId) {
+                return@synchronized StandingPutResult.RejectedNotOwner(
+                    "mirror must not overwrite local authoritative record",
+                )
+            }
+            if (grant.granteeDeviceId != localDeviceId) {
+                return@synchronized StandingPutResult.RejectedNotOwner(
+                    "mirror grant is not addressed to local device",
+                )
+            }
+            putInternal(grant, ownerAuthoritative = false)
+        }
+
     override fun revokeLocal(
         ownerDeviceId: String,
         granteeDeviceId: String,
         now: Long,
         signer: (StandingGrant) -> String,
-    ): StandingGrant? {
+    ): StandingGrant? = synchronized(GLOBAL_LOCK) {
         check(ownerDeviceId == localDeviceId) {
             "only the owner device can revoke its standing grant"
         }
-        val current = get(ownerDeviceId, granteeDeviceId) ?: return null
-        if (current.revoked) return null
+        val current = get(ownerDeviceId, granteeDeviceId)
+            ?: return@synchronized null
+        if (current.revoked) return@synchronized null
         val draft = current.revokedDraft(now)
         val signed = draft.copy(signatureBase64 = signer(draft))
-        return when (val result = putLocalAuthoritative(signed)) {
+        when (val result = putLocalAuthoritative(signed)) {
             is StandingPutResult.Accepted -> result.grant
             else -> throw IllegalStateException("revocation write rejected: $result")
         }
     }
 
     /** 结构校验 → 版本/ID 防回放 → 落盘 → 更新内存。落盘失败抛异常且内存不变。 */
-    private fun putInternal(grant: StandingGrant): StandingPutResult {
+    private fun putInternal(
+        grant: StandingGrant,
+        ownerAuthoritative: Boolean,
+    ): StandingPutResult {
         ensureLoaded()
         // 规范化 scopes 顺序，保证落盘 JSON 稳定（签名 canonical 不受集合顺序影响）。
         val normalized = grant.copy(scopes = grant.scopes.sortedBy { it.ordinal }.toSet())
@@ -228,10 +244,15 @@ abstract class AbstractStandingGrantStore(
         next[key] = normalized
         // 先落盘后换内存：persistAll 抛异常时内存仍是旧状态，
         // 判定层不会看到「以为已撤销/已修改、实际没落盘」的假状态。
-        persistAll(next.values.toList())
+        persistAll(next.values.toList(), ownerAuthoritative)
         records.clear()
         records.putAll(next)
         return StandingPutResult.Accepted(normalized)
+    }
+
+    companion object {
+        /** 进程级全局锁，所有 store 实例共用（见 get 上方说明）。 */
+        val GLOBAL_LOCK = Any()
     }
 }
 
@@ -241,7 +262,10 @@ class InMemoryStandingGrantStore(localDeviceId: String) :
 
     override fun loadAll(): List<StandingGrant> = emptyList()
 
-    override fun persistAll(grants: List<StandingGrant>) {
+    override fun persistAll(
+        grants: List<StandingGrant>,
+        ownerAuthoritative: Boolean,
+    ) {
         // 无持久化；内存索引由基类维护。
     }
 }
@@ -255,8 +279,8 @@ class InMemoryStandingGrantStore(localDeviceId: String) :
  * 新设备须由主人重新设置）。记录量为「配对设备数」量级，全量写无性能问题。
  *
  * 损坏处理（fail-closed）：文件损坏时读按无记录处理（判定层回到弹确认窗，
- * 绝不自动执行），写时 persistAll 先校验现有文件可读、不可读则抛异常拒绝
- * 覆盖，避免把墓碑与防回放依据一并抹掉；主人需在设置页手动重置（接入层 UI）。
+ * 绝不自动执行）；镜像写入拒绝覆盖保现场，主人本机权威写入把损坏文件
+ * 隔离改名（.corrupt-<时间>）留证后重写，主人重新开通即可恢复，不再死锁。
  */
 class FileStandingGrantStore(
     localDeviceId: String,
@@ -284,18 +308,38 @@ class FileStandingGrantStore(
         return json.decodeFromString<StandingGrantFile>(text).grants
     }
 
-    override fun persistAll(grants: List<StandingGrant>) {
-        // 现有文件损坏时拒绝覆盖（见类注释）：先试读，读不出就抛错保现场。
+    override fun persistAll(
+        grants: List<StandingGrant>,
+        ownerAuthoritative: Boolean,
+    ) {
+        // 现有文件损坏：镜像写入拒绝覆盖保现场；主人本机权威写入则
+        // 把损坏文件隔离改名留证后重写——旧实现一律拒绝，主人再怎么
+        // 点开通都保存不了（「未保存成功」死锁根因）。隔离只发生在
+        // 主人本机操作，外部镜像无权抹掉墓碑。
         if (file.exists() && file.length() > 0) {
-            runCatching { loadAll() }.getOrElse {
-                throw IllegalStateException(
-                    "standing grant store file corrupted; refusing to overwrite: ${file.name}",
-                    it,
+            runCatching { loadAll() }.getOrElse { error ->
+                if (!ownerAuthoritative) {
+                    throw IllegalStateException(
+                        "standing grant store file corrupted; " +
+                            "refusing to overwrite: ${file.name}",
+                        error,
+                    )
+                }
+                val quarantine = File(
+                    file.parentFile,
+                    file.name + ".corrupt-" + System.currentTimeMillis(),
                 )
+                check(file.renameTo(quarantine)) {
+                    "长期授权文件损坏且隔离失败，请重启应用后再试"
+                }
             }
         }
         file.parentFile?.mkdirs()
-        val tmpFile = File(file.parentFile, file.name + ".tmp")
+        // 唯一 tmp 名：并发/残留 tmp 不互相踩踏。
+        val tmpFile = File(
+            file.parentFile,
+            file.name + "." + UUID.randomUUID() + ".tmp",
+        )
         val text = json.encodeToString(
             StandingGrantFile(grants = grants.sortedBy { it.grantId }),
         )
@@ -308,6 +352,12 @@ class FileStandingGrantStore(
             // 个别文件系统 rename 不能覆盖已存在目标：删目标再 rename（仍同目录）。
             file.delete()
             check(tmpFile.renameTo(file)) { "standing grant store write failed" }
+        }
+        // fsync 父目录，保证 rename 本身落盘（进程被杀/断电不丢授权）。
+        runCatching {
+            file.parentFile?.let { dir ->
+                RandomAccessFile(dir, "r").use { it.fd.sync() }
+            }
         }
     }
 }

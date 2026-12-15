@@ -48,6 +48,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.viewinterop.AndroidView
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.apps.AppDisplayNames
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.OutgoingPhase
@@ -799,7 +800,7 @@ private fun InteropPanelWithNotices(
                         "已过期 · 点这里重新设置"
                     !verified ->
                         "授权签名验不过（会弹窗）· 对方同意一次自动修复"
-                    else -> "已开 ${grant.scopes.size}/8 项" +
+                    else -> "已开 ${grant.scopes.size}/12 项" +
                         (if (grant.saveAllowed) " · 允许保存" else " · 不允许保存") +
                         " · 验签通过 · 点这里修改或撤销"
                 }
@@ -1037,7 +1038,7 @@ private fun InteropPanelWithNotices(
                 } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
                     "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
                     "知道号码也不能冒充。绑定成功不自动开通互通授权，" +
-                    "在成员页点「长期授权」一次设置八项开关，命中后免频繁点确定。"
+                    "在成员页点「长期授权」一次设置十二项开关，命中后免频繁点确定。"
             },
             accountEntryState = accountEntryState,
             onAccountClick = {
@@ -1267,7 +1268,12 @@ private fun InteropViewerContent(
             val snapshot = ui?.appsSnapshot
             fun item(info: app.paralino.android.interop.apps.AppUsageInfo) =
                 AppUsageItem(
-                    appName = info.appName,
+                    // 观看方二次解析：对方旧包回传包名占位时，
+                    // QQ/微信/抖音仍显示中文名，不以包名为主。
+                    appName = AppDisplayNames.resolve(
+                        info.packageName,
+                        sentAppName = info.appName,
+                    ),
                     packageName = info.packageName,
                     lastUsedText = if (info.isCurrentForeground) {
                         "正在使用"
@@ -1411,6 +1417,12 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
     if (scope == null) return
     val context = LocalContext.current
     val renderer = remember(memberDeviceId, scope) {
+        // 渲染器 init 是 native 危险点：先落面包屑，闪退后崩溃
+        // 日志能指出死在观看端渲染初始化。EGL 上下文与解码器
+        // 共用；为 null 时工厂已降软件解码，渲染器自建上下文
+        // 接 I420 帧，不拿硬件纹理硬上。
+        app.paralino.android.interop.crash.CrashLog
+            .breadcrumb("观看端渲染器初始化")
         runCatching {
             org.webrtc.SurfaceViewRenderer(context).also { view ->
                 view.init(
@@ -1422,6 +1434,13 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
                     view.setMirror(true)
                 }
             }
+        }.onSuccess {
+            app.paralino.android.interop.crash.CrashLog
+                .stageDone("观看端渲染器初始化")
+        }.onFailure { error ->
+            app.paralino.android.interop.crash.CrashLog.note(
+                "观看端渲染器初始化失败：${error.message ?: error.javaClass.simpleName}",
+            )
         }.getOrNull()
     }
     if (renderer == null) {

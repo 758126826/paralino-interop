@@ -18,7 +18,7 @@ import kotlinx.serialization.Serializable
 data class AppUsageInfo(
     /** 包名，例如 com.example.app。 */
     val packageName: String,
-    /** 应用显示名（PackageManager 标签）；取不到时回退为包名。 */
+    /** 应用显示名：QQ/微信/抖音中文映射 > PackageManager 标签 > 包名回退。 */
     val appName: String,
     /** 最后使用时间（epoch 毫秒）；系统无记录时为 0。 */
     val lastTimeUsedMs: Long,

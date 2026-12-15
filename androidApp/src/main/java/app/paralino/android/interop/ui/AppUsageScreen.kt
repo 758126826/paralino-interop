@@ -314,7 +314,8 @@ private fun CurrentAppCard(app: AppUsageItem) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!app.packageName.isNullOrBlank()) {
+            // 包名只作小字辅助；名称回退为包名时不重复显示。
+            if (!app.packageName.isNullOrBlank() && app.packageName != app.appName) {
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.caption.copy(
@@ -354,7 +355,8 @@ private fun RecentAppRow(app: AppUsageItem) {
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
-            if (!app.packageName.isNullOrBlank()) {
+            // 包名只作小字辅助；名称回退为包名时不重复显示。
+            if (!app.packageName.isNullOrBlank() && app.packageName != app.appName) {
                 Text(
                     text = app.packageName,
                     style = MaterialTheme.typography.caption.copy(

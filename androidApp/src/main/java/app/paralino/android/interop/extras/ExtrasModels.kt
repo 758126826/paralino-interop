@@ -6,7 +6,8 @@ import kotlinx.serialization.Serializable
 * 第二十七阶段 F 新增功能的数据模型（设备状态/剪贴板/文件/语音）。
 * 全部走既有互通同意门禁：先 ConsentRequest→对方弹窗同意→
 * ECDH 会话密钥密文回传，双方审计、常驻提示、可随时停止。
-* 新 scope 不进长期授权（standing 仍八项），每次都要对方点同意。
+* 四个 scope 均进长期授权（standing 共十二项）：一次同意后免弹，
+* 设置可逐项关；剪贴板敏感内容打码二次确认不因常设授权免除。
 */
 object ExtrasLimits {
 /** 文件发送上限 10MB：WS 分片回传，超限请改用相册/网盘。 */

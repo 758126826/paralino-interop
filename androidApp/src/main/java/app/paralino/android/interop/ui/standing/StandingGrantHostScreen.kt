@@ -35,7 +35,8 @@ import kotlinx.coroutines.withContext
 /**
  * 长期授权设置宿主（第二十七阶段 B 接线）：成员页/绑定页入口落点。
  *
- * 一次授权八项功能开关 + 保存开关 + 有效期（+ 可选时间段），
+ * 一次授权十二项功能开关 + 保存开关 + 有效期（+ 可选时间段），
+ * 首次默认全开 + 保存开 + 直至撤销，逐项关掉的项回到逐次确认；
  * 点确认即签名落盘本机并同步 relay /standing/；命中后对方请求
  * 免弹直接执行（屏幕/截屏系统弹窗仍每次必弹，表单内已明示）。
  * 已有生效授权时进编辑模式回填现值，底部有一键撤销（二次确认）。
@@ -127,10 +128,43 @@ fun StandingGrantHostScreen(
             override fun onConfirm() {
                 val current = form
                 if (current.isSaving) return
-                // 点了必须有回音：不能开通的原因直接弹窗说清，不静默。
+                // 逐项全关保存 = 撤销长期授权（已有授权时）；从未开通
+                // 则无可撤销，直接说清，不静默。
                 if (current.enabledCount == 0) {
-                    notice = "还没打开任何一项功能。至少打开一项再点开通；" +
-                        "一项都不想开，就点「暂不设置，跳过」。"
+                    if (existing == null || existing?.revoked == true) {
+                        notice = "还没打开任何一项功能，也没有生效中的" +
+                            "长期授权。打开任意一项再点开通，或点跳过。"
+                        return
+                    }
+                    form = current.copy(isSaving = true, errorMessage = null)
+                    scope.launch {
+                        val result = runCatching {
+                            val revoked = withContext(Dispatchers.IO) {
+                                repository.revoke(peerDeviceId)
+                            }
+                            revoked to revoked?.let { repository.sync(it) }
+                        }
+                        result.onSuccess { (revoked, sync) ->
+                            refreshFrom(revoked)
+                            notice = when {
+                                revoked == null ->
+                                    "当前没有生效中的长期授权。"
+                                sync is StandingSyncResult.Failed ->
+                                    "已全部关闭，长期授权已在本机撤销" +
+                                        "并立即生效。" + sync.message
+                                else ->
+                                    "已全部关闭并同步撤销。以后每次请求" +
+                                        "都回到逐次确认弹窗。"
+                            }
+                        }.onFailure { error ->
+                            val reason = error.message
+                                ?: "撤销失败（${error.javaClass.simpleName}）"
+                            form = current.copy(
+                                isSaving = false, errorMessage = reason,
+                            )
+                            notice = "全部关闭失败，授权仍生效：$reason"
+                        }
+                    }
                     return
                 }
                 if (!current.timeWindow.isValid) {
@@ -232,8 +266,9 @@ fun StandingGrantHostScreen(
             StandingSelfCheckCard(
                 statusText = when {
                     existing == null ->
-                        "还没开通。打开下面的功能开关，点「开通常设授权」" +
-                            "即签名保存并同步；时间段不选默认全天。"
+                        "还没开通。默认十二项全开，点「开通常设授权」" +
+                            "即签名保存并同步；不想给的项逐项关掉，" +
+                            "时间段不选默认全天。"
                     existing?.revoked == true ->
                         "已撤销，当前每次请求都弹确认窗。重新打开开关" +
                             "点开通即可再次生效。"
@@ -383,7 +418,11 @@ fun StandingGrantHostScreen(
     }
 }
 
-/** 现行授权 → 表单回填；无记录/已撤销默认全关（不预置任何一项）。 */
+/**
+ * 现行授权 → 表单回填；无记录/已撤销默认十二项全开 + 保存开 +
+ * 直至撤销（一次开通全部，逐项关在表单里改）；已有授权严格按
+ * 现行逐项开关回填，绝不把主人关掉的项默认打开。
+ */
 private fun StandingGrant?.toFormState(peerName: String): StandingGrantFormState {
     val grant = this
     if (grant == null || grant.revoked) {

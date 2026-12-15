@@ -217,7 +217,9 @@ private fun TrackMapScreen(
                 tileFallback.onMapLoaded()
             },
             onMapAttributionExpanded = {},
-            onMapLoadTimeout = { tileFallback.onLoadTimeout() },
+            onMapLoadTimeout = {
+                if (tileFallback.onLoadTimeout()) mapLoaded = true
+            },
             loadAttemptKey = tileFallback.effectiveLayer.name +
                 tileFallback.source.name + reloadNonce + trafficTimestampMs,
         )

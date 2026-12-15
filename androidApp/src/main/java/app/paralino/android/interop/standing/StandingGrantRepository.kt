@@ -30,6 +30,10 @@ import kotlinx.coroutines.withTimeoutOrNull
  *   同步失败不回滚本机授权，但必须如实告诉主人（[StandingSyncResult]），
  *   不得假装已同步。
  * - 只能由主人本机设置 UI 调用；远程命令无任何入口走到这里。
+ * - 保存/撤销全程持进程级锁（读现行版本→签名→落盘→读回验签）：
+ *   界面保存与弹窗同意补齐并发时不再互相版本冲突被拒。
+ * - 身份损坏（私钥丢失/包裹密钥失效）时主人重新保存自动重置身份
+ *   重签新版本一次，不再永远「签名失败、授权没有保存」。
  */
 class StandingGrantRepository(context: Context) {
 
@@ -64,7 +68,7 @@ class StandingGrantRepository(context: Context) {
         runCatching { store().loadAll() }.isSuccess
 
     /**
-     * 保存长期授权：八项开关 + 保存开关 + 有效期 + 可选时间段一次落盘。
+     * 保存长期授权：十二项开关 + 保存开关 + 有效期 + 可选时间段一次落盘。
      * 无记录新建 v1；已有未撤销记录改版 v+1（换档位或已过期时重算到期，
      * 仅改开关沿用原到期）；已撤销记录重新开通沿用同一 grantId、v+1
      * （墓碑防回放不丢）。至少开一项，[scopes] 为空直接抛错不落盘。
@@ -77,6 +81,21 @@ class StandingGrantRepository(context: Context) {
         timeWindow: AllowedTimeWindow?,
         now: Long = System.currentTimeMillis(),
         forceRenew: Boolean = false,
+    ): StandingGrant = synchronized(SAVE_LOCK) {
+        saveLocked(
+            peerDeviceId, scopes, saveAllowed, validity, timeWindow,
+            now, forceRenew,
+        )
+    }
+
+    private fun saveLocked(
+        peerDeviceId: String,
+        scopes: Set<ConsentScope>,
+        saveAllowed: Boolean,
+        validity: StandingValidity,
+        timeWindow: AllowedTimeWindow?,
+        now: Long,
+        forceRenew: Boolean,
     ): StandingGrant {
         require(scopes.isNotEmpty()) { "至少打开一项功能，或点「暂不设置，跳过」" }
         require(ConsentScope.VAULT_SAVE !in scopes) { "保存是独立开关，不是功能项" }
@@ -126,17 +145,7 @@ class StandingGrantRepository(context: Context) {
             )
         }
         val signed = draft.copy(
-            signatureBase64 = try {
-                standingIdentity.signBase64(
-                    StandingCanonical.standingGrantBytes(draft),
-                )
-            } catch (error: Exception) {
-                throw IllegalStateException(
-                    "签名这一步失败，授权没有保存："
-                        + (error.message ?: error.javaClass.simpleName),
-                    error,
-                )
-            },
+            signatureBase64 = signWithIdentityRecovery(draft),
         )
         val accepted = when (val result = try {
             store().putLocalAuthoritative(signed)
@@ -173,6 +182,19 @@ class StandingGrantRepository(context: Context) {
     fun revoke(
         peerDeviceId: String,
         now: Long = System.currentTimeMillis(),
+    ): StandingGrant? = synchronized(SAVE_LOCK) {
+        try {
+            revokeLocked(peerDeviceId, now)
+        } catch (error: StandingIdentityCorruptException) {
+            // 身份损坏时撤销也要能落盘：重置身份重签撤销版本一次。
+            standingIdentity.resetIdentity()
+            revokeLocked(peerDeviceId, now)
+        }
+    }
+
+    private fun revokeLocked(
+        peerDeviceId: String,
+        now: Long,
     ): StandingGrant? = store().revokeLocal(
         ownerDeviceId = deviceIdentity.deviceId(),
         granteeDeviceId = peerDeviceId,
@@ -183,11 +205,52 @@ class StandingGrantRepository(context: Context) {
     )
 
     /**
+     * 签名；身份损坏时主人本机重置身份后重签一次（新版本授权以新
+     * 身份为准，旧签名授权随本次改版被取代）。其他签名错误如实抛。
+     */
+    private fun signWithIdentityRecovery(draft: StandingGrant): String =
+        try {
+            standingIdentity.signBase64(
+                StandingCanonical.standingGrantBytes(draft),
+            )
+        } catch (error: StandingIdentityCorruptException) {
+            standingIdentity.resetIdentity()
+            try {
+                standingIdentity.signBase64(
+                    StandingCanonical.standingGrantBytes(draft),
+                )
+            } catch (retryError: Exception) {
+                throw IllegalStateException(
+                    "签名这一步失败，授权没有保存：" +
+                        (retryError.message ?: retryError.javaClass.simpleName),
+                    retryError,
+                )
+            }
+        } catch (error: Exception) {
+            throw IllegalStateException(
+                "签名这一步失败，授权没有保存：" +
+                    (error.message ?: error.javaClass.simpleName),
+                error,
+            )
+        }
+
+    /**
      * 同步到 relay：未撤销走 /standing/verify 登记现行版本，
      * 已撤销走 /standing/revoke 登记撤销（版本防重放）。
      * 本机授权不依赖同步结果；失败返回中文原因供 UI 如实展示。
      */
     suspend fun sync(grant: StandingGrant): StandingSyncResult {
+        // 先本机验签：签名与本机身份对不上时发给 relay 只会得到
+        // SIGNATURE_INVALID，先在本机说清并指引重新开通重签。
+        if (!verify(grant)) {
+            return recordSync(
+                grant,
+                StandingSyncResult.Failed(
+                    "本机签名校验不过，还没同步到服务器；" +
+                        "请重新开通一次长期授权重签后再同步",
+                ),
+            )
+        }
         if (!ServerConfig.isConfigured) {
             return recordSync(
                 grant,
@@ -214,11 +277,14 @@ class StandingGrantRepository(context: Context) {
                 ),
             )
         } catch (error: BillingApiException) {
+            // relay 撤销/冲突用 HTTP 400/409 + code 回复，保留原码说明，
+            // 不再只剩「状态冲突，请刷新后重试」无从排查。
             return recordSync(
                 grant,
                 StandingSyncResult.Failed(
-                    "同步到服务器失败（${error.userMessage}），" +
-                        "长期授权已保存在本机并已生效",
+                    "同步到服务器失败（" +
+                        describeSyncCode(error.serverCode) +
+                        "），长期授权已保存在本机并已生效",
                 ),
             )
         } catch (error: Exception) {
@@ -485,6 +551,9 @@ class StandingGrantRepository(context: Context) {
         const val SYNC_TIMEOUT_MS: Long = 15_000
 
         private const val SYNC_PREFS_NAME = "interop_standing_sync"
+
+        /** 保存/撤销进程级锁（多仓储实例共用，防版本冲突互相覆盖）。 */
+        private val SAVE_LOCK = Any()
     }
 }
 
@@ -511,6 +580,12 @@ private fun describeSyncCode(code: String?): String = when (code) {
     "REVOKED" -> "服务器登记为已撤销（REVOKED），请重新开通"
     "STALE_VERSION" -> "服务器已有更新版本（STALE_VERSION）"
     "RATE_LIMITED" -> "操作太频繁（RATE_LIMITED），稍后再同步"
+    "INVALID_SCOPE" -> "服务器不认这份授权的功能项（INVALID_SCOPE），请更新应用后重新开通"
+    "INVALID_GRANT_ID", "GRANT_ID_CONFLICT" ->
+        "服务器登记的授权编号对不上（$code），请重新开通"
+    "NOT_YET_VALID" -> "授权时间还没到（NOT_YET_VALID），检查手机时间后重新同步"
+    "MISSING_SIGNATURE", "MISSING_OWNER_PUBLIC_KEY" ->
+        "同步缺少签名信息（$code），请重新开通"
     else -> code
 }
 

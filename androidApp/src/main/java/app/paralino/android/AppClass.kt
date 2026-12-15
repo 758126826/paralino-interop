@@ -76,6 +76,9 @@ class AppClass : CoreAppClass(), ICoroutineScopeProvider, DefaultLifecycleObserv
     }
 
     private fun init() {
+        // 崩溃日志落盘最先装（Sentry 之前）：Java 异常写堆栈、
+        // native 闪退下次启动读系统退出记录，界面可看（CrashLog）。
+        app.paralino.android.interop.crash.CrashLog.install(this)
         // 首次启动默认简体中文（无设置记录时）；须在 UI 创建前应用
         AppLanguageManager.applyDefaultIfNeeded(this)
         instance = this

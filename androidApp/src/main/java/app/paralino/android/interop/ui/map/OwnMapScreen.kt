@@ -549,7 +549,8 @@ fun OwnMapScreen(
             },
             onMapAttributionExpanded = {},
             onMapLoadTimeout = {
-                tileFallback.onLoadTimeout()
+                // 探活已通只是 Idle 没等到：按已加载处理，不误报。
+                if (tileFallback.onLoadTimeout()) mapLoaded = true
             },
             loadAttemptKey = tileFallback.effectiveLayer.name +
                 tileFallback.source.name + reloadNonce + trafficTimestampMs,

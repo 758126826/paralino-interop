@@ -1,0 +1,57 @@
+package app.paralino.android.ui.map.maplibre
+
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class MapTileProbeTest {
+
+    @Test fun probeVerifiedStandardTimeoutIsNotFailure() {
+        // 2026-12-15 真机误报：标准图已显示、当前源探活已通，
+        // 只是 Idle 10 秒没等到，不得切源或报「还没加载出来」。
+        val state = MapTileFallbackState()
+        state.effectiveLayer = MapLayer.STANDARD
+        state.source = TileSource.PRIMARY
+        state.markProbeVerified(MapLayer.STANDARD, TileSource.PRIMARY)
+
+        val treatedAsLoaded = state.onLoadTimeout()
+
+        assertTrue(treatedAsLoaded)
+        assertFalse(state.failed)
+        assertEquals(MapLayer.STANDARD, state.effectiveLayer)
+        assertEquals(TileSource.PRIMARY, state.source)
+        assertNull(state.statusText)
+        assertNull(state.failureReason)
+    }
+
+    @Test fun unverifiedStandardTimeoutStillFallsBack() {
+        // 没探通过时超时链照旧：主源超时切备用源，不直接报失败。
+        val state = MapTileFallbackState()
+        state.effectiveLayer = MapLayer.STANDARD
+        state.source = TileSource.PRIMARY
+
+        val treatedAsLoaded = state.onLoadTimeout()
+
+        assertFalse(treatedAsLoaded)
+        assertFalse(state.failed)
+        assertEquals(TileSource.BACKUP, state.source)
+    }
+
+    @Test fun lateIdleClearsFailure() {
+        // 探活/超时先置失败、地图随后 Idle 显示：失败卡必须撤掉，
+        // 不能压在已显示的地图上。
+        val state = MapTileFallbackState()
+        state.effectiveLayer = MapLayer.STANDARD
+        state.source = TileSource.BACKUP
+        state.onLoadTimeout()
+        assertTrue(state.failed)
+
+        state.onMapLoaded()
+
+        assertFalse(state.failed)
+        assertNull(state.failureReason)
+        assertNull(state.statusText)
+    }
+}

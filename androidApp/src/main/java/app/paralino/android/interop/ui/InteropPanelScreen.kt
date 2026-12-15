@@ -485,13 +485,8 @@ fun InteropPanelScreen(
 ) {
     val byFeature = statuses.associateBy { it.feature }
     val ordered = InteropFeature.entries.map { byFeature[it] ?: InteropFeatureStatus(it) }
-    // 八项常设功能都已授权：不再显示说明大段文字，图标明亮状态即权限状态。
-    val standingFeatures = listOf(
-        InteropFeature.LOCATION, InteropFeature.ALBUM,
-        InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE,
-        InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK,
-        InteropFeature.MIC, InteropFeature.APPS_USAGE,
-    )
+    // 十二项常设功能都已授权：不再显示说明大段文字，图标明亮状态即权限状态。
+    val standingFeatures = InteropFeature.entries
     val allAuthorized = standingFeatures.all { feature ->
         byFeature[feature]?.authorized == true ||
             byFeature[feature]?.state == InteropConsentState.ACTIVE
@@ -623,7 +618,7 @@ fun InteropPanelScreen(
             Spacer(Modifier.height(12.dp))
         }
 
-        // 长期授权入口（第二十七阶段 B）：一次授权八项+保存+有效期，
+        // 长期授权入口（第二十七阶段 B）：一次授权十二项+保存，
         // 命中后免弹直接执行（系统弹窗仍需），随时可撤销。
         if (onStandingClick != null) {
             InteropEntryActionCard(

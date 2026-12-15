@@ -50,7 +50,7 @@ import app.paralino.core.ui.theme.AppTheme
  *   之后不再逐项弹窗（设置里可逐项关闭或撤销）；
  * - 接收：弹窗一句明示「一次同意全部功能+保存，设置可关」，同意/拒绝
  *   同等醒目，拒绝不藏；已有部分/限时/验签不过的旧授权，同意时
- *   一并补齐八项全开（否则未开项每次弹窗）；未命中原因经
+ *   一并补齐十二项全开（否则未开项每次弹窗）；未命中原因经
  *   [IncomingConsentDialogContent.standingDiag] 小字明示；
  * - 安卓系统弹窗仍按系统规则：截屏/屏幕每次会话弹系统确认，摄像头/
  *   麦克风等首次弹系统权限——弹窗里一句小字说明，不假装能免；
@@ -273,8 +273,8 @@ fun RequestConsentBottomSheet(
 
 /**
  * 收到请求的确认弹窗内容（被请求方一侧），文案精简：
- * 一次同意全部功能 + 保存，设置里可逐项关闭或撤销，之后不再逐项弹窗。
- * 已有部分旧授权时同意一并补齐八项。同意/拒绝同等醒目；点弹窗外/返回键按拒绝，
+ * 一次同意全部十二项功能 + 保存，设置里可逐项关闭或撤销，之后不再逐项弹窗。
+ * 已有部分旧授权时同意一并补齐全部。同意/拒绝同等醒目；点弹窗外/返回键按拒绝，
  * 绝不能默认同意。安卓系统弹窗仍按系统规则，一句小字说明。
  *
  * [selectedDuration]/[onDurationChange]/[durationOptions]/[saveAllowed]/
@@ -373,15 +373,10 @@ fun IncomingConsentDialogContent(
                 textAlign = TextAlign.Center,
             )
         }
-        if (feature in setOf(
-                InteropFeature.DEVICE_STATUS, InteropFeature.CLIPBOARD,
-                InteropFeature.FILE_SEND, InteropFeature.VOICE_MESSAGE,
-            )
-        ) {
+        if (feature == InteropFeature.CLIPBOARD) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "设备状态/剪贴板/文件/语音不进长期授权，每次仍需确认；" +
-                    "其余八项同意后免弹。",
+                text = "剪贴板含验证码/卡号等敏感内容时仍会打码二次确认。",
                 style = MaterialTheme.typography.caption.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),

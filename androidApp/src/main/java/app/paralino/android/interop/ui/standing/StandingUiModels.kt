@@ -53,7 +53,7 @@ import java.util.Locale
  * 常设授权 UI 侧模型与回调接口（第四阶段追加 F 组）。
  *
  * 文案铁律（所有页面必须明示，不得弱化）：
- * - 常设授权是「一次同意、长期有效、随时可撤销」；
+ * - 常设授权是「一次同意全部功能、长期有效、设置逐项关、随时可撤销」；
  * - 系统硬弹窗无法免除：屏幕共享 / 截屏每次系统弹窗必弹（安卓规则），
  *   摄像头 / 麦克风 / 相册 / 定位 / 使用情况首次授权后不再弹；
  * - 常设授权只免我方确认窗，不免系统弹窗；
@@ -62,7 +62,7 @@ import java.util.Locale
  *
  * 解耦约定（与核心层并行开发，铁律）：
  * - 本包（interop/ui/standing）不 import 常设授权核心包，也不 import
- *   其它核心包；只复用第二阶段 UI 共用件（[InteropFeature] 八入口、
+ *   其它核心包；只复用第二阶段 UI 共用件（[InteropFeature] 十二入口、
  *   InteropPrimaryButton / InteropSecondaryButton / interopAccentContent /
  *   InteropFeature.iconPainter）、原作者 CoreAppIcons 与 AppColors / AppTheme，
  *   零新增依赖，Material2。
@@ -70,7 +70,7 @@ import java.util.Locale
  *   用户动作经回调接口上报。UI 不签发 / 不校验授权票据、不判定「本次是否
  *   免确认窗」、不发通知、不拉系统权限弹窗——那些都在核心 / 接入层
  *   （对接点见 STANDING_UI_INTEGRATION.md）。
- * - 八功能直接复用 [InteropFeature]：名称 / 说明 / scopeWireName 与互通
+ * - 十二功能直接复用 [InteropFeature]：名称 / 说明 / scopeWireName 与互通
  *   面板、确认弹窗完全一致，避免两处文案漂移；本包只补充常设语义
  *   （系统弹窗提示、自动执行通知文案）。
  *
@@ -95,14 +95,14 @@ enum class StandingSystemDialogKind(
         hint = "每次都会弹系统弹窗（安卓规则，无法免除），你在系统弹窗里点确认后才会开始",
     ),
 
-    /** 摄像头 / 麦克风 / 相册 / 定位 / 使用情况：首次授权后不再弹。 */
+    /** 摄像头 / 麦克风 / 相册 / 定位 / 使用情况等：首次授权后不再弹。 */
     FIRST_TIME_ONLY(
         label = "首次授权后不再弹",
         hint = "首次授权后不再弹系统弹窗，之后按常设授权自动执行，并发通知，你可点击停止",
     ),
 }
 
-/** 八功能的系统弹窗分类。屏幕两项每次必弹，其余首次授权后不再弹。 */
+/** 十二功能的系统弹窗分类。屏幕两项每次必弹，其余首次授权后不再弹。 */
 val InteropFeature.standingSystemDialogKind: StandingSystemDialogKind
     get() = when (this) {
         InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE ->
@@ -110,7 +110,6 @@ val InteropFeature.standingSystemDialogKind: StandingSystemDialogKind
         InteropFeature.LOCATION, InteropFeature.ALBUM,
         InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK,
         InteropFeature.MIC, InteropFeature.APPS_USAGE,
-        // 阶段 F 新功能不进长期授权（每次弹窗同意），此处仅补齐穷举。
         InteropFeature.DEVICE_STATUS, InteropFeature.CLIPBOARD,
         InteropFeature.FILE_SEND, InteropFeature.VOICE_MESSAGE ->
             StandingSystemDialogKind.FIRST_TIME_ONLY
@@ -259,25 +258,32 @@ data class StandingFeatureItem(
     val systemDialogHint: String get() = feature.standingSystemDialogKind.hint
 }
 
-/** 可常设授权的八功能（阶段 F 新功能每次弹窗同意，不进长期授权）。 */
+/** 可常设授权的全部十二功能，与核心 StandingGrant.STANDING_SCOPES 对齐。 */
 val STANDING_FEATURES: List<InteropFeature> = listOf(
     InteropFeature.LOCATION, InteropFeature.ALBUM,
     InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE,
     InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK,
     InteropFeature.MIC, InteropFeature.APPS_USAGE,
+    InteropFeature.DEVICE_STATUS, InteropFeature.CLIPBOARD,
+    InteropFeature.FILE_SEND, InteropFeature.VOICE_MESSAGE,
 )
 
-/** 八功能全关的默认开关表（默认全关不预置）。 */
+/**
+ * 首次设置的默认开关表：十二项全开。一次同意全部、持续有效，
+ * 主人在设置里逐项关掉不想给的项（关掉的项回到逐次确认）。
+ * 已有授权进编辑页时按现行授权回填，不用本默认值覆盖逐项设置。
+ */
 fun defaultStandingFeatureItems(): List<StandingFeatureItem> =
-    STANDING_FEATURES.map { StandingFeatureItem(it, enabled = false) }
+    STANDING_FEATURES.map { StandingFeatureItem(it, enabled = true) }
 
 /**
  * 常设授权表单状态（配对设置与后续编辑共用同一模型）。
  *
  * @param deviceName 对方设备 / 成员显示名，如「妈妈的手机」。
- * @param items 八功能开关，缺失项按关展示（UI 补齐顺序）。
+ * @param items 十二功能开关，缺失项按关展示（UI 补齐顺序）。
  * @param saveAllowed 是否允许对方把自动执行的内容保存到其手机。
- *   与查看开关是两个独立决定，默认关，不得预置为开。
+ *   与查看开关是两个独立决定；首次设置默认开（一次同意全部含保存），
+ *   主人可在设置里单独关。
  * @param validity 有效期三档。
  * @param timeWindow 每日时间段（可选，默认全天）。
  * @param version 当前授权版本（编辑模式展示；保存即递增，见编辑页）。
@@ -288,14 +294,14 @@ fun defaultStandingFeatureItems(): List<StandingFeatureItem> =
 data class StandingGrantFormState(
     val deviceName: String,
     val items: List<StandingFeatureItem> = defaultStandingFeatureItems(),
-    val saveAllowed: Boolean = false,
-    val validity: StandingValidityOption = StandingValidityOption.THIRTY_DAYS,
+    val saveAllowed: Boolean = true,
+    val validity: StandingValidityOption = StandingValidityOption.UNTIL_REVOKED,
     val timeWindow: StandingTimeWindow = StandingTimeWindow(),
     val version: Int? = null,
     val isSaving: Boolean = false,
     val errorMessage: String? = null,
 ) {
-    /** 按枚举序补齐后的八项（接入层少传也不会错位）。 */
+    /** 按 STANDING_FEATURES 序补齐后的十二项（接入层少传也不会错位）。 */
     val orderedItems: List<StandingFeatureItem>
         get() {
             val byFeature = items.associateBy { it.feature }
@@ -309,9 +315,9 @@ data class StandingGrantFormState(
 
     val enabledCount: Int get() = enabledFeatures.size
 
-    /** 确认按钮可用条件：至少开一项 + 时间段合法 + 不在保存中。 */
+    /** 确认按钮可用条件：时间段合法 + 不在保存中（全关保存 = 撤销）。 */
     val canConfirm: Boolean
-        get() = enabledCount > 0 && timeWindow.isValid && !isSaving
+        get() = timeWindow.isValid && !isSaving
 
     /** 一句话摘要，如「已开 3 项 · 30 天 · 全天可自动执行 · 不允许保存」。 */
     val summaryText: String
@@ -407,7 +413,7 @@ object StandingAutoExecNotificationCopy {
     const val BODY = "这是你设置的常设授权在自动执行。点「停止」立即结束本次查看；" +
         "想长期关闭，去设置里撤销常设授权。"
 
-    /** 八功能「正在…」动词短语（不含人名）。 */
+    /** 十二功能「正在…」动词短语（不含人名）。 */
     fun ongoingPhrase(feature: InteropFeature): String = when (feature) {
         InteropFeature.LOCATION -> "正在查看你的位置"
         InteropFeature.ALBUM -> "正在查看你的相册"

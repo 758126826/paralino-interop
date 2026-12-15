@@ -12,7 +12,9 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.notification.CompactShareNotification
+import kotlinx.coroutines.CompletableDeferred
 
 /**
  * 摄像头（可带麦克风）实时共享的前台服务。
@@ -60,6 +62,8 @@ class CameraShareService : Service() {
         try {
             return handleStartCommand(intent)
         } catch (error: Throwable) {
+            CrashLog.note("摄像头共享服务启动失败：${error.message ?: error.javaClass.simpleName}")
+            CameraShareRuntime.signalForeground(false)
             runCatching {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
@@ -126,6 +130,7 @@ class CameraShareService : Service() {
         if (!hasPermission(Manifest.permission.CAMERA) ||
             (includeMicrophone && !hasPermission(Manifest.permission.RECORD_AUDIO))
         ) {
+            CameraShareRuntime.signalForeground(false)
             runCatching {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
@@ -149,10 +154,13 @@ class CameraShareService : Service() {
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_CAMERA / FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
+        CrashLog.breadcrumb("摄像头前台服务进入前台")
         if (!enterForeground(notification)) {
             // 降级提示而不是闪退：多为应用在后台被系统限制 camera 类型
             // 前台服务、或权限刚被收回。回传上层明示并停服务，
             // 上层据此通知发起方并结束会话。
+            CrashLog.note("摄像头前台服务进入前台被系统拒绝")
+            CameraShareRuntime.signalForeground(false)
             runCatching {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
@@ -164,6 +172,13 @@ class CameraShareService : Service() {
             stopSelf()
             return
         }
+        CrashLog.stageDone("摄像头前台服务进入前台")
+        // camera 类型前台已真正进入，上层现在才可开 Camera2 采集。
+        // 旧顺序服务异步启动、上层立刻 startCapture，Android 14+
+        // 常设授权/后台时摄像头 while-in-use 资格未就绪，
+        // Camera2 打开被拒甚至 native 崩（与麦克风同类竞态，
+        // 麦克风已加就绪闩、摄像头此前漏了）。
+        CameraShareRuntime.signalForeground(true)
 
         // 再启动采集。VideoSource 未注入（骨架阶段）时只保持常驻通知与停止路径，
         // 不假装在采集；正式接入由上层经 CameraShareRuntime 注入真实实现与帧接收端。
@@ -184,10 +199,12 @@ class CameraShareService : Service() {
     }
 
     /**
-     * 进入前台三级降级：完整类型 → 仅 camera → 无类型参数。
+     * 进入前台两级降级：完整类型 → 仅 camera，绝不降无类型。
      * API 34+ 类型权限与运行时权限都必须已授予，否则抛
-     * SecurityException；带麦克风时麦克风权限缺失先降为纯摄像头，
-     * 绝不让异常冒泡到主线程闪退。全部失败返回 false 由上层明示。
+     * SecurityException；带麦克风时麦克风权限缺失先降为纯摄像头。
+     * 无类型前台服务在 Android 14+ 不具备摄像头 while-in-use
+     * 资格，上层开 Camera2 后被系统拒绝/崩溃（与麦克风同理），
+     * 类型进入失败就明示失败停服务。低版本无类型参数为系统唯一接法。
      */
     private fun enterForeground(notification: Notification): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) {
@@ -208,10 +225,7 @@ class CameraShareService : Service() {
                 return true
             }
         }
-        return runCatching {
-            @Suppress("DEPRECATION")
-            startForeground(NOTIFICATION_ID, notification)
-        }.isSuccess
+        return false
     }
 
     private fun foregroundServiceTypeMask(): Int {
@@ -228,6 +242,7 @@ class CameraShareService : Service() {
             return
         }
         stopping = true
+        CameraShareRuntime.signalForeground(false)
         runCatching { CameraShareRuntime.videoSource?.stop() }
         runCatching { CameraShareRuntime.frameSink?.onStopped(reason) }
         runCatching {
@@ -241,6 +256,7 @@ class CameraShareService : Service() {
     }
 
     override fun onDestroy() {
+        CameraShareRuntime.signalForeground(false)
         // 兜底释放：无论经哪条路径销毁，都不能让摄像头继续被占用。
         runCatching { CameraShareRuntime.videoSource?.stop() }
         if (!stopping) {
@@ -340,14 +356,19 @@ class CameraShareService : Service() {
             facing: CameraFacing,
             includeMicrophone: Boolean,
         ): Boolean {
+            // 先建就绪闩再发启动：上层 await 它，确认 camera 前台
+            // 服务真正进入后才开 Camera2（防竞态闪退，同麦克风）。
+            CameraShareRuntime.resetForegroundLatch()
             val intent = Intent(context, CameraShareService::class.java)
                 .setAction(ACTION_START)
                 .putExtra(EXTRA_PEER_DEVICE_ID, peerDeviceId)
                 .putExtra(EXTRA_FACING, facing.name)
                 .putExtra(EXTRA_INCLUDE_MICROPHONE, includeMicrophone)
-            return runCatching {
+            val started = runCatching {
                 ContextCompat.startForegroundService(context, intent)
             }.isSuccess
+            if (!started) CameraShareRuntime.signalForeground(false)
+            return started
         }
 
         /** 执行已通过授权校验的朝向切换（见通知切换按钮的说明）。 */
@@ -373,6 +394,24 @@ class CameraShareService : Service() {
  * 正式接入时应改为 Koin 注入，这里用静态持有仅为骨架阶段避免改动现有 DI 文件。
  */
 object CameraShareRuntime {
+    /**
+     * camera 前台服务就绪闩：start() 时重建，服务真正
+     * startForeground 成功后 complete(true)，任一失败路径
+     * complete(false)。上层开 Camera2 前必须 await，
+     * 超时/失败明示并通知对方，绝不在前台服务就绪前开相机。
+     */
+    @Volatile
+    var foregroundLatch: CompletableDeferred<Boolean>? = null
+        private set
+
+    fun resetForegroundLatch() {
+        foregroundLatch = CompletableDeferred()
+    }
+
+    fun signalForeground(ready: Boolean) {
+        runCatching { foregroundLatch?.complete(ready) }
+    }
+
     /** 真实采集实现（org.webrtc Camera2Capturer 或 CameraX，见 VideoSource TODO）。 */
     @Volatile
     var videoSource: VideoSource? = null

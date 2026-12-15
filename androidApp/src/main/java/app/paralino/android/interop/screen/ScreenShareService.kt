@@ -22,6 +22,7 @@ import android.util.DisplayMetrics
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import app.paralino.android.interop.billing.CaptureQuality
+import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.notification.CompactShareNotification
 import app.paralino.android.interop.vault.ScreenshotKeyState
 import java.io.ByteArrayOutputStream
@@ -152,7 +153,11 @@ class ScreenShareService : Service() {
             )
         }
         // 1) 先进入前台（Android 14+ 顺序要求），通知常驻且带停止 Action。
+        // API 29+ 只用 mediaProjection 类型，绝不降无类型：无类型
+        // 前台服务拿不到 MediaProjection 资格，后面 getMediaProjection
+        // 必抛 SecurityException，假装进入前台只会把失败推迟成闪退嫌疑。
         val notification = buildNotification()
+        CrashLog.breadcrumb("屏幕前台服务进入前台")
         val foregroundOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
             runCatching {
                 startForeground(
@@ -160,9 +165,6 @@ class ScreenShareService : Service() {
                     notification,
                     ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION,
                 )
-            }.isSuccess || runCatching {
-                @Suppress("DEPRECATION")
-                startForeground(NOTIFICATION_ID, notification)
             }.isSuccess
         } else {
             runCatching {
@@ -171,6 +173,7 @@ class ScreenShareService : Service() {
             }.isSuccess
         }
         if (!foregroundOk) {
+            CrashLog.note("屏幕前台服务进入前台被系统拒绝")
             val reason = "屏幕共享启动被系统拒绝（请保持应用在前台后重新请求）"
             failSingleShot(IllegalStateException(reason))
             runCatching {
@@ -183,6 +186,7 @@ class ScreenShareService : Service() {
             stopSelf()
             return
         }
+        CrashLog.stageDone("屏幕前台服务进入前台")
 
         // 2) 再取 MediaProjection 并注册回调（系统收回授权时 onStop 会触发）。
         val manager = getSystemService(MediaProjectionManager::class.java)
@@ -249,6 +253,7 @@ class ScreenShareService : Service() {
             }
         }, handler)
 
+        CrashLog.breadcrumb("创建屏幕 VirtualDisplay（${width}x$height）")
         virtualDisplay = runCatching {
             projection.createVirtualDisplay(
                 "interop-screen-share",
@@ -262,6 +267,7 @@ class ScreenShareService : Service() {
             )
         }.getOrNull()
         if (virtualDisplay == null) {
+            CrashLog.note("屏幕 VirtualDisplay 创建失败")
             failSingleShot(
                 IllegalStateException(
                     "屏幕共享画面创建失败（系统授权可能已失效，请重新请求）",
@@ -270,7 +276,16 @@ class ScreenShareService : Service() {
             stopSharing("屏幕共享画面创建失败")
             return
         }
+        CrashLog.stageDone("创建屏幕 VirtualDisplay（${width}x$height）")
 
+        if (!singleShot && ScreenShareRuntime.frameSink == null) {
+            // 实时模式无帧接收端（WebRTC Peer 没建好）：旧实现照常
+            // 报共享中、逐帧静默丢弃，对方永远黑屏还以为在共享。
+            // 明示失败停服务，上层通知对方重新请求。
+            CrashLog.note("实时屏幕无帧接收端，拒绝假装共享")
+            stopSharing("屏幕画面连接未就绪，请停止后重新请求")
+            return
+        }
         if (!singleShot) {
             runCatching {
                 ScreenShareRuntime.onSharingStateChanged?.invoke(true, peerDeviceId, null)

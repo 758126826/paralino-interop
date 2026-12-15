@@ -36,6 +36,12 @@ import kotlinx.coroutines.withTimeoutOrNull
  * 解析失败、SSL 失败、明文被拦截等），页面显示原因加重试按钮。
  * 本轮（当前图层）地图已经 Idle 后探活结果不再切源，避免把好
  * 地图重载掉；切图层是新一轮，重新探活、重新计时。
+ *
+ * Idle 不是「地图已显示」的可靠判据：标准图已正常显示、只是
+ * 标记动画/慢瓦片让 Idle 迟迟不来时，10 秒超时曾误报「地图还
+ * 没加载出来」（2026-12-15 真机）。故当前源探活已通（模板每个
+ * 域名都 2xx）时超时不再切源/报失败；迟到的 Idle 也必须清掉
+ * 已置的失败状态，失败卡不能压在已显示的地图上。
  */
 class MapTileFallbackState internal constructor() {
     var source by mutableStateOf(TileSource.PRIMARY)
@@ -58,6 +64,25 @@ class MapTileFallbackState internal constructor() {
     // 已成功 Idle 的代次；只有本代次已加载才忽略迟到的探活结果。
     private var loadedGeneration = -1
 
+    // 探活已通的图层+源：该源瓦片确能取到，地图能显示，
+    // Idle 超时只是没等到空闲事件，不切源、不报失败。
+    private var probeVerifiedLayer: MapLayer? = null
+    private var probeVerifiedSource: TileSource? = null
+
+    internal fun markProbeVerified(layer: MapLayer, source: TileSource) {
+        probeVerifiedLayer = layer
+        probeVerifiedSource = source
+    }
+
+    internal fun clearProbeVerified() {
+        probeVerifiedLayer = null
+        probeVerifiedSource = null
+    }
+
+    private fun isProbeVerifiedCurrent(): Boolean =
+        probeVerifiedLayer == effectiveLayer &&
+            probeVerifiedSource == source
+
     internal fun isLoadedFor(generation: Int): Boolean =
         loadedGeneration == generation
 
@@ -67,12 +92,29 @@ class MapTileFallbackState internal constructor() {
      * 超时才报失败。Wrapper 只在本轮 10 秒内没等到 Idle 时才
      * 回调，故这里不再用页面 isMapLoaded 拦截——那会让首次
      * 加载成功后所有后续切源的超时都被吞掉。
+     *
+     * @return true 表示当前源探活已通、按已加载处理（页面据此
+     * 置 mapLoaded，相机定位不再干等 Idle）；false 表示已切源
+     * 或已报失败，继续等下一轮。
      */
-    fun onLoadTimeout() {
-        if (failed) return
+    fun onLoadTimeout(): Boolean {
+        if (failed) return false
+        if (isProbeVerifiedCurrent()) {
+            // 当前源探活已通、地图已能显示，只是 Idle 没等到
+            // （标记动画、个别慢瓦片都会推迟 Idle）：不切源、
+            // 不报「还没加载出来」，清掉过程性提示即可。
+            loadedGeneration = generation
+            failureReason = null
+            val text = statusText
+            if (text == null || !text.contains("切换标准图")) {
+                statusText = null
+            }
+            return true
+        }
         val reason = AmapMapStyle.sourceLabel(effectiveLayer, source) +
             "瓦片 10 秒内未加载完成"
         generation += 1
+        clearProbeVerified()
         when {
             source == TileSource.PRIMARY -> {
                 source = TileSource.BACKUP
@@ -92,6 +134,7 @@ class MapTileFallbackState internal constructor() {
                 statusText = "地图还没加载出来：" + reason + "。"
             }
         }
+        return false
     }
 
     /**
@@ -101,6 +144,9 @@ class MapTileFallbackState internal constructor() {
      */
     fun onMapLoaded() {
         loadedGeneration = generation
+        // 迟到的 Idle 说明地图已显示：必须清掉先前探活/超时置的
+        // 失败状态，否则失败卡会压在已显示的地图上误报。
+        failed = false
         failureReason = null
         val text = statusText ?: return
         if (!text.contains("切换标准图")) {
@@ -112,6 +158,8 @@ class MapTileFallbackState internal constructor() {
     fun prepareRetry() {
         generation += 1
         forcePrimaryOnNextProbe = true
+        clearProbeVerified()
+        loadedGeneration = -1
         failed = false
         failureReason = null
         statusText = "正在重新加载地图…"
@@ -132,6 +180,7 @@ fun rememberMapTileFallback(
     LaunchedEffect(requestedLayer, reloadNonce) {
         val generation = ++state.generation
         state.effectiveLayer = requestedLayer
+        state.clearProbeVerified()
         state.failed = false
         if (state.forcePrimaryOnNextProbe) {
             state.source = TileSource.PRIMARY
@@ -153,6 +202,7 @@ fun rememberMapTileFallback(
         if (first == null) {
             if (stale()) return@LaunchedEffect
             state.source = firstSource
+            state.markProbeVerified(requestedLayer, firstSource)
             state.statusText = trafficStatusOrNull(requestedLayer, ::stale)
             return@LaunchedEffect
         }
@@ -164,6 +214,7 @@ fun rememberMapTileFallback(
         if (second == null) {
             if (stale()) return@LaunchedEffect
             state.source = secondSource
+            state.markProbeVerified(requestedLayer, secondSource)
             state.failureReason = first
             state.statusText = first + "，已自动切换" +
                 AmapMapStyle.sourceLabel(requestedLayer, secondSource) + "。"
@@ -180,6 +231,7 @@ fun rememberMapTileFallback(
                     if (stale()) return@LaunchedEffect
                     state.effectiveLayer = MapLayer.STANDARD
                     state.source = candidate
+                    state.markProbeVerified(MapLayer.STANDARD, candidate)
                     state.failureReason = reasons.joinToString("；")
                     state.statusText = "卫星图加载失败（" +
                         reasons.joinToString("；") + "），已自动切换标准图。"
@@ -190,6 +242,8 @@ fun rememberMapTileFallback(
             }
         }
 
+        // 置失败前再确认本轮没已加载：地图已显示时绝不误报。
+        if (stale()) return@LaunchedEffect
         state.failed = true
         state.failureReason = reasons.joinToString("；")
         state.statusText = "地图还没加载出来：" + state.failureReason + "。"

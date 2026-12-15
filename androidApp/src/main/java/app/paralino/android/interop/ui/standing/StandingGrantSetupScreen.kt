@@ -57,10 +57,10 @@ import app.paralino.core.ui.theme.AppTheme
  * - 底部再次明示随时撤销入口（设置 → 常设授权管理，一键撤销）。
  *
  * 交互规则：
- * - 八功能逐项开关，默认全关，不预置；保存开关默认关、独立决定；
+ * - 十二功能逐项开关，首次默认全开；保存开关默认开、可单独关；
  * - 有效期三档单选；时间段可选（默认全天），起止时刻由接入层拉
  *   系统时间选择器回填；
- * - 确认按钮需至少开一项（且时间段合法）才可用；不想开通必须点
+ * - 确认按钮时间段合法即可用，全关保存 = 撤销；不想开通必须点
  *   「暂不设置，跳过」明确跳过，不做默认开通、不做静默跳过。
  *
  * 无状态：[state] 由接入层传入，变更经 [callbacks] 上报后回填。
@@ -180,7 +180,7 @@ internal fun StandingGrantForm(
             Spacer(Modifier.height(14.dp))
         }
 
-        // 八功能逐项开关
+        // 十二功能逐项开关
         StandingSectionCard(
             icon = CoreAppIcons.ShieldLock.asPainterResource(),
             title = "允许自动执行的功能",
@@ -357,9 +357,10 @@ internal fun StandingGrantForm(
         if (state.enabledCount == 0) {
             Text(
                 text = if (isEdit) {
-                    "至少保留一项才能保存；想全部关闭，请到管理页一键撤销。"
+                    "已全部关闭：点「保存修改」即撤销长期授权，" +
+                        "以后每次请求都逐次确认。"
                 } else {
-                    "至少打开一项才能开通；一项都不想开，就点「暂不设置，跳过」。"
+                    "已全部关闭：一项都不想开，就点「暂不设置，跳过」。"
                 },
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,

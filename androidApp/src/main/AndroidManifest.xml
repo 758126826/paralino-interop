@@ -85,6 +85,17 @@
          时回退高德网页/系统地图选择。 -->
     <queries>
         <package android:name="com.autonavi.minimap" />
+        <!-- 应用情况显示名：Android 11+ 包可见性下，声明后
+             PackageManager 才能取到 QQ/微信/抖音及带桌面图标
+             应用的 label 显示名称（中文映射优先，见
+             AppDisplayNames）；不申请 QUERY_ALL_PACKAGES。 -->
+        <package android:name="com.tencent.mobileqq" />
+        <package android:name="com.tencent.mm" />
+        <package android:name="com.ss.android.ugc.aweme" />
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
         <intent>
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="androidamap" />

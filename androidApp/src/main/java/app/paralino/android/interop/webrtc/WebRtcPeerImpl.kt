@@ -8,6 +8,7 @@ import android.graphics.Rect
 import android.graphics.YuvImage
 import android.media.Image
 import app.paralino.android.interop.camera.CameraFacing
+import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.masking.MaskSource
 import app.paralino.android.interop.screen.LiveFrameMaskingHook
 import app.paralino.android.interop.screen.ScreenShareRuntime
@@ -52,6 +53,8 @@ import org.webrtc.VideoSink
 import org.webrtc.VideoSource
 import org.webrtc.VideoTrack
 import org.webrtc.RtpSender
+import org.webrtc.SoftwareVideoDecoderFactory
+import org.webrtc.SoftwareVideoEncoderFactory
 import org.webrtc.audio.JavaAudioDeviceModule
 
 /**
@@ -111,22 +114,55 @@ class WebRtcPeerConnectionFactory(
         // 顺序铁律：先 initialize() 加载 native 库，再建 ADM/Egl/Factory。
         // 旧实现把 ADM 放在属性初始化里、initialize() 在 init 块，
         // ADM 的 native 构造跑在库加载之前，是双端同意瞬间闪退的首要嫌疑。
+        // 每步先落面包屑：native 崩溃带走进程时，崩溃日志能指出死在哪一步。
+        CrashLog.breadcrumb("WebRTC 工厂初始化（加载 native 库）")
         ensureInitialized(appContext)
+        CrashLog.stageDone("WebRTC 工厂初始化（加载 native 库）")
+        CrashLog.breadcrumb("创建 EGL 上下文")
         eglBase = runCatching { EglBase.create() }.getOrNull()
+        if (eglBase == null) {
+            // EGL 建不出来绝不能让硬件编解码工厂拿 null 上下文硬上：
+            // 解码纹理/摄像头纹理在不存在的上下文里用，轻则黑屏重则
+            // native 崩溃。降级纯软件编解码（I420 帧），慢但不闪退。
+            CrashLog.note("EGL 上下文创建失败，已降级软件编解码（画面可能较慢）")
+        }
+        CrashLog.stageDone("创建 EGL 上下文")
+        CrashLog.breadcrumb("创建音频模块 ADM（麦克风/扬声器）")
         audioDeviceModule = createAudioDeviceModule(appContext) { message ->
+            CrashLog.note("音频模块报错：$message")
             runCatching { onAudioError?.invoke(message) }
         }
+        CrashLog.stageDone("创建音频模块 ADM（麦克风/扬声器）")
+        if (audioDeviceModule == null) {
+            // ADM 建不出来时旧实现让 Factory 用默认音频模块降级，
+            // 但默认模块带默认抛错回调，麦克风一开就在录音线程
+            // 抛 RuntimeException 闪退（runCatching 兜不住）。
+            // 改为整厂中文失败：不闪退，界面明示，重启可重试。
+            runCatching { eglBase?.release() }
+            CrashLog.note("音频模块 ADM 创建失败，WebRTC 工厂拒绝启动（防默认回调闪退）")
+            throw IllegalStateException(
+                "声音组件初始化失败，摄像头/屏幕/麦克风暂时不能用" +
+                    "（请重启应用后重试，仍失败请看「崩溃日志」）",
+            )
+        }
         factory = try {
+            CrashLog.breadcrumb("创建 PeerConnectionFactory")
             PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(
-                    DefaultVideoEncoderFactory(eglBase?.eglBaseContext, true, true),
+                    if (eglBase != null) {
+                        DefaultVideoEncoderFactory(eglBase.eglBaseContext, true, true)
+                    } else {
+                        SoftwareVideoEncoderFactory()
+                    },
                 )
                 .setVideoDecoderFactory(
-                    DefaultVideoDecoderFactory(eglBase?.eglBaseContext),
+                    if (eglBase != null) {
+                        DefaultVideoDecoderFactory(eglBase.eglBaseContext)
+                    } else {
+                        SoftwareVideoDecoderFactory()
+                    },
                 )
-                .apply {
-                    audioDeviceModule?.let { setAudioDeviceModule(it) }
-                }
+                .setAudioDeviceModule(audioDeviceModule)
                 .createPeerConnectionFactory()
                 ?: throw IllegalStateException("PeerConnectionFactory 创建返回空")
         } catch (error: Throwable) {
@@ -140,6 +176,7 @@ class WebRtcPeerConnectionFactory(
                 error,
             )
         }
+        CrashLog.stageDone("创建 PeerConnectionFactory")
     }
 
     override fun createScreenPeer(
@@ -222,9 +259,8 @@ class WebRtcPeerConnectionFactory(
          *   强开硬件 AEC/NS 时 native 构造/录音启动直接崩，
          *   改用 WebRTC 软件处理（addMicrophoneTrack 的
          *   googEchoCancellation 等约束），效果够用且稳。
-         * - 整模块建不出来返回 null，Factory 用默认音频模块
-         *   降级，不拖垮视频会话（默认模块同样带默认抛错
-         *   回调，故仅作最后降级并在注释明示风险）。
+         * - 整模块建不出来返回 null，由工厂整厂中文失败，
+         *   绝不降级默认音频模块（默认抛错回调必闪退）。
          */
         private fun createAudioDeviceModule(
             context: Context,
@@ -382,6 +418,22 @@ class WebRtcScreenPeer internal constructor(
         runCatching { listener.onError(IllegalStateException(message)) }
     }
 
+    @Volatile
+    private var lastFrameErrorAtMs: Long = 0L
+
+    /**
+     * 逐帧错误节流：帧格式/打码持续失败时旧实现每帧 reportError，
+     * 上层每帧弹窗+回传对方，界面被错误刷爆、信令被打满。
+     * 5 秒至多报一次，首报带原因，足够明示又不刷屏。
+     */
+    private fun reportFrameError(message: String) {
+        val now = System.currentTimeMillis()
+        if (now - lastFrameErrorAtMs < 5_000L) return
+        lastFrameErrorAtMs = now
+        CrashLog.note(message)
+        reportError(message)
+    }
+
     private val dataChannelObserver: DataChannel.Observer by lazy {
         object : DataChannel.Observer {
             override fun onBufferedAmountChange(previousAmount: Long) = Unit
@@ -500,9 +552,11 @@ class WebRtcScreenPeer internal constructor(
             }
             // 不设置任何关闭 DTLS-SRTP 的选项：媒体加密为 WebRTC 默认行为。
         }
+        CrashLog.breadcrumb("创建 PeerConnection")
         peerConnection = runCatching {
             factory.createPeerConnection(rtcConfig, observer)
         }.getOrNull() ?: throw IllegalStateException("PeerConnection 创建失败（设备可能不支持）")
+        CrashLog.stageDone("创建 PeerConnection")
         // 文件分片 DataChannel：可靠有序；建不出来只降级文件通道，
         // 不拖垮摄像头/屏幕/麦克风媒体会话。
         dataChannel = runCatching {
@@ -523,6 +577,7 @@ class WebRtcScreenPeer internal constructor(
         synchronized(lock) {
             if (closed.get()) throw IllegalStateException("会话已结束，无法添加屏幕画面")
             if (videoTrack != null) return
+            CrashLog.breadcrumb("添加屏幕视频轨")
             try {
                 // isScreencast=true：编码器按屏幕内容优化（保文字清晰优先于帧率）。
                 val source = factory.createVideoSource(true)
@@ -534,6 +589,7 @@ class WebRtcScreenPeer internal constructor(
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("屏幕视频轨加入会话失败")
                 hasLocalTrack = true
+                CrashLog.stageDone("添加屏幕视频轨")
             } catch (error: Throwable) {
                 cleanupVideoTrackLocked()
                 throw IllegalStateException(
@@ -554,6 +610,18 @@ class WebRtcScreenPeer internal constructor(
         synchronized(lock) {
             if (closed.get()) throw IllegalStateException("会话已结束，无法打开摄像头")
             if (videoTrack != null) return
+            // 开轨前最后一道权限复查（与麦克风同规矩）：无 CAMERA
+            // 权限硬开 Camera2，部分机型直接 native 崩，绝不硬开。
+            if (context.checkSelfPermission(
+                    android.Manifest.permission.CAMERA,
+                ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+            ) {
+                throw IllegalStateException(
+                    "未授予摄像头权限，未打开摄像头" +
+                        "（请在系统设置里允许后重新请求）",
+                )
+            }
+            CrashLog.breadcrumb("打开摄像头（${facing.displayName}）")
             try {
                 val deviceName = findCameraDeviceName(facing)
                     ?: throw IllegalStateException(
@@ -575,13 +643,18 @@ class WebRtcScreenPeer internal constructor(
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("摄像头视频轨加入会话失败")
                 // 先加轨再开采集：开采集失败时上面清理路径能把轨一并撤掉。
+                // initialize/startCapture 是 native 崩溃高发点，单独面包屑：
+                // 闪退后崩溃日志最后一条停在这里即定位到开相机这一步。
+                CrashLog.breadcrumb("摄像头采集启动 startCapture")
                 capturer.initialize(helper, context, source.capturerObserver)
                 capturer.startCapture(
                     width.coerceIn(160, 1920),
                     height.coerceIn(160, 1920),
                     fps.coerceIn(1, 30),
                 )
+                CrashLog.stageDone("摄像头采集启动 startCapture")
                 hasLocalTrack = true
+                CrashLog.stageDone("打开摄像头（${facing.displayName}）")
             } catch (error: Throwable) {
                 cleanupVideoTrackLocked()
                 throw IllegalStateException(
@@ -646,6 +719,7 @@ class WebRtcScreenPeer internal constructor(
                 )
             }
             if (audioTrack != null) return
+            CrashLog.breadcrumb("打开麦克风音频轨")
             try {
                 val constraints = MediaConstraints().apply {
                     mandatory.add(
@@ -667,6 +741,7 @@ class WebRtcScreenPeer internal constructor(
                 audioSender = peerConnection.addTrack(track, listOf(STREAM_ID))
                     ?: throw IllegalStateException("麦克风音频轨加入会话失败")
                 hasLocalTrack = true
+                CrashLog.stageDone("打开麦克风音频轨")
             } catch (error: Throwable) {
                 cleanupAudioTrackLocked()
                 throw IllegalStateException(
@@ -727,7 +802,7 @@ class WebRtcScreenPeer internal constructor(
         } catch (error: Throwable) {
             frameBusy.set(false)
             if (!closed.get()) {
-                reportError("屏幕帧处理失败：${error.message ?: "画面解码失败"}")
+                reportFrameError("屏幕帧处理失败：${error.message ?: "画面解码失败"}")
             }
             return
         }
@@ -747,7 +822,7 @@ class WebRtcScreenPeer internal constructor(
             } catch (error: Throwable) {
                 // 打码失败丢帧，绝不回退发原文。
                 if (!closed.get()) {
-                    reportError("屏幕画面处理失败：${error.message ?: "打码失败"}")
+                    reportFrameError("屏幕画面处理失败：${error.message ?: "打码失败"}")
                 }
             } finally {
                 runCatching { bitmap.recycle() }
@@ -1170,12 +1245,59 @@ object TurnConfigClient {
 // 但打码 hook 在编码前、失败丢帧的语义不得改变。
 
 private fun imageToBitmap(image: Image): Bitmap {
-    val nv21 = imageToNv21(image)
-    val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
-    val out = ByteArrayOutputStream()
-    yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 90, out)
-    return BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
-        ?: error("屏幕帧解码失败")
+    // 格式必须分支：ScreenShareService 的 ImageReader 是 RGBA_8888
+    // 单平面，旧实现无条件走 YUV 三平面路径 require(planes>=3)，
+    // 每一帧都抛「平面数不足」——实时屏幕从来没通过一帧，
+    // 还逐帧报错刷屏。RGBA 直接 copyPixelsFromBuffer（处理行填充），
+    // YUV_420_888 才走 NV21 中转。
+    val raw = if (image.format == android.graphics.PixelFormat.RGBA_8888 ||
+        image.planes.size == 1
+    ) {
+        rgbaImageToBitmap(image)
+    } else {
+        val nv21 = imageToNv21(image)
+        val yuvImage = YuvImage(nv21, ImageFormat.NV21, image.width, image.height, null)
+        val out = ByteArrayOutputStream()
+        yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 90, out)
+        BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
+            ?: error("屏幕帧解码失败")
+    }
+    return downscaleForLive(raw)
+}
+
+/** RGBA_8888 单平面帧转 Bitmap，处理 rowStride 行尾填充。 */
+private fun rgbaImageToBitmap(image: Image): Bitmap {
+    val plane = image.planes.firstOrNull()
+        ?: error("屏幕帧格式不支持（无图像平面）")
+    require(image.width > 0 && image.height > 0 && plane.pixelStride > 0) {
+        "屏幕帧尺寸无效"
+    }
+    val rowPadding = plane.rowStride - plane.pixelStride * image.width
+    val paddedWidth = image.width + rowPadding / plane.pixelStride
+    val padded = Bitmap.createBitmap(paddedWidth, image.height, Bitmap.Config.ARGB_8888)
+    padded.copyPixelsFromBuffer(plane.buffer)
+    return if (paddedWidth == image.width) {
+        padded
+    } else {
+        Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+            .also { padded.recycle() }
+    }
+}
+
+/**
+ * 实时帧降采样到宽 ≤720 再打码/编码：全分辨率（如 1080x2400）
+ * Bitmap + 打码副本 + I420 逐帧分配，内存压力大、编码器负载高，
+ * 低端机 OOM/native 崩溃风险随之上升；720 宽看清文字足够。
+ * 缩放发生在打码之前不影响屏蔽语义（打码仍在编码前、失败丢帧）。
+ */
+private fun downscaleForLive(bitmap: Bitmap): Bitmap {
+    val maxWidth = 720
+    if (bitmap.width <= maxWidth) return bitmap
+    val scaledHeight = (bitmap.height.toLong() * maxWidth / bitmap.width)
+        .toInt().coerceAtLeast(2)
+    val scaled = Bitmap.createScaledBitmap(bitmap, maxWidth, scaledHeight, true)
+    if (scaled !== bitmap) bitmap.recycle()
+    return scaled
 }
 
 private fun imageToNv21(image: Image): ByteArray {

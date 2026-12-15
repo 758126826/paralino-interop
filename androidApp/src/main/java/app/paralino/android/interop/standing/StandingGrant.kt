@@ -25,7 +25,7 @@ import kotlinx.serialization.Serializable
  * - 免确认不等于静默：自动执行的会话照常有共享中常驻通知 + 状态条
  *   （ui/SharingStatusBar）、双方审计、一键停止当前会话、一键撤销常设授权。
  *   禁止借常设授权做隐藏查看/静默采集。
- * - 保存单独开关：[StandingGrant.saveAllowed] 与八个功能开关互相独立，
+ * - 保存单独开关：[StandingGrant.saveAllowed] 与十二个功能开关互相独立，
  *   开了查看功能不等于允许保存；保存的会话票据口径与 ConsentModels 一致
  *   （票据 saveAllowed = 常设授权 saveAllowed 与本次请求 saveRequested 的交集）。
  *
@@ -160,9 +160,10 @@ data class AllowedTimeWindow(
  * 修改/续期/撤销都产生新 [version]（单调递增），旧版本回放一律拒绝
  * （见 StandingGrantStore）。
  *
- * [scopes] 是八个功能逐项开关的结果，只允许八个功能 scope
+ * [scopes] 是十二个功能逐项开关的结果，只允许十二个功能 scope
  * （ALBUM_READ/SCREEN_LIVE/SCREEN_CAPTURE/LOCATION_SHARE/CAMERA_FRONT/
- * CAMERA_BACK/MIC_LIVE/APPS_USAGE）。[ConsentScope.VAULT_SAVE] 不得放入
+ * CAMERA_BACK/MIC_LIVE/APPS_USAGE/DEVICE_STATUS/CLIPBOARD_SHARE/
+ * FILE_SEND/VOICE_MESSAGE）。[ConsentScope.VAULT_SAVE] 不得放入
  * [scopes]：保存是独立开关 [saveAllowed]，不是第九个功能开关，
  * 混入会让「开了保存」与「开了某功能」语义打架，校验直接拒绝。
  *
@@ -180,7 +181,7 @@ data class StandingGrant(
     val ownerDeviceId: String,
     /** 被授权的对方设备 ID（请求方）。 */
     val granteeDeviceId: String,
-    /** 八个功能逐项开关中已开启的集合；不得含 VAULT_SAVE，不得为空。 */
+    /** 十二个功能逐项开关中已开启的集合；不得含 VAULT_SAVE，不得为空。 */
     val scopes: Set<ConsentScope>,
     /** 是否允许对方把自动执行会话的内容保存到其手机保存库（独立开关，默认关）。 */
     val saveAllowed: Boolean = false,
@@ -246,6 +247,11 @@ data class StandingGrant(
         if (scopes.isEmpty()) problems += "scopes empty (revoke instead of all-off grant)"
         if (ConsentScope.VAULT_SAVE in scopes) {
             problems += "VAULT_SAVE must not be in scopes (use saveAllowed)"
+        }
+        val unknownScopes = scopes.filter { it !in STANDING_SCOPES }
+        if (unknownScopes.isNotEmpty()) {
+            problems += "scopes outside standing features: " +
+                unknownScopes.joinToString(",") { it.wireName }
         }
         if (version < 1) problems += "version < 1"
         if (issuedAt <= 0) problems += "issuedAt <= 0"
@@ -339,7 +345,11 @@ data class StandingGrant(
         /** 续期提醒提前量：到期前 7 天首次提醒（另有到期前 1 天与到期当天，见 STANDING.md）。 */
         const val RENEWAL_REMIND_BEFORE_MS: Long = 7L * 24 * 60 * 60 * 1000
 
-        /** 八个可常设授权的功能 scope（不含 VAULT_SAVE），UI 逐项开关按此渲染。 */
+        /**
+         * 十二个可常设授权的功能 scope（不含 VAULT_SAVE，保存走独立开关），
+         * UI 逐项开关按此渲染。一次同意即全开、直至撤销；主人可在设置里
+         * 逐项关，关掉的项下次请求回到逐次确认窗，其余项继续免弹。
+         */
         val STANDING_SCOPES: List<ConsentScope> = listOf(
             ConsentScope.ALBUM_READ,
             ConsentScope.SCREEN_LIVE,
@@ -349,6 +359,10 @@ data class StandingGrant(
             ConsentScope.CAMERA_BACK,
             ConsentScope.MIC_LIVE,
             ConsentScope.APPS_USAGE,
+            ConsentScope.DEVICE_STATUS,
+            ConsentScope.CLIPBOARD_SHARE,
+            ConsentScope.FILE_SEND,
+            ConsentScope.VOICE_MESSAGE,
         )
 
         /**

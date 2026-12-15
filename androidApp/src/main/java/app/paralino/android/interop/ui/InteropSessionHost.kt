@@ -8,7 +8,11 @@ import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.width
@@ -28,8 +32,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.PendingSystemAction
 import app.paralino.android.interop.session.SystemAction
@@ -65,6 +74,72 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 .start(context.applicationContext)
         }
     }
+    // ---- 崩溃日志（界面可看）：上次闪退未确认则启动自动弹窗，
+    // 右下角常驻小按钮随时查看/复制/清除。未登录也显示，
+    // 闪退证据不能等登录后才给看。日志只存本机，不上传。
+    var showCrashLog by remember {
+        mutableStateOf(CrashLog.pendingCrashText(context) != null)
+    }
+    Box(modifier = Modifier.fillMaxSize()) {
+        TextButton(
+            onClick = { showCrashLog = true },
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+        ) {
+            Text(text = "崩溃日志", fontSize = 11.sp)
+        }
+    }
+    if (showCrashLog) {
+        val clipboard = LocalClipboardManager.current
+        val pending = remember { CrashLog.pendingCrashText(context) }
+        val logText = remember {
+            if (pending != null) {
+                pending + "\n\n---- 完整日志 ----\n" + CrashLog.readLog(context)
+            } else {
+                CrashLog.readLog(context)
+            }
+        }
+        AlertDialog(
+            onDismissRequest = {
+                CrashLog.acknowledge(context)
+                showCrashLog = false
+            },
+            title = { Text(if (pending != null) "上次闪退记录" else "崩溃日志") },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text(
+                        text = logText,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    CrashLog.acknowledge(context)
+                    showCrashLog = false
+                }) { Text("知道了") }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        clipboard.setText(AnnotatedString(logText))
+                    }) { Text("复制") }
+                    TextButton(onClick = {
+                        CrashLog.clear(context)
+                        showCrashLog = false
+                    }) { Text("清除") }
+                }
+            },
+        )
+    }
+
     if (!loggedIn) return
 
     val state by InteropSessionManager.state.collectAsState()

@@ -12,6 +12,7 @@ import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
 import androidx.core.content.ContextCompat
+import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.notification.CompactShareNotification
 import kotlinx.coroutines.CompletableDeferred
 
@@ -129,7 +130,9 @@ class MicShareService : Service() {
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
+        CrashLog.breadcrumb("麦克风前台服务进入前台")
         if (!enterForeground(notification)) {
+            CrashLog.note("麦克风前台服务进入前台被系统拒绝")
             runCatching {
                 MicShareRuntime.onSharingStateChanged?.invoke(
                     false,
@@ -142,6 +145,7 @@ class MicShareService : Service() {
             stopSelf()
             return
         }
+        CrashLog.stageDone("麦克风前台服务进入前台")
         // 前台（microphone 类型）已真正进入，上层现在才可开
         // WebRTC 音频轨。旧顺序服务异步启动、上层立刻开轨，
         // Android 14+ 后台/常设授权时 ADM 在 microphone
