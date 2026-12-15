@@ -109,8 +109,11 @@ private fun ContactWechatQrDialog(onDismiss: () -> Unit) {
                 .padding(20.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            Text(
+            // 标题长按只复制微信号，与下方复制按钮同值。
+            CopyableText(
                 text = "扫码加微信 $CONTACT_WECHAT_ID",
+                copyText = CONTACT_WECHAT_ID,
+                copyLabel = "微信号",
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                     color = AppColors.qrCardText,

@@ -72,6 +72,7 @@ import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import app.paralino.core.ui.theme.AppTheme
 import app.paralino.android.interop.ui.ContactWechatLink
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
@@ -1459,8 +1460,11 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
             state.config.qqNumber?.let { ContactKind.QQ to it },
         )
         if (contacts.isEmpty()) {
-            Text(
+            // 长按整句只复制微信号本身，不带说明文字。
+            CopyableText(
                 text = "作者联系方式：JL39023（微信）。付款或退款问题请通过此方式联系，请勿向其他自称作者的人付款。",
+                copyText = "JL39023",
+                copyLabel = "微信号",
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -1483,8 +1487,10 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                             ),
                         )
-                        Text(
+                        // 联系方式长按复制本身，与右侧「复制」按钮同值。
+                        CopyableText(
                             text = value,
+                            copyLabel = kind.label,
                             style = MaterialTheme.typography.subtitle2.copy(
                                 fontWeight = FontWeight.Bold,
                             ),

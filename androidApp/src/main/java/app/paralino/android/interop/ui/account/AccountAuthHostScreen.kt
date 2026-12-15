@@ -147,6 +147,17 @@ fun AccountAuthHostScreen(
         )
     }
 
+    // 限速冷却倒计时：429 后禁用提交到点，防连点续命锁定。
+    LaunchedEffect(state.submitCooldownSeconds) {
+        val current = state.submitCooldownSeconds
+        if (current > 0) {
+            delay(1_000L)
+            if (state.submitCooldownSeconds == current) {
+                state = state.copy(submitCooldownSeconds = current - 1)
+            }
+        }
+    }
+
     // 验证码重发倒计时：每秒递减到 0（捕获当秒值防并发发送串扰）。
     LaunchedEffect(state.emailCodeCountdownSeconds) {
         val current = state.emailCodeCountdownSeconds
@@ -493,6 +504,9 @@ fun AccountAuthHostScreen(
                         }
                         is AccountAuthResult.Failed -> submitting.copy(
                             passwordInput = "",
+                            submitCooldownSeconds =
+                                (result.retryAfterSeconds ?: 0)
+                                    .coerceIn(0, 300),
                             submitState = AccountSubmitUiState.Failed(result.message),
                         )
                     }

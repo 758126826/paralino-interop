@@ -70,6 +70,7 @@ import app.paralino.android.interop.chat.QuickReplyStore
 import app.paralino.android.interop.chat.ReadReceiptText
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.notification.CategoryNotifiers
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
@@ -1143,9 +1144,13 @@ private fun ChatBubble(
                     )
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
-                Text(
+                // 消息长按复制原文；点按仍走原逻辑
+                // （失败重试 / 自己已发送看已读回执）。
+                CopyableText(
                     text = message.text,
+                    copyLabel = "消息",
                     style = MaterialTheme.typography.body1,
+                    onClick = onTap,
                 )
             }
             Spacer(Modifier.height(2.dp))

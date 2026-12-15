@@ -2,6 +2,7 @@ package app.paralino.android.interop.signaling
 
 import android.os.Handler
 import android.os.Looper
+import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.extras.SpeedPolicy
 import java.util.concurrent.TimeUnit
 import kotlinx.serialization.Serializable
@@ -119,9 +120,14 @@ class RelaySignalingClient(
         if (intentionalDisconnect || roomId == null || deviceId == null) return
         reconnectRunnable?.let { reconnectHandler.removeCallbacks(it) }
         isConnecting = true
-        val delayMs = SpeedPolicy.reconnectDelayMs(
-            reconnectAttempt,
-            jitterMs = (0L..400L).random(),
+        // 429 冷却优先：建连被限速时按服务器等待重连，
+        // 不按 0.3s 起的快速退避反复打限速桶。
+        val delayMs = maxOf(
+            SpeedPolicy.reconnectDelayMs(
+                reconnectAttempt,
+                jitterMs = (0L..400L).random(),
+            ),
+            BillingHttp.rateLimitWaitMs(),
         )
         reconnectAttempt += 1
         val runnable = Runnable {
@@ -241,6 +247,14 @@ class RelaySignalingClient(
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             if (this@RelaySignalingClient.webSocket !== webSocket) return
+            if (response?.code == 429) {
+                BillingHttp.noteRateLimited(
+                    BillingHttp.parseRetryAfterSeconds(
+                        null,
+                        response.header("Retry-After"),
+                    ),
+                )
+            }
             this@RelaySignalingClient.webSocket = null
             isOpen = false
             isConnecting = false

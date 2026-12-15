@@ -45,6 +45,7 @@ import app.paralino.android.interop.account.AccountProfileResult
 import app.paralino.android.interop.account.AccountSession
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.GuestModeStore
+import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.legal.LegalConsentStore
 import app.paralino.android.interop.onboarding.OnboardingSeenStore
 import app.paralino.android.interop.ui.InteropSessionHost
@@ -212,7 +213,12 @@ fun RootApp(
             while (true) {
                 val current = sessionStore.load()
                 ownSession = current
-                if (current != null && ServerConfig.isConfigured) {
+                // 429 冷却期跳过本轮复查：每分钟一查本身不密，
+                // 但限速期再打只会续命；跳过不踢下线（与网络
+                // 失败同口径），下轮再查单设备顶掉。
+                if (current != null && ServerConfig.isConfigured &&
+                    BillingHttp.rateLimitWaitMs() <= 0L
+                ) {
                     val client = ServerConfig.accountClient(
                         sessionStore.authTokenProvider(),
                     )

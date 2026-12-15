@@ -572,6 +572,16 @@ object GroupChatSync {
         groupId: String,
         ackRead: Boolean = false,
     ): GroupChatResult<List<GroupChatMessage>> {
+        // 轮询同步（5s/30s/WS 提示都走这里）：429 冷却期
+        // 本地拦截不发网络，额度留给登录/发送。用户主动
+        // 发送走 GroupChatClient.send，不受此门影响。
+        val waitMs = BillingHttp.rateLimitWaitMs()
+        if (waitMs > 0L) {
+            val waitSeconds = ((waitMs + 999L) / 1000L).toInt()
+            return GroupChatResult.Failed(
+                "操作太频繁，请等 $waitSeconds 秒后再试",
+            )
+        }
         val appContext = context.applicationContext
         val client = GroupChatClient(appContext)
         val store = GroupChatStore(appContext)

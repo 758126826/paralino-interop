@@ -1551,12 +1551,45 @@ private fun InteropViewerContent(
             // PeerLocationData → PeerMapMarker 约定见 ui/map/PeerMapMarker.kt。
             // 无数据时地图照常可浏览，顶部诊断条说明卡在哪一步。
             Column(modifier = modifier.fillMaxSize()) {
-                Text(
-                    text = ui?.locationText ?: ui?.detail
-                        ?: "等待对方同意后回传位置…",
-                    style = MaterialTheme.typography.body2,
-                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
-                )
+                // 上方经纬度可复制：长按坐标行或点「复制经纬度」，
+                // 复制纯坐标「纬度,经度」（与显示数值一致），
+                // 粘贴到主页地图搜索框可直接定位。旧版对端只有
+                // 纯文本位置时复制整行文本；还没回传时不显示按钮。
+                val locationLine = ui?.locationText ?: ui?.detail
+                    ?: "等待对方同意后回传位置…"
+                val locationCopyText = ui?.peerLocation?.let { peer ->
+                    String.format(
+                        java.util.Locale.US,
+                        "%.6f,%.6f",
+                        peer.lat,
+                        peer.lng,
+                    )
+                } ?: ui?.locationText
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    CopyableText(
+                        text = locationLine,
+                        copyText = locationCopyText.orEmpty(),
+                        copyLabel = "经纬度",
+                        style = MaterialTheme.typography.body2,
+                        modifier = Modifier.weight(1f),
+                    )
+                    if (!locationCopyText.isNullOrBlank()) {
+                        CopyTextButton(
+                            text = if (ui?.peerLocation != null) {
+                                "复制经纬度"
+                            } else {
+                                "复制"
+                            },
+                            copyText = locationCopyText,
+                            copyLabel = "经纬度",
+                        )
+                    }
+                }
                 Box(modifier = Modifier.weight(1f)) {
                     OwnMapScreen(
                         onBack = onBack,

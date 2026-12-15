@@ -336,7 +336,12 @@ fun AccountAuthScreen(
 
             Spacer(Modifier.height(18.dp))
             InteropPrimaryButton(
-                text = if (state.isRegister) "注册并登录" else "登录",
+                text = when {
+                    state.submitCooldownSeconds > 0 ->
+                        "请等 ${state.submitCooldownSeconds} 秒后再试"
+                    state.isRegister -> "注册并登录"
+                    else -> "登录"
+                },
                 onClick = actions::onSubmit,
                 enabled = state.canSubmit,
                 modifier = Modifier.fillMaxWidth(),

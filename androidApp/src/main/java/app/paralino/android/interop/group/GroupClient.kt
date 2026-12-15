@@ -6,7 +6,11 @@ import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.billing.BillingApiException
 import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.billing.longOrNull
+import app.paralino.android.interop.billing.normalizeEpochMs
 import app.paralino.android.interop.billing.stringOrNull
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
@@ -123,33 +127,11 @@ class GroupClient(
     private val identityStore = DeviceIdentityStore(appContext)
     private val sessionStore = AccountSessionStore(appContext)
 
-    /** 内存中的设备令牌与过期时间（epoch 毫秒，0 = 未知）。不落盘。 */
-    @Volatile
-    private var deviceToken: String? = null
-
-    @Volatile
-    private var deviceTokenExpiresAtMs: Long = 0L
-
-    /** 当前设备令牌登记时绑定的账号 id；null = 未绑账号登记。 */
-    @Volatile
-    private var deviceTokenAccountId: String? = null
-
-    /**
-     * 最近一次设备登记时 relay 按账号恢复的群组数（任务 D）：
-     * 卸载重装后重新登录同一账号，加入过的群组自动恢复，
-     * 此值 >0 表示本次恢复了这么多群组。仅供 UI 提示/诊断。
-     */
-    @Volatile
-    var lastRestoredGroupCount: Int = 0
-        private set
-
-    /**
-     * 最近一次设备身份冲突自愈的中文说明（任务 B），UI 展示一次后
-     * 调 [consumeIdentityRecoveryMessage] 清除。null = 没发生过。
-     */
-    @Volatile
-    var lastIdentityRecoveryMessage: String? = null
-        private set
+    // 设备令牌/恢复提示等状态在 companion 全进程共享（见文件尾）：
+    // 旧实现每实例一份内存令牌，各页面/客户端新建 GroupClient
+    // 就重新走 /device/challenge+/device/register，启动时多路
+    // 并发各注册一遍；注册被限速后又无负缓存，1~4s 轮询每轮
+    // 重打注册，自维持重试风暴并占满限速桶连累账号登录。
 
     fun consumeIdentityRecoveryMessage(): String? {
         val persisted = runCatching {
@@ -184,11 +166,12 @@ class GroupClient(
         }
     }
 
-    /** 令牌被服务器拒绝（401）后强制重新注册取新令牌。 */
+    /**
+     * 令牌被服务器拒绝（401）后强制重新注册取新令牌。
+     * 清理与节流都在 ensureDeviceToken 的锁内做，锁外清令牌
+     * 会让并发请求看到空令牌各自再注册一遍。
+     */
     suspend fun refreshedDeviceToken(): GroupResult<String> {
-        deviceToken = null
-        deviceTokenExpiresAtMs = 0L
-        deviceTokenAccountId = null
         ensureDeviceToken(forceRefresh = true)?.let {
             return GroupResult.Failed(it)
         }
@@ -417,9 +400,6 @@ class GroupClient(
             parse(block())
         } catch (error: BillingApiException) {
             if (error.httpCode == 401) {
-                deviceToken = null
-                deviceTokenExpiresAtMs = 0L
-                deviceTokenAccountId = null
                 ensureDeviceToken(forceRefresh = true)?.let {
                     return GroupResult.Failed(it)
                 }
@@ -440,20 +420,57 @@ class GroupClient(
      * 确保内存里有未过期设备令牌；需要时走 /device/register。
      * 返回 null = 就绪；非 null = 中文失败原因。
      */
-    private suspend fun ensureDeviceToken(forceRefresh: Boolean): String? {
+    /**
+     * 单飞入口：全进程一把锁，并发调用只真正注册一次，
+     * 其余等锁后命中缓存/负缓存，不再各打一遍注册。
+     * 锁内不回调 ensureDeviceToken（register/recover 只发
+     * HTTP），无重入死锁。
+     */
+    private suspend fun ensureDeviceToken(forceRefresh: Boolean): String? =
+        tokenMutex.withLock { ensureDeviceTokenLocked(forceRefresh) }
+
+    private suspend fun ensureDeviceTokenLocked(forceRefresh: Boolean): String? {
         val now = System.currentTimeMillis()
         // 换账号检测（任务 D）：同进程内退出旧账号、登录新账号后，
         // 旧设备令牌绑定的是旧账号，必须重新登记绑回新账号，
         // 否则群组列表还是旧账号的。未登录（游客）不触发。
         val currentAccountId = runCatching { sessionStore.load() }
             .getOrNull()?.accountId?.takeIf { it.isNotBlank() }
+        // 绑定节流期内不算换账号：绑定被拒走未绑定回退后
+        // deviceTokenAccountId 仍为空，旧判定恒为「已换账号」，
+        // 每个请求都重新注册一遍（成功也循环）。
         val accountSwitched = currentAccountId != null &&
-            deviceTokenAccountId != currentAccountId
+            deviceTokenAccountId != currentAccountId &&
+            !(lastBindAttemptAccountId == currentAccountId &&
+                now < nextBindAttemptAtMs)
         if (!forceRefresh && !accountSwitched && !deviceToken.isNullOrBlank() &&
             (deviceTokenExpiresAtMs == 0L || deviceTokenExpiresAtMs > now + 60_000)
         ) {
             return null
         }
+        // 401 强制刷新节流：刚刷过的新令牌仍被拒（吊销/时钟/
+        // 服务器异常）时，15s 内不再连环注册，调用方拿到失败
+        // 即停本轮重试；换账号不节流（须绑回新账号）。
+        if (forceRefresh && !accountSwitched &&
+            now - lastForceRefreshAtMs < FORCE_REFRESH_MIN_INTERVAL_MS &&
+            lastForceRefreshAtMs > 0L
+        ) {
+            val waitSeconds = (
+                (FORCE_REFRESH_MIN_INTERVAL_MS -
+                    (now - lastForceRefreshAtMs) + 999L) / 1000L
+                ).toInt().coerceAtLeast(1)
+            return "设备登录状态异常，请等 $waitSeconds 秒后再试"
+        }
+        // 注册失败负缓存：冷却期内直接回上次失败、不发网络。
+        // 旧实现无负缓存，注册一被限速/断网，1~4s 轮询每轮
+        // 都重打 challenge+register 两请求，风暴自维持。
+        // 换账号不吃旧账号的负缓存。
+        if (now < nextRegisterAttemptAtMs &&
+            lastRegisterFailureAccountId == currentAccountId
+        ) {
+            return lastRegisterFailure ?: "设备注册失败，请稍后重试"
+        }
+        if (forceRefresh) lastForceRefreshAtMs = now
         val identity = try {
             identityStore.deviceId() to identityStore.publicKeyBase64()
         } catch (error: DeviceIdentityException) {
@@ -465,7 +482,8 @@ class GroupClient(
         val bindAccount = session
             ?.takeIf { !it.accountId.isNullOrBlank() && it.token.isNotBlank() }
             ?.accountId
-        return try {
+        var registerError: BillingApiException? = null
+        val outcome: String? = try {
             registerDevice(
                 identity.first,
                 identity.second,
@@ -474,7 +492,10 @@ class GroupClient(
                 session?.maskedIdentifier,
             )
             null
+        } catch (error: CancellationException) {
+            throw error
         } catch (error: BillingApiException) {
+            registerError = error
             if (error.serverCode == "device_public_key_conflict") {
                 // 任务 B 自愈：新 relay 已先按账号在原 deviceId 上换钥
                 // 恢复；走到这里说明旧设备属于其他账号、未登录或
@@ -499,7 +520,10 @@ class GroupClient(
                         session?.maskedIdentifier,
                     )
                     null
+                } catch (retryError: CancellationException) {
+                    throw retryError
                 } catch (retryError: BillingApiException) {
+                    registerError = retryError
                     if (retryError.serverCode ==
                         "device_public_key_conflict"
                     ) {
@@ -521,6 +545,40 @@ class GroupClient(
         } catch (error: Exception) {
             "设备注册失败，请检查网络后重试"
         }
+        if (outcome == null) {
+            if (currentAccountId != null &&
+                deviceTokenAccountId != currentAccountId
+            ) {
+                // 本次没绑上账号（被拒回退/会话令牌缺失）：
+                // 10 分钟后再尝试绑定，期间用未绑定令牌照常
+                // 用群组，不每请求重注册。
+                lastBindAttemptAccountId = currentAccountId
+                nextBindAttemptAtMs =
+                    System.currentTimeMillis() + 10 * 60_000L
+            } else {
+                lastBindAttemptAccountId = null
+                nextBindAttemptAtMs = 0L
+            }
+            consecutiveRegisterFailures = 0
+            nextRegisterAttemptAtMs = 0L
+            lastRegisterFailure = null
+            lastRegisterFailureAccountId = null
+        } else {
+            // 失败退避：429 按服务器等待（5~300s，没给 60s）；
+            // 其余失败指数退避 5/10/20/40/60s 封顶。
+            consecutiveRegisterFailures += 1
+            val waitMs = if (registerError?.isRateLimited == true) {
+                (registerError?.retryAfterSeconds ?: 60)
+                    .coerceIn(5, 300) * 1000L
+            } else {
+                app.paralino.android.interop.extras.SpeedPolicy
+                    .pollFailureDelayMs(consecutiveRegisterFailures)
+            }
+            nextRegisterAttemptAtMs = System.currentTimeMillis() + waitMs
+            lastRegisterFailure = outcome
+            lastRegisterFailureAccountId = currentAccountId
+        }
+        return outcome
     }
 
     /**
@@ -607,7 +665,10 @@ class GroupClient(
         val token = response.stringOrNull("token")
         check(!token.isNullOrBlank()) { "device token missing" }
         deviceToken = token
-        deviceTokenExpiresAtMs = response.longOrNull("expiresAt") ?: 0L
+        // 秒/毫秒容错：服务器若给秒级，旧代码按毫秒比对
+        // 永远判过期，每个请求都重新注册一遍。
+        deviceTokenExpiresAtMs =
+            normalizeEpochMs(response.longOrNull("expiresAt")) ?: 0L
         deviceTokenAccountId = accountId
         // 按账号恢复的群组数（旧 relay 无此字段时为 0）。
         lastRestoredGroupCount =
@@ -702,4 +763,66 @@ class GroupClient(
 
     private fun JsonObject.booleanOrNull(name: String): Boolean? =
         (this[name] as? JsonPrimitive)?.content?.toBooleanStrictOrNull()
+
+    companion object {
+        /**
+         * 全进程共享的设备令牌状态：所有 GroupClient 实例共用
+         * 一份令牌 + 一把单飞锁。并发 ensure 只真正注册一次，
+         * 其余等锁后直接命中缓存。
+         */
+        private val tokenMutex = Mutex()
+
+        @Volatile
+        private var deviceToken: String? = null
+
+        @Volatile
+        private var deviceTokenExpiresAtMs: Long = 0L
+
+        /** 当前设备令牌登记时绑定的账号 id；null = 未绑账号登记。 */
+        @Volatile
+        private var deviceTokenAccountId: String? = null
+
+        /**
+         * 最近一次设备登记时 relay 按账号恢复的群组数（任务 D）。
+         * 共享后任一实例注册、UI 实例都能读到。仅供提示/诊断。
+         */
+        @Volatile
+        var lastRestoredGroupCount: Int = 0
+            internal set
+
+        /**
+         * 最近一次设备身份冲突自愈的中文说明（任务 B），UI 展示
+         * 一次后调 consumeIdentityRecoveryMessage 清除。
+         */
+        @Volatile
+        var lastIdentityRecoveryMessage: String? = null
+            internal set
+
+        /** 注册失败负缓存：冷却截止/上次失败文案/当时账号。 */
+        @Volatile
+        private var nextRegisterAttemptAtMs: Long = 0L
+
+        @Volatile
+        private var lastRegisterFailure: String? = null
+
+        @Volatile
+        private var lastRegisterFailureAccountId: String? = null
+
+        @Volatile
+        private var consecutiveRegisterFailures: Int = 0
+
+        /** 上次 401 强制刷新时刻，节流防令牌持续被拒时连环注册。 */
+        @Volatile
+        private var lastForceRefreshAtMs: Long = 0L
+
+        /** 账号绑定失败后的重试节流（防未绑定回退后每请求重注册）。 */
+        @Volatile
+        private var lastBindAttemptAccountId: String? = null
+
+        @Volatile
+        private var nextBindAttemptAtMs: Long = 0L
+
+        /** 401 强制刷新最小间隔。 */
+        private const val FORCE_REFRESH_MIN_INTERVAL_MS = 15_000L
+    }
 }

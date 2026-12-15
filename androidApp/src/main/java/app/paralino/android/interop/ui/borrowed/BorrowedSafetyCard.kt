@@ -74,6 +74,7 @@ import app.paralino.android.interop.parity.ParityClient
 import app.paralino.android.interop.parity.ParityDeviceStatus
 import app.paralino.android.interop.parity.ParityKind
 import app.paralino.android.interop.parity.ParityResult
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.core.ui.theme.AppColors
 import java.text.SimpleDateFormat
 import java.util.Date
@@ -734,11 +735,23 @@ fun BorrowedSafetyCard(
                         Text("来源群组：$groupLabel")
                     }
                     event.placeName?.takeIf { it.isNotBlank() }
-                        ?.let { Text("地点：$it") }
+                        ?.let {
+                            CopyableText(
+                                text = "地点：$it",
+                                copyText = it,
+                                copyLabel = "地点",
+                            )
+                        }
                     if (event.lat != null && event.lng != null) {
-                        Text(
-                            "位置：${"%.6f".format(event.lat)}, " +
+                        // 长按复制纯坐标，不带「位置：」前缀。
+                        CopyableText(
+                            text = "位置：${"%.6f".format(event.lat)}, " +
                                 "%.6f".format(event.lng),
+                            copyText = "%.6f, %.6f".format(
+                                event.lat,
+                                event.lng,
+                            ),
+                            copyLabel = "经纬度",
                         )
                     }
                     event.batteryPercent?.let { Text("电量：$it%") }

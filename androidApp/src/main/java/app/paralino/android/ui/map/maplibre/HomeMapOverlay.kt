@@ -14,7 +14,6 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
@@ -52,6 +51,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.CopyTextButton
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.core.models.location.LatLng
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
@@ -375,27 +376,38 @@ fun HomeMapMarkerCard(
                         maxLines = 1,
                         overflow = TextOverflow.Ellipsis,
                     )
-                    // 坐标可长按选中复制，也可点下方「复制经纬度」
-                    // 一键复制 纬度,经度，粘贴回搜索框直接定位。
-                    SelectionContainer {
-                        Text(
-                            text = String.format(
-                                Locale.US,
-                                "纬度 %.6f · 经度 %.6f（地图坐标）",
-                                display.lat,
-                                display.lng,
-                            ),
-                            style = MaterialTheme.typography.body2,
-                            color = MaterialTheme.colors.onSurface
-                                .copy(alpha = 0.65f),
-                        )
-                    }
-                    if (!marker.address.isNullOrBlank()) {
-                        SelectionContainer {
-                            Text(
-                                text = "地址：" + marker.address,
+                    // 坐标长按直接复制纯坐标 纬度,经度（不依赖
+                    // 系统选字工具栏），也可点下方「复制经纬度」；
+                    // 地址长按/点「复制地址」只复制地址本身。
+                    CopyableText(
+                        text = String.format(
+                            Locale.US,
+                            "纬度 %.6f · 经度 %.6f（地图坐标）",
+                            display.lat,
+                            display.lng,
+                        ),
+                        copyText = HomeMapCoordinateParser
+                            .formatForCopy(display),
+                        copyLabel = "经纬度",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.65f),
+                    )
+                    val markerAddress = marker.address
+                    if (!markerAddress.isNullOrBlank()) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            CopyableText(
+                                text = "地址：" + markerAddress,
+                                copyText = markerAddress,
+                                copyLabel = "地址",
                                 style = MaterialTheme.typography.body2,
                                 color = AppColors.accentDark,
+                                modifier = Modifier.weight(1f),
+                            )
+                            CopyTextButton(
+                                text = "复制地址",
+                                copyText = markerAddress,
+                                copyLabel = "地址",
                             )
                         }
                     }

@@ -1043,15 +1043,36 @@ object InteropSessionManager {
         }
         pollJob?.cancel()
         pollJob = managerScope.launch {
+            var consecutiveFailures = 0
             while (enabled) {
+                // 429 冷却期整轮停轮（不发请求）：旧实现被限速
+                // 后仍按 1~4s 节拍打 relay，限速被自己续命、
+                // 同 IP 登录也跟着 429。冷却剩余逐轮复查，
+                // 最长单次睡 60s 以便停用/恢复及时生效。
+                val rateLimitWaitMs = BillingHttp.rateLimitWaitMs()
+                if (rateLimitWaitMs > 0L) {
+                    delay(rateLimitWaitMs.coerceAtMost(60_000L))
+                    continue
+                }
                 // 固定节拍：间隔从本轮开始算，不再是本轮串行
                 // 请求耗时 + 间隔（旧实现一轮慢请求能把实际
                 // 轮询周期拖到十几秒，弹窗跟着迟到）。
                 val roundStartedMs = System.currentTimeMillis()
-                runCatching { pollOnce() }
+                val roundOk = runCatching { pollOnce() }
+                    .getOrDefault(false)
+                if (roundOk) {
+                    consecutiveFailures = 0
+                } else {
+                    consecutiveFailures += 1
+                }
                 val busy = sessions.isNotEmpty() ||
                     _state.value.incoming != null
                 val intervalMs = when {
+                    // 失败退避优先于忙碌节拍：服务器异常时
+                    // 1s 一轮只会加重风暴，成功一轮即恢复。
+                    !roundOk -> SpeedPolicy.pollFailureDelayMs(
+                        consecutiveFailures,
+                    )
                     busy -> SpeedPolicy.POLL_ACTIVE_MS
                     presenceClient?.isOpen == true ->
                         SpeedPolicy.POLL_IDLE_MS
@@ -1245,13 +1266,15 @@ object InteropSessionManager {
     }
 
     private suspend fun relayGet(path: String): JsonObject {
+        // relayGet 全是命令轮询（拉入站/查状态/取邮箱）：
+        // 标记 background，429 冷却期内本地拦截不发网络。
         ensureToken()
         return try {
-            http().getJson(path)
+            http().getJson(path, background = true)
         } catch (error: BillingApiException) {
             if (error.httpCode != 401) throw error
             ensureToken(forceRefresh = true)
-            http().getJson(path)
+            http().getJson(path, background = true)
         }
     }
 
@@ -2320,23 +2343,30 @@ object InteropSessionManager {
 
     // ---------------------------------------------------------------- 被请求方
 
-    private suspend fun pollOnce() {
-        if (!enabled || appContext == null || !ServerConfig.isConfigured) return
+    /** 一轮轮询；返回入站拉取是否成功，供轮询环失败退避。 */
+    private suspend fun pollOnce(): Boolean {
+        if (!enabled || appContext == null ||
+            !ServerConfig.isConfigured
+        ) {
+            return true
+        }
         // 任务 E：拉入站命令与查未决/邮箱并行，入站弹窗不被
         // 出站状态查询的隧道往返拖住（旧实现整轮串行）。
-        coroutineScope {
+        val incomingOk = coroutineScope {
             val incoming = async {
-                runCatching { fetchIncomingCommands() }
+                runCatching { fetchIncomingCommands() }.isSuccess
             }
             val rest = async {
                 runCatching { checkOutgoingTimeouts() }
                 runCatching { pollSessionMailboxes() }
             }
-            incoming.await()
+            val ok = incoming.await()
             rest.await()
+            ok
         }
         checkViewerPresence()
         checkSessionExpiry()
+        return incomingOk
     }
 
     /**

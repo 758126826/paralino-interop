@@ -100,8 +100,10 @@ fun SessionDiagnosticsBar(
         }
         if (diag.detail.isNotBlank() || diag.code.isNotBlank()) {
             Spacer(Modifier.height(4.dp))
-            Text(
+            // 诊断行可能带坐标/原因码：长按整行复制，方便发给排查的人。
+            CopyableText(
                 text = diag.displayText(),
+                copyLabel = "诊断信息",
                 style = MaterialTheme.typography.caption.copy(
                     fontSize = 11.5.sp,
                     color = if (failed) {

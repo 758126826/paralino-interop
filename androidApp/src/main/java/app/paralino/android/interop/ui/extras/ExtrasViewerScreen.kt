@@ -38,6 +38,7 @@ import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.ExtrasInboxItem
 import app.paralino.android.interop.session.InteropSessionManager
 import app.paralino.android.interop.session.OutgoingSessionUi
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.InteropFeature
 import java.io.File
 import kotlinx.coroutines.delay
@@ -230,7 +231,13 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
                 )
                 TextButton(onClick = { reveal = true }) { Text("查看原文") }
             } else {
-                Text(received.text, style = MaterialTheme.typography.body2)
+                // 已揭示原文长按复制整段（与下方按钮同值）；
+                // 打码预览不挂复制，防误拷打码文本/绕过确认。
+                CopyableText(
+                    text = received.text,
+                    copyLabel = "剪贴板内容",
+                    style = MaterialTheme.typography.body2,
+                )
             }
             if (received.truncated) {
                 Text("（内容过长，已截断）", style = MaterialTheme.typography.body2)
@@ -516,7 +523,11 @@ fun ExtrasInboxSection(
                                     Text("查看原文")
                                 }
                             } else {
-                                Text(item.body, style = MaterialTheme.typography.body2)
+                                CopyableText(
+                                    text = item.body,
+                                    copyLabel = "剪贴板内容",
+                                    style = MaterialTheme.typography.body2,
+                                )
                             }
                             if (item.body.isNotEmpty()) {
                                 TextButton(onClick = {
@@ -528,7 +539,10 @@ fun ExtrasInboxSection(
                     }
                 }
                 ConsentScope.VOICE_MESSAGE -> {
-                    Text(item.body, style = MaterialTheme.typography.body2)
+                    CopyableText(
+                        text = item.body,
+                        style = MaterialTheme.typography.body2,
+                    )
                     TextButton(onClick = {
                         val path = item.filePath ?: return@TextButton
                         if (playingId == item.id) {

@@ -45,6 +45,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.screen.ScreenshotEscrowCopy
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.InteropSecondaryButton
 import app.paralino.android.interop.ui.interopAccentContent
 import app.paralino.android.interop.vault.ScreenshotKeyState
@@ -693,6 +694,7 @@ private fun VaultLocationArea(
                 .background(MaterialTheme.colors.surface)
                 .padding(16.dp),
         ) {
+            // 坐标/地址长按复制本身；未知/暂无时不复制占位文案。
             VaultInfoRow(
                 label = "坐标",
                 value = if (detail.latitude != null && detail.longitude != null) {
@@ -701,8 +703,14 @@ private fun VaultLocationArea(
                     "未知"
                 },
                 monospace = true,
+                copyable = detail.latitude != null &&
+                    detail.longitude != null,
             )
-            VaultInfoRow(label = "地址", value = detail.addressText ?: "暂无地址信息")
+            VaultInfoRow(
+                label = "地址",
+                value = detail.addressText ?: "暂无地址信息",
+                copyable = !detail.addressText.isNullOrBlank(),
+            )
             if (detail.accuracyText != null) {
                 VaultInfoRow(label = "精度", value = detail.accuracyText)
             }
@@ -855,6 +863,7 @@ private fun VaultInfoRow(
     value: String,
     monospace: Boolean = false,
     last: Boolean = false,
+    copyable: Boolean = false,
 ) {
     Column {
         Row(
@@ -872,14 +881,30 @@ private fun VaultInfoRow(
                 modifier = Modifier.weight(0.34f),
             )
             Spacer(Modifier.width(10.dp))
-            Text(
-                text = value,
-                style = MaterialTheme.typography.body2.copy(
-                    fontWeight = FontWeight.SemiBold,
-                    fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
-                ),
-                modifier = Modifier.weight(0.66f),
-            )
+            if (copyable) {
+                CopyableText(
+                    text = value,
+                    copyLabel = label,
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = if (monospace) {
+                            FontFamily.Monospace
+                        } else {
+                            FontFamily.Default
+                        },
+                    ),
+                    modifier = Modifier.weight(0.66f),
+                )
+            } else {
+                Text(
+                    text = value,
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.SemiBold,
+                        fontFamily = if (monospace) FontFamily.Monospace else FontFamily.Default,
+                    ),
+                    modifier = Modifier.weight(0.66f),
+                )
+            }
         }
         if (!last) {
             Box(

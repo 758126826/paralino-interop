@@ -47,6 +47,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.InteropSecondaryButton
@@ -331,8 +332,11 @@ private fun MyInviteCodeCard(code: String) {
             )
         }
         Spacer(Modifier.height(14.dp))
-        Text(
+        // 邀请码大字长按直接复制（与下方按钮同值），
+        // 复制失败提示里的「长按手动复制」才真能用。
+        CopyableText(
             text = code,
+            copyLabel = "邀请码",
             style = MaterialTheme.typography.h4.copy(
                 fontSize = 34.sp,
                 fontWeight = FontWeight.Bold,
@@ -399,8 +403,11 @@ private fun MyInviteCodeCard(code: String) {
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
                 )
-                Text(
+                // 链接长按复制链接本身；点按整行复制不变。
+                CopyableText(
                     text = MY_LOVE_DOWNLOAD_URL,
+                    copyLabel = "下载链接",
+                    onClick = { copyDownloadUrl(context) },
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
                         color = interopAccentContent(),

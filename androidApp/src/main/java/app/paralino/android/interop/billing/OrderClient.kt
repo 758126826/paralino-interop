@@ -4,15 +4,17 @@ import app.paralino.android.interop.ServerConfig
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -112,11 +114,21 @@ class BillingApiException(
     companion object {
         private val RATE_LIMIT_CODES = setOf(
             "rate_limited", "too_many_requests", "locked", "license_locked",
+            // 账号/验证码/邀请侧限速码（旧集合漏了这些，按
+            // isRateLimited 退避的代码对它们完全不退避）。
+            "account_locked", "login_locked", "too_many_attempts",
+            "email_code_resend_too_soon", "invite_rate_limited",
         )
     }
 }
 
-/** 共享 HTTP 层：OkHttp 同步执行 + 协程 IO 调度，风格与 RelaySignalingClient 一致。 */
+/**
+ * 共享 HTTP 层：OkHttp 异步执行 + 协程取消联动。
+ * 旧实现 withContext(IO) 里同步 execute()：协程取消（离页/
+ * 轮询停用）打不断在途请求，请求照样占连接、照样打 relay，
+ * 新一轮又叠上去。现改 enqueue + invokeOnCancellation
+ * call.cancel()，取消即真取消。
+ */
 internal class BillingHttp(
     private val config: BillingServerConfig,
     private val okHttpClient: OkHttpClient = defaultClient(),
@@ -124,7 +136,7 @@ internal class BillingHttp(
     private val json = Json { ignoreUnknownKeys = true }
 
     suspend fun postJson(path: String, body: JsonObject): JsonObject =
-        execute(path, body.toString())
+        execute(path, body.toString(), background = false)
 
     /**
      * 同 [postJson]，但服务器 2xx 返回空 body / 非 JSON 时按成功
@@ -133,7 +145,7 @@ internal class BillingHttp(
      */
     suspend fun postJsonOrEmpty(path: String, body: JsonObject): JsonObject =
         try {
-            execute(path, body.toString())
+            execute(path, body.toString(), background = false)
         } catch (e: BillingApiException) {
             if (e.httpCode in 200..299 && e.serverCode == "bad_response") {
                 JsonObject(emptyMap())
@@ -142,57 +154,122 @@ internal class BillingHttp(
             }
         }
 
-    suspend fun getJson(path: String): JsonObject = execute(path, null)
+    /**
+     * [background]=true 表示轮询类请求：全进程 429 冷却期内
+     * 本地直接抛 429、不发网络请求，把限速额度留给登录等
+     * 用户主动操作。用户主动请求传 false，照常发出（服务器
+     * 若仍限速会回真 429 并刷新冷却）。
+     */
+    suspend fun getJson(path: String, background: Boolean = false): JsonObject =
+        execute(path, null, background)
 
-    private suspend fun execute(path: String, bodyJson: String?): JsonObject =
-        withContext(Dispatchers.IO) {
-            val requestBuilder = Request.Builder()
-                .url(config.normalizedBaseUrl + path)
-                .header("Accept", "application/json")
-            config.authTokenProvider()?.takeIf { it.isNotBlank() }?.let { token ->
-                requestBuilder.header("Authorization", "Bearer $token")
-            }
-            if (bodyJson != null) {
-                requestBuilder.post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
-            }
-            val response = try {
-                okHttpClient.newCall(requestBuilder.build()).execute()
-            } catch (error: IOException) {
+    private suspend fun execute(
+        path: String,
+        bodyJson: String?,
+        background: Boolean,
+    ): JsonObject {
+        if (background) {
+            val waitMs = rateLimitWaitMs()
+            if (waitMs > 0L) {
+                val waitSeconds = ((waitMs + 999L) / 1000L).toInt()
                 throw BillingApiException(
-                    httpCode = -1,
-                    serverCode = "network_error",
-                    message = "网络连接失败，请检查网络后重试",
-                    cause = error,
-                )
-            }
-            response.use { resp ->
-                val text = resp.body?.string().orEmpty()
-                val parsed = runCatching {
-                    json.parseToJsonElement(text).jsonObject
-                }.getOrNull()
-                if (!resp.isSuccessful) {
-                    val retryAfter = parsed?.longOrNull("retryAfterSeconds")?.toInt()
-                        ?: resp.header("Retry-After")?.toIntOrNull()
-                    throw BillingApiException(
-                        httpCode = resp.code,
-                        serverCode = parsed?.stringOrNull("code")
-                            ?: parsed?.stringOrNull("error"),
-                        message = parsed?.stringOrNull("message")
-                            ?: if (resp.code == 429 && retryAfter != null) {
-                                "操作太频繁，请等 $retryAfter 秒后再试"
-                            } else {
-                                defaultMessageFor(resp.code)
-                            },
-                        retryAfterSeconds = retryAfter,
-                    )
-                }
-                parsed ?: throw BillingApiException(
-                    httpCode = resp.code,
-                    serverCode = "bad_response",
-                    message = "服务器响应异常，请稍后重试",
+                    httpCode = 429,
+                    serverCode = "rate_limited",
+                    message = "操作太频繁，请等 $waitSeconds 秒后再试",
+                    retryAfterSeconds = waitSeconds,
                 )
             }
         }
+        val requestBuilder = Request.Builder()
+            .url(config.normalizedBaseUrl + path)
+            .header("Accept", "application/json")
+        config.authTokenProvider()?.takeIf { it.isNotBlank() }?.let { token ->
+            requestBuilder.header("Authorization", "Bearer $token")
+        }
+        if (bodyJson != null) {
+            requestBuilder.post(bodyJson.toRequestBody(JSON_MEDIA_TYPE))
+        }
+        val call = okHttpClient.newCall(requestBuilder.build())
+        return suspendCancellableCoroutine { continuation ->
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    if (!continuation.isActive) return
+                    continuation.resumeWith(
+                        Result.failure(
+                            BillingApiException(
+                                httpCode = -1,
+                                serverCode = "network_error",
+                                message = "网络连接失败，请检查网络后重试",
+                                cause = error,
+                            ),
+                        ),
+                    )
+                }
+
+                override fun onResponse(
+                    call: Call,
+                    response: okhttp3.Response,
+                ) {
+                    val result = runCatching {
+                        response.use { resp ->
+                            val text = resp.body?.string().orEmpty()
+                            val parsed = runCatching {
+                                json.parseToJsonElement(text).jsonObject
+                            }.getOrNull()
+                            if (!resp.isSuccessful) {
+                                val retryAfter = parseRetryAfterSeconds(
+                                    parsed,
+                                    resp.header("Retry-After"),
+                                )
+                                if (resp.code == 429) {
+                                    noteRateLimited(retryAfter)
+                                }
+                                throw BillingApiException(
+                                    httpCode = resp.code,
+                                    serverCode = parsed?.stringOrNull("code")
+                                        ?: parsed?.stringOrNull("error"),
+                                    message = parsed?.stringOrNull("message")
+                                        ?: if (resp.code == 429 &&
+                                            retryAfter != null
+                                        ) {
+                                            "操作太频繁，请等 $retryAfter 秒后再试"
+                                        } else {
+                                            defaultMessageFor(resp.code)
+                                        },
+                                    retryAfterSeconds = retryAfter,
+                                )
+                            }
+                            parsed ?: throw BillingApiException(
+                                httpCode = resp.code,
+                                serverCode = "bad_response",
+                                message = "服务器响应异常，请稍后重试",
+                            )
+                        }
+                    }
+                    if (continuation.isActive) {
+                        // 读 body 中途断网等非业务异常统一映射
+                        // network_error，不把裸 IOException 抛给
+                        // 只认 BillingApiException 的调用方。
+                        val mapped = result.exceptionOrNull()
+                            ?.takeIf { it !is BillingApiException }
+                            ?.let { error ->
+                                Result.failure(
+                                    BillingApiException(
+                                        httpCode = -1,
+                                        serverCode = "network_error",
+                                        message =
+                                            "网络连接失败，请检查网络后重试",
+                                        cause = error,
+                                    ),
+                                )
+                            } ?: result
+                        continuation.resumeWith(mapped)
+                    }
+                }
+            })
+        }
+    }
 
     private fun defaultMessageFor(httpCode: Int): String = when (httpCode) {
         400 -> "请求参数错误，请检查后重试"
@@ -208,12 +285,73 @@ internal class BillingHttp(
         private val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
 
         /**
+         * 全进程 429 冷却截止（epoch 毫秒）：任一接口收到真
+         * 429 即记录，轮询类请求在此之前本地拦截不发网络。
+         * 旧实现各轮询器互不知情：一个被限速、其余照打，
+         * 同 IP 限速桶被轮询占满，登录也跟着 429 且越重试
+         * 越续命。等待取服务器 retryAfter 夹在 5~300 秒，
+         * 服务器没给按 60 秒。
+         */
+        @Volatile
+        private var rateLimitedUntilMs: Long = 0L
+
+        /** 记录一次真 429（非 BillingHttp 路径如 SOS 轨迹/WS 也调）。 */
+        fun noteRateLimited(retryAfterSeconds: Int?) {
+            val waitSeconds = (retryAfterSeconds ?: 60).coerceIn(5, 300)
+            val until = System.currentTimeMillis() + waitSeconds * 1000L
+            if (until > rateLimitedUntilMs) rateLimitedUntilMs = until
+        }
+
+        /** 429 冷却剩余毫秒，0 = 不在冷却期。轮询器据此停轮。 */
+        fun rateLimitWaitMs(): Long =
+            (rateLimitedUntilMs - System.currentTimeMillis())
+                .coerceAtLeast(0L)
+
+        /**
+         * 解析重试等待秒数：body 的 retryAfterSeconds /
+         * retryAfterMs / retry_after_seconds 优先，其次
+         * Retry-After 头（整数秒或 HTTP 日期两种形态都认，
+         * 旧实现只认整数、日期形态直接丢弃）。
+         */
+        fun parseRetryAfterSeconds(
+            parsed: JsonObject?,
+            header: String?,
+        ): Int? {
+            parsed?.longOrNull("retryAfterSeconds")?.let {
+                return it.toInt().takeIf { seconds -> seconds > 0 }
+            }
+            parsed?.longOrNull("retryAfterMs")?.let {
+                return ((it + 999L) / 1000L).toInt()
+                    .takeIf { seconds -> seconds > 0 }
+            }
+            parsed?.longOrNull("retry_after_seconds")?.let {
+                return it.toInt().takeIf { seconds -> seconds > 0 }
+            }
+            val raw = header?.trim()?.takeIf { it.isNotEmpty() }
+                ?: return null
+            raw.toIntOrNull()?.let {
+                return it.takeIf { seconds -> seconds > 0 }
+            }
+            val dateMs = runCatching {
+                java.text.SimpleDateFormat(
+                    "EEE, dd MMM yyyy HH:mm:ss zzz",
+                    java.util.Locale.US,
+                ).parse(raw)?.time
+            }.getOrNull() ?: return null
+            val seconds = (dateMs - System.currentTimeMillis() + 999L) / 1000L
+            return seconds.toInt().takeIf { it > 0 }
+        }
+
+        /**
          * 全进程共享一个 OkHttpClient（任务 E）：此前每次构造
          * BillingHttp/各客户端都新建 OkHttpClient，连接池随之
          * 丢弃，经隧道到 relay 的每个请求都要重新 TCP+TLS
          * 握手，申请/拉命令/回执每一步都多等一轮握手。
          * 共享后同 host 请求复用 keep-alive 连接，只剩往返本身。
-         * 超时口径不变（阶段 F 快速失败：连接 8s/读 12s/写 8s）。
+         * 超时：连接 8s/读 12s/写 8s + 整单 30s 封顶
+         * （SpeedPolicy.HTTP_CALL_SECONDS）。本客户端只发
+         * 普通 HTTP；WebSocket 长连接用各自客户端，绝不能
+         * 共用带整单超时的这一个（会被 30s 掐断）。
          */
         private val sharedClient: OkHttpClient by lazy {
             OkHttpClient.Builder()
@@ -227,6 +365,10 @@ internal class BillingHttp(
                 )
                 .writeTimeout(
                     app.paralino.android.interop.extras.SpeedPolicy.HTTP_WRITE_SECONDS,
+                    TimeUnit.SECONDS,
+                )
+                .callTimeout(
+                    app.paralino.android.interop.extras.SpeedPolicy.HTTP_CALL_SECONDS,
                     TimeUnit.SECONDS,
                 )
                 .build()
@@ -367,7 +509,25 @@ class OrderClient(
         var delayMs = initialDelayMs
         var lastOrder: OrderState? = null
         while (true) {
-            val order = runCatching { getOrderStatus(orderId, deviceId) }.getOrNull()
+            var rateLimitWaitMs = 0L
+            val order = try {
+                getOrderStatus(orderId, deviceId)
+            } catch (error: CancellationException) {
+                // 取消不是网络抖动：旧 runCatching 把取消也吞了，
+                // 离页后轮询还继续打服务器。
+                throw error
+            } catch (error: BillingApiException) {
+                if (error.isRateLimited) {
+                    // 429 按服务器给的等待退避（没给按 60s），
+                    // 不再 2~10s 照打把限速续命。
+                    rateLimitWaitMs =
+                        ((error.retryAfterSeconds ?: 60).coerceIn(5, 300)) *
+                            1000L
+                }
+                null
+            } catch (error: Exception) {
+                null
+            }
             if (order != null) {
                 lastOrder = order
                 onUpdate(order)
@@ -375,7 +535,7 @@ class OrderClient(
             }
             val remaining = deadline - System.currentTimeMillis()
             if (remaining <= 0) return OrderPollResult.TimedOut(lastOrder)
-            delay(minOf(delayMs, remaining))
+            delay(minOf(maxOf(delayMs, rateLimitWaitMs), remaining))
             delayMs = minOf(maxDelayMs, (delayMs * 3) / 2)
         }
     }

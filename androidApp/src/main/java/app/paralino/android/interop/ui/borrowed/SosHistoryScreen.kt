@@ -48,6 +48,7 @@ import app.paralino.android.interop.chat.GroupChatClient
 import app.paralino.android.interop.chat.GroupChatMessage
 import app.paralino.android.interop.chat.GroupChatResult
 import app.paralino.android.interop.chat.GroupChatStore
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.map.AmapNavResult
 import app.paralino.android.interop.ui.map.PeerMapMarker
 import app.paralino.android.interop.ui.map.navigateToPeerInAmap
@@ -439,13 +440,20 @@ private fun HistorySosRow(
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
-            Text(
+            // 历史 SOS 坐标长按复制纯坐标；没带位置时不复制文案。
+            CopyableText(
                 text = "位置：" + if (event.lat != null && event.lng != null) {
                     formatCoords(event.lat, event.lng)
                 } else {
                     "求助时没带位置"
                 } + " · 电量：" +
                     (event.batteryPercent?.let { "$it%" } ?: "未知"),
+                copyText = if (event.lat != null && event.lng != null) {
+                    formatCoords(event.lat, event.lng)
+                } else {
+                    ""
+                },
+                copyLabel = "经纬度",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )

@@ -2,6 +2,7 @@ package app.paralino.android.interop.borrowed
 
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import java.net.URLEncoder
@@ -18,7 +19,6 @@ import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.longOrNull
-import okhttp3.OkHttpClient
 import okhttp3.Request
 
 /**
@@ -81,7 +81,9 @@ data class SosTrackPage(
 class SosTrackClient(context: Context) {
     private val appContext = context.applicationContext
     private val groupClient: GroupClient = ServerConfig.groupClient(appContext)
-    private val okHttp = OkHttpClient()
+    // 共享普通 HTTP 客户端（连接/读写/整单超时齐全）：
+    // 旧实现自建无超时配置的 OkHttpClient 且每实例一份。
+    private val okHttp = BillingHttp.defaultClient()
 
     /**
      * 拉一页增量轨迹。[after] 是 since 游标，首轮 0，之后传
@@ -154,9 +156,17 @@ class SosTrackClient(context: Context) {
                     response.code == 403 -> FetchOutcome.Failed(
                         "你不在这个 SOS 所在的群组里，看不到轨迹",
                     )
-                    response.code == 429 -> FetchOutcome.Failed(
-                        "轨迹拉得太频繁，稍后自动重试",
-                    )
+                    response.code == 429 -> {
+                        BillingHttp.noteRateLimited(
+                            BillingHttp.parseRetryAfterSeconds(
+                                null,
+                                response.header("Retry-After"),
+                            ),
+                        )
+                        FetchOutcome.Failed(
+                            "轨迹拉得太频繁，稍后自动重试",
+                        )
+                    }
                     !response.isSuccessful -> FetchOutcome.Failed(
                         "轨迹暂时拉不到（服务器 ${response.code}），稍后自动重试",
                     )

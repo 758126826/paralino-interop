@@ -145,7 +145,16 @@ data class AccountSession(
 /** 注册 / 登录结果。Success 的 session 已由调用方决定是否落盘（见 [AccountClient]）。 */
 sealed interface AccountAuthResult {
     data class Success(val session: AccountSession) : AccountAuthResult
-    data class Failed(val message: String) : AccountAuthResult
+
+    /**
+     * [retryAfterSeconds] 非空 = 被限速/锁定，UI 须倒计时
+     * 禁用提交到点再试；旧实现只给文案、按钮立刻可再点，
+     * 用户连点把锁定越续越久。
+     */
+    data class Failed(
+        val message: String,
+        val retryAfterSeconds: Int? = null,
+    ) : AccountAuthResult
 }
 
 /** 邮箱验证码用途（wire 值与服务器契约一致）。 */
@@ -297,7 +306,14 @@ class AccountClient(
                 },
             )
         } catch (error: BillingApiException) {
-            return AccountAuthResult.Failed(mapRegisterError(error, type))
+            return AccountAuthResult.Failed(
+                mapRegisterError(error, type),
+                retryAfterSeconds = if (error.isRateLimited) {
+                    error.retryAfterSeconds?.takeIf { it > 0 } ?: 60
+                } else {
+                    null
+                },
+            )
         }
         return parseSession(response, type, identifier)
     }
@@ -321,7 +337,14 @@ class AccountClient(
                 },
             )
         } catch (error: BillingApiException) {
-            return AccountAuthResult.Failed(mapLoginError(error, type))
+            return AccountAuthResult.Failed(
+                mapLoginError(error, type),
+                retryAfterSeconds = if (error.isRateLimited) {
+                    error.retryAfterSeconds?.takeIf { it > 0 } ?: 60
+                } else {
+                    null
+                },
+            )
         }
         return parseSession(response, type, identifier)
     }
@@ -645,7 +668,9 @@ class AccountClient(
         error.serverCode == "account_store_full" ->
             "注册人数已满，暂时不能注册，请稍后再试"
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
-            "尝试太多次，请稍后再试"
+            error.rateLimitMessage("注册尝试")
+        error.httpCode in 500..599 ->
+            "服务器繁忙，注册服务暂时异常，请等约 1 分钟后再试"
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
             "这个${type.label}已经注册过了，请直接登录；邮箱账号忘记密码可用邮箱验证码重置，手机号账号请联系作者"
         error.serverCode in INVITE_INVALID_CODES ->
@@ -675,10 +700,10 @@ class AccountClient(
 
     /**
      * 邮箱验证码相关错误中文映射（发送 / 重置共用）。
-     * 注意：BillingHttp 当前只透传 code / message，429 的
-     * retryAfterSeconds 字段未透传到 BillingApiException；此处先从
-     * 服务器 message 里提取秒数，提取不到按契约重发间隔 60 秒兜底，
-     * 联调时若 BillingHttp 补透传字段应改读该字段（见 ACCOUNT.md）。
+     * 等待秒数优先读 BillingApiException.retryAfterSeconds
+     * （BillingHttp 已透传 body/Retry-After 头），旧实现只从
+     * message 正则提取、提取不到一律按 60 秒，服务器给
+     * 300 秒时 UI 60 秒就放行、再点再被限速。
      */
     private fun mapEmailCodeError(
         error: BillingApiException,
@@ -696,7 +721,8 @@ class AccountClient(
         error.serverCode == "invalid_email_code" ->
             EmailCodeError("验证码不对或已过期，请重新获取")
         error.serverCode == "email_code_resend_too_soon" -> {
-            val seconds = retrySecondsFromMessage(error)
+            val seconds = error.retryAfterSeconds?.takeIf { it > 0 }
+                ?: retrySecondsFromMessage(error)
                 ?: EMAIL_CODE_RESEND_SECONDS
             EmailCodeError(
                 message = "发送太频繁，请 ${seconds} 秒后再获取验证码",
@@ -704,7 +730,8 @@ class AccountClient(
             )
         }
         error.isRateLimited || error.serverCode in LOCKED_CODES -> {
-            val seconds = retrySecondsFromMessage(error)
+            val seconds = error.retryAfterSeconds?.takeIf { it > 0 }
+                ?: retrySecondsFromMessage(error)
             EmailCodeError(
                 message = if (seconds != null) {
                     "尝试太多次，请 ${seconds} 秒后再试"
@@ -738,7 +765,10 @@ class AccountClient(
         type: AccountIdentifierType,
     ): String = when {
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
-            "尝试太多次，账号已暂时锁定，请稍后再试"
+            error.rateLimitMessage("登录尝试") +
+                "（账号可能已暂时锁定）"
+        error.httpCode in 500..599 ->
+            "服务器繁忙，登录服务暂时异常，请等约 1 分钟后再试"
         // 不区分账号不存在 / 密码错误，防枚举。
         error.serverCode in BAD_CREDENTIAL_CODES ||
             error.httpCode == 401 || error.httpCode == 403 || error.httpCode == 404 ->

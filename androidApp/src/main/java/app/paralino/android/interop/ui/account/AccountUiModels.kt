@@ -61,6 +61,8 @@ data class AccountAuthUiState(
     /** 验证码提示文案（已发送 / 发送太频繁等中文提示）；null 不展示。 */
     val emailCodeNotice: String? = null,
     val submitState: AccountSubmitUiState = AccountSubmitUiState.Idle,
+    /** 限速冷却剩余秒数；>0 时提交禁用（服务器 429 给的等待）。 */
+    val submitCooldownSeconds: Int = 0,
     /**
      * 「记住账号」勾选（任务 D，默认勾选）：勾选时登录/注册成功
      * 后加密保存账号标识 + 会话令牌，下次冷启动/覆盖安装自动
@@ -129,7 +131,8 @@ data class AccountAuthUiState(
             !isSubmitting
 
     val canSubmit: Boolean
-        get() = !isSubmitting && identifierValid && passwordValid &&
+        get() = !isSubmitting && submitCooldownSeconds <= 0 &&
+            identifierValid && passwordValid &&
             inviteCodeValid && emailCodeValid
 }
 

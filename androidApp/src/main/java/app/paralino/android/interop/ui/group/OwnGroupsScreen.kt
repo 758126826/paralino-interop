@@ -59,6 +59,7 @@ import app.paralino.android.interop.chat.ChatPinStore
 import app.paralino.android.interop.chat.ChatPinning
 import app.paralino.android.interop.chat.GroupChatStore
 import app.paralino.android.interop.chat.GroupChatSync
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.chat.GroupChatUnreadBadge
 import app.paralino.android.interop.contact.ContactDisplay
 import app.paralino.android.interop.contact.ContactProfileStore
@@ -373,8 +374,12 @@ fun OwnGroupsScreen(
                             ),
                         )
                         Spacer(Modifier.height(6.dp))
-                        Text(
+                        // 只显示一次的邀请码：长按直接复制，
+                        // 与下方按钮同值；未返回时不复制占位文案。
+                        CopyableText(
                             text = createdGroup.inviteCode ?: "邀请码未返回，请重新创建群组",
+                            copyText = createdGroup.inviteCode.orEmpty(),
+                            copyLabel = "邀请码",
                             style = MaterialTheme.typography.h5.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 3.sp,

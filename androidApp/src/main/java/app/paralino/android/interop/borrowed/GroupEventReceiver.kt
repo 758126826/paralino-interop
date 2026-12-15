@@ -2,6 +2,7 @@ package app.paralino.android.interop.borrowed
 
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.chat.GroupChatSync
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
@@ -163,6 +164,17 @@ object GroupEventReceiver {
         "group.message",
     )
 
+    private val wsClient: OkHttpClient by lazy {
+        OkHttpClient.Builder()
+            .pingInterval(25, TimeUnit.SECONDS)
+            .connectTimeout(
+                app.paralino.android.interop.extras.SpeedPolicy
+                    .HTTP_CONNECT_SECONDS,
+                TimeUnit.SECONDS,
+            )
+            .build()
+    }
+
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutex = Mutex()
     private val json = Json { ignoreUnknownKeys = true }
@@ -188,12 +200,18 @@ object GroupEventReceiver {
      * 立即同步一轮：先投递发件箱，再拉全部群组未读。
      * 返回本轮新收到的家人事件条数（供界面刷新与提示）。
      */
-    suspend fun syncOnce(context: Context): Int = mutex.withLock {
-        val appContext = context.applicationContext
-        val client = GroupEventClient(appContext)
-        val store = BorrowedStore(appContext)
-        flushOutboxLocked(client, store)
-        pullAllLocked(appContext, client, store)
+    suspend fun syncOnce(context: Context): Int {
+        // 60s 轮询/WS 提示/进页补拉都走这里：429 冷却期
+        // 整轮跳过不发网络（发件箱 flushOutbox 是 SOS 等
+        // 用户主动投递，不在此门内）。
+        if (BillingHttp.rateLimitWaitMs() > 0L) return 0
+        return mutex.withLock {
+            val appContext = context.applicationContext
+            val client = GroupEventClient(appContext)
+            val store = BorrowedStore(appContext)
+            flushOutboxLocked(client, store)
+            pullAllLocked(appContext, client, store)
+        }
     }
 
     /** 只投递发件箱（SOS / 到达刚发出时立即调用，不等轮询）。 */
@@ -487,7 +505,8 @@ object GroupEventReceiver {
         while (true) {
             val connected = runCatching { wsOnce(context) }.getOrDefault(false)
             if (connected) backoffMs = 5_000L
-            delay(backoffMs)
+            // 429 冷却优先于自身退避，不在限速期反复建连。
+            delay(maxOf(backoffMs, BillingHttp.rateLimitWaitMs()))
             backoffMs = (backoffMs * 2).coerceAtMost(60_000L)
         }
     }
@@ -508,9 +527,10 @@ object GroupEventReceiver {
             .url(url)
             .header("Authorization", "Bearer $token")
             .build()
-        val okHttp = OkHttpClient.Builder()
-            .pingInterval(25, TimeUnit.SECONDS)
-            .build()
+        // 全进程共享 WS 客户端：旧实现每次重连新建 OkHttpClient
+        // （新连接池/线程池）。只设 ping+连接超时，绝不套普通
+        // HTTP 的整单超时（长连接会被掐断）。
+        val okHttp = wsClient
         var opened = false
         suspendCancellableCoroutine<Unit> { continuation ->
             val listener = object : WebSocketListener() {
@@ -553,6 +573,14 @@ object GroupEventReceiver {
                     t: Throwable,
                     response: Response?,
                 ) {
+                    if (response?.code == 429) {
+                        BillingHttp.noteRateLimited(
+                            BillingHttp.parseRetryAfterSeconds(
+                                null,
+                                response.header("Retry-After"),
+                            ),
+                        )
+                    }
                     if (continuation.isActive) continuation.resume(Unit)
                 }
             }

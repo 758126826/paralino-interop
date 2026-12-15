@@ -77,6 +77,31 @@ object SpeedPolicy {
     const val HTTP_READ_SECONDS = 12L
     const val HTTP_WRITE_SECONDS = 8L
 
+    /**
+     * HTTP 整单超时：读超时只是「两次读之间」的空闲上限，
+     * 服务器/隧道慢速滴答回包时单请求可无限拖住轮询与登录
+     * 转圈；整单 30s 封顶（连接+写+读全程）。只用于普通
+     * HTTP 客户端，WebSocket 长连接绝不能套此值（会 30s
+     * 被掐断），信令客户端保持独立配置。
+     */
+    const val HTTP_CALL_SECONDS = 30L
+
+    /**
+     * 轮询连续失败退避：第 [consecutiveFailures] 次（从 1 起）
+     * 失败后下一轮等待。成功即清零恢复正常节拍；失败时不再
+     * 按 1~4s 固定节拍打已异常/限速的 relay——旧实现异常
+     * 全被 runCatching 吞掉、间隔不变，服务器一抖或 429
+     * 就自维持重试风暴，还占满同 IP 限速桶连累登录。
+     */
+    fun pollFailureDelayMs(consecutiveFailures: Int): Long =
+        when {
+            consecutiveFailures <= 1 -> 5_000L
+            consecutiveFailures == 2 -> 10_000L
+            consecutiveFailures == 3 -> 20_000L
+            consecutiveFailures == 4 -> 40_000L
+            else -> 60_000L
+        }
+
     /** 二进制分片明文字节数。Base64 膨胀 4/3 + 加密信封后约 165KB，
      *  仍在 relay WS_MAX_MESSAGE 256KB 内；比旧 90KB 少约 1/4 条消息。 */
     const val CHUNK_BYTES = 120_000

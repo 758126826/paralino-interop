@@ -29,7 +29,6 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
-import okhttp3.OkHttpClient
 import okhttp3.Request
 import org.json.JSONArray
 import org.json.JSONObject
@@ -2072,7 +2071,10 @@ object WebRtcSignalingBridge {
  */
 object TurnConfigClient {
 
-    private val httpClient = OkHttpClient()
+    // 共享普通 HTTP 客户端（超时齐全）：旧实现自建无超时
+    // 配置的 OkHttpClient，TURN 拉取可长时间挂住建连。
+    private val httpClient =
+        app.paralino.android.interop.billing.BillingHttp.defaultClient()
 
     suspend fun fetch(
         relayBaseUrl: String,

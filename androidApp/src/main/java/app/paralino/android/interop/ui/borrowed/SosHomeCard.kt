@@ -60,6 +60,7 @@ import app.paralino.android.interop.borrowed.SosTrackClient
 import app.paralino.android.interop.borrowed.SosTrackParser
 import app.paralino.android.interop.borrowed.SosTrackPoint
 import app.paralino.android.interop.borrowed.TrackSession
+import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.map.AmapNavResult
 import app.paralino.android.interop.ui.map.PeerMapMarker
 import app.paralino.android.interop.ui.map.navigateToPeerInAmap
@@ -650,7 +651,9 @@ private fun SosAlertCard(
                 style = MaterialTheme.typography.body2,
                 color = AppColors.ink,
             )
-            Text(
+            // SOS 坐标长按复制纯坐标，方便粘贴到地图/发给救援；
+            // 没带位置时不复制提示文案。
+            CopyableText(
                 text = "位置：" + if (lat != null && lng != null) {
                     formatCoords(lat, lng) +
                         (accuracyMeters?.takeIf { it > 0f }
@@ -658,6 +661,12 @@ private fun SosAlertCard(
                 } else {
                     "对方求助时没带位置，轨迹到了会自动显示"
                 },
+                copyText = if (lat != null && lng != null) {
+                    formatCoords(lat, lng)
+                } else {
+                    ""
+                },
+                copyLabel = "经纬度",
                 style = MaterialTheme.typography.body2,
                 color = AppColors.ink,
             )
@@ -1005,7 +1014,7 @@ internal fun SosDetailDialog(
                         .verticalScroll(rememberScrollState())
                         .padding(14.dp),
                 ) {
-                    Text(
+                    CopyableText(
                         text = "最新位置：" + if (displayLat != null &&
                             displayLng != null
                         ) {
@@ -1013,6 +1022,14 @@ internal fun SosDetailDialog(
                         } else {
                             "未知"
                         },
+                        copyText = if (displayLat != null &&
+                            displayLng != null
+                        ) {
+                            formatCoords(displayLat, displayLng)
+                        } else {
+                            ""
+                        },
+                        copyLabel = "经纬度",
                         style = MaterialTheme.typography.body1
                             .copy(fontWeight = FontWeight.Bold),
                     )
