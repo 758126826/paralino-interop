@@ -58,6 +58,7 @@ import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.android.interop.ui.InteropFeature
+import app.paralino.android.interop.ui.parity.MoreSection
 import app.paralino.android.ui.map.HomeFeatureGrid
 import app.paralino.core.resources.moko.*
 import app.paralino.core.presentation.common.GroupItemState
@@ -328,6 +329,12 @@ private fun GroupPickerScreen(
                         onMoreClick = {
                             onClick(GroupPickerAction.MoreFeatures)
                         },
+                        // 功能框下方设置项目宫格：直达对应设置区段。
+                        onSettingsSectionClick = { section ->
+                            onClick(
+                                GroupPickerAction.MoreSectionPicked(section)
+                            )
+                        },
                         onGuestRegisterLogin = onGuestRegisterLogin,
                     )
                 }
@@ -519,6 +526,8 @@ sealed interface GroupPickerAction {
     data class FeaturePicked(val feature: InteropFeature) : GroupPickerAction
     /** 群组页功能宫格「更多功能」。 */
     object MoreFeatures : GroupPickerAction
+    /** 群组页功能框下方设置项目宫格：直达对应设置区段。 */
+    data class MoreSectionPicked(val section: MoreSection) : GroupPickerAction
     data class GroupPicked(val group: GroupItemState) : GroupPickerAction
     data class GroupEditPicked(val group: GroupItemState) : GroupPickerAction
 }

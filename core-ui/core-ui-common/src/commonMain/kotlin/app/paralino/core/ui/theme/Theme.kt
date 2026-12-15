@@ -34,12 +34,12 @@ import app.paralino.core.provider.ComposeLocalUriHandler
 import app.paralino.core.provider.ComposeUriHandler
 
 // 白玉浅色主题（默认）：白玉底 + 嫩粉主色 + 嫩红强调（按钮底深玫红配白字）。
-// 任务3毛玻璃定版：background 全透明、surface 半透明玻璃色——
-// 页面底由根部背景层统一绘制（默认白玉嫩粉渐变 / 设置里选的相册图），
-// 所有卡片透出背景成毛玻璃；colors.background 全仓只作页面底使用
-// （已核查无文字/图标色用途），透明化不伤可读性。
+// background 不透明（白玉底）：页面/底部抽屉/弹窗压在地图上时
+// 绝不透出地图界面重合；surface 为白玉洁白毛玻璃（近不透明，
+// 见 Color.kt）。根部背景层（默认白玉嫩粉渐变 / 设置里选的
+// 相册图+遮罩）本身不透明，只在未自绘页面底的界面透出。
 private val LightThemeColors = lightColors(
-	background = Color.Transparent,
+	background = AppColors.lightBackground,
 	surface = AppColors.lightGlassSurface,
 	primary = AppColors.lightThemePrimary,
 	secondary = AppColors.lightThemeSecondary,
@@ -54,7 +54,7 @@ private val LightThemeColors = lightColors(
 )
 
 private val DarkThemeColors = darkColors(
-	background = Color.Transparent,
+	background = AppColors.darkBackground,
 	surface = AppColors.darkGlassSurface,
 	primary = AppColors.darkThemePrimary,
 	secondary = AppColors.darkThemeSecondary,
@@ -69,7 +69,7 @@ private val DarkThemeColors = darkColors(
 )
 
 private val PitchBlackThemeColors = darkColors(
-	background = Color.Transparent,
+	background = AppColors.pitchBlackBackground,
 	surface = AppColors.pitchBlackGlassSurface,
 	primary = AppColors.pitchBlackThemePrimary,
 	secondary = AppColors.darkThemeSecondary,

@@ -98,6 +98,7 @@ import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.buildJsonObject
@@ -119,6 +120,9 @@ import kotlinx.serialization.json.put
 fun FeatureParityScreen(
     onBack: () -> Unit,
     modifier: Modifier = Modifier,
+    // 主页/群组页功能宫格下方「设置项目」宫格点图标直达：
+    // 进页后自动滚动到该区段；null（点「更多功能」进）停在顶部。
+    initialSection: MoreSection? = null,
 ) {
     val context = LocalContext.current
     val client = remember(context) { ParityClient(context.applicationContext) }
@@ -128,7 +132,13 @@ fun FeatureParityScreen(
     // 坐标（见 sectionAnchor），selectedSection 高亮刚点过的图标。
     val scrollState = rememberScrollState()
     val sectionOffsets = remember { mutableStateMapOf<MoreSection, Int>() }
-    var selectedSection by remember { mutableStateOf<MoreSection?>(null) }
+    var selectedSection by remember(initialSection) {
+        mutableStateOf(initialSection)
+    }
+    // 直达区段只滚一次：加载完成（群组已判定，群管理才知道
+    // 有没有群）且区段坐标已量好后滚动，之后刷新/用户滑动
+    // 不再抢滚动位置。
+    var initialScrollDone by remember(initialSection) { mutableStateOf(false) }
 
     var groups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
     var selectedGroupId by remember { mutableStateOf<String?>(null) }
@@ -288,6 +298,23 @@ fun FeatureParityScreen(
         scope.launch { scrollState.animateScrollTo(target.coerceAtLeast(0)) }
     }
 
+    LaunchedEffect(initialSection, loading) {
+        val section = initialSection ?: return@LaunchedEffect
+        if (loading || initialScrollDone) return@LaunchedEffect
+        // 等区段完成布局量到坐标（群管理无群组时落到选择群组）。
+        var attempts = 0
+        while (sectionOffsets[section] == null &&
+            !(section == MoreSection.GROUP_MANAGE &&
+                sectionOffsets[MoreSection.GROUP_SELECT] != null) &&
+            attempts < 20
+        ) {
+            delay(50)
+            attempts++
+        }
+        initialScrollDone = true
+        scrollToSection(section)
+    }
+
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -334,8 +361,9 @@ fun FeatureParityScreen(
             )
         }
 
-        // 设置项目框：与主页功能宫格同样的毛玻璃图标网格，
-        // 点图标滚动直达下方对应设置区段，不用一路下滑找。
+        // 设置项目宫格：与主页功能宫格下方同一组件，本页顶部
+        // 保留一份，点图标滚动直达下方对应设置区段；
+        // 从主页点图标进来时已自动滚到该区段并高亮。
         Spacer(Modifier.height(16.dp))
         MoreSettingsGridBox(
             selectedSection = selectedSection,
@@ -2031,11 +2059,13 @@ private fun GroupManageSection(
 // ------------------------------------------------------------ 设置项目框
 
 /**
- * 「更多功能」页的设置区段，与下方区段一一对应、顺序一致。
- * 顶部项目框点图标滚动定位到对应区段（见 scrollToSection），
+ * 设置区段，与「更多功能」页下方区段一一对应、顺序一致。
+ * 主页/群组页功能宫格下方的「设置项目」宫格与本页顶部宫格
+ * 共用同一组件（[MoreSettingsGridBox]）：主页点图标带区段名
+ * 进本页直达滚动定位，本页点图标同页滚动（见 scrollToSection），
  * 区段本身仍是原有设置界面，不另建路由、不复制设置逻辑。
  */
-private enum class MoreSection(val label: String) {
+enum class MoreSection(val label: String) {
     GROUP_SELECT("选择群组"),
     HISTORY("位置历史"),
     FENCE("地点围栏"),
@@ -2048,6 +2078,13 @@ private enum class MoreSection(val label: String) {
     SHARING("共享设置"),
     FEATURE_SHARING("互通开关"),
     GROUP_MANAGE("群管理"),
+    ;
+
+    companion object {
+        /** 路由参数（枚举名）还原区段；无效/为空返回 null 停顶部。 */
+        fun fromWireName(name: String?): MoreSection? =
+            entries.firstOrNull { it.name == name }
+    }
 }
 
 @Composable
@@ -2069,13 +2106,15 @@ private fun MoreSection.iconPainter(): Painter = when (this) {
 }
 
 /**
- * 设置项目框：样式与主页功能宫格（HomeFeatureGrid）一致——
- * 深色毛玻璃圆角框、4 列深磨砂圆形图标 + 图标下小字；
- * 点任一图标直达下方对应设置区段。刚点过的图标变深玫红磨砂，
- * 回到顶部能看出上次去了哪项。
+ * 设置项目宫格：主页/群组页功能宫格下方与「更多功能」页顶部
+ * 共用同一组件，样式与功能宫格一致——白玉洁白毛玻璃圆角框、
+ * 4 列红色圆形图标 + 图标下小字，两框同宽同圆角同描边、
+ * 上下间隔 12dp，整体成套。点任一图标直达对应设置区段；
+ * 刚点过的图标变深玫红，回到顶部能看出上次去了哪项
+ * （主页那份不传选中态，恒浅色）。
  */
 @Composable
-private fun MoreSettingsGridBox(
+fun MoreSettingsGridBox(
     selectedSection: MoreSection?,
     onSectionClick: (MoreSection) -> Unit,
     modifier: Modifier = Modifier,
@@ -2087,7 +2126,7 @@ private fun MoreSettingsGridBox(
             .background(MaterialTheme.colors.surface)
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = 0.60f),
+                color = AppColors.accent.copy(alpha = 0.35f),
                 shape = RoundedCornerShape(20.dp),
             )
             .padding(horizontal = 10.dp, vertical = 10.dp),
@@ -2106,7 +2145,7 @@ private fun MoreSettingsGridBox(
             Text(
                 text = "点图标直达对应设置",
                 style = MaterialTheme.typography.caption,
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
         }
         Spacer(Modifier.height(6.dp))
@@ -2163,29 +2202,29 @@ private fun MoreSettingsGridCell(
 }
 
 /**
- * 深色毛玻璃圆形图标（锁屏手电筒/相机按钮式），与功能宫格
- * FeatureStateIcon 同一视觉：深暖灰半透明磨砂圆底 + 细白描边 +
- * 柔和阴影 + 白色图标 + 顶部高光。
+ * 红色圆形图标，与功能宫格 FeatureStateIcon 同一配色：
+ * 未选中浅粉底 + 深玫红图标，已选中深玫红底 + 白图标，
+ * 细描边 + 柔和阴影 + 顶部高光。
  * 不直接复用 FeatureStateIcon：它的深浅与无障碍文案是
  * 「未授权/已授权/使用中」的授权状态口径，套到设置导航会误报；
- * 这里只有未选中（较透深磨砂）/已选中（深玫红磨砂）两档。
+ * 这里只有未选中（浅色）/已选中（深玫红）两档。
  */
 @Composable
 private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
     val glassBrush = if (selected) {
         Brush.linearGradient(
             colors = listOf(
-                AppColors.accentDark.copy(alpha = 0.88f),
-                AppColors.accentDark.copy(alpha = 0.78f),
-                Color(0xFF7A0E2E).copy(alpha = 0.82f),
+                AppColors.accentDark,
+                AppColors.accentDark.copy(alpha = 0.92f),
+                Color(0xFF7A0E2E),
             ),
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                AppColors.glassSmoked.copy(alpha = 0.52f),
-                AppColors.glassSmoked.copy(alpha = 0.44f),
-                AppColors.glassSmoked.copy(alpha = 0.38f),
+                AppColors.roseLight,
+                AppColors.roseLight.copy(alpha = 0.85f),
+                AppColors.accentLight.copy(alpha = 0.55f),
             ),
         )
     }
@@ -2195,13 +2234,17 @@ private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
             .shadow(
                 elevation = 4.dp,
                 shape = CircleShape,
-                spotColor = Color.Black.copy(alpha = 0.35f),
+                spotColor = AppColors.accentDark.copy(alpha = 0.30f),
             )
             .clip(CircleShape)
             .background(brush = glassBrush)
             .border(
                 width = 1.dp,
-                color = Color.White.copy(alpha = if (selected) 0.75f else 0.60f),
+                color = if (selected) {
+                    Color.White.copy(alpha = 0.75f)
+                } else {
+                    AppColors.accent.copy(alpha = 0.45f)
+                },
                 shape = CircleShape,
             ),
         contentAlignment = Alignment.Center,
@@ -2225,7 +2268,7 @@ private fun MoreSectionGlassIcon(section: MoreSection, selected: Boolean) {
             painter = section.iconPainter(),
             contentDescription = null,
             modifier = Modifier.size(21.dp),
-            tint = Color.White.copy(alpha = if (selected) 1f else 0.92f),
+            tint = if (selected) Color.White else AppColors.accentDark,
         )
     }
 }

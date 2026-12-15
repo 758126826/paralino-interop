@@ -91,7 +91,7 @@ fun SharingStatusBar(
             .background(MaterialTheme.colors.surface)
             .border(
                 width = 1.dp,
-                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.60f),
+                color = AppColors.accent.copy(alpha = 0.45f),
                 shape = RoundedCornerShape(16.dp),
             )
             .semantics { contentDescription = "$caption，点这里停止共享" }

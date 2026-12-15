@@ -35,6 +35,7 @@ import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
 import app.paralino.android.interop.ui.parity.FeatureParityScreen
+import app.paralino.android.interop.ui.parity.MoreSection
 import app.paralino.android.presentation.settings.generic.NotificationSocketSettingsViewModel
 import app.paralino.android.ui.groups.BatteryNotificationsScreen
 import app.paralino.android.ui.groups.GroupCreateScreen
@@ -259,7 +260,8 @@ fun EntryProviderScope<NavKey>.homeEntries(
             initialFeature = InteropFeature.fromWireName(it.featureWireName),
         )
     }
-    // 群组页功能宫格「更多功能」：功能对照补齐页，游客拦截注册。
+    // 功能宫格「更多功能」/功能框下方设置项目宫格：功能对照
+    // 补齐页，游客拦截注册；带区段名时进页直达该设置区段。
     entry<AppScreen.MainHome.OwnMoreFeatures> {
         if (isGuest) {
             GuestRegisterPromptScreen(
@@ -269,6 +271,7 @@ fun EntryProviderScope<NavKey>.homeEntries(
         } else {
             FeatureParityScreen(
                 onBack = { appState.navController.popBackStack() },
+                initialSection = MoreSection.fromWireName(it.sectionWireName),
             )
         }
     }

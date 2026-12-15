@@ -425,6 +425,13 @@ class WebRtcPeerConnectionFactory(
                 }
             return runCatching {
                 JavaAudioDeviceModule.builder(context)
+                    // 通话音源：回声消除/降噪按通话链路工作，
+                    // 远端播放也走通话音量流；写死不靠默认值，
+                    // 防不同 SDK 预编译线默认值漂移致无声/回声。
+                    .setAudioSource(
+                        android.media.MediaRecorder.AudioSource
+                            .VOICE_COMMUNICATION,
+                    )
                     .setUseHardwareAcousticEchoCanceler(false)
                     .setUseHardwareNoiseSuppressor(false)
                     .setAudioRecordErrorCallback(recordCallback)
@@ -485,6 +492,16 @@ class WebRtcScreenPeer internal constructor(
     private var cameraCapturer: CameraVideoCapturer? = null
     private var surfaceTextureHelper: SurfaceTextureHelper? = null
     private var remoteVideoTrack: VideoTrack? = null
+    private var remoteAudioTrack: AudioTrack? = null
+
+    /**
+     * 已真正 addSink 到 [remoteVideoTrack] 的渲染器。
+     * onTrack/onAddTrack/SRD 后扫描三路都会报同一条远端轨，
+     * 且每次 receiver.track() 可能是不同 Java 包装对象，
+     * 不能靠 === 去重；靠 track.id()+本字段保证同一渲染器
+     * 只 addSink 一次（重复 addSink 会重复喂帧/画面叠影）。
+     */
+    private var boundRemoteVideoSink: VideoSink? = null
     private var dataChannel: DataChannel? = null
 
     /** 本地轨是否已添加（上层据此决定 offer 是否可立即处理）。 */
@@ -509,22 +526,114 @@ class WebRtcScreenPeer internal constructor(
         set(value) {
             synchronized(lock) {
                 val old = field
-                if (old === value) return
+                if (old === value && boundRemoteVideoSink === value) return
                 field = value
                 val track = remoteVideoTrack
                 if (track != null && !closed.get()) {
-                    if (old != null) {
-                        runCatching { track.removeSink(old) }
+                    val bound = boundRemoteVideoSink
+                    if (bound != null && bound !== value) {
+                        runCatching { track.removeSink(bound) }
+                        boundRemoteVideoSink = null
                     }
-                    if (value != null) {
+                    if (value != null && boundRemoteVideoSink !== value) {
                         runCatching { track.addSink(value) }
+                            .onSuccess { boundRemoteVideoSink = value }
                             .onFailure { error ->
                                 reportError("画面显示初始化失败：${error.message ?: "渲染器不可用"}")
                             }
                     }
+                } else if (value == null) {
+                    boundRemoteVideoSink = null
                 }
             }
         }
+
+    /**
+     * 绑定远端视频轨（三路入口共用，锁内去重）：
+     * 1) 观看端 addTransceiver(recvonly) 返回的 receiver.track()
+     *    ——轨在发 offer 前就存在，先 addSink，协商完成帧直达
+     *    渲染器，不依赖 onAddTrack 是否/何时触发；
+     * 2) Unified Plan onTrack（官方推荐，SRD 时触发）；
+     * 3) onAddTrack（兼容回调，与 onTrack 同场合触发）；
+     * 4) setRemoteDescription 成功后扫描 transceivers 兜底
+     *    （ICE 重启重协商时轨已 fired 过、事件不再触发）。
+     * 旧实现只有第 3 路且 sink 注入时序一错就永久黑屏
+     * （ICE connected、已解密、无画面）。
+     */
+    private fun bindRemoteVideoTrack(track: VideoTrack) {
+        synchronized(lock) {
+            if (closed.get()) return
+            runCatching { track.setEnabled(true) }
+            val old = remoteVideoTrack
+            val sameTrack = old != null &&
+                runCatching { old.id() == track.id() }.getOrDefault(false)
+            if (sameTrack) {
+                // 同一条轨的新包装：保留已绑定的旧包装与 sink，
+                // 绝不重复 addSink。
+                val sink = remoteVideoSink
+                if (sink != null && boundRemoteVideoSink !== sink) {
+                    runCatching { old.addSink(sink) }
+                        .onSuccess { boundRemoteVideoSink = sink }
+                        .onFailure { error ->
+                            reportError(
+                                "画面显示初始化失败：" +
+                                    (error.message ?: "渲染器不可用"),
+                            )
+                        }
+                }
+                return
+            }
+            val bound = boundRemoteVideoSink
+            if (old != null && bound != null) {
+                runCatching { old.removeSink(bound) }
+                boundRemoteVideoSink = null
+            }
+            remoteVideoTrack = track
+            val sink = remoteVideoSink
+            if (sink != null) {
+                runCatching { track.addSink(sink) }
+                    .onSuccess { boundRemoteVideoSink = sink }
+                    .onFailure { error ->
+                        reportError(
+                            "画面显示初始化失败：" +
+                                (error.message ?: "渲染器不可用"),
+                        )
+                    }
+            }
+            CrashLog.note("远端视频轨已绑定（等待帧到达渲染器）")
+        }
+    }
+
+    /**
+     * 绑定远端音频轨：启用+（确认在接收时）切扬声器路由。
+     * 远端音频不经 sink、由 ADM 直接播放；旧实现只在
+     * onAddTrack 里切路由且不保存轨，事件漏触发即听筒小声
+     * 或无声。recvonly 预建轨先启用不切路由（协商结果可能
+     * inactive，如摄像头会话的音频 m-line），SRD 扫描/
+     * onTrack 确认 receiving 后再切。
+     */
+    private fun bindRemoteAudioTrack(
+        track: AudioTrack,
+        receivingConfirmed: Boolean,
+    ) {
+        synchronized(lock) {
+            if (closed.get()) return
+            remoteAudioTrack = track
+        }
+        runCatching { track.setEnabled(true) }
+        if (receivingConfirmed) routeAudioToSpeaker()
+    }
+
+    private fun bindRemoteTrack(
+        track: MediaStreamTrack?,
+        receivingConfirmed: Boolean,
+    ) {
+        when (track) {
+            is VideoTrack -> bindRemoteVideoTrack(track)
+            is AudioTrack -> bindRemoteAudioTrack(track, receivingConfirmed)
+            else -> runCatching { track?.setEnabled(true) }
+        }
+    }
 
     private fun reportError(message: String) {
         runCatching { listener.onError(IllegalStateException(message)) }
@@ -539,6 +648,7 @@ class WebRtcScreenPeer internal constructor(
     @Volatile
     private var audioRouteApplied = false
     private var previousAudioMode: Int? = null
+    private var audioFocusRequest: android.media.AudioFocusRequest? = null
 
     @Suppress("DEPRECATION")
     private fun routeAudioToSpeaker() {
@@ -551,6 +661,28 @@ class WebRtcScreenPeer internal constructor(
             previousAudioMode = audioManager.mode
             audioManager.mode =
                 android.media.AudioManager.MODE_IN_COMMUNICATION
+            // 通话音频焦点：不申请时部分机型把远端声音压到
+            // 听筒/静音或被其他应用抢占；申请失败不阻断会话。
+            val focusRequest = android.media.AudioFocusRequest
+                .Builder(
+                    android.media.AudioManager
+                        .AUDIOFOCUS_GAIN_TRANSIENT,
+                )
+                .setAudioAttributes(
+                    android.media.AudioAttributes.Builder()
+                        .setUsage(
+                            android.media.AudioAttributes
+                                .USAGE_VOICE_COMMUNICATION,
+                        )
+                        .setContentType(
+                            android.media.AudioAttributes
+                                .CONTENT_TYPE_SPEECH,
+                        )
+                        .build(),
+                )
+                .build()
+            audioFocusRequest = focusRequest
+            runCatching { audioManager.requestAudioFocus(focusRequest) }
             if (android.os.Build.VERSION.SDK_INT >=
                 android.os.Build.VERSION_CODES.S
             ) {
@@ -587,6 +719,10 @@ class WebRtcScreenPeer internal constructor(
             } else {
                 audioManager.isSpeakerphoneOn = false
             }
+            audioFocusRequest?.let { request ->
+                runCatching { audioManager.abandonAudioFocusRequest(request) }
+            }
+            audioFocusRequest = null
             previousAudioMode?.let { audioManager.mode = it }
             previousAudioMode = null
         }
@@ -662,36 +798,54 @@ class WebRtcScreenPeer internal constructor(
             override fun onRenegotiationNeeded() = Unit
 
             override fun onAddTrack(receiver: RtpReceiver, streams: Array<MediaStream>) {
+                // 兼容回调：与 onTrack 在相同场合触发（Unified
+                // Plan 官方推荐 onTrack）。两路都走 bindRemoteTrack
+                // 锁内按 track.id() 去重，重复报到不重复 addSink。
                 runCatching {
-                    val track = receiver.track()
-                    if (track is VideoTrack) {
-                        synchronized(lock) {
-                            val old = remoteVideoTrack
-                            if (old != null && old !== track) {
-                                remoteVideoSink?.let { sink ->
-                                    runCatching { old.removeSink(sink) }
-                                }
+                    bindRemoteTrack(receiver.track(), receivingConfirmed = true)
+                }
+            }
+
+            override fun onTrack(transceiver: RtpTransceiver) {
+                // Unified Plan 正式入口：setRemoteDescription
+                // 表明该 transceiver 将接收远端媒体时触发，
+                // 观看端（offerer）在 SRD(answer)、共享端
+                // （answerer）在 SRD(offer)。旧实现未实现本
+                // 回调，只靠兼容的 onAddTrack，事件时序/方向
+                // 判定一有偏差就黑屏无声。transceiver 包装由
+                // native 自动 dispose，只取 receiver.track()，
+                // 绝不保存 transceiver 本身。
+                runCatching {
+                    bindRemoteTrack(
+                        transceiver.receiver?.track(),
+                        receivingConfirmed = true,
+                    )
+                }
+            }
+
+            override fun onRemoveTrack(receiver: RtpReceiver) {
+                runCatching {
+                    val removedId = receiver.track()?.id() ?: return@runCatching
+                    synchronized(lock) {
+                        val video = remoteVideoTrack
+                        if (video != null &&
+                            runCatching { video.id() == removedId }
+                                .getOrDefault(false)
+                        ) {
+                            boundRemoteVideoSink?.let { sink ->
+                                runCatching { video.removeSink(sink) }
                             }
-                            remoteVideoTrack = track
-                            if (!closed.get()) {
-                                remoteVideoSink?.let { sink ->
-                                    runCatching { track.addSink(sink) }
-                                        .onFailure { error ->
-                                            reportError(
-                                                "画面显示初始化失败：" +
-                                                    (error.message ?: "渲染器不可用"),
-                                            )
-                                        }
-                                }
-                            }
+                            boundRemoteVideoSink = null
+                            remoteVideoTrack = null
+                        }
+                        val audio = remoteAudioTrack
+                        if (audio != null &&
+                            runCatching { audio.id() == removedId }
+                                .getOrDefault(false)
+                        ) {
+                            remoteAudioTrack = null
                         }
                     }
-                    if (track is AudioTrack) {
-                        // 远端声音到达：切通话模式+扬声器，
-                        // 否则默认路由常走听筒，声音小到听不见。
-                        routeAudioToSpeaker()
-                    }
-                    runCatching { track?.setEnabled(true) }
                 }
             }
 
@@ -1218,16 +1372,70 @@ class WebRtcScreenPeer internal constructor(
         val init = RtpTransceiver.RtpTransceiverInit(
             RtpTransceiver.RtpTransceiverDirection.RECV_ONLY,
         )
-        peerConnection.addTransceiver(
+        val videoTransceiver = peerConnection.addTransceiver(
             MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
             init,
         ) ?: throw IllegalStateException("视频接收通道创建失败")
-        peerConnection.addTransceiver(
+        val audioTransceiver = peerConnection.addTransceiver(
             MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
             RtpTransceiver.RtpTransceiverInit(
                 RtpTransceiver.RtpTransceiverDirection.RECV_ONLY,
             ),
         ) ?: throw IllegalStateException("音频接收通道创建失败")
+        // 关键修复（黑屏根因之一）：recvonly transceiver 的
+        // receiver.track() 在 addTransceiver 时就已存在，
+        // 立刻绑定并 addSink 当前渲染器；协商完成后解码帧
+        // 直接进渲染器。旧实现丢弃返回值、只等 onAddTrack，
+        // 而 offerer 的 track 事件要等 SRD(answer) 且方向
+        // 判定通过才触发，任一环节偏差即 ICE connected
+        // 却永久黑屏。音频轨先启用不切路由，协商确认
+        // receiving 后（onTrack/SRD 扫描）再切扬声器，
+        // 避免摄像头会话的 inactive 音频 m-line 误切路由。
+        runCatching {
+            bindRemoteTrack(
+                videoTransceiver.receiver?.track(),
+                receivingConfirmed = false,
+            )
+        }
+        runCatching {
+            bindRemoteTrack(
+                audioTransceiver.receiver?.track(),
+                receivingConfirmed = false,
+            )
+        }
+    }
+
+    /**
+     * SRD 成功后扫描全部 transceiver 兜底绑定：只绑协商
+     * 方向确为接收（RECV_ONLY/SEND_RECV）的轨。覆盖
+     * onTrack/onAddTrack 漏触发与 ICE 重启重协商（轨已
+     * fired 过、事件不再触发）两种情况。注意
+     * getTransceivers() 会 dispose 上次返回的包装，故只
+     * 在本次扫描内取 receiver.track()，不保存 transceiver。
+     */
+    private fun scanTransceiversForRemoteTracks() {
+        if (closed.get()) return
+        runCatching {
+            peerConnection.transceivers?.forEach { transceiver ->
+                val direction = runCatching {
+                    transceiver.currentDirection
+                }.getOrNull()
+                if (direction ==
+                    RtpTransceiver.RtpTransceiverDirection.RECV_ONLY ||
+                    direction ==
+                    RtpTransceiver.RtpTransceiverDirection.SEND_RECV
+                ) {
+                    bindRemoteTrack(
+                        transceiver.receiver?.track(),
+                        receivingConfirmed = true,
+                    )
+                }
+            }
+        }.onFailure { error ->
+            CrashLog.note(
+                "远端轨扫描失败（靠 onTrack 绑定）：${error.message}",
+            )
+        }
     }
 
     override fun handleOffer(offer: SdpDescription) {
@@ -1301,6 +1509,9 @@ class WebRtcScreenPeer internal constructor(
             queued = pendingIceCandidates.toList()
             pendingIceCandidates.clear()
         }
+        // 先绑轨再放 ICE：候选一放媒体就可能到达，
+        // sink 必须在此之前接好，否则首帧/关键帧后仍黑屏。
+        scanTransceiversForRemoteTracks()
         queued.forEach { applyIceCandidate(it) }
     }
 
@@ -1436,7 +1647,7 @@ class WebRtcScreenPeer internal constructor(
         var localVideoSource: VideoSource? = null
         var localAudioSource: AudioSource? = null
         synchronized(lock) {
-            val sink = remoteVideoSink
+            val sink = boundRemoteVideoSink ?: remoteVideoSink
             val remoteTrack = remoteVideoTrack
             if (sink != null && remoteTrack != null) {
                 runCatching { remoteTrack.removeSink(sink) }
@@ -1445,7 +1656,9 @@ class WebRtcScreenPeer internal constructor(
             // 再走 setter 会重复解绑；setter 锁内复查 closed
             // 已跳过 native 调用，故安全且只解绑一次。
             remoteVideoSink = null
+            boundRemoteVideoSink = null
             remoteVideoTrack = null
+            remoteAudioTrack = null
             pendingIceCandidates.clear()
             capturer = cameraCapturer
             cameraCapturer = null

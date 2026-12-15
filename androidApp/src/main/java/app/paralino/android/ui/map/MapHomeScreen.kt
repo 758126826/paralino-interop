@@ -161,9 +161,10 @@ private fun MapHomeContent(
         }
     }
 
-    // 功能宫格两处一致：群组页「创建新群组」下方 + 主页无群组
-    // 空状态「创建新群组」下方（下方 emptyStateExtraContent）。
-    // 点功能选成员直接发起，与群组页同一路由；地图本身整屏，
+    // 功能宫格+其下方设置项目宫格两处一致：群组页「创建新
+    // 群组」下方 + 主页无群组空状态「创建新群组」下方（下方
+    // emptyStateExtraContent）。点功能选成员直接发起、点设置
+    // 图标直达对应设置，与群组页同一路由；地图本身整屏，
     // 不在地图上方叠宫格。
     MainMapSheet(
         appState = appState,
@@ -196,7 +197,13 @@ private fun MapHomeContent(
                 },
                 onMoreClick = {
                     appState.navController.navigate(
-                        AppScreen.MainHome.OwnMoreFeatures
+                        AppScreen.MainHome.OwnMoreFeatures()
+                    )
+                },
+                // 功能框下方设置项目宫格：带区段名直达对应设置。
+                onSettingsSectionClick = { section ->
+                    appState.navController.navigate(
+                        AppScreen.MainHome.OwnMoreFeatures(section.name)
                     )
                 },
                 onGuestRegisterLogin = onGuestRegisterLogin,
@@ -269,7 +276,17 @@ private fun MapHomeContent(
 
                     GroupPickerAction.MoreFeatures -> {
                         appState.navController.navigate(
-                            AppScreen.MainHome.OwnMoreFeatures
+                            AppScreen.MainHome.OwnMoreFeatures()
+                        )
+                    }
+
+                    // 群组页功能框下方设置项目宫格：带区段名
+                    // 直达对应设置（游客已在宫格内拦截注册）。
+                    is GroupPickerAction.MoreSectionPicked -> {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnMoreFeatures(
+                                it.section.name
+                            )
                         )
                     }
 

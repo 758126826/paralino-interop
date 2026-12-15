@@ -1452,7 +1452,28 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
             org.webrtc.SurfaceViewRenderer(context).also { view ->
                 view.init(
                     eglContext,
-                    null,
+                    // 首帧/分辨率回调落崩溃日志：下次真机若仍
+                    // 黑屏，可区分「帧没到渲染器」与「帧到了
+                    // 但 Surface 没显示」两类根因，不再盲猜。
+                    object : org.webrtc.RendererCommon.RendererEvents {
+                        override fun onFirstFrameRendered() {
+                            app.paralino.android.interop.crash.CrashLog
+                                .note("远端画面首帧已渲染")
+                        }
+
+                        override fun onFrameResolutionChanged(
+                            videoWidth: Int,
+                            videoHeight: Int,
+                            rotation: Int,
+                        ) {
+                            app.paralino.android.interop.crash.CrashLog
+                                .note(
+                                    "远端画面分辨率 " +
+                                        "${videoWidth}x$videoHeight" +
+                                        " 旋转$rotation",
+                                )
+                        }
+                    },
                 )
                 view.setEnableHardwareScaler(true)
                 if (scope == ConsentScope.CAMERA_FRONT) {
@@ -1490,10 +1511,12 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
             renderer,
         )
         onDispose {
-            InteropSessionManager.attachRemoteVideoSink(
+            // 身份核对解绑：防旧渲染器迟到 dispose 误清
+            // 新渲染器绑定；先解绑（removeSink）再 release。
+            InteropSessionManager.detachRemoteVideoSink(
                 memberDeviceId,
                 scope,
-                null,
+                renderer,
             )
             runCatching { renderer.release() }
         }

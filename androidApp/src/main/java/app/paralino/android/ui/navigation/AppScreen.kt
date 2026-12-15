@@ -108,9 +108,13 @@ sealed interface AppScreen : NavKey {
         @Serializable
         data class OwnInteropFeature(val featureWireName: String) : AppScreen
 
-        // 群组页功能宫格「更多功能」：功能对照补齐页。
+        // 功能宫格「更多功能」/功能框下方设置项目宫格：
+        // 功能对照补齐页。sectionWireName 为设置区段枚举名，
+        // 点设置图标带名进页直达该区段；为空停在页顶部。
         @Serializable
-        data object OwnMoreFeatures : AppScreen
+        data class OwnMoreFeatures(
+            val sectionWireName: String? = null,
+        ) : AppScreen
 
         // 已加入群组列表点成员：直达该成员互通面板（自有模式，
         // 成员须仍在自有群组里，宿主加载后校验再打开）。

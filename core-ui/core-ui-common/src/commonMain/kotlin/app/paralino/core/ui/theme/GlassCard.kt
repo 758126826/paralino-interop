@@ -14,10 +14,9 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.unit.dp
 
 /**
- * 深色毛玻璃卡片（锁屏手电筒/相机按钮式）：深暖灰半透明磨砂
- * 渐变 + 细白描边 + 柔和阴影，透出根部背景层（默认白玉嫩粉
- * 渐变，或设置里选的相册背景图）。深色约 44%–58%，压在白玉底
- * 或加了淡遮罩的背景图上成烟熏玻璃，墨色文字仍可读。
+ * 白玉洁白毛玻璃卡片：近不透明洁白磨砂渐变 + 粉调细描边 +
+ * 柔和阴影。洁白约 92%–97%，压在不透明白玉底或背景图+遮罩
+ * 上只透一丝底色成毛玻璃感，不透出其下地图界面，墨色文字可读。
  *
  * 主题 surface 已是同色系玻璃色（见 Theme.kt），凡用
  * MaterialTheme.colors.surface 作底的项目框自动同风格；
@@ -32,17 +31,17 @@ fun Modifier.glassCard(shape: Shape = RoundedCornerShape(16.dp)): Modifier {
     val brush = if (isLight) {
         Brush.linearGradient(
             colors = listOf(
-                AppColors.glassSmoked.copy(alpha = 0.58f),
-                AppColors.glassSmoked.copy(alpha = 0.50f),
-                AppColors.glassSmoked.copy(alpha = 0.44f),
+                AppColors.glassJade.copy(alpha = 0.97f),
+                AppColors.glassJade.copy(alpha = 0.94f),
+                AppColors.lightBackgroundSoft.copy(alpha = 0.92f),
             ),
         )
     } else {
         Brush.linearGradient(
             colors = listOf(
-                AppColors.darkSurface.copy(alpha = 0.82f),
-                AppColors.darkSurface.copy(alpha = 0.72f),
-                AppColors.darkBackground.copy(alpha = 0.64f),
+                AppColors.darkSurface.copy(alpha = 0.97f),
+                AppColors.darkSurface.copy(alpha = 0.94f),
+                AppColors.darkBackground.copy(alpha = 0.92f),
             ),
         )
     }
@@ -50,7 +49,7 @@ fun Modifier.glassCard(shape: Shape = RoundedCornerShape(16.dp)): Modifier {
         .shadow(
             elevation = 6.dp,
             shape = shape,
-            spotColor = Color.Black.copy(alpha = if (isLight) 0.35f else 0.60f),
+            spotColor = Color.Black.copy(alpha = if (isLight) 0.14f else 0.60f),
         )
         .clip(shape)
         .background(brush = brush)

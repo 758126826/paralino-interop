@@ -39,12 +39,18 @@ import app.paralino.android.interop.ui.FeatureIconState
 import app.paralino.android.interop.ui.FeatureStateIcon
 import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.iconPainter
+import app.paralino.android.interop.ui.parity.MoreSection
+import app.paralino.android.interop.ui.parity.MoreSettingsGridBox
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 
-// 功能宫格（4×2 八项）：群组页与主页「创建新群组」下方各一份，
-// 同一组件同一行为；地图上方不叠放。
+// 功能宫格（4×2 八项）+ 设置项目宫格（4×3 十二项，功能框
+// 正下方）：群组页与主页「创建新群组」下方各一份，同一组件
+// 同一行为；地图上方不叠放。两框同宽（左右各 20dp）、同
+// 白玉洁白毛玻璃圆角框与粉调描边、间隔 12dp，成套协调；
+// 设置图标点后直达「更多功能」页对应设置区段（带区段名进页
+// 自动滚动定位），不用先点「更多功能」再下滑找。
 // 点功能先选成员（复用互通面板宿主的成员选择），选完直接
 // 发起请求；仍须对方同意，没有静默查看。游客点任一项先弹
 // 注册或登录提示，不进路由、不创建账号、不上传信息。
@@ -72,6 +78,7 @@ fun HomeFeatureGrid(
     isGuest: Boolean,
     onFeatureClick: (InteropFeature) -> Unit,
     onMoreClick: () -> Unit,
+    onSettingsSectionClick: (MoreSection) -> Unit,
     onGuestRegisterLogin: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
@@ -82,59 +89,77 @@ fun HomeFeatureGrid(
         modifier = modifier
             .fillMaxWidth()
             .padding(horizontal = 20.dp)
-            .padding(top = 16.dp, bottom = 4.dp)
-            .clip(RoundedCornerShape(20.dp))
-            .background(MaterialTheme.colors.surface)
-            .border(
-                width = 1.dp,
-                color = androidx.compose.ui.graphics.Color.White.copy(alpha = 0.60f),
-                shape = RoundedCornerShape(20.dp),
-            )
-            .padding(horizontal = 10.dp, vertical = 10.dp),
+            .padding(top = 16.dp, bottom = 12.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        Row(
-            modifier = Modifier.fillMaxWidth(),
-            verticalAlignment = Alignment.CenterVertically,
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colors.surface)
+                .border(
+                    width = 1.dp,
+                    color = AppColors.accent.copy(alpha = 0.35f),
+                    shape = RoundedCornerShape(20.dp),
+                )
+                .padding(horizontal = 10.dp, vertical = 10.dp),
         ) {
-            Text(
-                text = "功能",
-                style = MaterialTheme.typography.subtitle1.copy(
-                    fontWeight = FontWeight.Bold,
-                ),
-                modifier = Modifier.weight(1f),
-            )
-            Text(
-                text = if (isGuest) {
-                    "游客模式 · 点功能先注册/登录"
-                } else {
-                    "点功能选成员 · 对方同意后开始"
-                },
-                style = MaterialTheme.typography.caption,
-                color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
-            )
-        }
-        Spacer(Modifier.height(6.dp))
-        homeGridItems.chunked(4).forEach { rowItems ->
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(4.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                rowItems.forEach { item ->
-                    HomeGridCell(
-                        item = item,
-                        modifier = Modifier.weight(1f),
-                        onClick = {
-                            val feature = item.feature
-                            when {
-                                isGuest -> guestBlockedLabel = item.label
-                                feature != null -> onFeatureClick(feature)
-                                else -> onMoreClick()
-                            }
-                        },
-                    )
+                Text(
+                    text = "功能",
+                    style = MaterialTheme.typography.subtitle1.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    modifier = Modifier.weight(1f),
+                )
+                Text(
+                    text = if (isGuest) {
+                        "游客模式 · 点功能先注册/登录"
+                    } else {
+                        "点功能选成员 · 对方同意后开始"
+                    },
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
+                )
+            }
+            Spacer(Modifier.height(6.dp))
+            homeGridItems.chunked(4).forEach { rowItems ->
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(4.dp),
+                ) {
+                    rowItems.forEach { item ->
+                        HomeGridCell(
+                            item = item,
+                            modifier = Modifier.weight(1f),
+                            onClick = {
+                                val feature = item.feature
+                                when {
+                                    isGuest -> guestBlockedLabel = item.label
+                                    feature != null -> onFeatureClick(feature)
+                                    else -> onMoreClick()
+                                }
+                            },
+                        )
+                    }
                 }
             }
         }
+        // 设置项目宫格：功能框正下方，同一组件与「更多功能」页
+        // 顶部一致；游客与功能项一样先拦截注册/登录。
+        MoreSettingsGridBox(
+            selectedSection = null,
+            onSectionClick = { section ->
+                if (isGuest) {
+                    guestBlockedLabel = section.label
+                } else {
+                    onSettingsSectionClick(section)
+                }
+            },
+        )
     }
 
     guestBlockedLabel?.let { label ->
@@ -143,10 +168,10 @@ fun HomeFeatureGrid(
             title = { Text("先注册/登录") },
             text = {
                 Text(
-                    "游客模式不能使用「$label」。注册或登录后，点功能选一位" +
-                        "群组成员就能发起请求，对方同意后才会开始；" +
-                        "群组页可以继续浏览，游客浏览不会创建账号，" +
-                        "也不会上传任何信息。",
+                    "游客模式不能使用「$label」。注册或登录后，功能点选" +
+                        "一位群组成员就能发起请求（对方同意后才会开始），" +
+                        "设置点图标直达对应区段；群组页可以继续浏览，" +
+                        "游客浏览不会创建账号，也不会上传任何信息。",
                 )
             },
             confirmButton = {
@@ -180,8 +205,8 @@ private fun HomeGridCell(
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // 图标与互通面板统一深色毛玻璃（锁屏按钮式）：未使用较透
-        // 深磨砂白图标，使用中深玫红呼吸+角标+下方小字。
+        // 图标与互通面板统一红色配色：未使用浅色（未授权浅灰粉、
+        // 已授权浅粉底深玫红图标），使用中深玫红呼吸+角标+下方小字。
         // 宫格未选成员，按任一对方的授权/会话显示；
         // 点图标仍先选成员发起/进入查看。只改图标组件，不动宫格布局。
         val sessionState by InteropSessionManager.state.collectAsState()
@@ -236,7 +261,7 @@ private fun HomeGridCell(
             Text(
                 text = caption,
                 fontSize = 10.sp,
-                color = AppColors.ink,
+                color = AppColors.accentDark,
                 fontWeight = FontWeight.SemiBold,
                 textAlign = TextAlign.Center,
                 maxLines = 2,

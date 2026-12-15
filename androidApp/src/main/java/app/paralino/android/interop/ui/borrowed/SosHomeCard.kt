@@ -584,7 +584,7 @@ private fun SosAlertCard(
             .clickable(onClick = onClick),
         shape = RoundedCornerShape(16.dp),
         elevation = 4.dp,
-        backgroundColor = Color(0x9EFFF1F2), // 毛玻璃：嫩粉半透明透出背景
+        backgroundColor = Color(0xF2FFF1F2), // 白玉毛玻璃：嫩粉近不透明，不透地图
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -732,7 +732,7 @@ private fun SosCollapsedStrip(
             .clickable(onClick = onExpand),
         shape = RoundedCornerShape(12.dp),
         elevation = 3.dp,
-        backgroundColor = Color(0x9EFFF1F2), // 毛玻璃：嫩粉半透明透出背景
+        backgroundColor = Color(0xF2FFF1F2), // 白玉毛玻璃：嫩粉近不透明，不透地图
     ) {
         Row(
             modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
@@ -833,7 +833,7 @@ private fun SosDetailDialog(
                     .padding(horizontal = 16.dp, vertical = 12.dp),
                 shape = RoundedCornerShape(16.dp),
                 elevation = 3.dp,
-                backgroundColor = Color(0x9EFFF1F2), // 毛玻璃：嫩粉半透明透出背景
+                backgroundColor = Color(0xF2FFF1F2), // 白玉毛玻璃：嫩粉近不透明，不透地图
             ) {
                 Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {

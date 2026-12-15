@@ -512,6 +512,21 @@ object InteropSessionManager {
     )
 
     private val sessions = ConcurrentHashMap<String, Session>()
+
+    /**
+     * 观看页渲染器暂存表（按 sessionKey，独立于 Session 是否
+     * 已创建）。黑屏根因：点功能项时界面先同步进入查看页、
+     * RemoteVideoView 立刻 attach，而 sendRequest 是异步的
+     * （managerScope.launch + peerIdentity 网络查询后才
+     * sessions[key]=session）；旧 attach 查不到 session 直接
+     * return 把 sink 丢弃，DisposableEffect 键不变永不重试，
+     * 于是 ICE connected、媒体已解密，却从未 addSink、永久
+     * 黑屏。「重新开始」同理（新 session、旧渲染器不重挂）。
+     * 本表在 attach 时无条件暂存，ensureWebRtcPeer 建 Peer
+     * 时取用；观看页退出 detach（身份核对）才清除。
+     */
+    private val pendingRemoteSinks =
+        ConcurrentHashMap<String, org.webrtc.VideoSink>()
     private val signalingByPeer = ConcurrentHashMap<String, RelaySignalingClient>()
     private val connectedPeers = ConcurrentHashMap.newKeySet<String>()
     private val processedCommandIds = ConcurrentHashMap.newKeySet<String>()
@@ -3603,8 +3618,13 @@ object InteropSessionManager {
             },
         )
             session.webRtcPeer = peer
-            // 观看页先就绪暂存的渲染器现在接上（旧实现直接丢弃致黑屏）。
-            session.pendingRemoteSink?.let { sink ->
+            // 观看页先就绪暂存的渲染器现在接上：优先查独立
+            // 暂存表（attach 时 session 可能还不存在），
+            // session 内暂存作兼容兜底。
+            val pendingSink = pendingRemoteSinks[session.key]
+                ?: session.pendingRemoteSink
+            pendingSink?.let { sink ->
+                session.pendingRemoteSink = sink
                 runCatching { peer.remoteVideoSink = sink }
             }
             peer
@@ -3628,18 +3648,49 @@ object InteropSessionManager {
         }
     }
 
-    /** 观看端渲染注入：面板把 SurfaceViewRenderer 的 sink 交进来。 */
+    /**
+     * 观看端渲染注入：面板把 SurfaceViewRenderer 的 sink 交进来。
+     * session/Peer 还没建都先无条件暂存（见 [pendingRemoteSinks]），
+     * 绝不因查不到 session 丢弃——那是 ICE 已连接却黑屏的根因。
+     * sink=null 为旧解绑入口（无身份信息，直接清暂存+解绑）；
+     * 新代码请用 [detachRemoteVideoSink] 做身份核对解绑。
+     */
     fun attachRemoteVideoSink(
         peerDeviceId: String,
         scope: ConsentScope,
         sink: org.webrtc.VideoSink?,
     ) {
-        val session = sessions[sessionKey(peerDeviceId, scope)] ?: return
-        // Peer 还没建（对方未同意）先暂存，建好自动接上；
-        // 解绑（sink=null）同时清暂存并从远端轨 removeSink，
-        // 防止帧继续喂给已 release 的渲染器崩观看端。
+        val key = sessionKey(peerDeviceId, scope)
+        if (sink == null) {
+            pendingRemoteSinks.remove(key)
+        } else {
+            pendingRemoteSinks[key] = sink
+        }
+        val session = sessions[key] ?: return
         session.pendingRemoteSink = sink
         runCatching { session.webRtcPeer?.remoteVideoSink = sink }
+    }
+
+    /**
+     * 身份核对解绑：只有暂存/已绑的正是这个 sink 才清，
+     * 防旧渲染器迟到 onDispose 把新渲染器的绑定误清
+     * （重组/重试时新旧 DisposableEffect 交错）。
+     */
+    fun detachRemoteVideoSink(
+        peerDeviceId: String,
+        scope: ConsentScope,
+        sink: org.webrtc.VideoSink,
+    ) {
+        val key = sessionKey(peerDeviceId, scope)
+        pendingRemoteSinks.remove(key, sink)
+        val session = sessions[key] ?: return
+        if (session.pendingRemoteSink === sink) {
+            session.pendingRemoteSink = null
+        }
+        val peer = session.webRtcPeer
+        if (peer != null && peer.remoteVideoSink === sink) {
+            runCatching { peer.remoteVideoSink = null }
+        }
     }
 
     // ---------------------------------------------------------------- 会话数据

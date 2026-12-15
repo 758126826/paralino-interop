@@ -26,6 +26,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
@@ -106,9 +107,9 @@ fun RootApp(
     onAppClose: () -> Unit
 ) {
     AppTheme {
-        // 背景层（任务3）：默认白玉嫩粉渐变，或设置里选的相册图；
-        // 页面底透明、卡片毛玻璃半透明，背景由此透出。垫在最下层，
-        // 后续所有界面/弹窗都叠在其上。
+        // 背景层：默认白玉嫩粉渐变，或设置里选的相册图+遮罩，
+        // 整体不透明，垫在最下层。主题 background 不透明、
+        // 卡片白玉洁白毛玻璃近不透明，压在地图上不透地图重合。
         AppBackgroundLayer()
         val scaffoldState = rememberScaffoldState()
         val uiScope = rememberCoroutineScope()
@@ -286,6 +287,9 @@ fun AppStartScreen(
     RootAppScreen(appState) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
+            // 根 Scaffold 透明只为透出其下不透明背景层（白玉底/
+            // 背景图+遮罩）；各页面/抽屉/弹窗底不透明，不透地图。
+            backgroundColor = Color.Transparent,
             scaffoldState = appState.scaffoldState,
             snackbarHost = {
                 AppSnackbar(
@@ -350,6 +354,9 @@ fun MainAppScreen(
     RootAppScreen(appState) {
         Scaffold(
             modifier = Modifier.fillMaxSize(),
+            // 根 Scaffold 透明只为透出其下不透明背景层（白玉底/
+            // 背景图+遮罩）；各页面/抽屉/弹窗底不透明，不透地图。
+            backgroundColor = Color.Transparent,
             scaffoldState = appState.scaffoldState,
             snackbarHost = {
                 AppSnackbar(

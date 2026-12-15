@@ -28,8 +28,9 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
 
 /**
- * 应用背景图（任务3）：设置里可从相册选一张图作全应用背景，
- * 毛玻璃卡片透出它；可恢复默认（白玉嫩粉渐变）。
+ * 应用背景图：设置里可从相册选一张图作全应用背景（图+遮罩，
+ * 整体不透明）；可恢复默认（白玉嫩粉渐变，不透明）。
+ * 背景绝不全透明，不透出其下地图界面重合。
  *
  * 持久化：选图时把图片解码缩小后复制进应用私有目录
  * filesDir/app_background/background.jpg（不依赖相册原图权限，
@@ -140,10 +141,11 @@ object AppBackgroundStore {
 }
 
 /**
- * 根部背景层：铺满全屏，垫在所有界面之下。
- * 有自定义图显示图（裁剪铺满）+ 一层淡遮罩保文字可读；
- * 无图显示默认渐变（浅色白玉→嫩粉，深色粉调深底）。
- * 页面/卡片底已透明/半透明（见 Theme.kt），背景由此透出。
+ * 根部背景层：铺满全屏，垫在所有界面之下，整体不透明。
+ * 有自定义图显示图（裁剪铺满）+ 白玉遮罩保文字可读；
+ * 无图显示默认渐变（浅色白玉→嫩粉，深色粉调深底，均为不透明色）。
+ * 主题 background 本身不透明（见 Theme.kt），页面/抽屉/弹窗
+ * 压在地图上不透地图；本层只在未自绘页面底的界面透出。
  */
 @Composable
 fun AppBackgroundLayer(modifier: Modifier = Modifier) {
@@ -168,7 +170,14 @@ fun AppBackgroundLayer(modifier: Modifier = Modifier) {
         }
     }
 
-    Box(modifier = modifier.fillMaxSize()) {
+    Box(
+        modifier = modifier
+            .fillMaxSize()
+            // 不透明兜底：图片未解码完/渐变之外也不透出下层。
+            .background(
+                if (isLight) AppColors.lightBackground else AppColors.darkBackground,
+            ),
+    ) {
         val current = bitmap
         if (version > 0L && current != null) {
             Image(
@@ -177,14 +186,15 @@ fun AppBackgroundLayer(modifier: Modifier = Modifier) {
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
-            // 淡遮罩：浅色主题压一层白玉、深色压一层深底，
-            // 毛玻璃卡片上的文字在任意照片上都可读。
+            // 遮罩：浅色主题压一层白玉、深色压一层深底，
+            // 直接压在背景上的文字在任意照片上都可读；
+            // 图+遮罩整体不透明，不透出地图。
             Box(
                 modifier = Modifier
                     .fillMaxSize()
                     .background(
                         if (isLight) {
-                            AppColors.lightBackground.copy(alpha = 0.28f)
+                            AppColors.lightBackground.copy(alpha = 0.45f)
                         } else {
                             AppColors.darkBackground.copy(alpha = 0.42f)
                         },
@@ -200,7 +210,7 @@ fun AppBackgroundLayer(modifier: Modifier = Modifier) {
                                 listOf(
                                     AppColors.lightBackgroundSoft,
                                     AppColors.lightBackground,
-                                    AppColors.roseLight.copy(alpha = 0.65f),
+                                    AppColors.roseLight,
                                 )
                             } else {
                                 listOf(
