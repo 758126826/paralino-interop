@@ -59,6 +59,8 @@ import app.paralino.android.interop.borrowed.GroupEventClient
 import app.paralino.android.interop.borrowed.GroupEventReceiver
 import app.paralino.android.interop.borrowed.GroupEventResult
 import app.paralino.android.interop.borrowed.SafetyUploadTarget
+import app.paralino.android.interop.borrowed.SosAlertStore
+import app.paralino.android.interop.borrowed.SosHistoryRecord
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.borrowed.PlaceFence
 import app.paralino.android.interop.borrowed.SosTrackController
@@ -142,6 +144,14 @@ fun BorrowedSafetyCard(
     }
     var joinedGroups by remember { mutableStateOf<List<OwnGroup>>(emptyList()) }
     var groupsLoaded by remember { mutableStateOf(false) }
+    var groupsLoading by remember { mutableStateOf(false) }
+    var groupsError by remember { mutableStateOf<String?>(null) }
+    var viewingEvent by remember { mutableStateOf<BorrowedEvent?>(null) }
+    var viewingReceivedSos by remember {
+        mutableStateOf<SosHistoryRecord?>(null)
+    }
+    var deletingEvent by remember { mutableStateOf<BorrowedEvent?>(null) }
+    var deletingReceived by remember { mutableStateOf(false) }
 
     fun chooseUploadTarget(target: SafetyUploadTarget) {
         uploadTarget = target
@@ -152,29 +162,61 @@ fun BorrowedSafetyCard(
     // 里时明示并改回全部（SOS 不能卡在一个已退出的群上，
     // 也不能悄悄改投——改回全部会写进提示文案）。
     suspend fun loadJoinedGroups() {
-        val result = runCatching {
-            GroupEventClient(context.applicationContext).listGroups()
-        }.getOrNull() ?: return
-        if (result is GroupEventResult.Success) {
-            joinedGroups = result.data
-            groupsLoaded = true
-            val current = uploadTarget
-            if (!current.isAllGroups &&
-                result.data.none { it.groupId == current.groupId }
-            ) {
-                chooseUploadTarget(SafetyUploadTarget.ALL)
-                message = "上次选的上传目标群组「${current.groupName ?: "所选群组"}」" +
-                    "已不在你的群组里，上传目标已改回全部群组；" +
-                    "需要指定群组请点 SOS 或上报设备状态时重新选。"
-            } else if (!current.isAllGroups) {
-                // 群改名后刷新记住的群名快照，显示以新名为准。
-                val freshName = result.data
-                    .firstOrNull { it.groupId == current.groupId }?.name
-                if (freshName != null && freshName != current.groupName) {
-                    chooseUploadTarget(current.copy(groupName = freshName))
+        if (groupsLoading) return
+        groupsLoading = true
+        groupsError = null
+        try {
+            val result = runCatching {
+                GroupEventClient(context.applicationContext).listGroups()
+            }.getOrElse {
+                groupsError = "群组列表加载失败，请检查网络后点「重新加载群组」。"
+                return
+            }
+            when (result) {
+                is GroupEventResult.Failed -> {
+                    // 加载失败不能一直显示「读取中」：明示原因并给重试。
+                    groupsError = result.message +
+                        "。点「重新加载群组」再试。"
+                }
+                is GroupEventResult.Success -> {
+                    val groups = result.data
+                        .filter { it.groupId.isNotBlank() }
+                        .distinctBy { it.groupId }
+                    joinedGroups = groups
+                    groupsLoaded = true
+                    groupsError = null
+                    val current = uploadTarget
+                    if (!current.isAllGroups &&
+                        groups.none { it.groupId == current.groupId }
+                    ) {
+                        chooseUploadTarget(SafetyUploadTarget.ALL)
+                        message = "上次选的上传目标群组「" +
+                            displayGroupName(
+                                current.groupName,
+                                current.groupId,
+                            ) + "」已不在你的群组里，上传目标已改回全部群组；" +
+                            "需要指定群组请点 SOS 或上报设备状态时重新选。"
+                    } else if (!current.isAllGroups) {
+                        val freshName = groups
+                            .firstOrNull { it.groupId == current.groupId }
+                            ?.name
+                        if (freshName != null &&
+                            freshName != current.groupName
+                        ) {
+                            chooseUploadTarget(
+                                current.copy(groupName = freshName),
+                            )
+                        }
+                    }
                 }
             }
+        } finally {
+            groupsLoading = false
         }
+    }
+
+    fun reloadGroups() {
+        scope.launch { loadJoinedGroups() }
     }
 
     fun refreshLocal() {
@@ -374,12 +416,18 @@ fun BorrowedSafetyCard(
             when (action) {
                 "record" -> startRecording()
                 "check" -> checkNow()
-                "sos" -> showSosConfirm = true
+                "sos" -> {
+                    reloadGroups()
+                    showSosConfirm = true
+                }
             }
         } else {
             message = "没有定位权限就不能记录轨迹/检测围栏；" +
                 "不允许也可以继续用其他功能。"
-            if (action == "sos") showSosConfirm = true
+            if (action == "sos") {
+                reloadGroups()
+                showSosConfirm = true
+            }
         }
     }
 
@@ -456,6 +504,9 @@ fun BorrowedSafetyCard(
                     UploadTargetSelector(
                         groups = joinedGroups,
                         groupsLoaded = groupsLoaded,
+                        groupsLoading = groupsLoading,
+                        groupsError = groupsError,
+                        onReloadGroups = { reloadGroups() },
                         target = uploadTarget,
                         onChoose = { chooseUploadTarget(it) },
                     )
@@ -516,6 +567,9 @@ fun BorrowedSafetyCard(
                     UploadTargetSelector(
                         groups = joinedGroups,
                         groupsLoaded = groupsLoaded,
+                        groupsLoading = groupsLoading,
+                        groupsError = groupsError,
+                        onReloadGroups = { reloadGroups() },
                         target = uploadTarget,
                         onChoose = { chooseUploadTarget(it) },
                     )
@@ -657,6 +711,100 @@ fun BorrowedSafetyCard(
         )
     }
 
+    viewingEvent?.let { event ->
+        AlertDialog(
+            onDismissRequest = { viewingEvent = null },
+            title = { Text(event.titleText()) },
+            text = {
+                Column(
+                    modifier = Modifier
+                        .heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) {
+                    Text("时间：${formatTime(event.createdAtMs)}")
+                    event.senderDisplayName?.takeIf { it.isNotBlank() }
+                        ?.let { Text("发送人：$it") }
+                    val groupLabel = displayGroupName(
+                        event.groupName ?: joinedGroups.firstOrNull {
+                            it.groupId == event.groupId
+                        }?.name,
+                        event.groupId,
+                    )
+                    if (event.groupId != null || event.groupName != null) {
+                        Text("来源群组：$groupLabel")
+                    }
+                    event.placeName?.takeIf { it.isNotBlank() }
+                        ?.let { Text("地点：$it") }
+                    if (event.lat != null && event.lng != null) {
+                        Text(
+                            "位置：${"%.6f".format(event.lat)}, " +
+                                "%.6f".format(event.lng),
+                        )
+                    }
+                    event.batteryPercent?.let { Text("电量：$it%") }
+                    Text(
+                        when {
+                            event.isReceived -> "状态：家人发来的记录"
+                            event.delivered -> "状态：已上传到目标群组"
+                            else -> "状态：待上传，联网后自动重试"
+                        },
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { viewingEvent = null }) {
+                    Text("关闭")
+                }
+            },
+        )
+    }
+    viewingReceivedSos?.let { record ->
+        SosHistoryDetail(
+            record = record,
+            onClose = { viewingReceivedSos = null },
+        )
+    }
+    deletingEvent?.let { event ->
+        AlertDialog(
+            onDismissRequest = { deletingEvent = null },
+            title = { Text("删除这条记录？") },
+            text = {
+                Text(
+                    "将删除本机这条「${event.titleText()}」记录，删后不能恢复；" +
+                        "已经发到群组的内容不会撤回，" +
+                        "正在进行的 SOS 也不会因此结束。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    if (deletingReceived) {
+                        if (event.kind == BorrowedEventKind.SOS) {
+                            val ids = listOfNotNull(event.id, event.sosId)
+                            val alertStore = SosAlertStore(
+                                context.applicationContext,
+                            )
+                            alertStore.markDismissed(ids)
+                            alertStore.deleteHistory(ids)
+                        }
+                        store.deleteReceivedEvent(event.id, event.groupId)
+                    } else {
+                        store.deleteOwnEvent(event.id)
+                    }
+                    deletingEvent = null
+                    refreshLocal()
+                    message = "这条记录已删除。"
+                }) {
+                    Text("确定删除", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deletingEvent = null }) {
+                    Text("取消")
+                }
+            },
+        )
+    }
+
     Card(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
@@ -733,6 +881,7 @@ fun BorrowedSafetyCard(
                         if (deviceStatus == null) {
                             message = "还没读到本机状态，请先点「刷新本机状态」。"
                         } else {
+                            reloadGroups()
                             showDeviceStatusConfirm = true
                         }
                     },
@@ -976,10 +1125,44 @@ fun BorrowedSafetyCard(
                         .copy(fontWeight = FontWeight.Bold),
                     color = AppColors.roseStrong,
                 )
+                if (groupsError != null) {
+                    Text(
+                        groupsError!!,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.roseStrong,
+                    )
+                    OutlinedButton(
+                        onClick = { reloadGroups() },
+                        enabled = !groupsLoading,
+                        modifier = Modifier.fillMaxWidth()
+                            .heightIn(min = 48.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    ) {
+                        Text(
+                            if (groupsLoading) {
+                                "正在加载群组…"
+                            } else {
+                                "重新加载群组"
+                            },
+                        )
+                    }
+                } else if (!groupsLoaded) {
+                    Text(
+                        if (groupsLoading) {
+                            "群组列表加载中，加载完点 SOS 可选指定群组。"
+                        } else {
+                            "群组列表还没加载，点 SOS 时会自动加载。"
+                        },
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.72f),
+                    )
+                }
                 Spacer(Modifier.height(8.dp))
                 Button(
                     onClick = {
                         if (hasLocationPermission()) {
+                            reloadGroups()
                             showSosConfirm = true
                         } else {
                             requestPermissionsThen("sos")
@@ -1143,18 +1326,60 @@ fun BorrowedSafetyCard(
                 receivedEvents.take(10).forEach { event ->
                     val sender = event.senderDisplayName
                         ?.takeIf { it.isNotBlank() } ?: "家人"
-                    val sourceGroup = event.groupName
-                        ?.takeIf { it.isNotBlank() }
-                        ?: joinedGroups.firstOrNull {
+                    val sourceGroup = displayGroupName(
+                        event.groupName ?: joinedGroups.firstOrNull {
                             it.groupId == event.groupId
-                        }?.name
-                    Text(
-                        "· ${formatTime(event.createdAtMs)} $sender " +
-                            event.titleText() +
-                            (sourceGroup?.let { "（来自群组「$it」）" }
-                                ?: ""),
-                        style = MaterialTheme.typography.body2,
+                        }?.name,
+                        event.groupId,
                     )
+                    Row(
+                        verticalAlignment =
+                            androidx.compose.ui.Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable {
+                                if (event.kind == BorrowedEventKind.SOS) {
+                                    viewingReceivedSos = SosHistoryRecord(
+                                        event = event,
+                                        handledAtMs = 0L,
+                                        groupNames = listOf(sourceGroup),
+                                        copyEventIds = listOf(event.id),
+                                    )
+                                } else {
+                                    viewingEvent = event
+                                }
+                            }
+                            .padding(vertical = 4.dp),
+                    ) {
+                        Text(
+                            "· ${formatTime(event.createdAtMs)} $sender " +
+                                event.titleText() +
+                                "（来自群组「$sourceGroup」）",
+                            style = MaterialTheme.typography.body2,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            if (event.kind == BorrowedEventKind.SOS) {
+                                viewingReceivedSos = SosHistoryRecord(
+                                    event = event,
+                                    handledAtMs = 0L,
+                                    groupNames = listOf(sourceGroup),
+                                    copyEventIds = listOf(event.id),
+                                )
+                            } else {
+                                viewingEvent = event
+                            }
+                        }) { Text("查看") }
+                        TextButton(onClick = {
+                            deletingReceived = true
+                            deletingEvent = event
+                        }) {
+                            Text(
+                                "删除",
+                                color = MaterialTheme.colors.error,
+                            )
+                        }
+                    }
                 }
             }
             OutlinedButton(
@@ -1185,7 +1410,17 @@ fun BorrowedSafetyCard(
                             }
                         }
                     val deliveredText = deliveredNames
-                        .joinToString("、") { "「$it」" }
+                        .joinToString("、") {
+                            "「${displayGroupName(it, null)}」"
+                        }
+                    Row(
+                        verticalAlignment =
+                            androidx.compose.ui.Alignment.CenterVertically,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clickable { viewingEvent = event }
+                            .padding(vertical = 4.dp),
+                    ) {
                     Text(
                         "· ${formatTime(event.createdAtMs)} ${event.titleText()}" +
                             when {
@@ -1216,7 +1451,18 @@ fun BorrowedSafetyCard(
                                         "联网后自动重试）"
                             },
                         style = MaterialTheme.typography.body2,
+                        modifier = Modifier.weight(1f),
                     )
+                    TextButton(onClick = { viewingEvent = event }) {
+                        Text("查看")
+                    }
+                    TextButton(onClick = {
+                        deletingReceived = false
+                        deletingEvent = event
+                    }) {
+                        Text("删除", color = MaterialTheme.colors.error)
+                    }
+                    }
                 }
                 TextButton(onClick = {
                     store.clearEvents()
@@ -1239,6 +1485,9 @@ fun BorrowedSafetyCard(
 private fun UploadTargetSelector(
     groups: List<OwnGroup>,
     groupsLoaded: Boolean,
+    groupsLoading: Boolean,
+    groupsError: String?,
+    onReloadGroups: () -> Unit,
     target: SafetyUploadTarget,
     onChoose: (SafetyUploadTarget) -> Unit,
 ) {
@@ -1249,16 +1498,20 @@ private fun UploadTargetSelector(
             subtitle = when {
                 groups.isNotEmpty() ->
                     "上传到全部 ${groups.size} 个群组：" +
-                        groups.joinToString("、") { "「${it.name}」" }
+                        groups.joinToString("、") {
+                            "「${displayGroupName(it.name, it.groupId)}」"
+                        }
                 groupsLoaded -> "还没加入任何群组，加入后自动上传到全部群组"
-                else -> "上传到你加入的全部群组（群组列表读取中…）"
+                groupsError != null -> groupsError
+                groupsLoading -> "群组列表读取中…"
+                else -> "群组列表还没加载，点下面重新加载"
             },
             onClick = { onChoose(SafetyUploadTarget.ALL) },
         )
         groups.forEach { group ->
             UploadTargetRow(
                 selected = target.groupId == group.groupId,
-                title = "只上传到「${group.name}」",
+                title = "只上传到「${displayGroupName(group.name, group.groupId)}」",
                 subtitle = "指定群组 · ${group.memberCount} 位成员，" +
                     "其它群组收不到",
                 onClick = {
@@ -1278,7 +1531,8 @@ private fun UploadTargetSelector(
         ) {
             UploadTargetRow(
                 selected = true,
-                title = "只上传到「${target.groupName ?: "所选群组"}」",
+                title = "只上传到「" +
+                    displayGroupName(target.groupName, target.groupId) + "」",
                 subtitle = if (groupsLoaded) {
                     "指定群组 · 这个群已不在你的群组里，上传会留在" +
                         "本机等重新加入；改选上面其它选项可换目标"
@@ -1286,6 +1540,19 @@ private fun UploadTargetSelector(
                     "指定群组 · 上次的选择（群组列表读取中…）"
                 },
                 onClick = { onChoose(target) },
+            )
+        }
+        if (groupsError != null || (!groupsLoaded && !groupsLoading)) {
+            OutlinedButton(
+                onClick = onReloadGroups,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text("重新加载群组") }
+        } else if (groupsLoading && groups.isEmpty()) {
+            Text(
+                "正在加载群组…",
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
         }
     }
@@ -1326,12 +1593,27 @@ private fun UploadTargetRow(
     }
 }
 
+/**
+ * 群名可读化：空名或只有标点符号的群名（如「。」「、」）
+ * 在列表里无法辨认，显示为未命名群组加群号尾号；
+ * 正常群名原样显示，不改服务器数据。
+ */
+internal fun displayGroupName(name: String?, groupId: String?): String {
+    val clean = name?.trim().orEmpty()
+    val readable = clean.any { it.isLetterOrDigit() }
+    if (readable) return clean
+    val tail = groupId?.takeLast(6)?.takeIf { it.isNotBlank() }
+    return if (tail == null) "未命名群组" else "未命名群组·$tail"
+}
+
 /** 全部群组的群名后缀：「（「A」、「B」）」；没拉到列表时为空。 */
 private fun allGroupsNamesSuffix(groups: List<OwnGroup>): String =
     if (groups.isEmpty()) {
         ""
     } else {
-        "（" + groups.joinToString("、") { "「${it.name}」" } + "）"
+        "（" + groups.joinToString("、") {
+            "「${displayGroupName(it.name, it.groupId)}」"
+        } + "）"
     }
 
 /**
@@ -1344,13 +1626,18 @@ private fun sosTargetText(
 ): String {
     val targetId = activeSos.targetGroupId?.takeIf { it.isNotBlank() }
     if (targetId != null) {
-        val name = groups.firstOrNull { it.groupId == targetId }?.name
-            ?: activeSos.targetGroupName?.takeIf { it.isNotBlank() }
-            ?: "所选群组"
+        val name = displayGroupName(
+            groups.firstOrNull { it.groupId == targetId }?.name
+                ?: activeSos.targetGroupName,
+            targetId,
+        )
         return "指定群组「$name」（只这个群能收到）"
     }
-    val names = activeSos.groupIds.mapNotNull { id ->
-        groups.firstOrNull { it.groupId == id }?.name
+    val names = activeSos.groupIds.map { id ->
+        displayGroupName(
+            groups.firstOrNull { it.groupId == id }?.name,
+            id,
+        )
     }
     return if (names.isNotEmpty()) {
         "全部群组（" + names.joinToString("、") { "「$it」" } + "）"

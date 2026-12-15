@@ -162,6 +162,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
     var chatRows by remember { mutableStateOf<List<HistoryChatRow>>(emptyList()) }
     var unreadChatCount by remember { mutableIntStateOf(0) }
     var selected by remember { mutableStateOf<SosHistoryRecord?>(null) }
+    var deleting by remember { mutableStateOf<BorrowedEvent?>(null) }
     var groupNames by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
 
     fun reload() {
@@ -266,6 +267,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                             .takeIf { it.isNotEmpty() }
                             ?.joinToString("、") { "「$it」" },
                         onClick = { selected = record },
+                        onDelete = { deleting = record.event },
                     )
                 }
             }
@@ -286,6 +288,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                         groupText = event.groupName
                             ?.takeIf { it.isNotBlank() }
                             ?.let { "「$it」" },
+                        onDelete = { deleting = event },
                         onClick = {
                             selected = SosHistoryRecord(
                                 event = event,
@@ -341,6 +344,35 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
         }
     }
 
+    deleting?.let { event ->
+        androidx.compose.material.AlertDialog(
+            onDismissRequest = { deleting = null },
+            title = { Text("删除这条 SOS 记录？") },
+            text = {
+                Text(
+                    "将删除本机这条 SOS 记录与历史归档，删后不能恢复；" +
+                        "不会撤回对方已经发出的求助，也不会让提醒再次弹出。",
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val ids = listOfNotNull(event.id, event.sosId)
+                    alertStore.markDismissed(ids)
+                    alertStore.deleteHistory(ids)
+                    borrowedStore.deleteReceivedEvent(event.id, event.groupId)
+                    deleting = null
+                    if (selected?.event?.id == event.id) selected = null
+                    reload()
+                }) {
+                    Text("确定删除", color = MaterialTheme.colors.error)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleting = null }) { Text("取消") }
+            },
+        )
+    }
+
     selected?.let { record ->
         SosHistoryDetail(
             record = record,
@@ -375,6 +407,7 @@ private fun HistorySosRow(
     statusText: String,
     groupText: String?,
     onClick: () -> Unit,
+    onDelete: () -> Unit,
 ) {
     Card(
         modifier = Modifier
@@ -395,13 +428,10 @@ private fun HistorySosRow(
                     ),
                     modifier = Modifier.weight(1f),
                 )
-                Text(
-                    text = "查看 ›",
-                    style = MaterialTheme.typography.body2.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                    color = AppColors.accentDark,
-                )
+                TextButton(onClick = onClick) { Text("查看") }
+                TextButton(onClick = onDelete) {
+                    Text("删除", color = MaterialTheme.colors.error)
+                }
             }
             Text(
                 text = "求助时间 ${formatSosTime(event.createdAtMs)} · $statusText" +
@@ -429,7 +459,7 @@ private fun HistorySosRow(
  * 全量分页，拉不到如实明示并保留求助时位置。
  */
 @Composable
-private fun SosHistoryDetail(
+internal fun SosHistoryDetail(
     record: SosHistoryRecord,
     onClose: () -> Unit,
 ) {

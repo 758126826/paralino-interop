@@ -168,6 +168,7 @@ private fun FenceMapEditorScreen(
     onSave: (PlaceFence) -> Unit,
 ) {
     val context = LocalContext.current
+    var settingsPanelExpanded by remember { mutableStateOf(true) }
     var shape by remember {
         mutableStateOf(
             initial?.shape
@@ -707,8 +708,8 @@ private fun FenceMapEditorScreen(
                 mapData = MapLibreMapUiControlledData(
                     mapState = mapState,
                     contentPadding = PaddingValues(
-                        top = 150.dp,
-                        bottom = 320.dp,
+                        top = 118.dp,
+                        bottom = 252.dp,
                         start = 16.dp,
                         end = 16.dp,
                     ),
@@ -797,7 +798,7 @@ private fun FenceMapEditorScreen(
                 .align(Alignment.TopCenter)
                 .fillMaxWidth()
                 .statusBarsPadding()
-                .padding(horizontal = 16.dp, vertical = 12.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             shape = RoundedCornerShape(16.dp),
             elevation = 3.dp,
         ) {
@@ -863,7 +864,7 @@ private fun FenceMapEditorScreen(
                             },
                             modifier = Modifier
                                 .weight(1f)
-                                .heightIn(min = 40.dp),
+                                .heightIn(min = 36.dp),
                             shape = RoundedCornerShape(10.dp),
                             elevation = ButtonDefaults.elevation(
                                 defaultElevation = 0.dp,
@@ -959,22 +960,48 @@ private fun FenceMapEditorScreen(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .padding(horizontal = 16.dp, vertical = 16.dp),
+                .padding(horizontal = 10.dp, vertical = 10.dp),
             shape = RoundedCornerShape(16.dp),
             elevation = 3.dp,
         ) {
             Column(
                 modifier = Modifier
-                    .heightIn(max = 430.dp)
+                    .heightIn(max = if (settingsPanelExpanded) 300.dp else 76.dp)
                     .verticalScroll(rememberScrollState())
-                    .padding(14.dp),
+                    .padding(horizontal = 12.dp, vertical = 10.dp),
             ) {
-                Text(
-                    text = message,
-                    style = MaterialTheme.typography.body2,
-                    color = AppColors.accentDark,
-                )
-                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = message,
+                        style = MaterialTheme.typography.body2,
+                        color = AppColors.accentDark,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(
+                        onClick = {
+                            settingsPanelExpanded = !settingsPanelExpanded
+                        },
+                    ) {
+                        Text(
+                            if (settingsPanelExpanded) {
+                                "收起设置"
+                            } else {
+                                "展开设置"
+                            },
+                        )
+                    }
+                }
+                if (!settingsPanelExpanded) {
+                    Text(
+                        "地图已放大：可移动、点选标记或手指描画；" +
+                            "点「展开设置」继续选对象、调半径和保存。",
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.72f),
+                    )
+                }
+                if (settingsPanelExpanded) {
+                Spacer(Modifier.height(6.dp))
 
                 // 形状二选一
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -1350,6 +1377,7 @@ private fun FenceMapEditorScreen(
                         fontWeight = FontWeight.Bold,
                     )
                 }
+                }
             }
         }
     }
@@ -1364,7 +1392,7 @@ private fun ChoiceButton(
 ) {
     Button(
         onClick = onClick,
-        modifier = modifier.heightIn(min = 44.dp),
+        modifier = modifier.heightIn(min = 40.dp),
         shape = RoundedCornerShape(10.dp),
         elevation = ButtonDefaults.elevation(
             defaultElevation = 0.dp,

@@ -178,6 +178,27 @@ class SosAlertStore(context: Context) {
             .distinct().size
     }
 
+    /**
+     * 删除一条 SOS 历史归档（用户在记录列表明确删除时）。
+     * 已读/已处理标记保留，迟到副本不会让提醒复活。
+     */
+    @Synchronized
+    fun deleteHistory(ids: Collection<String>): Boolean {
+        val clean = ids.filter { it.isNotBlank() }.toSet()
+        if (clean.isEmpty()) return false
+        val current = historyRecords()
+        val next = current.filterNot { record ->
+            SosHistoryMerge.keyOf(record.event) in clean ||
+                record.event.id in clean ||
+                record.copyEventIds.any { it in clean }
+        }
+        if (next.size == current.size) return false
+        prefs.edit()
+            .putString(KEY_HISTORY, json.encodeToString(next))
+            .commit()
+        return true
+    }
+
     /** 有序清单 ∪ 旧 StringSet（旧版本记录），保序去重。 */
     private fun readOrdered(
         legacyKey: String,

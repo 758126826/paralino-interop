@@ -352,6 +352,32 @@ class BorrowedStore(context: Context) {
         prefs.edit().remove(KEY_EVENTS).remove(KEY_RECEIVED).commit()
     }
 
+    /** 删除本机一条事件记录（只删本机记录，不撤回已投递事件）。 */
+    @Synchronized
+    fun deleteOwnEvent(eventId: String): Boolean {
+        val current = loadEvents()
+        val next = current.filterNot { it.id == eventId }
+        if (next.size == current.size) return false
+        prefs.edit().putString(KEY_EVENTS, json.encodeToString(next)).commit()
+        return true
+    }
+
+    /**
+     * 删除一条家人动态副本。游标与已见记录保留，服务器重拉
+     * 不会把已删记录带回来；SOS 还须由调用方记已处理并删
+     * 历史归档，防主页红卡/记录页复活。
+     */
+    @Synchronized
+    fun deleteReceivedEvent(eventId: String, groupId: String?): Boolean {
+        val current = loadReceived()
+        val next = current.filterNot {
+            it.id == eventId && (groupId == null || it.groupId == groupId)
+        }
+        if (next.size == current.size) return false
+        prefs.edit().putString(KEY_RECEIVED, json.encodeToString(next)).commit()
+        return true
+    }
+
     /**
      * 发件箱里还没投递到目标群组的本机事件（旧到新）。
      * 口径见 [EventOutboxPolicy]：指定群组只投该群，全部群组
