@@ -2528,12 +2528,20 @@ object InteropSessionManager {
         // 回执回告申请方，对方没看到时申请方能明示提醒。
         // 已授权自动开始与关闭静默拒绝都不发请求通知。
         val queuedBehindOther = _state.value.incoming != null
-        val presentation = runCatching {
-            CategoryNotifiers.notifyInteropRequest(
-                context(), commandId, request.expiresAt,
-            )
-        }.getOrElse {
-            CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+        // 阶段52：应用已在前台时应用内同意弹窗直接呈现，
+        // 不再发系统通知重复打扰；应用在后台/锁屏才发通知，
+        // 全屏意图拉专用同意页到前台（解锁用其他软件时系统
+        // 改横幅，点横幅进同意页），避免后台错过首次授权。
+        val presentation = if (isAppInForeground()) {
+            CategoryNotifiers.InteropRequestPresentation.IN_APP_FOREGROUND
+        } else {
+            runCatching {
+                CategoryNotifiers.notifyInteropRequest(
+                    context(), commandId, request.expiresAt,
+                )
+            }.getOrElse {
+                CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+            }
         }
         val presentationDetail = if (queuedBehindOther) {
             "prompt_queued"
@@ -2642,13 +2650,20 @@ object InteropSessionManager {
             head
         }
         if (next != null) {
-            val presentation = runCatching {
-                CategoryNotifiers.notifyInteropRequest(
-                    context(), next.commandId, next.expiresAtMs,
-                    reminder = true,
-                )
-            }.getOrElse {
-                CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+            // 同阶段52口径：前台应用内弹窗已呈现不发通知，
+            // 后台才重发提醒拉同意页。
+            val presentation = if (isAppInForeground()) {
+                CategoryNotifiers.InteropRequestPresentation
+                    .IN_APP_FOREGROUND
+            } else {
+                runCatching {
+                    CategoryNotifiers.notifyInteropRequest(
+                        context(), next.commandId, next.expiresAtMs,
+                        reminder = true,
+                    )
+                }.getOrElse {
+                    CategoryNotifiers.InteropRequestPresentation.SHOW_FAILED
+                }
             }
             managerScope.launch {
                 reportReceipt(

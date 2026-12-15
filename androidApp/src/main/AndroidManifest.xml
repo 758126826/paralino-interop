@@ -240,6 +240,20 @@
             </intent-filter>
         </activity>
 
+        <!-- 首次授权专用同意页（阶段52）：后台/锁屏/息屏收到
+             互通请求时，通知 fullScreenIntent/点通知拉起本页
+             直接弹同意框，避免后台错过。showWhenLocked/
+             turnScreenOn 只对本页（代码内设置），只露同意框
+             不露主界面，处理完 finish 回锁屏；exported=false
+             只认本应用通知 PendingIntent。 -->
+        <activity
+            android:name=".interop.ui.ConsentPromptActivity"
+            android:exported="false"
+            android:launchMode="singleTop"
+            android:screenOrientation="portrait"
+            android:excludeFromRecents="true"
+            android:configChanges="orientation|screenSize|screenLayout|keyboardHidden" />
+
         <service
             android:name=".tracking.LocationService"
             android:enabled="true"

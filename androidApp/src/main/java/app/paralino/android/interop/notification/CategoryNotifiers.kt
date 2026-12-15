@@ -56,6 +56,9 @@ object CategoryNotifiers {
 
         /** 发出过程异常：按没提醒到处理，绝不冒充已提醒。 */
         SHOW_FAILED("prompt_show_failed"),
+
+        /** 应用已在前台：应用内同意弹窗直接呈现，不再发系统通知重复打扰。 */
+        IN_APP_FOREGROUND("prompt_in_app"),
     }
 
     /**
@@ -168,6 +171,11 @@ object CategoryNotifiers {
             fullScreenIntent = fullScreen,
             alertingChannel = true,
             deleteIntent = dismissPendingIntent(context, commandId),
+            // 阶段52：全屏意图/点通知拉专用同意页直接弹同意框
+            // （锁屏只露同意框），不再只打开主界面等主人找弹窗。
+            openPendingIntent = consentPromptPendingIntent(
+                context, commandId,
+            ),
         )
         if (!shown) return InteropRequestPresentation.SHOW_FAILED
         val importance = interopRequestChannelImportance(context)
@@ -371,6 +379,36 @@ object CategoryNotifiers {
     const val ACTION_DISMISSED =
         "app.paralino.android.interop.notification.REQUEST_DISMISSED"
 
+    /**
+     * 首次同意专用页 PendingIntent（阶段52）：显式拉
+     * ConsentPromptActivity，data 带 commandId 防不同请求
+     * PendingIntent 被系统合并成同一个；NEW_TASK 让后台/
+     * 锁屏全屏意图能独立拉起，CLEAR_TOP/SINGLE_TOP 复用
+     * 已打开的同意页不叠多层。
+     */
+    private fun consentPromptPendingIntent(
+        context: Context,
+        commandId: String,
+    ): PendingIntent {
+        val intent = Intent(
+            context.applicationContext,
+            app.paralino.android.interop.ui.ConsentPromptActivity::class.java,
+        ).apply {
+            action = "app.paralino.android.interop.CONSENT_PROMPT"
+            data = Uri.parse("mylove://consent/$commandId")
+            putExtra(EXTRA_COMMAND_ID, commandId)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP
+        }
+        return PendingIntent.getActivity(
+            context.applicationContext,
+            ("consent_prompt_" + commandId).hashCode(),
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun dismissPendingIntent(
         context: Context,
         commandId: String,
@@ -402,6 +440,7 @@ object CategoryNotifiers {
         fullScreenIntent: Boolean = false,
         alertingChannel: Boolean = false,
         deleteIntent: PendingIntent? = null,
+        openPendingIntent: PendingIntent? = null,
     ): Boolean {
         val appContext = context.applicationContext
         if (!hasNotificationPermission(appContext)) return false
@@ -441,7 +480,7 @@ object CategoryNotifiers {
                 },
             )
         }
-        val openIntent = openAppPendingIntent(appContext, notificationId)
+        val openIntent = openPendingIntent ?: openAppPendingIntent(appContext, notificationId)
         val notification = NotificationCompat.Builder(appContext, channelId)
             .setSmallIcon(android.R.drawable.stat_notify_chat)
             .setContentTitle(title)
@@ -478,7 +517,8 @@ object CategoryNotifiers {
         val launch = context.packageManager
             .getLaunchIntentForPackage(context.packageName) ?: return null
         val intent = Intent(launch).apply {
-            flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                Intent.FLAG_ACTIVITY_SINGLE_TOP or
                 Intent.FLAG_ACTIVITY_CLEAR_TOP
         }
         return PendingIntent.getActivity(

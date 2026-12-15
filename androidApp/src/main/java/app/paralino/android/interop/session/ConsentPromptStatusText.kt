@@ -39,6 +39,9 @@ object ConsentPromptStatusText {
                 "对方已长期授权，正在自动开始（免对方确认）…"
             detail?.startsWith("prompt_reminded") == true ->
                 "已再次提醒对方，仍在等对方点「同意」$waited"
+            detail == "prompt_in_app" ->
+                "对方正在使用 My Love，同意弹窗已直接弹到" +
+                    "对方眼前，等待对方点「同意」$waited"
             detail == "prompt_fullscreen" ->
                 "提醒已在对方手机弹出（全屏/横幅），" +
                     "等待对方点「同意」$waited"
