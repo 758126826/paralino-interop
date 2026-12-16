@@ -267,19 +267,23 @@ android {
     }
 
     // ML Kit 实现与个人收款码只进 direct/playStore；fdroid 用占位实现且无收款码。
+    // AGP9/Kotlin 需 java+kotlin 双写 srcDirs，单写 java.srcDir 不进 Kotlin 编译。
     sourceSets {
         getByName("direct") {
-            java.srcDir("src/mlkit/java")
-            res.srcDir("src/paywallRes/res")
+            java.srcDirs("src/direct/java", "src/mlkit/java")
+            kotlin.srcDirs("src/direct/java", "src/mlkit/java")
+            res.srcDirs("src/direct/res", "src/paywallRes/res")
         }
         getByName("playStore") {
-            java.srcDir("src/mlkit/java")
-            res.srcDir("src/paywallRes/res")
+            java.srcDirs("src/playStore/java", "src/mlkit/java")
+            kotlin.srcDirs("src/playStore/java", "src/mlkit/java")
+            res.srcDirs("src/playStore/res", "src/paywallRes/res")
         }
         // fdroid 复用 direct 的去谷歌实现（定位/推送/地图占位等），
         // 仅 OCR 占位与清单不同；不含 mlkit/paywallRes。
         getByName("fdroid") {
-            java.srcDir("src/direct/java")
+            java.srcDirs("src/fdroid/java", "src/direct/java")
+            kotlin.srcDirs("src/fdroid/java", "src/direct/java")
         }
     }
 
