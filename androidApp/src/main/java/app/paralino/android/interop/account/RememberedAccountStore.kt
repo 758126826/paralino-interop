@@ -1,5 +1,7 @@
 package app.paralino.android.interop.account
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.bind.BindClient
 import app.paralino.android.interop.vault.KeystoreVaultCrypto
@@ -138,7 +140,7 @@ class RememberedAccountStore(
 
     private fun commit(encoded: String) {
         check(prefs.edit().putString(KEY_REMEMBERED, encoded).commit()) {
-            "本地存储写入失败"
+            L10n.t("本地存储写入失败")
         }
     }
 
@@ -156,9 +158,9 @@ class RememberedAccountStore(
 
     private fun fallbackDecrypt(encoded: String): ByteArray {
         val key = loadFallbackKey()
-            ?: throw IllegalStateException("备用保存密钥不存在")
+            ?: throw IllegalStateException(L10n.t("备用保存密钥不存在"))
         val bytes = Base64.getDecoder().decode(encoded)
-        require(bytes.size > FALLBACK_IV_BYTES) { "备用密文过短" }
+        require(bytes.size > FALLBACK_IV_BYTES) { L10n.t("备用密文过短") }
         val cipher = Cipher.getInstance(FALLBACK_TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
@@ -179,7 +181,7 @@ class RememberedAccountStore(
             fallbackPrefs.edit()
                 .putString(KEY_FALLBACK_KEY, Base64.getEncoder().encodeToString(key))
                 .commit(),
-        ) { "备用保存密钥写入失败" }
+        ) { L10n.t("备用保存密钥写入失败") }
         return key
     }
 

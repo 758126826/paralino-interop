@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.billing.BillingApiException
 import app.paralino.android.interop.billing.ScreenshotKeyClient
 import app.paralino.android.interop.screen.ScreenshotFullImageCrypto
@@ -89,10 +91,10 @@ class ScreenshotUnlockManager(
         entitlementToken: String?,
     ): ScreenshotUnlockOutcome {
         val screenshotId = item.screenshotId?.takeIf { it.isNotBlank() }
-            ?: return ScreenshotUnlockOutcome.Failed("条目缺少 screenshotId，无法申请密钥")
+            ?: return ScreenshotUnlockOutcome.Failed(L10n.t("条目缺少 screenshotId，无法申请密钥"))
         val ciphertext = runCatching { repository.readFullImageCipher(item.id) }
             .getOrNull()
-            ?: return ScreenshotUnlockOutcome.Failed("完整图密文读取失败，已保留半屏图")
+            ?: return ScreenshotUnlockOutcome.Failed(L10n.t("完整图密文读取失败，已保留半屏图"))
         val key = try {
             keyClient.releaseKey(
                 screenshotId = screenshotId,
@@ -105,7 +107,7 @@ class ScreenshotUnlockManager(
                 // 保留半屏如实说明，不误导用户去付费。
                 error.serverCode == "device_mismatch" ->
                     ScreenshotUnlockOutcome.Failed(
-                        "设备校验不一致，完整图暂时无法解锁，已保留半屏图",
+                        L10n.t("设备校验不一致，完整图暂时无法解锁，已保留半屏图"),
                     )
                 // 整批都会被拒（如旧 relay 仍要求权益）：保留半屏。
                 error.httpCode == 403 -> ScreenshotUnlockOutcome.NotPaid
@@ -113,16 +115,16 @@ class ScreenshotUnlockManager(
                 // 解锁，保留半屏如实说明，不再反复重试同一条。
                 error.httpCode == 410 ->
                     ScreenshotUnlockOutcome.Failed(
-                        "完整图托管已过期，无法再解锁，已保留半屏图",
+                        L10n.t("完整图托管已过期，无法再解锁，已保留半屏图"),
                     )
                 error.httpCode == 404 ->
                     ScreenshotUnlockOutcome.Failed(
-                        "服务器没有这张截图的完整图密钥，已保留半屏图",
+                        L10n.t("服务器没有这张截图的完整图密钥，已保留半屏图"),
                     )
                 else -> ScreenshotUnlockOutcome.Failed(error.userMessage)
             }
         } catch (error: Exception) {
-            return ScreenshotUnlockOutcome.Failed("申请完整图密钥失败，请检查网络后重试")
+            return ScreenshotUnlockOutcome.Failed(L10n.t("申请完整图密钥失败，请检查网络后重试"))
         }
         var fullPlain: ByteArray? = null
         return try {
@@ -130,12 +132,12 @@ class ScreenshotUnlockManager(
             fullPlain = ScreenshotFullImageCrypto.decrypt(screenshotId, ciphertext, key)
             val replaced = repository.replaceWithUnlockedFullImage(item.id, fullPlain)
             if (replaced == null) {
-                ScreenshotUnlockOutcome.Failed("完整图写入保险库失败，已保留半屏图")
+                ScreenshotUnlockOutcome.Failed(L10n.t("完整图写入保险库失败，已保留半屏图"))
             } else {
                 ScreenshotUnlockOutcome.Unlocked
             }
         } catch (error: Exception) {
-            ScreenshotUnlockOutcome.Failed("完整图解密失败，已保留半屏图，可稍后重试")
+            ScreenshotUnlockOutcome.Failed(L10n.t("完整图解密失败，已保留半屏图，可稍后重试"))
         } finally {
             key.fill(0)
             fullPlain?.fill(0)

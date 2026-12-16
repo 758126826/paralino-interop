@@ -1,5 +1,7 @@
 package app.paralino.android.interop.extras
 
+import app.paralino.android.utils.L10n
+
 import kotlinx.serialization.Serializable
 
 /**
@@ -49,11 +51,11 @@ else -> "%.1f MB".format(bytes / 1024.0 / 1024.0)
 /** 文件名清洗：只留安全字符，防路径穿越与超长名。 */
 fun sanitizeFileName(raw: String): String {
 val base = raw.substringAfterLast('/').substringAfterLast('\\')
-.trim().ifBlank { "文件"}
+.trim().ifBlank { L10n.t("文件")}
 val cleaned = base.map { ch ->
 if (ch.isLetterOrDigit() || ch in "._- ()（）") ch else '_'
 }.joinToString("")
-return cleaned.take(80).ifBlank { "文件"}
+return cleaned.take(80).ifBlank { L10n.t("文件")}
 }
 }
 
@@ -217,34 +219,34 @@ object BrandLogoMapping {
 
     // logoKey to (显示名, 别名)：顺序即匹配优先级。
     private val known: List<Triple<String, String, List<String>>> = listOf(
-        Triple("samsung", "三星", listOf("samsung")),
-        Triple("apple", "苹果", listOf("apple", "iphone")),
-        Triple("honor", "荣耀", listOf("honor")),
-        Triple("huawei", "华为", listOf("huawei")),
+        Triple("samsung", L10n.t("三星"), listOf("samsung")),
+        Triple("apple", L10n.t("苹果"), listOf("apple", "iphone")),
+        Triple("honor", L10n.t("荣耀"), listOf("honor")),
+        Triple("huawei", L10n.t("华为"), listOf("huawei")),
         Triple("redmi", "Redmi", listOf("redmi")),
         Triple("poco", "POCO", listOf("poco")),
-        Triple("blackshark", "黑鲨", listOf("blackshark")),
-        Triple("xiaomi", "小米", listOf("xiaomi")),
-        Triple("oneplus", "一加", listOf("oneplus")),
+        Triple("blackshark", L10n.t("黑鲨"), listOf("blackshark")),
+        Triple("xiaomi", L10n.t("小米"), listOf("xiaomi")),
+        Triple("oneplus", L10n.t("一加"), listOf("oneplus")),
         Triple("realme", "realme", listOf("realme")),
         Triple("oppo", "OPPO", listOf("oppo")),
         Triple("iqoo", "iQOO", listOf("iqoo")),
         Triple("vivo", "vivo", listOf("vivo")),
         Triple("google", "Google", listOf("google", "pixel")),
-        Triple("sony", "索尼", listOf("sony")),
-        Triple("motorola", "摩托罗拉", listOf("motorola", "moto")),
-        Triple("nokia", "诺基亚", listOf("nokia", "hmd")),
-        Triple("asus", "华硕", listOf("asus", "rog")),
-        Triple("lenovo", "联想", listOf("lenovo")),
-        Triple("nubia", "努比亚", listOf("nubia")),
-        Triple("zte", "中兴", listOf("zte")),
-        Triple("meizu", "魅族", listOf("meizu")),
+        Triple("sony", L10n.t("索尼"), listOf("sony")),
+        Triple("motorola", L10n.t("摩托罗拉"), listOf("motorola", "moto")),
+        Triple("nokia", L10n.t("诺基亚"), listOf("nokia", "hmd")),
+        Triple("asus", L10n.t("华硕"), listOf("asus", "rog")),
+        Triple("lenovo", L10n.t("联想"), listOf("lenovo")),
+        Triple("nubia", L10n.t("努比亚"), listOf("nubia")),
+        Triple("zte", L10n.t("中兴"), listOf("zte")),
+        Triple("meizu", L10n.t("魅族"), listOf("meizu")),
         Triple("nothing", "Nothing", listOf("nothing")),
-        Triple("tecno", "传音 TECNO", listOf("tecno")),
-        Triple("infinix", "传音 Infinix", listOf("infinix")),
-        Triple("itel", "传音 itel", listOf("itel")),
+        Triple("tecno", L10n.t("传音 TECNO"), listOf("tecno")),
+        Triple("infinix", L10n.t("传音 Infinix"), listOf("infinix")),
+        Triple("itel", L10n.t("传音 itel"), listOf("itel")),
         Triple("lg", "LG", listOf("lg")),
-        Triple("sharp", "夏普", listOf("sharp")),
+        Triple("sharp", L10n.t("夏普"), listOf("sharp")),
     )
 
     fun resolve(brand: String, manufacturer: String = ""): Result {
@@ -351,19 +353,19 @@ object ForegroundAppCategories {
         knownPackages[packageName.trim()]
 
     fun categoryText(category: String): String = when (category) {
-        PeerStatusWire.CATEGORY_VIDEO -> "视频类应用"
-        PeerStatusWire.CATEGORY_SOCIAL -> "社交/聊天类应用"
-        PeerStatusWire.CATEGORY_GAME -> "游戏类应用"
-        PeerStatusWire.CATEGORY_MUSIC -> "音乐类应用"
-        PeerStatusWire.CATEGORY_NEWS -> "新闻资讯类应用"
-        PeerStatusWire.CATEGORY_MAPS -> "地图导航类应用"
-        PeerStatusWire.CATEGORY_PRODUCTIVITY -> "办公效率类应用"
-        PeerStatusWire.CATEGORY_SHOPPING -> "购物类应用"
-        PeerStatusWire.CATEGORY_IMAGE -> "图片/相册类应用"
-        PeerStatusWire.CATEGORY_SELF_APP -> "本应用（My Love）"
-        PeerStatusWire.CATEGORY_OTHER -> "其他类应用"
-        PeerStatusWire.CATEGORY_NOT_PROVIDED -> "未提供"
-        else -> "未知类别"
+        PeerStatusWire.CATEGORY_VIDEO -> L10n.t("视频类应用")
+        PeerStatusWire.CATEGORY_SOCIAL -> L10n.t("社交/聊天类应用")
+        PeerStatusWire.CATEGORY_GAME -> L10n.t("游戏类应用")
+        PeerStatusWire.CATEGORY_MUSIC -> L10n.t("音乐类应用")
+        PeerStatusWire.CATEGORY_NEWS -> L10n.t("新闻资讯类应用")
+        PeerStatusWire.CATEGORY_MAPS -> L10n.t("地图导航类应用")
+        PeerStatusWire.CATEGORY_PRODUCTIVITY -> L10n.t("办公效率类应用")
+        PeerStatusWire.CATEGORY_SHOPPING -> L10n.t("购物类应用")
+        PeerStatusWire.CATEGORY_IMAGE -> L10n.t("图片/相册类应用")
+        PeerStatusWire.CATEGORY_SELF_APP -> L10n.t("本应用（My Love）")
+        PeerStatusWire.CATEGORY_OTHER -> L10n.t("其他类应用")
+        PeerStatusWire.CATEGORY_NOT_PROVIDED -> L10n.t("未提供")
+        else -> L10n.t("未知类别")
     }
 }
 
@@ -379,9 +381,9 @@ data class PeerBehaviorInference(
     val reasons: List<String>,
 ) {
     fun displayText(): String =
-        "推测：$label（把握：$confidenceText；依据：" +
+        L10n.tp(L10n.t("推测："), (label), L10n.t("（把握："), (confidenceText), L10n.t("；依据：")) +
             reasons.joinToString("、") +
-            "；只是推测，不是确定事实）"
+            L10n.t("；只是推测，不是确定事实）")
 }
 
 /**
@@ -397,16 +399,16 @@ object PeerBehaviorInferer {
     fun infer(snapshot: DeviceStatusSnapshot): PeerBehaviorInference {
         val s = snapshot
         if (!s.screenOn && s.detailVersion >= 1) {
-            val reasons = mutableListOf("屏幕已息屏")
-            if (s.charging) reasons += "正在充电"
+            val reasons = mutableListOf(L10n.t("屏幕已息屏"))
+            if (s.charging) reasons += L10n.t("正在充电")
             return PeerBehaviorInference(
-                "可能没在用手机", "较高", reasons,
+                L10n.t("可能没在用手机"), L10n.t("较高"), reasons,
             )
         }
         if (s.keyguardLocked) {
             return PeerBehaviorInference(
-                "可能在看锁屏或刚拿起手机", "中等",
-                listOf("亮屏但已锁屏"),
+                L10n.t("可能在看锁屏或刚拿起手机"), L10n.t("中等"),
+                listOf(L10n.t("亮屏但已锁屏")),
             )
         }
         val still = s.motionState == PeerStatusWire.MOTION_STILL
@@ -427,118 +429,118 @@ object PeerBehaviorInferer {
         return when {
             category == PeerStatusWire.CATEGORY_VIDEO &&
                 still && landscape -> PeerBehaviorInference(
-                "可能在看视频",
-                if (mediaAudio) "较高" else "中等",
+                L10n.t("可能在看视频"),
+                if (mediaAudio) L10n.t("较高") else L10n.t("中等"),
                 listOfNotNull(
-                    "视频类应用在前台", "手机静止", "横屏",
-                    if (mediaAudio) "媒体声音播放中" else null,
+                    L10n.t("视频类应用在前台"), L10n.t("手机静止"), L10n.t("横屏"),
+                    if (mediaAudio) L10n.t("媒体声音播放中") else null,
                 ),
             )
             category == PeerStatusWire.CATEGORY_VIDEO && still ->
                 PeerBehaviorInference(
-                    "可能在刷短视频或看视频",
-                    if (mediaAudio) "较高" else "中等",
+                    L10n.t("可能在刷短视频或看视频"),
+                    if (mediaAudio) L10n.t("较高") else L10n.t("中等"),
                     listOfNotNull(
-                        "视频类应用在前台", "手机静止",
-                        if (mediaAudio) "媒体声音播放中" else null,
+                        L10n.t("视频类应用在前台"), L10n.t("手机静止"),
+                        if (mediaAudio) L10n.t("媒体声音播放中") else null,
                     ),
                 )
             category == PeerStatusWire.CATEGORY_VIDEO && fast ->
                 PeerBehaviorInference(
-                    "可能在乘车途中看视频", "中等",
-                    listOf("视频类应用在前台", "快速移动中"),
+                    L10n.t("可能在乘车途中看视频"), L10n.t("中等"),
+                    listOf(L10n.t("视频类应用在前台"), L10n.t("快速移动中")),
                 )
             category == PeerStatusWire.CATEGORY_VIDEO && moving ->
                 PeerBehaviorInference(
-                    "可能在移动时使用视频应用", "较低",
-                    listOf("视频类应用在前台", "移动中"),
+                    L10n.t("可能在移动时使用视频应用"), L10n.t("较低"),
+                    listOf(L10n.t("视频类应用在前台"), L10n.t("移动中")),
                 )
             category == PeerStatusWire.CATEGORY_VIDEO ->
                 PeerBehaviorInference(
-                    "可能在用视频应用", "较低",
-                    listOf("视频类应用在前台", "移动状态未知"),
+                    L10n.t("可能在用视频应用"), L10n.t("较低"),
+                    listOf(L10n.t("视频类应用在前台"), L10n.t("移动状态未知")),
                 )
             category == PeerStatusWire.CATEGORY_GAME &&
                 still && landscape -> PeerBehaviorInference(
-                "可能在玩游戏", "中等",
-                listOf("游戏类应用在前台", "手机静止", "横屏"),
+                L10n.t("可能在玩游戏"), L10n.t("中等"),
+                listOf(L10n.t("游戏类应用在前台"), L10n.t("手机静止"), L10n.t("横屏")),
             )
             category == PeerStatusWire.CATEGORY_GAME ->
                 PeerBehaviorInference(
-                    "可能在玩游戏", "较低",
-                    listOf("游戏类应用在前台"),
+                    L10n.t("可能在玩游戏"), L10n.t("较低"),
+                    listOf(L10n.t("游戏类应用在前台")),
                 )
             category == PeerStatusWire.CATEGORY_SOCIAL && still ->
                 PeerBehaviorInference(
-                    "可能在聊天或刷社交动态", "中等",
-                    listOf("社交/聊天类应用在前台", "手机静止"),
+                    L10n.t("可能在聊天或刷社交动态"), L10n.t("中等"),
+                    listOf(L10n.t("社交/聊天类应用在前台"), L10n.t("手机静止")),
                 )
             category == PeerStatusWire.CATEGORY_SOCIAL && moving ->
                 PeerBehaviorInference(
-                    "可能在移动时看消息或社交应用", "较低",
-                    listOf("社交/聊天类应用在前台", "移动中"),
+                    L10n.t("可能在移动时看消息或社交应用"), L10n.t("较低"),
+                    listOf(L10n.t("社交/聊天类应用在前台"), L10n.t("移动中")),
                 )
             category == PeerStatusWire.CATEGORY_MAPS && moving ->
                 PeerBehaviorInference(
-                    "可能在导航或出行中", "中等",
-                    listOf("地图导航类应用在前台", "移动中"),
+                    L10n.t("可能在导航或出行中"), L10n.t("中等"),
+                    listOf(L10n.t("地图导航类应用在前台"), L10n.t("移动中")),
                 )
             category == PeerStatusWire.CATEGORY_MUSIC || mediaAudio ->
                 PeerBehaviorInference(
-                    "可能在听音乐或播放媒体音频",
-                    if (mediaAudio) "中等" else "较低",
+                    L10n.t("可能在听音乐或播放媒体音频"),
+                    if (mediaAudio) L10n.t("中等") else L10n.t("较低"),
                     listOfNotNull(
                         if (category == PeerStatusWire.CATEGORY_MUSIC) {
-                            "音乐类应用在前台"
+                            L10n.t("音乐类应用在前台")
                         } else {
                             null
                         },
-                        if (mediaAudio) "媒体声音播放中" else null,
+                        if (mediaAudio) L10n.t("媒体声音播放中") else null,
                     ),
                 )
             category == PeerStatusWire.CATEGORY_SHOPPING && still ->
                 PeerBehaviorInference(
-                    "可能在逛购物应用", "较低",
-                    listOf("购物类应用在前台", "手机静止"),
+                    L10n.t("可能在逛购物应用"), L10n.t("较低"),
+                    listOf(L10n.t("购物类应用在前台"), L10n.t("手机静止")),
                 )
             category == PeerStatusWire.CATEGORY_NEWS && still ->
                 PeerBehaviorInference(
-                    "可能在看新闻或资讯", "较低",
-                    listOf("新闻资讯类应用在前台", "手机静止"),
+                    L10n.t("可能在看新闻或资讯"), L10n.t("较低"),
+                    listOf(L10n.t("新闻资讯类应用在前台"), L10n.t("手机静止")),
                 )
             fast -> PeerBehaviorInference(
-                "可能在乘车或快速移动中", "中等",
+                L10n.t("可能在乘车或快速移动中"), L10n.t("中等"),
                 withMissing(
                     listOf(
-                        s.activityText.ifBlank { "快速移动中" },
+                        s.activityText.ifBlank { L10n.t("快速移动中") },
                     ),
                 ),
             )
             moving -> PeerBehaviorInference(
                 if (s.activityText.isNotBlank()) {
-                    "可能在${s.activityText}"
+                    L10n.tp(L10n.t("可能在"), (s.activityText))
                 } else {
-                    "可能在走路或移动中使用手机"
+                    L10n.t("可能在走路或移动中使用手机")
                 },
-                "较低",
-                withMissing(listOf("移动中")),
+                L10n.t("较低"),
+                withMissing(listOf(L10n.t("移动中"))),
             )
             still && !foregroundKnown -> PeerBehaviorInference(
-                "可能静止休息或把手机放在一边，无法判断在用什么",
-                "较低",
-                withMissing(listOf("手机静止")),
+                L10n.t("可能静止休息或把手机放在一边，无法判断在用什么"),
+                L10n.t("较低"),
+                withMissing(listOf(L10n.t("手机静止"))),
             )
             still -> PeerBehaviorInference(
-                "可能在静止使用手机", "较低",
+                L10n.t("可能在静止使用手机"), L10n.t("较低"),
                 listOf(
-                    "手机静止",
-                    "前台是" +
+                    L10n.t("手机静止"),
+                    L10n.t("前台是") +
                         ForegroundAppCategories.categoryText(category),
                 ),
             )
             else -> PeerBehaviorInference(
-                "暂时无法判断对方在做什么", "较低",
-                withMissing(listOf("移动状态未知")),
+                L10n.t("暂时无法判断对方在做什么"), L10n.t("较低"),
+                withMissing(listOf(L10n.t("移动状态未知"))),
             )
         }
     }
@@ -547,15 +549,15 @@ object PeerBehaviorInferer {
     private fun foregroundMissingReason(
         s: DeviceStatusSnapshot,
     ): String? = when {
-        s.detailVersion < 2 -> "前台应用类别未提供（对方旧版本）"
+        s.detailVersion < 2 -> L10n.t("前台应用类别未提供（对方旧版本）")
         s.foregroundState ==
             PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT ->
-            "前台应用类别未提供（暂未同意应用情况共享）"
+            L10n.t("前台应用类别未提供（暂未同意应用情况共享）")
         s.foregroundState ==
             PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS ->
-            "前台应用类别未提供（对方暂未开启使用情况访问）"
+            L10n.t("前台应用类别未提供（对方暂未开启使用情况访问）")
         s.foregroundState == PeerStatusWire.FOREGROUND_UNKNOWN ->
-            "前台应用类别未知"
+            L10n.t("前台应用类别未知")
         else -> null
     }
 }
@@ -582,10 +584,10 @@ data class DeviceStatusSnapshot(
 val batteryPercent: Int = -1,
 val charging: Boolean = false,
 /** 充电方式：交流/无线/USB/未充电。 */
-val pluggedText: String = "未充电",
+val pluggedText: String = L10n.t("未充电"),
 val batteryTempC: Float? = null,
 /** 网络：Wi-Fi/移动数据/无网络/其他。 */
-val networkText: String = "未知",
+val networkText: String = L10n.t("未知"),
 val metered: Boolean = false,
 /** 下行带宽估计 kbps（系统估计，可能为 0=未知）。 */
 val downstreamKbps: Int = 0,
@@ -688,14 +690,14 @@ val ringerModeText: String = "",
 ) {
 fun summaryText(): String {
 val battery = if (batteryPercent in 0..100) {
-"电量 $batteryPercent%" + if (charging) " · 充电中（$pluggedText）" else " · 未充电"
+L10n.tp(L10n.t("电量 "), (batteryPercent), "%") + if (charging) L10n.tp(L10n.t(" · 充电中（"), (pluggedText), "）") else L10n.t(" · 未充电")
 } else {
-"电量未知"
+L10n.t("电量未知")
 }
-val temp = batteryTempC?.let { " · 电池 %.1f℃".format(it)}.orEmpty()
-val net = "网络 $networkText" +
-(if (metered) "（计费流量）" else "") +
-(if (downstreamKbps > 0) " · 约 ${downstreamKbps / 1000} Mbps" else "")
+val temp = batteryTempC?.let { L10n.t(" · 电池 %.1f℃").format(it)}.orEmpty()
+val net = L10n.tp(L10n.t("网络 "), (networkText)) +
+(if (metered) L10n.t("（计费流量）") else "") +
+(if (downstreamKbps > 0) L10n.tp(L10n.t(" · 约 "), (downstreamKbps / 1000), " Mbps") else "")
 return "$battery$temp\n$net"
 }
 
@@ -707,45 +709,45 @@ val hasPeerStatusSignals: Boolean get() = detailVersion >= 2
 
 /** 移动状态人话：未提供/未知分开明示，不冒充静止。 */
 fun motionText(): String = when {
-    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    !hasPeerStatusSignals -> L10n.t("未提供（对方旧版本未回传）")
     motionState == PeerStatusWire.MOTION_STILL ->
-        if (activityText.isNotBlank()) "静止（$activityText）" else "静止"
+        if (activityText.isNotBlank()) L10n.tp(L10n.t("静止（"), (activityText), "）") else L10n.t("静止")
     motionState == PeerStatusWire.MOTION_MOVING ->
-        activityText.ifBlank { "移动中" }
+        activityText.ifBlank { L10n.t("移动中") }
     motionState == PeerStatusWire.MOTION_UNKNOWN ->
-        "未知（定位信号缺失或已过期）"
-    else -> "未提供（对方暂未同意定位共享或暂无定位信号）"
+        L10n.t("未知（定位信号缺失或已过期）")
+    else -> L10n.t("未提供（对方暂未同意定位共享或暂无定位信号）")
 }
 
 /** 海拔人话：未提供与定位未给海拔分开明示。 */
 fun altitudeText(): String = when {
-    altitudeMeters != null -> "约 %.0f 米".format(altitudeMeters)
-    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    altitudeMeters != null -> L10n.t("约 %.0f 米").format(altitudeMeters)
+    !hasPeerStatusSignals -> L10n.t("未提供（对方旧版本未回传）")
     motionState == PeerStatusWire.MOTION_NOT_PROVIDED ->
-        "未提供（对方暂未同意定位共享或暂无定位信号）"
-    else -> "未知（定位未提供海拔）"
+        L10n.t("未提供（对方暂未同意定位共享或暂无定位信号）")
+    else -> L10n.t("未知（定位未提供海拔）")
 }
 
 /** 前台应用类别人话：无同意/无系统授权/旧版分开明示。 */
 fun foregroundCategoryText(): String = when {
-    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
+    !hasPeerStatusSignals -> L10n.t("未提供（对方旧版本未回传）")
     foregroundState ==
         PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_CONSENT ->
-        "未提供（暂未同意应用情况共享）"
+        L10n.t("未提供（暂未同意应用情况共享）")
     foregroundState ==
         PeerStatusWire.FOREGROUND_NOT_PROVIDED_NO_USAGE_ACCESS ->
-        "未提供（对方暂未开启使用情况访问）"
+        L10n.t("未提供（对方暂未开启使用情况访问）")
     foregroundState == PeerStatusWire.FOREGROUND_UNKNOWN ->
-        "未知（推断不出当前前台应用）"
+        L10n.t("未知（推断不出当前前台应用）")
     else -> ForegroundAppCategories.categoryText(foregroundAppCategory)
 }
 
 /** 视频浏览迹象人话。 */
 fun videoBrowsingHintText(): String = when {
-    !hasPeerStatusSignals -> "未提供（对方旧版本未回传）"
-    videoBrowsingHint == true -> "有（视频类应用在前台）"
-    videoBrowsingHint == false -> "无明显迹象（前台不是视频类应用）"
-    else -> "未提供/无法判断"
+    !hasPeerStatusSignals -> L10n.t("未提供（对方旧版本未回传）")
+    videoBrowsingHint == true -> L10n.t("有（视频类应用在前台）")
+    videoBrowsingHint == false -> L10n.t("无明显迹象（前台不是视频类应用）")
+    else -> L10n.t("未提供/无法判断")
 }
 
 /** 行为推测（纯函数，见 PeerBehaviorInferer）。 */
@@ -757,7 +759,7 @@ fun behaviorInference(): PeerBehaviorInference =
  * 取不到的值明示「未知/系统未提供」，不留空、不编造。
  */
 fun detailSections(): List<Pair<String, List<Pair<String, String>>>> {
-val unknown = "未知"
+val unknown = L10n.t("未知")
 fun textOrUnknown(v: String) = v.ifBlank { unknown }
 val modelLine = listOf(manufacturer, model)
     .filter { it.isNotBlank() }
@@ -783,13 +785,13 @@ val screenLine = if (screenWidthPx > 0 && screenHeightPx > 0) {
     unknown
 }
 val screenStateLine = when {
-    !screenOn -> "息屏"
-    keyguardLocked -> "亮屏 · 已锁屏"
-    else -> "亮屏 · 已解锁"
+    !screenOn -> L10n.t("息屏")
+    keyguardLocked -> L10n.t("亮屏 · 已锁屏")
+    else -> L10n.t("亮屏 · 已解锁")
 }
 val cpuLine = listOf(
     cpuAbi,
-    if (cpuCores > 0) "${cpuCores} 核" else "",
+    if (cpuCores > 0) L10n.tp((cpuCores), L10n.t(" 核")) else "",
 ).filter { it.isNotBlank() }.joinToString(" · ").ifBlank { unknown }
 val localeLine = listOf(localeText, timeZoneId)
     .filter { it.isNotBlank() }
@@ -798,31 +800,31 @@ val localeLine = listOf(localeText, timeZoneId)
 val batteryLine =
     if (batteryPercent in 0..100) "$batteryPercent%" else unknown
 val chargingLine =
-    if (charging) "充电中（$pluggedText）" else "未充电"
+    if (charging) L10n.tp(L10n.t("充电中（"), (pluggedText), "）") else L10n.t("未充电")
 val connectionLine = networkText +
-    (if (metered) "（计费流量）" else "") +
-    (if (vpnActive) " · VPN 已开启" else "")
+    (if (metered) L10n.t("（计费流量）") else "") +
+    (if (vpnActive) L10n.t(" · VPN 已开启") else "")
 val internetLine = when {
-    networkText == "无网络" -> "无网络"
-    networkValidated -> "已连通"
-    else -> "未确认连通（可能无互联网）"
+    networkText == "无网络" -> L10n.t("无网络")
+    networkValidated -> L10n.t("已连通")
+    else -> L10n.t("未确认连通（可能无互联网）")
 }
 val bandwidthLine = if (downstreamKbps > 0 || upstreamKbps > 0) {
-    "下行约 ${downstreamKbps / 1000} Mbps · " +
-        "上行约 ${upstreamKbps / 1000} Mbps（系统估计）"
+    L10n.tp(L10n.t("下行约 "), (downstreamKbps / 1000), " Mbps · ") +
+        L10n.tp(L10n.t("上行约 "), (upstreamKbps / 1000), L10n.t(" Mbps（系统估计）"))
 } else {
     unknown
 }
 val storageLine = if (storageTotalBytes > 0) {
-    "可用 ${humanStorage(storageAvailableBytes)} / " +
-        "共 ${humanStorage(storageTotalBytes)}"
+    L10n.tp(L10n.t("可用 "), (humanStorage(storageAvailableBytes)), " / ") +
+        L10n.tp(L10n.t("共 "), (humanStorage(storageTotalBytes)))
 } else {
     unknown
 }
 val ramLine = if (ramTotalBytes > 0) {
-    "可用 ${humanStorage(ramAvailableBytes)} / " +
-        "共 ${humanStorage(ramTotalBytes)}" +
-        if (lowMemory) "（内存紧张）" else ""
+    L10n.tp(L10n.t("可用 "), (humanStorage(ramAvailableBytes)), " / ") +
+        L10n.tp(L10n.t("共 "), (humanStorage(ramTotalBytes))) +
+        if (lowMemory) L10n.t("（内存紧张）") else ""
 } else {
     unknown
 }
@@ -830,64 +832,64 @@ val uptimeLine = if (uptimeMs > 0) uptimeText(uptimeMs) else unknown
 
 val wifiRows = mutableListOf<Pair<String, String>>()
 if (networkText == "Wi-Fi") {
-    wifiRows += "Wi-Fi 名称" to wifiSsid.ifBlank {
-        "系统未提供（对方暂未开启定位权限时安卓不给名称）"
+    wifiRows += L10n.t("Wi-Fi 名称") to wifiSsid.ifBlank {
+        L10n.t("系统未提供（对方暂未开启定位权限时安卓不给名称）")
     }
-    if (wifiStandardText.isNotBlank()) wifiRows += "Wi-Fi 标准" to wifiStandardText
+    if (wifiStandardText.isNotBlank()) wifiRows += L10n.t("Wi-Fi 标准") to wifiStandardText
     if (wifiFrequencyMhz > 0) {
-        wifiRows += "频段" to wifiBandText(wifiFrequencyMhz)
+        wifiRows += L10n.t("频段") to wifiBandText(wifiFrequencyMhz)
     }
     if (wifiSignalDbm < 0) {
-        wifiRows += "信号" to "$wifiSignalDbm dBm（${wifiSignalText(wifiSignalDbm)}）"
+        wifiRows += L10n.t("信号") to "$wifiSignalDbm dBm（${wifiSignalText(wifiSignalDbm)}）"
     }
     if (wifiLinkSpeedMbps > 0) {
-        wifiRows += "连接速度" to "$wifiLinkSpeedMbps Mbps"
+        wifiRows += L10n.t("连接速度") to "$wifiLinkSpeedMbps Mbps"
     }
 }
 val batteryRows = mutableListOf<Pair<String, String>>()
-batteryRows += "电量" to batteryLine
-batteryRows += "充电" to chargingLine
-batteryTempC?.let { batteryRows += "电池温度" to "%.1f℃".format(it) }
-if (batteryHealthText.isNotBlank()) batteryRows += "电池健康" to batteryHealthText
+batteryRows += L10n.t("电量") to batteryLine
+batteryRows += L10n.t("充电") to chargingLine
+batteryTempC?.let { batteryRows += L10n.t("电池温度") to "%.1f℃".format(it) }
+if (batteryHealthText.isNotBlank()) batteryRows += L10n.t("电池健康") to batteryHealthText
 if (batteryVoltageMv > 0) {
-    batteryRows += "电池电压" to "%.2f V".format(batteryVoltageMv / 1000.0)
+    batteryRows += L10n.t("电池电压") to "%.2f V".format(batteryVoltageMv / 1000.0)
 }
 if (batteryChargeCounterMah >= 0) {
-    batteryRows += "剩余电荷" to "$batteryChargeCounterMah mAh"
+    batteryRows += L10n.t("剩余电荷") to "$batteryChargeCounterMah mAh"
 }
-batteryCurrentMa?.let { batteryRows += "瞬时电流" to "$it mA（参考）" }
-if (batteryTechnology.isNotBlank()) batteryRows += "电池类型" to batteryTechnology
-if (powerSaveMode) batteryRows += "省电模式" to "已开启"
-if (thermalText.isNotBlank()) batteryRows += "发热状态" to thermalText
+batteryCurrentMa?.let { batteryRows += L10n.t("瞬时电流") to L10n.tp((it), L10n.t(" mA（参考）")) }
+if (batteryTechnology.isNotBlank()) batteryRows += L10n.t("电池类型") to batteryTechnology
+if (powerSaveMode) batteryRows += L10n.t("省电模式") to L10n.t("已开启")
+if (thermalText.isNotBlank()) batteryRows += L10n.t("发热状态") to thermalText
 val statusRows = mutableListOf<Pair<String, String>>()
-statusRows += "移动状态" to motionText()
+statusRows += L10n.t("移动状态") to motionText()
 speedMps?.let {
-    statusRows += "速度" to "约 %.1f km/h".format(it * 3.6f)
+    statusRows += L10n.t("速度") to L10n.t("约 %.1f km/h").format(it * 3.6f)
 }
-statusRows += "海拔" to altitudeText()
-statusRows += "前台应用类别" to foregroundCategoryText()
-statusRows += "视频浏览迹象" to videoBrowsingHintText()
-statusRows += "屏幕方向" to when (screenOrientation) {
-    PeerStatusWire.ORIENTATION_LANDSCAPE -> "横屏"
-    PeerStatusWire.ORIENTATION_PORTRAIT -> "竖屏"
-    else -> if (hasPeerStatusSignals) unknown else "未提供（对方旧版本未回传）"
+statusRows += L10n.t("海拔") to altitudeText()
+statusRows += L10n.t("前台应用类别") to foregroundCategoryText()
+statusRows += L10n.t("视频浏览迹象") to videoBrowsingHintText()
+statusRows += L10n.t("屏幕方向") to when (screenOrientation) {
+    PeerStatusWire.ORIENTATION_LANDSCAPE -> L10n.t("横屏")
+    PeerStatusWire.ORIENTATION_PORTRAIT -> L10n.t("竖屏")
+    else -> if (hasPeerStatusSignals) unknown else L10n.t("未提供（对方旧版本未回传）")
 }
-statusRows += "媒体声音" to when (mediaAudioActive) {
-    true -> "播放中"
-    false -> "未播放"
-    null -> if (hasPeerStatusSignals) unknown else "未提供（对方旧版本未回传）"
+statusRows += L10n.t("媒体声音") to when (mediaAudioActive) {
+    true -> L10n.t("播放中")
+    false -> L10n.t("未播放")
+    null -> if (hasPeerStatusSignals) unknown else L10n.t("未提供（对方旧版本未回传）")
 }
 if (audioOutputText.isNotBlank()) {
-    statusRows += "音频输出" to audioOutputText
+    statusRows += L10n.t("音频输出") to audioOutputText
 }
 if (ringerModeText.isNotBlank()) {
-    statusRows += "响铃模式" to ringerModeText
+    statusRows += L10n.t("响铃模式") to ringerModeText
 }
-statusRows += "行为推测" to behaviorInference().displayText()
+statusRows += L10n.t("行为推测") to behaviorInference().displayText()
 return listOf(
-    "手机" to listOf(
-        "型号" to modelLine,
-        "品牌" to brandDisplayName.ifBlank { brand }
+    L10n.t("手机") to listOf(
+        L10n.t("型号") to modelLine,
+        L10n.t("品牌") to brandDisplayName.ifBlank { brand }
             .ifBlank { unknown } +
             if (brandLogoKey.isNotBlank() &&
                 brandLogoKey != "unknown"
@@ -896,27 +898,27 @@ return listOf(
             } else {
                 ""
             },
-        "设备代号" to textOrUnknown(deviceCodename),
-        "系统版本" to systemLine,
-        "安全补丁" to textOrUnknown(securityPatch),
-        "My Love 版本" to appLine,
-        "屏幕" to screenLine,
-        "屏幕状态" to screenStateLine,
-        "处理器" to cpuLine,
-        "开机时长" to uptimeLine,
-        "语言 / 时区" to localeLine,
+        L10n.t("设备代号") to textOrUnknown(deviceCodename),
+        L10n.t("系统版本") to systemLine,
+        L10n.t("安全补丁") to textOrUnknown(securityPatch),
+        L10n.t("My Love 版本") to appLine,
+        L10n.t("屏幕") to screenLine,
+        L10n.t("屏幕状态") to screenStateLine,
+        L10n.t("处理器") to cpuLine,
+        L10n.t("开机时长") to uptimeLine,
+        L10n.t("语言 / 时区") to localeLine,
     ),
-    "当前状态" to statusRows,
-    "电量" to batteryRows,
-    "网络" to (listOf(
-        "连接" to connectionLine,
-        "互联网" to internetLine,
-        "带宽估计" to bandwidthLine,
-        "局域网 IP" to localIpText.ifBlank { unknown },
+    L10n.t("当前状态") to statusRows,
+    L10n.t("电量") to batteryRows,
+    L10n.t("网络") to (listOf(
+        L10n.t("连接") to connectionLine,
+        L10n.t("互联网") to internetLine,
+        L10n.t("带宽估计") to bandwidthLine,
+        L10n.t("局域网 IP") to localIpText.ifBlank { unknown },
     ) + wifiRows),
-    "存储与内存" to listOf(
-        "内部存储" to storageLine,
-        "运行内存" to ramLine,
+    L10n.t("存储与内存") to listOf(
+        L10n.t("内部存储") to storageLine,
+        L10n.t("运行内存") to ramLine,
     ),
 )
 }
@@ -924,7 +926,7 @@ return listOf(
 companion object {
 /** 存储/内存容量人话（GB 一位小数，<1GB 用 MB）。 */
 fun humanStorage(bytes: Long): String = when {
-    bytes <= 0L -> "未知"
+    bytes <= 0L -> L10n.t("未知")
     bytes >= 1024L * 1024 * 1024 ->
         "%.1f GB".format(bytes / 1024.0 / 1024.0 / 1024.0)
     bytes >= 1024L * 1024 ->
@@ -938,16 +940,16 @@ fun wifiBandText(frequencyMhz: Int): String = when {
     frequencyMhz in 4900..5900 -> "5 GHz（$frequencyMhz MHz）"
     frequencyMhz in 5900..7125 -> "6 GHz（$frequencyMhz MHz）"
     frequencyMhz > 0 -> "$frequencyMhz MHz"
-    else -> "未知"
+    else -> L10n.t("未知")
 }
 
 /** Wi-Fi 信号强弱人话（dBm 越接近 0 越强）。 */
 fun wifiSignalText(dbm: Int): String = when {
-    dbm >= -50 -> "很强"
-    dbm >= -60 -> "强"
-    dbm >= -70 -> "一般"
-    dbm >= -80 -> "弱"
-    else -> "很弱"
+    dbm >= -50 -> L10n.t("很强")
+    dbm >= -60 -> L10n.t("强")
+    dbm >= -70 -> L10n.t("一般")
+    dbm >= -80 -> L10n.t("弱")
+    else -> L10n.t("很弱")
 }
 
 /** 开机时长人话。 */
@@ -957,9 +959,9 @@ fun uptimeText(uptimeMs: Long): String {
     val hours = (totalMinutes % (24 * 60)) / 60
     val minutes = totalMinutes % 60
     return when {
-        days > 0 -> "$days 天 $hours 小时"
-        hours > 0 -> "$hours 小时 $minutes 分钟"
-        else -> "$minutes 分钟"
+        days > 0 -> L10n.tp((days), L10n.t(" 天 "), (hours), L10n.t(" 小时"))
+        hours > 0 -> L10n.tp((hours), L10n.t(" 小时 "), (minutes), L10n.t(" 分钟"))
+        else -> L10n.tp((minutes), L10n.t(" 分钟"))
     }
 }
 }

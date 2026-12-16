@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.content.Context
 import android.content.Intent
@@ -18,6 +20,8 @@ import android.view.Surface
 import android.view.WindowManager
 import androidx.core.content.ContextCompat
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.crypto.E2eEnvelope
+import app.paralino.android.interop.crypto.E2eLocalStore
 import app.paralino.android.interop.billing.stringOrNull
 import java.io.File
 import java.io.IOException
@@ -53,6 +57,7 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.asRequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
 import java.util.concurrent.TimeUnit
 
 /**
@@ -71,8 +76,9 @@ import java.util.concurrent.TimeUnit
  *   系统回收只跳过截图，SOS 与拍照照常。绝不静默截图。
  * - 照片/截图只发用户选的目标群组（relay 按 sosId 归属校验，
  *   只有发送者能传、目标群成员能看），服务器保留 24 小时删除，
- *   已发出不撤回；明文存在自有 ECS（与 SOS 坐标同口径），
- *   不宣称端到端加密，也不承诺警方一定能找到人。
+ *   已发出不撤回。第71阶段：有 SOS 会话钥时照片在本机加密
+ *   后上传（服务器只存密文，收件人设备解密）；没有钥（旧版
+ *   设备混群）才明文兼容。不承诺警方一定能找到人。
  * - 上传失败重试约 5 次退避共约 60 秒（SOS 事件可能还没投递
  *   到 relay 建 session）；成功删本机文件，失败保留在缓存并
  *   在 status 明示，绝不假装已上传。
@@ -93,10 +99,10 @@ object SosEvidenceKind {
     const val SCREENSHOT = "screenshot"
 
     fun label(kind: String): String = when (kind) {
-        PHOTO_FRONT -> "前置照片"
-        PHOTO_BACK -> "后置照片"
-        SCREENSHOT -> "屏幕截图"
-        else -> "照片"
+        PHOTO_FRONT -> L10n.t("前置照片")
+        PHOTO_BACK -> L10n.t("后置照片")
+        SCREENSHOT -> L10n.t("屏幕截图")
+        else -> L10n.t("照片")
     }
 }
 
@@ -108,6 +114,8 @@ data class SosEvidencePhoto(
     val sha256: String?,
     val capturedAtMs: Long?,
     val uploadedAtMs: Long?,
+    /** 第71阶段：true = 服务器存的是 E2E 密文，下载后本机解密。 */
+    val encrypted: Boolean = false,
 )
 
 /** relay 证据包元数据：状态、保留期限、sosInfo 与照片清单。 */
@@ -190,80 +198,80 @@ object SosEvidenceText {
      * 选的上传目标（全部群组/指定群组），说明必须与实际去向一致。
      */
     fun disclosureText(targetText: String): String =
-        "发出 SOS 会同时发送「警方信息包」到$targetText：" +
-            "当前位置和实时轨迹、电量和充电状态、网络和 Wi-Fi 名称、" +
-            "手机品牌型号和安卓版本、脱敏账号和设备尾号；" +
-            "确认发出后立即自动拍前置、后置照片各一张（无闪光灯）上传，" +
-            "SOS 没结束期间每 5 分钟再拍前置、后置照片各一张，" +
-            "并截一张手机屏幕（截图要你在系统弹窗里点同意，" +
-            "拒绝不影响 SOS 和拍照；截图会先按本机敏感屏蔽设置打码，" +
-            "屏蔽关了或没识别到的内容仍可能出现在截图里）。" +
-            "用途是让家人确认你的安危、必要时提供给警方帮忙找人" +
-            "（不能保证一定能找到）。照片和信息只发到上面选的目标群组，" +
-            "存在自己的服务器上、保留 24 小时后删除，已发出的不撤回。" +
-            "危险解除后要亲手点「结束 SOS」关闭，不然 SOS 不关闭期间" +
-            "每隔 5 分钟会继续发送前置、后置照片、屏幕截图和位置等信息，" +
-            "用于家人/警方找人；发送 SOS 时也会立即发前置、后置照片各一张" +
-            "（不录视频）。拍照或截图失败不影响 SOS 本身，" +
-            "页面上会明示拍没拍成，系统摄像头/截屏指示也不会隐藏。"
+        L10n.tp(L10n.t("发出 SOS 会同时发送「警方信息包」到"), (targetText), "：") +
+            L10n.t("当前位置和实时轨迹、电量和充电状态、网络和 Wi-Fi 名称、") +
+            L10n.t("手机品牌型号和安卓版本、脱敏账号和设备尾号；") +
+            L10n.t("确认发出后立即自动拍前置、后置照片各一张（无闪光灯）上传，") +
+            L10n.t("SOS 没结束期间每 5 分钟再拍前置、后置照片各一张，") +
+            L10n.t("并截一张手机屏幕（截图要你在系统弹窗里点同意，") +
+            L10n.t("拒绝不影响 SOS 和拍照；截图会先按本机敏感屏蔽设置打码，") +
+            L10n.t("屏蔽关了或没识别到的内容仍可能出现在截图里）。") +
+            L10n.t("用途是让家人确认你的安危、必要时提供给警方帮忙找人") +
+            L10n.t("（不能保证一定能找到）。照片和信息只发到上面选的目标群组，") +
+            L10n.t("存在自己的服务器上、保留 24 小时后删除，已发出的不撤回。") +
+            L10n.t("危险解除后要亲手点「结束 SOS」关闭，不然 SOS 不关闭期间") +
+            L10n.t("每隔 5 分钟会继续发送前置、后置照片、屏幕截图和位置等信息，") +
+            L10n.t("用于家人/警方找人；发送 SOS 时也会立即发前置、后置照片各一张") +
+            L10n.t("（不录视频）。拍照或截图失败不影响 SOS 本身，") +
+            L10n.t("页面上会明示拍没拍成，系统摄像头/截屏指示也不会隐藏。")
 
     /**
      * 接收方详情「警方信息包」信息行。[batteryPercent] 走事件既有
      * 字段；[info] 为 null（旧版本 SOS 没带）明示没带，不逐行编未知。
      */
     fun infoLines(info: SosInfo?, batteryPercent: Int?): List<String> {
-        val batteryLine = "电量：" +
-            (batteryPercent?.takeIf { it in 0..100 }?.let { "$it%" } ?: "未知") +
+        val batteryLine = L10n.t("电量：") +
+            (batteryPercent?.takeIf { it in 0..100 }?.let { "$it%" } ?: L10n.t("未知")) +
             when (info?.charging) {
-                true -> " · 充电中"
-                false -> " · 未充电"
-                null -> " · 是否充电未知"
+                true -> L10n.t(" · 充电中")
+                false -> L10n.t(" · 未充电")
+                null -> L10n.t(" · 是否充电未知")
             }
         if (info == null) {
             return listOf(
-                "对方这次 SOS 没带警方信息包（可能是旧版本），" +
-                    "品牌型号、网络等信息未知。",
+                L10n.t("对方这次 SOS 没带警方信息包（可能是旧版本），") +
+                    L10n.t("品牌型号、网络等信息未知。"),
                 batteryLine,
             )
         }
         fun unknown(value: String?): String =
-            value?.takeIf { it.isNotBlank() } ?: "未知"
+            value?.takeIf { it.isNotBlank() } ?: L10n.t("未知")
         val brandModel = listOfNotNull(
             info.deviceBrand?.takeIf { it.isNotBlank() },
             info.deviceModel?.takeIf { it.isNotBlank() },
-        ).joinToString(" ").ifBlank { "未知" }
+        ).joinToString(" ").ifBlank { L10n.t("未知") }
         val network = unknown(info.networkText) +
             " · Wi-Fi：" + unknown(info.wifiSsid)
-        val motion = "速度：" + (info.speedMps?.let {
-            "%.1f 米/秒（约 %.0f 公里/小时）".format(
+        val motion = L10n.t("速度：") + (info.speedMps?.let {
+            L10n.t("%.1f 米/秒（约 %.0f 公里/小时）").format(
                 Locale.US, it, it * 3.6,
             )
-        } ?: "未知") +
-            " · 海拔：" + (info.altitudeMeters?.let {
-                "%.0f 米".format(Locale.US, it)
-            } ?: "未知") +
-            " · 方向：" + (info.headingDeg?.let {
+        } ?: L10n.t("未知")) +
+            L10n.t(" · 海拔：") + (info.altitudeMeters?.let {
+                L10n.t("%.0f 米").format(Locale.US, it)
+            } ?: L10n.t("未知")) +
+            L10n.t(" · 方向：") + (info.headingDeg?.let {
                 "%.0f°（%s）".format(Locale.US, it, headingText(it))
-            } ?: "未知")
+            } ?: L10n.t("未知"))
         return listOf(
-            "脱敏账号：" + unknown(info.accountMasked) +
-                " · 设备尾号：" + unknown(info.deviceTail),
-            "手机：$brandModel · 安卓 " + unknown(info.androidRelease) +
+            L10n.t("脱敏账号：") + unknown(info.accountMasked) +
+                L10n.t(" · 设备尾号：") + unknown(info.deviceTail),
+            L10n.tp(L10n.t("手机："), (brandModel), L10n.t(" · 安卓 ")) + unknown(info.androidRelease) +
                 " · App " + unknown(info.appVersion),
             batteryLine,
-            "网络：$network",
+            L10n.tp(L10n.t("网络："), (network)),
             motion,
-            "位置年龄：" + (info.locationAgeSec?.let {
-                "发出时定位点是 $it 秒前的"
-            } ?: "未知") +
-                " · 时区：" + unknown(info.timeZoneId),
+            L10n.t("位置年龄：") + (info.locationAgeSec?.let {
+                L10n.tp(L10n.t("发出时定位点是 "), (it), L10n.t(" 秒前的"))
+            } ?: L10n.t("未知")) +
+                L10n.t(" · 时区：") + unknown(info.timeZoneId),
         )
     }
 
     /** 方向角转八方位中文（0°=正北，顺时针）。 */
     fun headingText(headingDeg: Double): String {
         val names = listOf(
-            "正北", "东北", "正东", "东南", "正南", "西南", "正西", "西北",
+            L10n.t("正北"), L10n.t("东北"), L10n.t("正东"), L10n.t("东南"), L10n.t("正南"), L10n.t("西南"), L10n.t("正西"), L10n.t("西北"),
         )
         val normalized = ((headingDeg % 360.0) + 360.0) % 360.0
         return names[((normalized + 22.5) / 45.0).toInt() % 8]
@@ -271,10 +279,10 @@ object SosEvidenceText {
 
     /** 接收方照片按钮文案：种类 + 拍摄时间 + 大小。 */
     fun photoButtonText(photo: SosEvidencePhoto): String {
-        val time = photo.capturedAtMs?.let { formatClock(it) } ?: "时间未知"
+        val time = photo.capturedAtMs?.let { formatClock(it) } ?: L10n.t("时间未知")
         val size = photo.sizeBytes?.takeIf { it > 0 }
             ?.let { " · " + humanBytes(it) } ?: ""
-        return "看${SosEvidenceKind.label(photo.kind)}（$time$size）"
+        return L10n.tp(L10n.t("看"), (SosEvidenceKind.label(photo.kind)), "（", (time), (size), "）")
     }
 
     fun humanBytes(bytes: Long): String = when {
@@ -312,20 +320,33 @@ class SosEvidenceClient(context: Context) {
         file: File,
     ): GroupEventResult<Boolean> {
         if (!file.isFile || file.length() <= 0L) {
-            return GroupEventResult.Failed("照片文件不存在或为空，没上传")
+            return GroupEventResult.Failed(L10n.t("照片文件不存在或为空，没上传"))
         }
         if (file.length() > MAX_PHOTO_BYTES) {
-            return GroupEventResult.Failed("照片超过 4MiB 上限，没上传")
+            return GroupEventResult.Failed(L10n.t("照片超过 4MiB 上限，没上传"))
         }
         val path = "/group/sos/evidence/photo?sosId=${enc(sosId)}" +
             "&kind=${enc(kind)}&capturedAt=$capturedAtMs"
+        // 第71阶段：有 SOS 会话钥就加密后上传（AAD 绑定
+        // sosId/kind/capturedAt，防换图），服务器只存密文；
+        // 没有钥保持明文 JPEG 兼容旧版收件人。
+        val sosKey = E2eLocalStore(appContext).sosSessionKey(sosId)
         return request { baseUrl, token ->
-            val request = Request.Builder()
+            val builder = Request.Builder()
                 .url(baseUrl + path)
                 .header("Authorization", "Bearer $token")
-                .post(file.asRequestBody(JPEG_MEDIA_TYPE))
-                .build()
-            execute(request) { true }
+            if (sosKey != null) {
+                val encrypted = E2eEnvelope.encryptWithKey(
+                    sosKey,
+                    file.readBytes(),
+                    "sos-evidence\n$sosId\n$kind\n$capturedAtMs",
+                )
+                builder.header("X-Sos-Encrypted", "1")
+                    .post(encrypted.toRequestBody(OCTET_MEDIA_TYPE))
+            } else {
+                builder.post(file.asRequestBody(JPEG_MEDIA_TYPE))
+            }
+            execute(builder.build()) { true }
         }
     }
 
@@ -375,26 +396,39 @@ class SosEvidenceClient(context: Context) {
                         sanitizeFilePart(photoId) + ".jpg",
                 )
                 val body = response.body
-                    ?: throw IOException("服务器没返回照片内容")
-                body.byteStream().use { input ->
-                    file.outputStream().use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        var total = 0L
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            total += read
-                            if (total > MAX_PHOTO_BYTES + 1024 * 1024) {
-                                file.delete()
-                                throw IOException("照片文件异常过大，已停止下载")
-                            }
-                            output.write(buffer, 0, read)
-                        }
-                    }
+                    ?: throw IOException(L10n.t("服务器没返回照片内容"))
+                val downloaded = body.bytes()
+                if (downloaded.size > MAX_PHOTO_BYTES + 1024 * 1024) {
+                    file.delete()
+                    throw IOException(L10n.t("照片文件异常过大，已停止下载"))
                 }
+                // 第71阶段：E2E 密文照片用 SOS 会话钥在本机
+                // 解密后才落缓存文件；没钥/解不开明示失败，
+                // 绝不把密文当图片展示。
+                val plain = if (
+                    response.header("X-Sos-Encrypted") == "1"
+                ) {
+                    val sosKey = E2eLocalStore(appContext)
+                        .sosSessionKey(sosId)
+                        ?: throw IOException(
+                            L10n.t("这张照片是加密的，当前设备还没有解密钥匙") +
+                                L10n.t("（先打开 SOS 事件再试）"),
+                        )
+                    val kind = response.header("X-Sos-Kind").orEmpty()
+                    val capturedAt = response.header("X-Sos-Captured-At")
+                        .orEmpty()
+                    E2eEnvelope.decryptWithKey(
+                        sosKey,
+                        downloaded,
+                        "sos-evidence\n$sosId\n$kind\n$capturedAt",
+                    ) ?: throw IOException(L10n.t("加密照片解密失败，无法查看"))
+                } else {
+                    downloaded
+                }
+                file.writeBytes(plain)
                 if (file.length() <= 0L) {
                     file.delete()
-                    throw IOException("下载到的照片是空的")
+                    throw IOException(L10n.t("下载到的照片是空的"))
                 }
                 file
             }
@@ -414,7 +448,7 @@ class SosEvidenceClient(context: Context) {
         val baseUrl = runCatching { ServerConfig.requireBaseUrl() }
             .getOrElse {
                 return GroupEventResult.Failed(
-                    "服务器地址还没配置好，警方信息包没法上传/查看",
+                    L10n.t("服务器地址还没配置好，警方信息包没法上传/查看"),
                 )
             }
         val token = when (
@@ -431,10 +465,10 @@ class SosEvidenceClient(context: Context) {
             } catch (e: IOException) {
                 GroupEventResult.Failed(
                     e.message?.takeIf { it.isNotBlank() }
-                        ?: "网络连接失败，请检查网络后重试",
+                        ?: L10n.t("网络连接失败，请检查网络后重试"),
                 )
             } catch (e: Exception) {
-                GroupEventResult.Failed("请求失败，请检查网络后重试")
+                GroupEventResult.Failed(L10n.t("请求失败，请检查网络后重试"))
             }
         }
     }
@@ -458,18 +492,18 @@ class SosEvidenceClient(context: Context) {
         }.getOrNull()
         return when (serverCode) {
             "sos_not_found" ->
-                "服务器还没收到这次 SOS（可能还没投递到或已过期删除）"
-            "not_group_member" -> "你不在这个群组里了，看不到这次 SOS 的信息包"
-            "not_sender", "forbidden" -> "只有发出 SOS 的本人能上传照片"
-            "rate_limited" -> "操作太频繁，请稍后再试"
+                L10n.t("服务器还没收到这次 SOS（可能还没投递到或已过期删除）")
+            "not_group_member" -> L10n.t("你不在这个群组里了，看不到这次 SOS 的信息包")
+            "not_sender", "forbidden" -> L10n.t("只有发出 SOS 的本人能上传照片")
+            "rate_limited" -> L10n.t("操作太频繁，请稍后再试")
             else -> when (error.httpCode) {
-                401 -> "设备登录状态失效，请重试"
-                403 -> "没有权限查看/上传这次 SOS 的信息包"
-                404 -> "服务器上没找到这次 SOS 的信息包（可能还没上传或已过期删除）"
-                413 -> "照片太大，服务器拒绝接收"
-                429 -> "操作太频繁，请稍后再试"
-                in 500..599 -> "服务器繁忙，稍后自动重试"
-                else -> "服务器拒绝了这次请求（${error.httpCode}）"
+                401 -> L10n.t("设备登录状态失效，请重试")
+                403 -> L10n.t("没有权限查看/上传这次 SOS 的信息包")
+                404 -> L10n.t("服务器上没找到这次 SOS 的信息包（可能还没上传或已过期删除）")
+                413 -> L10n.t("照片太大，服务器拒绝接收")
+                429 -> L10n.t("操作太频繁，请稍后再试")
+                in 500..599 -> L10n.t("服务器繁忙，稍后自动重试")
+                else -> L10n.tp(L10n.t("服务器拒绝了这次请求（"), (error.httpCode), "）")
             }
         }
     }
@@ -477,7 +511,7 @@ class SosEvidenceClient(context: Context) {
     private fun parseEvidenceMeta(body: String): SosEvidenceMeta {
         val obj = runCatching {
             Json.parseToJsonElement(body) as? JsonObject
-        }.getOrNull() ?: throw IOException("服务器返回的信息包格式不对")
+        }.getOrNull() ?: throw IOException(L10n.t("服务器返回的信息包格式不对"))
         fun epochMs(name: String, from: JsonObject): Long? {
             val primitive = from[name] as? JsonPrimitive ?: return null
             val raw = primitive.longOrNull
@@ -504,6 +538,8 @@ class SosEvidenceClient(context: Context) {
                     sha256 = photo.stringOrNull("sha256"),
                     capturedAtMs = epochMs("capturedAt", photo),
                     uploadedAtMs = epochMs("uploadedAt", photo),
+                    encrypted = (photo["encrypted"] as? JsonPrimitive)
+                        ?.booleanOrNull == true,
                 )
             }
             .sortedBy { it.capturedAtMs ?: Long.MAX_VALUE }
@@ -523,6 +559,8 @@ class SosEvidenceClient(context: Context) {
     companion object {
         const val MAX_PHOTO_BYTES = 4L * 1024 * 1024
         private val JPEG_MEDIA_TYPE = "image/jpeg".toMediaType()
+        private val OCTET_MEDIA_TYPE =
+            "application/octet-stream".toMediaType()
 
         internal fun sanitizeFilePart(value: String): String =
             value.replace(Regex("[^A-Za-z0-9_-]"), "_").take(80)
@@ -604,7 +642,7 @@ object SosEvidenceRecorder {
             immediatePart = null
             periodicPart = null
             // 截图授权由调用方随后申请；先明示还没授权。
-            screenshotPart = "截图还没授权（等系统弹窗同意）"
+            screenshotPart = L10n.t("截图还没授权（等系统弹窗同意）")
             schedulerJob?.cancel()
             schedulerJob = null
         }
@@ -626,7 +664,7 @@ object SosEvidenceRecorder {
             ) {
                 return
             }
-            immediatePart = "正在拍发送时的前置、后置照片…"
+            immediatePart = L10n.t("正在拍发送时的前置、后置照片…")
             renderStatusLocked()
         }
         scope.launch {
@@ -640,7 +678,7 @@ object SosEvidenceRecorder {
             }
             synchronized(lock) {
                 if (activeSosId == sosId) {
-                    immediatePart = "发送时照片：" + results.joinToString("；")
+                    immediatePart = L10n.t("发送时照片：") + results.joinToString("；")
                     renderStatusLocked()
                 }
             }
@@ -668,9 +706,9 @@ object SosEvidenceRecorder {
             appContext = ctx
             activeSosId = track.sosId
             stopRequested = false
-            immediatePart = "应用重启后已恢复 SOS 警方信息包周期拍照"
-            screenshotPart = "截图授权已因应用重启失效，" +
-                "本次 SOS 只拍照片（重新发出 SOS 时可再授权截图）"
+            immediatePart = L10n.t("应用重启后已恢复 SOS 警方信息包周期拍照")
+            screenshotPart = L10n.t("截图授权已因应用重启失效，") +
+                L10n.t("本次 SOS 只拍照片（重新发出 SOS 时可再授权截图）")
             schedulerJob?.cancel()
             schedulerJob = null
         }
@@ -690,7 +728,7 @@ object SosEvidenceRecorder {
             schedulerJob = null
             ctx = appContext
             if (activeSosId != null) {
-                periodicPart = "已结束 SOS，周期拍照和截图已停止"
+                periodicPart = L10n.t("已结束 SOS，周期拍照和截图已停止")
                 screenshotPart = null
                 renderStatusLocked()
             }
@@ -704,7 +742,7 @@ object SosEvidenceRecorder {
     fun noteCameraPermissionDenied(sosId: String) {
         synchronized(lock) {
             if (activeSosId != sosId) return
-            immediatePart = "没摄像头权限，发送时照片没拍成（SOS 已发出，不影响求助）"
+            immediatePart = L10n.t("没摄像头权限，发送时照片没拍成（SOS 已发出，不影响求助）")
             renderStatusLocked()
         }
     }
@@ -712,7 +750,7 @@ object SosEvidenceRecorder {
     fun noteScreenshotDenied(sosId: String) {
         synchronized(lock) {
             if (activeSosId != sosId) return
-            screenshotPart = "截图没授权，本次 SOS 只拍照片（不影响 SOS）"
+            screenshotPart = L10n.t("截图没授权，本次 SOS 只拍照片（不影响 SOS）")
             renderStatusLocked()
         }
     }
@@ -736,9 +774,9 @@ object SosEvidenceRecorder {
         synchronized(lock) {
             if (activeSosId != sosId) return
             screenshotPart = if (started) {
-                "截图已授权，每 5 分钟截一张（先打码，系统截屏指示会亮）"
+                L10n.t("截图已授权，每 5 分钟截一张（先打码，系统截屏指示会亮）")
             } else {
-                "截图服务没启动起来，本次 SOS 只拍照片（不影响 SOS）"
+                L10n.t("截图服务没启动起来，本次 SOS 只拍照片（不影响 SOS）")
             }
             renderStatusLocked()
         }
@@ -748,7 +786,7 @@ object SosEvidenceRecorder {
     internal fun onScreenshotProjectionStopped(reason: String) {
         synchronized(lock) {
             if (activeSosId == null || stopRequested) return
-            screenshotPart = "截图已停止（$reason），本次 SOS 只拍照片"
+            screenshotPart = L10n.tp(L10n.t("截图已停止（"), (reason), L10n.t("），本次 SOS 只拍照片"))
             renderStatusLocked()
         }
     }
@@ -769,8 +807,8 @@ object SosEvidenceRecorder {
                 )
                 synchronized(lock) {
                     if (activeSosId == sosId && !stopRequested) {
-                        periodicPart = "每 5 分钟拍前置、后置照片加屏幕截图，" +
-                            "下次约 ${SosEvidenceText.formatClock(nextAt)}"
+                        periodicPart = L10n.t("每 5 分钟拍前置、后置照片加屏幕截图，") +
+                            L10n.tp(L10n.t("下次约 "), (SosEvidenceText.formatClock(nextAt)))
                         renderStatusLocked()
                     }
                 }
@@ -804,7 +842,7 @@ object SosEvidenceRecorder {
             if (stopRequested || activeSosId != sosId) break
             synchronized(lock) {
                 if (activeSosId == sosId && !stopRequested) {
-                    periodicPart = "正在采集本轮${SosEvidenceKind.label(kind)}…"
+                    periodicPart = L10n.tp(L10n.t("正在采集本轮"), (SosEvidenceKind.label(kind)), "…")
                     renderStatusLocked()
                 }
             }
@@ -812,7 +850,7 @@ object SosEvidenceRecorder {
         }
         synchronized(lock) {
             if (activeSosId == sosId && !stopRequested) {
-                periodicPart = "最近一轮（${SosEvidenceText.formatClock(System.currentTimeMillis())}）：" +
+                periodicPart = L10n.tp(L10n.t("最近一轮（"), (SosEvidenceText.formatClock(System.currentTimeMillis())), "）：") +
                     results.joinToString("；")
                 renderStatusLocked()
             }
@@ -835,7 +873,7 @@ object SosEvidenceRecorder {
             when (kind) {
                 SosEvidenceKind.SCREENSHOT -> {
                     val jpeg = SosEvidenceScreenService.captureJpeg()
-                        ?: return "${label}没截成（截图未授权或已被系统回收）"
+                        ?: return L10n.tp((label), L10n.t("没截成（截图未授权或已被系统回收）"))
                     file.parentFile?.mkdirs()
                     file.writeBytes(jpeg)
                     null
@@ -843,15 +881,15 @@ object SosEvidenceRecorder {
                 else -> capturePhoto(context, kind, file)
             }
         } catch (e: Exception) {
-            e.message?.takeIf { it.isNotBlank() } ?: "采集失败"
+            e.message?.takeIf { it.isNotBlank() } ?: L10n.t("采集失败")
         }
         if (captureError != null) {
             runCatching { file.delete() }
-            return "${label}没拍成（$captureError）"
+            return L10n.tp((label), L10n.t("没拍成（"), (captureError), "）")
         }
         if (!file.isFile || file.length() <= 0L) {
             runCatching { file.delete() }
-            return "${label}没拍成（没拿到照片数据）"
+            return L10n.tp((label), L10n.t("没拍成（没拿到照片数据）"))
         }
         val client = SosEvidenceClient(context)
         var lastError: String? = null
@@ -862,7 +900,7 @@ object SosEvidenceRecorder {
             ) {
                 is GroupEventResult.Success -> {
                     runCatching { file.delete() }
-                    return "${label}已上传"
+                    return L10n.tp((label), L10n.t("已上传"))
                 }
                 is GroupEventResult.Failed -> lastError = result.message
             }
@@ -872,8 +910,8 @@ object SosEvidenceRecorder {
             attempt += 1
             if (stopRequested) break
         }
-        return "${label}上传没成功（${lastError ?: "网络问题"}），" +
-            "照片先存在本机缓存"
+        return L10n.tp((label), L10n.t("上传没成功（"), (lastError ?: L10n.t("网络问题")), "），") +
+            L10n.t("照片先存在本机缓存")
     }
 
     // ------------------------------------------------------------ Camera2 拍照
@@ -891,7 +929,7 @@ object SosEvidenceRecorder {
                 context, Manifest.permission.CAMERA,
             ) != PackageManager.PERMISSION_GRANTED
         ) {
-            return@withLock "没摄像头权限"
+            return@withLock L10n.t("没摄像头权限")
         }
         val facing = if (kind == SosEvidenceKind.PHOTO_FRONT) {
             CameraCharacteristics.LENS_FACING_FRONT
@@ -899,18 +937,18 @@ object SosEvidenceRecorder {
             CameraCharacteristics.LENS_FACING_BACK
         }
         val manager = context.getSystemService(Context.CAMERA_SERVICE)
-            as? CameraManager ?: return@withLock "系统摄像头服务不可用"
+            as? CameraManager ?: return@withLock L10n.t("系统摄像头服务不可用")
         val cameraId = runCatching {
             manager.cameraIdList.firstOrNull { id ->
                 manager.getCameraCharacteristics(id)
                     .get(CameraCharacteristics.LENS_FACING) == facing
             }
-        }.getOrNull() ?: return@withLock "这台手机没找到这个摄像头"
+        }.getOrNull() ?: return@withLock L10n.t("这台手机没找到这个摄像头")
         val characteristics = runCatching {
             manager.getCameraCharacteristics(cameraId)
-        }.getOrNull() ?: return@withLock "读不到摄像头信息"
+        }.getOrNull() ?: return@withLock L10n.t("读不到摄像头信息")
         val size = choosePhotoSize(characteristics)
-            ?: return@withLock "这个摄像头不支持拍照尺寸"
+            ?: return@withLock L10n.t("这个摄像头不支持拍照尺寸")
         val sensorOrientation = characteristics
             .get(CameraCharacteristics.SENSOR_ORIENTATION) ?: 90
         val jpegOrientation = jpegOrientation(
@@ -929,10 +967,10 @@ object SosEvidenceRecorder {
             )
             reader = imageReader
             val device = openCamera(manager, cameraId, handler)
-                ?: return@withLock "摄像头被占用或打不开"
+                ?: return@withLock L10n.t("摄像头被占用或打不开")
             camera = device
             val captureSession = createSession(device, imageReader, handler)
-                ?: return@withLock "摄像头会话创建失败（可能被占用）"
+                ?: return@withLock L10n.t("摄像头会话创建失败（可能被占用）")
             session = captureSession
 
             // 先重复预览帧让自动对焦/曝光收敛（帧直接丢弃），
@@ -1007,20 +1045,20 @@ object SosEvidenceRecorder {
             val captureStarted = runCatching {
                 captureSession.capture(stillRequest, null, handler)
             }.isSuccess
-            if (!captureStarted) return@withLock "拍照请求被系统拒绝"
+            if (!captureStarted) return@withLock L10n.t("拍照请求被系统拒绝")
             val bytes = withTimeoutOrNull(PHOTO_TIMEOUT_MS) {
                 stillBytes.await()
-            } ?: return@withLock "拍照超时"
+            } ?: return@withLock L10n.t("拍照超时")
             if (bytes == null || bytes.isEmpty()) {
-                return@withLock "没拿到照片数据"
+                return@withLock L10n.t("没拿到照片数据")
             }
             outFile.parentFile?.mkdirs()
             outFile.writeBytes(bytes)
             null
         } catch (e: SecurityException) {
-            "没摄像头权限"
+            L10n.t("没摄像头权限")
         } catch (e: Exception) {
-            e.message?.takeIf { it.isNotBlank() } ?: "拍照失败"
+            e.message?.takeIf { it.isNotBlank() } ?: L10n.t("拍照失败")
         } finally {
             runCatching { session?.stopRepeating() }
             runCatching { session?.close() }
@@ -1193,7 +1231,7 @@ object SosEvidenceRecorder {
         _status.value = if (parts.isEmpty()) {
             null
         } else {
-            "SOS 警方信息包：" + parts.joinToString("；") + "。"
+            L10n.t("SOS 警方信息包：") + parts.joinToString("；") + "。"
         }
     }
 }

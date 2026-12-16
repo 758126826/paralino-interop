@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -86,12 +88,12 @@ fun StandingManageHostScreen(
             }
             StandingSelfCheckCard(
                 statusText = if (grants.isEmpty()) {
-                    "还没有长期授权。到成员页点「长期授权」，打开开关" +
-                        "点开通即可；时间段不选默认全天。"
+                    L10n.t("还没有长期授权。到成员页点「长期授权」，打开开关") +
+                        L10n.t("点开通即可；时间段不选默认全天。")
                 } else {
-                    "共 ${grants.size} 份授权，生效中 ${active.size} 份。" +
-                        "生效中的命中即免弹（屏幕/截屏仍弹系统弹窗），" +
-                        "随时可修改或一键撤销。"
+                    L10n.tp(L10n.t("共 "), (grants.size), L10n.t(" 份授权，生效中 "), (active.size), L10n.t(" 份。")) +
+                        L10n.t("生效中的命中即免弹（屏幕/截屏仍弹系统弹窗），") +
+                        L10n.t("随时可修改或一键撤销。")
                 },
                 lastSyncText = active.firstOrNull()?.let {
                     runCatching { repository.lastSyncText(it.grantId) }
@@ -112,13 +114,13 @@ fun StandingManageHostScreen(
                             report.onSuccess {
                                 lastReport = it
                                 refresh()
-                                notice = "自检结果（${it.summaryText}）：\n" +
+                                notice = L10n.tp(L10n.t("自检结果（"), (it.summaryText), "）：\n") +
                                     it.detailText
                             }.onFailure { error ->
-                                notice = "自检没跑完：" +
+                                notice = L10n.t("自检没跑完：") +
                                     (error.message
                                         ?: error.javaClass.simpleName) +
-                                    "。授权本身不受影响，可稍后再自检。"
+                                    L10n.t("。授权本身不受影响，可稍后再自检。")
                             }
                         }
                     }
@@ -142,7 +144,7 @@ fun StandingManageHostScreen(
                     val result = runCatching {
                         val current = withContext(Dispatchers.IO) {
                             repository.load(grant.deviceId)
-                        } ?: throw IllegalStateException("这份长期授权已不存在")
+                        } ?: throw IllegalStateException(L10n.t("这份长期授权已不存在"))
                         val renewed = withContext(Dispatchers.IO) {
                             repository.save(
                                 peerDeviceId = grant.deviceId,
@@ -159,12 +161,12 @@ fun StandingManageHostScreen(
                     notice = result.fold(
                         onSuccess = { (_, sync) ->
                             if (sync is StandingSyncResult.Failed) {
-                                "已续期并在本机生效。" + sync.message
+                                L10n.t("已续期并在本机生效。") + sync.message
                             } else {
-                                "已续期并同步，命中后继续免弹直接执行。"
+                                L10n.t("已续期并同步，命中后继续免弹直接执行。")
                             }
                         },
-                        onFailure = { it.message ?: "续期失败，请重试" },
+                        onFailure = { it.message ?: L10n.t("续期失败，请重试") },
                     )
                 }
             }
@@ -190,13 +192,13 @@ fun StandingManageHostScreen(
                     notice = result.fold(
                         onSuccess = { (revoked, sync) ->
                             when {
-                                revoked == null -> "当前没有生效中的长期授权。"
+                                revoked == null -> L10n.t("当前没有生效中的长期授权。")
                                 sync is StandingSyncResult.Failed ->
-                                    "已在本机撤销并立即生效。" + sync.message
-                                else -> "已撤销并同步，正在共享的已停止，以后对方请求直接不开始、不弹窗，申请方明示已关闭。"
+                                    L10n.t("已在本机撤销并立即生效。") + sync.message
+                                else -> L10n.t("已撤销并同步，正在共享的已停止，以后对方请求直接不开始、不弹窗，申请方明示已关闭。")
                             }
                         },
-                        onFailure = { it.message ?: "撤销失败，授权仍生效，请重试" },
+                        onFailure = { it.message ?: L10n.t("撤销失败，授权仍生效，请重试") },
                     )
                 }
             }
@@ -211,10 +213,10 @@ fun StandingManageHostScreen(
     notice?.let { text ->
         AlertDialog(
             onDismissRequest = { notice = null },
-            title = { Text("长期授权") },
+            title = { Text(L10n.t("长期授权")) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { notice = null }) { Text("知道了") }
+                TextButton(onClick = { notice = null }) { Text(L10n.t("知道了")) }
             },
         )
     }
@@ -225,7 +227,7 @@ private fun StandingGrant.toSummary(): StandingGrantSummary {
     return StandingGrantSummary(
         grantId = grantId,
         deviceId = granteeDeviceId,
-        deviceName = "成员设备 ···" + granteeDeviceId.takeLast(6),
+        deviceName = L10n.t("成员设备 ···") + granteeDeviceId.takeLast(6),
         status = resolveStandingStatus(
             expiresAt,
             revokedAt,

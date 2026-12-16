@@ -1,5 +1,7 @@
 package app.paralino.android.interop.account
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.bind.BindClient
 import app.paralino.android.interop.billing.BillingApiException
@@ -119,8 +121,8 @@ import okhttp3.OkHttpClient
 
 /** 登录标识类型：手机号（默认页签）或邮箱。 */
 enum class AccountIdentifierType(val label: String) {
-    PHONE("手机号"),
-    EMAIL("邮箱"),
+    PHONE(L10n.t("手机号")),
+    EMAIL(L10n.t("邮箱")),
 }
 
 /**
@@ -147,7 +149,7 @@ data class AccountSession(
     val maskedIdentifier: String
         get() = AccountClient.maskPhone(phone ?: phoneTail?.let { "*******$it" })
             ?: AccountClient.maskEmail(email)
-            ?: "已登录账号"
+            ?: L10n.t("已登录账号")
 
     /** 标识类型（脱敏展示旁标注用）；都无时按手机号。 */
     val identifierType: AccountIdentifierType
@@ -334,7 +336,7 @@ class AccountClient(
             val code = emailCode?.trim().orEmpty()
             when {
                 !isValidEmailCode(code) -> return AccountAuthResult.Failed(
-                    "请填写邮箱收到的 6 位验证码，没有就点获取验证码",
+                    L10n.t("请填写邮箱收到的 6 位验证码，没有就点获取验证码"),
                 )
                 else -> code
             }
@@ -345,7 +347,7 @@ class AccountClient(
             ?.let { InviteClient.normalizeInviteCode(it) }
         if (normalizedInvite != null && !isWellFormedInviteCode(normalizedInvite)) {
             return AccountAuthResult.Failed(
-                "邀请码格式不对：邀请码以 ML 开头，请核对好友发你的码；没有邀请码可留空",
+                L10n.t("邀请码格式不对：邀请码以 ML 开头，请核对好友发你的码；没有邀请码可留空"),
             )
         }
         val response = try {
@@ -382,7 +384,7 @@ class AccountClient(
         deviceId: String? = null,
     ): AccountAuthResult {
         validateIdentifier(type, identifier)?.let { return AccountAuthResult.Failed(it) }
-        if (password.isEmpty()) return AccountAuthResult.Failed("请输入密码")
+        if (password.isEmpty()) return AccountAuthResult.Failed(L10n.t("请输入密码"))
         val response = try {
             anonymousHttp.postJson(
                 "/account/login",
@@ -456,7 +458,7 @@ class AccountClient(
         val code = emailCode.trim()
         if (!isValidEmailCode(code)) {
             return ResetPasswordResult.Failed(
-                "请输入邮箱收到的 6 位数字验证码；没收到可重新获取",
+                L10n.t("请输入邮箱收到的 6 位数字验证码；没收到可重新获取"),
             )
         }
         validateNewPassword(newPassword)?.let {
@@ -479,7 +481,7 @@ class AccountClient(
                 notConfigured = mapped.notConfigured,
             )
         }
-        return ResetPasswordResult.Success("密码已重置，请用新密码登录")
+        return ResetPasswordResult.Success(L10n.t("密码已重置，请用新密码登录"))
     }
 
     /**
@@ -555,22 +557,22 @@ class AccountClient(
         // 通用失败：不区分账号存在与否、不回分数明细、不说哪项不对。
         error.serverCode == "recovery_not_enough" -> RECOVERY_NOT_ENOUGH_MESSAGE
         error.serverCode == "invalid_password" ->
-            "新密码须为 $MIN_PASSWORD_LENGTH-$MAX_PASSWORD_LENGTH 个字符，请换一个再试"
+            L10n.tp(L10n.t("新密码须为 "), (MIN_PASSWORD_LENGTH), "-", (MAX_PASSWORD_LENGTH), L10n.t(" 个字符，请换一个再试"))
         error.isRateLimited || error.serverCode in LOCKED_CODES -> {
             val seconds = error.retryAfterSeconds?.takeIf { it > 0 }
             if (seconds != null) {
-                "找回尝试太多次，已暂时锁定，请等 ${seconds} 秒后再试"
+                L10n.tp(L10n.t("找回尝试太多次，已暂时锁定，请等 "), (seconds), L10n.t(" 秒后再试"))
             } else {
-                "找回尝试太多次，已暂时锁定，请稍后再试"
+                L10n.t("找回尝试太多次，已暂时锁定，请稍后再试")
             }
         }
         error.serverCode == "network_error" ->
-            "网络连接失败，未能确认找回结果；请先回登录页用新密码" +
-                "试登录，不行再检查网络回来重试"
+            L10n.t("网络连接失败，未能确认找回结果；请先回登录页用新密码") +
+                L10n.t("试登录，不行再检查网络回来重试")
         error.httpCode in 500..599 || error.httpCode == 503 ->
-            "服务器繁忙，找回服务暂时异常，请等约 1 分钟后再试"
+            L10n.t("服务器繁忙，找回服务暂时异常，请等约 1 分钟后再试")
         error.httpCode == 400 -> RECOVERY_NOT_ENOUGH_MESSAGE
-        else -> "找回失败，请稍后重试；仍不行请联系作者 JL39023"
+        else -> L10n.t("找回失败，请稍后重试；仍不行请联系作者 JL39023")
     }
 
     /**
@@ -639,13 +641,13 @@ class AccountClient(
         newPassword: String,
     ): ChangePasswordResult {
         if (currentPassword.isEmpty()) {
-            return ChangePasswordResult.Failed("请输入当前密码")
+            return ChangePasswordResult.Failed(L10n.t("请输入当前密码"))
         }
         validateNewPassword(newPassword)?.let {
             return ChangePasswordResult.Failed(it)
         }
         if (newPassword == currentPassword) {
-            return ChangePasswordResult.Failed("新密码不能和当前密码相同")
+            return ChangePasswordResult.Failed(L10n.t("新密码不能和当前密码相同"))
         }
         val http = BillingHttp(
             serverConfig.copy(authTokenProvider = { session.token }),
@@ -720,7 +722,7 @@ class AccountClient(
         password: String,
     ): DeleteAccountResult {
         if (password.isEmpty()) {
-            return DeleteAccountResult.Failed("请输入当前密码确认注销")
+            return DeleteAccountResult.Failed(L10n.t("请输入当前密码确认注销"))
         }
         val http = BillingHttp(
             serverConfig.copy(authTokenProvider = { session.token }),
@@ -747,18 +749,18 @@ class AccountClient(
     private fun mapDeleteAccountError(error: BillingApiException): String =
         when {
             error.serverCode == "delete_not_confirmed" ->
-                "确认词不正确，账号未注销"
+                L10n.t("确认词不正确，账号未注销")
             error.serverCode == "store_unavailable" || error.httpCode == 503 ->
-                "服务器存储暂时异常，账号未注销，请稍后再试"
+                L10n.t("服务器存储暂时异常，账号未注销，请稍后再试")
             error.isRateLimited || error.serverCode in LOCKED_CODES ->
-                "尝试次数过多，账号未注销，请稍后再试"
+                L10n.t("尝试次数过多，账号未注销，请稍后再试")
             error.serverCode in BAD_CREDENTIAL_CODES ||
                 error.httpCode == 401 || error.httpCode == 403 ->
-                "密码不正确，账号未注销，请检查后重试"
+                L10n.t("密码不正确，账号未注销，请检查后重试")
             error.serverCode == "network_error" ->
-                "网络连接失败，未能确认注销结果；请检查网络后" +
-                    "重新登录，确认账号是否还在"
-            else -> "注销失败，账号未注销，请稍后重试"
+                L10n.t("网络连接失败，未能确认注销结果；请检查网络后") +
+                    L10n.t("重新登录，确认账号是否还在")
+            else -> L10n.t("注销失败，账号未注销，请稍后重试")
         }
 
     /**
@@ -772,7 +774,7 @@ class AccountClient(
         deviceName: String? = null,
     ): AccountBindDeviceResult {
         if (deviceId.isBlank()) {
-            return AccountBindDeviceResult.Failed("设备信息不完整，请稍后重试")
+            return AccountBindDeviceResult.Failed(L10n.t("设备信息不完整，请稍后重试"))
         }
         val http = BillingHttp(
             serverConfig.copy(authTokenProvider = { session.token }),
@@ -816,9 +818,9 @@ class AccountClient(
         val token = response.stringOrNull("token")
             ?: response.stringOrNull("accessToken")
             ?: response.stringOrNull("authToken")
-            ?: return AccountAuthResult.Failed("服务器未返回登录令牌，请稍后重试")
+            ?: return AccountAuthResult.Failed(L10n.t("服务器未返回登录令牌，请稍后重试"))
         if (token.isBlank()) {
-            return AccountAuthResult.Failed("服务器未返回登录令牌，请稍后重试")
+            return AccountAuthResult.Failed(L10n.t("服务器未返回登录令牌，请稍后重试"))
         }
         // 服务器回带的 phone / email 优先；没回带时用本次输入（用户自己填的，
         // 加密存储供脱敏展示与绑定预填）。phoneTail 只取尾号防服务器误回完整号串位。
@@ -860,36 +862,36 @@ class AccountClient(
         type: AccountIdentifierType,
     ): String = when {
         error.serverCode == "invalid_email_code" ->
-            "验证码不对或已过期，请重新获取"
+            L10n.t("验证码不对或已过期，请重新获取")
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
-            "验证码邮件暂时发不出去，请稍后再试，或改用手机号注册"
+            L10n.t("验证码邮件暂时发不出去，请稍后再试，或改用手机号注册")
         error.serverCode == "invite_rate_limited" ->
-            "邀请码尝试太多次，请稍后再注册，或清空邀请码先注册"
+            L10n.t("邀请码尝试太多次，请稍后再注册，或清空邀请码先注册")
         error.serverCode == "account_store_full" ->
-            "注册人数已满，暂时不能注册，请稍后再试"
+            L10n.t("注册人数已满，暂时不能注册，请稍后再试")
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
-            error.rateLimitMessage("注册尝试")
+            error.rateLimitMessage(L10n.t("注册尝试"))
         error.httpCode in 500..599 ->
-            "服务器繁忙，注册服务暂时异常，请等约 1 分钟后再试"
+            L10n.t("服务器繁忙，注册服务暂时异常，请等约 1 分钟后再试")
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
-            "这个${type.label}已经注册过了，请直接登录；忘记密码可在登录页点「账号找回」重置"
+            L10n.tp(L10n.t("这个"), (type.label), L10n.t("已经注册过了，请直接登录；忘记密码可在登录页点「账号找回」重置"))
         error.serverCode in INVITE_INVALID_CODES ->
-            "邀请码无效或已被使用，请核对后重试；没有邀请码可清空后注册"
+            L10n.t("邀请码无效或已被使用，请核对后重试；没有邀请码可清空后注册")
         error.serverCode in WEAK_PASSWORD_CODES ->
-            "密码太简单，请换一个更长的密码（至少 $MIN_PASSWORD_LENGTH 位）"
+            L10n.tp(L10n.t("密码太简单，请换一个更长的密码（至少 "), (MIN_PASSWORD_LENGTH), L10n.t(" 位）"))
         error.serverCode == "invalid_phone" ->
-            "手机号格式不对，请填写 11 位手机号"
+            L10n.t("手机号格式不对，请填写 11 位手机号")
         error.serverCode == "invalid_email" ->
-            "邮箱格式不对，请检查后重试"
+            L10n.t("邮箱格式不对，请检查后重试")
         error.serverCode in IDENTIFIER_CODES ->
-            "请填写${type.label}后再注册"
+            L10n.tp(L10n.t("请填写"), (type.label), L10n.t("后再注册"))
         // 注册失败绝不说「手机号/邮箱或密码不正确」（那是登录文案）：
         // 服务器若回凭据类错误码，注册侧统一按注册失败提示。
         error.serverCode in BAD_CREDENTIAL_CODES ->
-            "注册失败，请稍后重试"
-        error.httpCode == 400 -> "填写内容格式不对，请检查${type.label}和密码后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
-        else -> "注册失败，请稍后重试"
+            L10n.t("注册失败，请稍后重试")
+        error.httpCode == 400 -> L10n.tp(L10n.t("填写内容格式不对，请检查"), (type.label), L10n.t("和密码后重试"))
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
+        else -> L10n.t("注册失败，请稍后重试")
     }
 
     private data class EmailCodeError(
@@ -912,20 +914,20 @@ class AccountClient(
         error.serverCode == "email_code_not_configured" || error.httpCode == 503 ->
             EmailCodeError(
                 message = if (purpose == EmailCodePurpose.REGISTER) {
-                    "验证码邮件暂时发不出去，请稍后再试，或改用手机号注册"
+                    L10n.t("验证码邮件暂时发不出去，请稍后再试，或改用手机号注册")
                 } else {
-                    "验证码邮件暂时发不出去，请稍后再试，或联系作者 JL39023"
+                    L10n.t("验证码邮件暂时发不出去，请稍后再试，或联系作者 JL39023")
                 },
                 notConfigured = true,
             )
         error.serverCode == "invalid_email_code" ->
-            EmailCodeError("验证码不对或已过期，请重新获取")
+            EmailCodeError(L10n.t("验证码不对或已过期，请重新获取"))
         error.serverCode == "email_code_resend_too_soon" -> {
             val seconds = error.retryAfterSeconds?.takeIf { it > 0 }
                 ?: retrySecondsFromMessage(error)
                 ?: EMAIL_CODE_RESEND_SECONDS
             EmailCodeError(
-                message = "发送太频繁，请 ${seconds} 秒后再获取验证码",
+                message = L10n.tp(L10n.t("发送太频繁，请 "), (seconds), L10n.t(" 秒后再获取验证码")),
                 retryAfterSeconds = seconds,
             )
         }
@@ -934,22 +936,22 @@ class AccountClient(
                 ?: retrySecondsFromMessage(error)
             EmailCodeError(
                 message = if (seconds != null) {
-                    "尝试太多次，请 ${seconds} 秒后再试"
+                    L10n.tp(L10n.t("尝试太多次，请 "), (seconds), L10n.t(" 秒后再试"))
                 } else {
-                    "尝试太多次，请稍后再试"
+                    L10n.t("尝试太多次，请稍后再试")
                 },
                 retryAfterSeconds = seconds,
             )
         }
         error.serverCode == "email_send_failed" || error.httpCode == 502 ->
             EmailCodeError(
-                "验证码邮件发送失败，请稍后重试，或改用手机号注册",
+                L10n.t("验证码邮件发送失败，请稍后重试，或改用手机号注册"),
             )
         error.httpCode == 400 ->
-            EmailCodeError("填写内容格式不对，请检查邮箱后重试")
+            EmailCodeError(L10n.t("填写内容格式不对，请检查邮箱后重试"))
         error.serverCode == "network_error" ->
-            EmailCodeError("网络连接失败，请检查网络后重试")
-        else -> EmailCodeError("操作失败，请稍后重试")
+            EmailCodeError(L10n.t("网络连接失败，请检查网络后重试"))
+        else -> EmailCodeError(L10n.t("操作失败，请稍后重试"))
     }
 
     /** 从服务器 message 提取重试秒数（形如「60 秒」），无则 null。 */
@@ -965,50 +967,50 @@ class AccountClient(
         type: AccountIdentifierType,
     ): String = when {
         error.isRateLimited || error.serverCode in LOCKED_CODES ->
-            error.rateLimitMessage("登录尝试") +
-                "（账号可能已暂时锁定）"
+            error.rateLimitMessage(L10n.t("登录尝试")) +
+                L10n.t("（账号可能已暂时锁定）")
         error.httpCode in 500..599 ->
-            "服务器繁忙，登录服务暂时异常，请等约 1 分钟后再试"
+            L10n.t("服务器繁忙，登录服务暂时异常，请等约 1 分钟后再试")
         // 不区分账号不存在 / 密码错误，防枚举。
         error.serverCode in BAD_CREDENTIAL_CODES ||
             error.httpCode == 401 || error.httpCode == 403 || error.httpCode == 404 ->
-            "${type.label}或密码不正确，请检查后重试"
-        error.httpCode == 400 -> "填写内容格式不对，请检查${type.label}和密码后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
-        else -> "登录失败，请稍后重试"
+            L10n.tp((type.label), L10n.t("或密码不正确，请检查后重试"))
+        error.httpCode == 400 -> L10n.tp(L10n.t("填写内容格式不对，请检查"), (type.label), L10n.t("和密码后重试"))
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
+        else -> L10n.t("登录失败，请稍后重试")
     }
 
     private fun mapProfileError(error: BillingApiException): String = when {
         error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 ->
-            "登录状态已失效，请重新登录后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
-        else -> "账号信息加载失败，请稍后重试"
+            L10n.t("登录状态已失效，请重新登录后重试")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
+        else -> L10n.t("账号信息加载失败，请稍后重试")
     }
 
     private fun mapChangePasswordError(error: BillingApiException): String =
         when {
             error.serverCode == "password_unchanged" ->
-                "新密码不能和当前密码相同"
+                L10n.t("新密码不能和当前密码相同")
             error.serverCode == "invalid_password" ->
-                "新密码须为 $MIN_PASSWORD_LENGTH-$MAX_PASSWORD_LENGTH 个字符"
+                L10n.tp(L10n.t("新密码须为 "), (MIN_PASSWORD_LENGTH), "-", (MAX_PASSWORD_LENGTH), L10n.t(" 个字符"))
             error.isRateLimited || error.serverCode in LOCKED_CODES ->
-                "尝试次数过多，请稍后再试"
+                L10n.t("尝试次数过多，请稍后再试")
             error.serverCode in BAD_CREDENTIAL_CODES ||
                 error.httpCode == 401 || error.httpCode == 403 ->
-                "当前密码不正确，请检查后重试"
+                L10n.t("当前密码不正确，请检查后重试")
             error.serverCode == "network_error" ->
-                "网络连接失败，请检查网络后重试"
-            else -> "修改密码失败，请稍后重试"
+                L10n.t("网络连接失败，请检查网络后重试")
+            else -> L10n.t("修改密码失败，请稍后重试")
         }
 
     private fun mapBindDeviceError(error: BillingApiException): String = when {
         error.serverCode == SESSION_REPLACED_CODE -> SESSION_REPLACED_MESSAGE
         error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 ->
-            "登录状态已失效，请重新登录后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
-        else -> "设备登记失败，登录不受影响，请稍后重试"
+            L10n.t("登录状态已失效，请重新登录后重试")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
+        else -> L10n.t("设备登记失败，登录不受影响，请稍后重试")
     }
 
     companion object {
@@ -1019,8 +1021,8 @@ class AccountClient(
         const val SESSION_REPLACED_CODE: String = "session_replaced"
 
         /** 被顶掉统一提示文案，上层弹窗后回登录页。 */
-        const val SESSION_REPLACED_MESSAGE: String =
-            "该账号已在其他设备登录，本机登录已失效，请重新登录"
+        val SESSION_REPLACED_MESSAGE: String get() =
+            L10n.t("该账号已在其他设备登录，本机登录已失效，请重新登录")
 
         /** 新密码最短长度（注册本地预检；服务器规则若更严以服务器文案为准）。 */
         const val MIN_PASSWORD_LENGTH: Int = 8
@@ -1038,11 +1040,11 @@ class AccountClient(
         const val EMAIL_CODE_RESEND_SECONDS: Int = 60
 
         /** 找回通用失败文案：不区分账号存在与否、不说哪一项不对。 */
-        const val RECOVERY_NOT_ENOUGH_MESSAGE: String =
-            "这次提供的信息还不够找回账号（为防盗号，不提示哪一项不对）。" +
-                "请补充以前用过的旧密码或绑定邮箱验证码，并尽量用以前" +
-                "登录过的这台手机、在常用网络再试；仍不行请联系作者 " +
-                "JL39023。不要把密码发给任何人。"
+        val RECOVERY_NOT_ENOUGH_MESSAGE: String get() =
+            L10n.t("这次提供的信息还不够找回账号（为防盗号，不提示哪一项不对）。") +
+                L10n.t("请补充以前用过的旧密码或绑定邮箱验证码，并尽量用以前") +
+                L10n.t("登录过的这台手机、在常用网络再试；仍不行请联系作者 ") +
+                L10n.t("JL39023。不要把密码发给任何人。")
 
         private val ALREADY_EXISTS_CODES = setOf(
             "account_exists", "already_exists", "phone_exists", "email_exists",
@@ -1076,22 +1078,22 @@ class AccountClient(
                     if (BindClient.isValidPhone(BindClient.normalizePhone(identifier))) {
                         null
                     } else {
-                        "手机号格式不对，请填写 11 位手机号"
+                        L10n.t("手机号格式不对，请填写 11 位手机号")
                     }
                 AccountIdentifierType.EMAIL ->
                     if (isValidEmail(normalizeEmail(identifier))) {
                         null
                     } else {
-                        "邮箱格式不对，请检查后重试"
+                        L10n.t("邮箱格式不对，请检查后重试")
                     }
             }
 
         /** 新密码本地预检（仅注册）；返回中文错误文案，null = 通过。 */
         fun validateNewPassword(password: String): String? = when {
             password.length < MIN_PASSWORD_LENGTH ->
-                "密码至少 $MIN_PASSWORD_LENGTH 位，请设置更长的密码"
+                L10n.tp(L10n.t("密码至少 "), (MIN_PASSWORD_LENGTH), L10n.t(" 位，请设置更长的密码"))
             password.length > MAX_PASSWORD_LENGTH ->
-                "密码太长，请控制在 $MAX_PASSWORD_LENGTH 位以内"
+                L10n.tp(L10n.t("密码太长，请控制在 "), (MAX_PASSWORD_LENGTH), L10n.t(" 位以内"))
             else -> null
         }
 
@@ -1143,19 +1145,19 @@ class AccountClient(
             val bound = boundEmail?.trim().orEmpty()
             val code = emailCode?.trim().orEmpty()
             if (bound.isNotEmpty() && !isValidEmail(normalizeEmail(bound))) {
-                return "绑定邮箱格式不对，请检查后重试；没有绑定邮箱可留空"
+                return L10n.t("绑定邮箱格式不对，请检查后重试；没有绑定邮箱可留空")
             }
             if (bound.isNotEmpty() && !isValidEmailCode(code)) {
-                return "请填写绑定邮箱收到的 6 位验证码；没收到可重新获取"
+                return L10n.t("请填写绑定邮箱收到的 6 位验证码；没收到可重新获取")
             }
             if (bound.isEmpty() && code.isNotEmpty()) {
-                return "请先填写绑定邮箱，再填写邮箱验证码"
+                return L10n.t("请先填写绑定邮箱，再填写邮箱验证码")
             }
             validateNewPassword(newPassword)?.let {
-                return it.replace("密码", "新密码")
+                return it.replace("密码", L10n.t("新密码"))
             }
             if (confirmPassword != newPassword) {
-                return "两次输入的新密码不一致，请重新输入"
+                return L10n.t("两次输入的新密码不一致，请重新输入")
             }
             return null
         }
@@ -1188,13 +1190,13 @@ class AccountClient(
         fun recoveryFactorLabel(factor: String): String {
             val key = factor.lowercase()
             return when {
-                "password" in key -> "旧密码"
-                "email" in key -> "绑定邮箱验证码"
-                "device" in key -> "常用设备"
-                "network" in key || "ip" in key -> "常用网络"
+                "password" in key -> L10n.t("旧密码")
+                "email" in key -> L10n.t("绑定邮箱验证码")
+                "device" in key -> L10n.t("常用设备")
+                "network" in key || "ip" in key -> L10n.t("常用网络")
                 "account" in key || "identifier" in key ||
-                    "phone" in key -> "完整账号"
-                else -> "其他验证"
+                    "phone" in key -> L10n.t("完整账号")
+                else -> L10n.t("其他验证")
             }
         }
 
@@ -1204,7 +1206,7 @@ class AccountClient(
 
         /** 把握中文名：只说把握高/中，不承诺概率数字。 */
         fun recoveryConfidenceLabel(confidence: String): String =
-            if (confidence == "high") "把握高" else "把握中"
+            if (confidence == "high") L10n.t("把握高") else L10n.t("把握中")
 
         /** 手机号脱敏：138****1234；位数不足返回 null（不回显残缺号码）。 */
         fun maskPhone(phone: String?): String? {
@@ -1379,7 +1381,7 @@ class AccountSessionStore(
     fun save(session: AccountSession, rememberMe: Boolean = true) {
         val result = saveWithResult(session, rememberMe)
         check(result.saved) {
-            "登录状态保存失败（诊断码 ${result.diagnosticCode ?: "未知"}）"
+            L10n.tp(L10n.t("登录状态保存失败（诊断码 "), (result.diagnosticCode ?: L10n.t("未知")), "）")
         }
     }
 
@@ -1397,7 +1399,7 @@ class AccountSessionStore(
 
     private fun commitSession(encoded: String) {
         val committed = prefs.edit().putString(KEY_SESSION, encoded).commit()
-        check(committed) { "本地存储写入失败" }
+        check(committed) { L10n.t("本地存储写入失败") }
     }
 
     /** 降级加密：IV(12) || GCM 密文，Base64 后由调用方加 fb1: 前缀。 */
@@ -1414,9 +1416,9 @@ class AccountSessionStore(
 
     private fun fallbackDecrypt(encoded: String): ByteArray {
         val key = loadFallbackKey()
-            ?: throw IllegalStateException("备用保存密钥不存在")
+            ?: throw IllegalStateException(L10n.t("备用保存密钥不存在"))
         val bytes = Base64.getDecoder().decode(encoded)
-        require(bytes.size > FALLBACK_IV_BYTES) { "备用密文过短" }
+        require(bytes.size > FALLBACK_IV_BYTES) { L10n.t("备用密文过短") }
         val cipher = Cipher.getInstance(FALLBACK_TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
@@ -1436,7 +1438,7 @@ class AccountSessionStore(
         val committed = fallbackPrefs.edit()
             .putString(KEY_FALLBACK_KEY, Base64.getEncoder().encodeToString(key))
             .commit()
-        check(committed) { "备用保存密钥写入失败" }
+        check(committed) { L10n.t("备用保存密钥写入失败") }
         return key
     }
 

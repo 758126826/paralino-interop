@@ -1,5 +1,7 @@
 package app.paralino.android.interop.bind
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.billing.BillingApiException
 import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.billing.BillingServerConfig
@@ -58,12 +60,12 @@ class BindClient(
     suspend fun bindMyPhone(rawPhone: String): BindMyPhoneResult {
         val phone = normalizePhone(rawPhone)
         if (!isValidPhone(phone)) {
-            return BindMyPhoneResult.Failed("手机号格式不对，请填写 11 位手机号")
+            return BindMyPhoneResult.Failed(L10n.t("手机号格式不对，请填写 11 位手机号"))
         }
         val response = try {
             http.postJson("/device/bind-phone", buildJsonObject { put("phone", phone) })
         } catch (error: BillingApiException) {
-            return BindMyPhoneResult.Failed(mapError(error, "手机号绑定失败，请稍后重试"))
+            return BindMyPhoneResult.Failed(mapError(error, L10n.t("手机号绑定失败，请稍后重试")))
         }
         val tail = tailOf(response) ?: phone.takeLast(4)
         return BindMyPhoneResult.Success(phoneTail = tail)
@@ -76,7 +78,7 @@ class BindClient(
     suspend fun lookupByPhone(rawPhone: String): BindLookupResult {
         val phone = normalizePhone(rawPhone)
         if (!isValidPhone(phone)) {
-            return BindLookupResult.Failed("手机号格式不对，请填写对方 11 位手机号")
+            return BindLookupResult.Failed(L10n.t("手机号格式不对，请填写对方 11 位手机号"))
         }
         val response = try {
             http.postJson(
@@ -88,7 +90,7 @@ class BindClient(
             if (error.httpCode == 404 || error.serverCode in NOT_FOUND_CODES) {
                 return BindLookupResult.Success(emptyList())
             }
-            return BindLookupResult.Failed(mapError(error, "查找失败，请稍后重试"))
+            return BindLookupResult.Failed(mapError(error, L10n.t("查找失败，请稍后重试")))
         }
         val devices = response.arrayOrNull("devices")
             ?: response.arrayOrNull("items")
@@ -104,7 +106,7 @@ class BindClient(
     /** 向对方设备发起绑定请求；对方确认后才绑上，本方法成功只是「请求已发出」。 */
     suspend fun requestBind(targetDeviceId: String): BindActionResult {
         if (targetDeviceId.isBlank()) {
-            return BindActionResult.Failed("设备信息不完整，请重新查找后再试")
+            return BindActionResult.Failed(L10n.t("设备信息不完整，请重新查找后再试"))
         }
         val response = try {
             http.postJson(
@@ -123,7 +125,7 @@ class BindClient(
     /** 同意 / 拒绝收到的绑定请求。拒绝后对方可否再发由服务器决定（拉黑则不可）。 */
     suspend fun respond(requestId: String, accept: Boolean): BindActionResult {
         if (requestId.isBlank()) {
-            return BindActionResult.Failed("请求信息不完整，请刷新列表后再试")
+            return BindActionResult.Failed(L10n.t("请求信息不完整，请刷新列表后再试"))
         }
         val response = try {
             http.postJson(
@@ -134,7 +136,7 @@ class BindClient(
                 },
             )
         } catch (error: BillingApiException) {
-            return BindActionResult.Failed(mapError(error, "处理失败，请刷新后重试"))
+            return BindActionResult.Failed(mapError(error, L10n.t("处理失败，请刷新后重试")))
         }
         return BindActionResult.Success(
             requestId = response.stringOrNull("requestId") ?: requestId,
@@ -147,7 +149,7 @@ class BindClient(
         val response = try {
             http.getJson("/bind/list")
         } catch (error: BillingApiException) {
-            return BindListResult.Failed(mapError(error, "绑定列表加载失败，请稍后重试"))
+            return BindListResult.Failed(mapError(error, L10n.t("绑定列表加载失败，请稍后重试")))
         }
         return BindListResult.Success(
             BindList(
@@ -175,15 +177,15 @@ class BindClient(
 
     /** 解绑已绑定设备。解绑不等于拉黑，对方之后仍可重新发起请求。 */
     suspend fun unbind(peerDeviceId: String): BindActionResult =
-        peerAction("/bind/unbind", peerDeviceId, "解绑失败，请稍后重试")
+        peerAction("/bind/unbind", peerDeviceId, L10n.t("解绑失败，请稍后重试"))
 
     /** 拉黑对方设备：之后对方的绑定请求应被服务器直接拒绝。 */
     suspend fun block(peerDeviceId: String): BindActionResult =
-        peerAction("/bind/block", peerDeviceId, "拉黑失败，请稍后重试")
+        peerAction("/bind/block", peerDeviceId, L10n.t("拉黑失败，请稍后重试"))
 
     /** 取消拉黑。取消后不会自动恢复绑定，需要重新走请求 + 对方确认。 */
     suspend fun unblock(peerDeviceId: String): BindActionResult =
-        peerAction("/bind/unblock", peerDeviceId, "取消拉黑失败，请稍后重试")
+        peerAction("/bind/unblock", peerDeviceId, L10n.t("取消拉黑失败，请稍后重试"))
 
     private suspend fun peerAction(
         path: String,
@@ -191,7 +193,7 @@ class BindClient(
         fallback: String,
     ): BindActionResult {
         if (peerDeviceId.isBlank()) {
-            return BindActionResult.Failed("设备信息不完整，请刷新列表后再试")
+            return BindActionResult.Failed(L10n.t("设备信息不完整，请刷新列表后再试"))
         }
         val response = try {
             http.postJson(path, buildJsonObject { put("peerDeviceId", peerDeviceId) })
@@ -210,7 +212,7 @@ class BindClient(
             deviceId = deviceId,
             deviceName = obj.stringOrNull("deviceName")
                 ?: obj.stringOrNull("name")
-                ?: "对方设备",
+                ?: L10n.t("对方设备"),
             phoneTail = tailOf(obj) ?: fallbackTail,
             alreadyBound = obj.booleanOrNull("alreadyBound")
                 ?: obj.booleanOrNull("bound") ?: false,
@@ -232,7 +234,7 @@ class BindClient(
                 deviceName = obj.stringOrNull("deviceName")
                     ?: obj.stringOrNull("peerDeviceName")
                     ?: obj.stringOrNull("name")
-                    ?: "对方设备",
+                    ?: L10n.t("对方设备"),
                 phoneTail = tailOf(obj),
                 blocked = obj.booleanOrNull("blocked") ?: false,
                 boundAtMs = normalizeEpochMs(
@@ -260,7 +262,7 @@ class BindClient(
                     ?: obj.stringOrNull("targetDeviceName")
                     ?: obj.stringOrNull("peerDeviceName")
                     ?: obj.stringOrNull("name")
-                    ?: "对方设备",
+                    ?: L10n.t("对方设备"),
                 phoneTail = tailOf(obj),
                 status = obj.stringOrNull("status") ?: "pending",
                 createdAtMs = normalizeEpochMs(
@@ -287,22 +289,22 @@ class BindClient(
     private fun mapRequestError(error: BillingApiException): String = when {
         error.isRateLimited -> error.rateLimitMessage()
         error.serverCode in ALREADY_BOUND_CODES || error.httpCode == 409 ->
-            "这台设备已经和你绑定了，不用重复请求；或已有请求在等对方确认"
+            L10n.t("这台设备已经和你绑定了，不用重复请求；或已有请求在等对方确认")
         error.serverCode in BLOCKED_CODES ->
-            "对方已拒绝接收你的绑定请求，无法发送"
+            L10n.t("对方已拒绝接收你的绑定请求，无法发送")
         error.serverCode in SELF_BIND_CODES ->
-            "不能绑定自己的这台设备，请填对方的手机号"
+            L10n.t("不能绑定自己的这台设备，请填对方的手机号")
         error.serverCode in NOT_FOUND_CODES || error.httpCode == 404 ->
-            "没找到这台设备，请重新查找后再试"
-        else -> mapError(error, "绑定请求发送失败，请稍后重试")
+            L10n.t("没找到这台设备，请重新查找后再试")
+        else -> mapError(error, L10n.t("绑定请求发送失败，请稍后重试"))
     }
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
         error.isRateLimited -> error.rateLimitMessage()
         error.httpCode == 401 || error.httpCode == 403 ->
-            "登录状态已失效，请重新登录后重试"
-        error.httpCode == 400 -> "填写内容格式不对，请检查后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
+            L10n.t("登录状态已失效，请重新登录后重试")
+        error.httpCode == 400 -> L10n.t("填写内容格式不对，请检查后重试")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
         else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
     }
 
@@ -334,7 +336,7 @@ class BindClient(
 
         /** 尾号展示文案，如「尾号 1234」；无尾号时「尾号未知」。 */
         fun phoneTailText(tail: String?): String =
-            tail?.takeIf { it.isNotBlank() }?.let { "尾号 $it" } ?: "尾号未知"
+            tail?.takeIf { it.isNotBlank() }?.let { L10n.tp(L10n.t("尾号 "), (it)) } ?: L10n.t("尾号未知")
     }
 }
 

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.presence
 
+import app.paralino.android.utils.L10n
+
 /**
  * 性别（第三十阶段 A，presence 核心）。
  *
@@ -8,9 +10,9 @@ package app.paralino.android.interop.presence
  * 未知或缺失的 wire 值一律回落到 [UNSPECIFIED]，不抛异常。
  */
 enum class Gender(val wire: String, val label: String) {
-    MALE("male", "男"),
-    FEMALE("female", "女"),
-    UNSPECIFIED("unspecified", "不设置"),
+    MALE("male", L10n.t("男")),
+    FEMALE("female", L10n.t("女")),
+    UNSPECIFIED("unspecified", L10n.t("不设置")),
     ;
 
     companion object {

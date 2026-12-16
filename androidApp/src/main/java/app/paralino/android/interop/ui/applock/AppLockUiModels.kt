@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.applock
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -65,32 +67,32 @@ import app.paralino.core.ui.theme.AppColors
 
 /** 三种解锁方式。wireName 供接入层与核心层枚举对齐，避免 UI 硬依赖核心枚举。 */
 enum class UnlockMethod(val label: String, val description: String, val wireName: String) {
-    PASSWORD("密码 / PIN", "输入自己设置的密码或数字 PIN 解锁", "password"),
-    PATTERN("手势图案", "在 3×3 点阵上画出自己设置的手势", "pattern"),
-    BIOMETRIC("人脸 / 指纹", "用手机系统的人脸或指纹验证", "biometric"),
+    PASSWORD(L10n.t("密码 / PIN"), L10n.t("输入自己设置的密码或数字 PIN 解锁"), "password"),
+    PATTERN(L10n.t("手势图案"), L10n.t("在 3×3 点阵上画出自己设置的手势"), "pattern"),
+    BIOMETRIC(L10n.t("人脸 / 指纹"), L10n.t("用手机系统的人脸或指纹验证"), "biometric"),
 }
 
 /** 密码形态：数字 PIN 或任意字符密码。由接入层按核心层设置传入。 */
 enum class PasswordKind(val label: String, val minLength: Int, val maxLength: Int) {
     PIN("PIN", minLength = 4, maxLength = 6),
-    PASSWORD("密码", minLength = 6, maxLength = 64),
+    PASSWORD(L10n.t("密码"), minLength = 6, maxLength = 64),
 }
 
 /** 生物识别可用性（接入层用 BiometricManager.canAuthenticate 的结果映射）。 */
 enum class BiometricAvailability(val reasonZh: String?) {
     AVAILABLE(null),
-    NO_HARDWARE("这台手机没有人脸 / 指纹硬件，无法使用此方式。"),
-    NOT_ENROLLED("手机系统里还没有录入人脸 / 指纹，请先到系统设置里录入。"),
-    TEMPORARILY_UNAVAILABLE("人脸 / 指纹暂时不可用（尝试次数过多或传感器忙），请稍后再试，或用密码 / 手势解锁。"),
-    UNKNOWN("暂时无法确认人脸 / 指纹是否可用，请用密码 / 手势解锁。"),
+    NO_HARDWARE(L10n.t("这台手机没有人脸 / 指纹硬件，无法使用此方式。")),
+    NOT_ENROLLED(L10n.t("手机系统里还没有录入人脸 / 指纹，请先到系统设置里录入。")),
+    TEMPORARILY_UNAVAILABLE(L10n.t("人脸 / 指纹暂时不可用（尝试次数过多或传感器忙），请稍后再试，或用密码 / 手势解锁。")),
+    UNKNOWN(L10n.t("暂时无法确认人脸 / 指纹是否可用，请用密码 / 手势解锁。")),
 }
 
 /** 自动上锁四档。[delayMillis] 供接入层计时；IMMEDIATELY = 离开即锁。 */
 enum class AutoLockOption(val label: String, val delayMillis: Long) {
-    IMMEDIATELY("立即", 0L),
-    ONE_MINUTE("1 分钟", 60_000L),
-    FIVE_MINUTES("5 分钟", 5 * 60_000L),
-    THIRTY_MINUTES("30 分钟", 30 * 60_000L),
+    IMMEDIATELY(L10n.t("立即"), 0L),
+    ONE_MINUTE(L10n.t("1 分钟"), 60_000L),
+    FIVE_MINUTES(L10n.t("5 分钟"), 5 * 60_000L),
+    THIRTY_MINUTES(L10n.t("30 分钟"), 30 * 60_000L),
 }
 
 /**
@@ -98,11 +100,11 @@ enum class AutoLockOption(val label: String, val delayMillis: Long) {
  * 标题必须写清「为什么又要验证」，不让用户以为出了故障。
  */
 enum class UnlockPurpose(val title: String, val subtitle: String) {
-    VAULT("保存库已锁定", "这里保存的是对方同意保存的互通内容，解锁后才能查看。"),
-    APP_ENTRY("应用已锁定", "解锁后才能继续使用。"),
-    EXPORT("导出前再次验证", "导出的内容将脱离加密保护，确认是你本人在操作。"),
-    DELETE("删除前再次验证", "删除后无法恢复，确认是你本人在操作。"),
-    CHANGE_CREDENTIAL("修改前先验证", "先确认旧凭据，才能设置新的。"),
+    VAULT(L10n.t("保存库已锁定"), L10n.t("这里保存的是对方同意保存的互通内容，解锁后才能查看。")),
+    APP_ENTRY(L10n.t("应用已锁定"), L10n.t("解锁后才能继续使用。")),
+    EXPORT(L10n.t("导出前再次验证"), L10n.t("导出的内容将脱离加密保护，确认是你本人在操作。")),
+    DELETE(L10n.t("删除前再次验证"), L10n.t("删除后无法恢复，确认是你本人在操作。")),
+    CHANGE_CREDENTIAL(L10n.t("修改前先验证"), L10n.t("先确认旧凭据，才能设置新的。")),
 }
 
 /** 设置/修改凭据的模式。CHANGE 时 UI 先走「验旧凭据」步骤。 */
@@ -185,7 +187,7 @@ data class AppLockUnlockUiState(
 internal fun formatLockoutCountdown(totalSeconds: Int): String {
     val safe = totalSeconds.coerceAtLeast(0)
     return if (safe < 60) {
-        "$safe 秒"
+        L10n.tp((safe), L10n.t(" 秒"))
     } else {
         "%d:%02d".format(safe / 60, safe % 60)
     }
@@ -196,9 +198,9 @@ internal fun formatLockoutCountdown(totalSeconds: Int): String {
 // ---------------------------------------------------------------------------
 
 enum class PasswordStrength(val label: String, val level: Int) {
-    WEAK("弱", 1),
-    MEDIUM("中", 2),
-    STRONG("强", 3),
+    WEAK(L10n.t("弱"), 1),
+    MEDIUM(L10n.t("中"), 2),
+    STRONG(L10n.t("强"), 3),
 }
 
 /** 手势最少连接点数（与系统手势锁一致的下限）。核心层校验须用同一数值。 */
@@ -245,24 +247,24 @@ fun evaluatePasswordStrength(value: String, kind: PasswordKind): PasswordStrengt
 /** 强度改进提示（逐条展示；已满足的不出现）。 */
 fun passwordStrengthHints(value: String, kind: PasswordKind): List<String> = when (kind) {
     PasswordKind.PIN -> buildList {
-        if (value.length < 6) add("6 位 PIN 比 4 位更难猜")
-        if (value.isNotEmpty() && value.all { it == value.first() }) add("不要用同一个数字重复")
+        if (value.length < 6) add(L10n.t("6 位 PIN 比 4 位更难猜"))
+        if (value.isNotEmpty() && value.all { it == value.first() }) add(L10n.t("不要用同一个数字重复"))
         if (value.length >= 3 &&
             (value.zipWithNext().all { (a, b) -> b - a == 1 } ||
                 value.zipWithNext().all { (a, b) -> a - b == 1 })
         ) {
-            add("不要用 1234 这样的顺位数字")
+            add(L10n.t("不要用 1234 这样的顺位数字"))
         }
-        add("不要用生日、手机号尾号")
+        add(L10n.t("不要用生日、手机号尾号"))
     }
     PasswordKind.PASSWORD -> buildList {
-        if (value.length < 12) add("12 位以上更安全")
-        if (value.none { it.isDigit() }) add("加上数字")
+        if (value.length < 12) add(L10n.t("12 位以上更安全"))
+        if (value.none { it.isDigit() }) add(L10n.t("加上数字"))
         if (value.none { it.isUpperCase() } || value.none { it.isLowerCase() }) {
-            add("大小写字母混用")
+            add(L10n.t("大小写字母混用"))
         }
-        if (value.none { !it.isLetterOrDigit() }) add("加上符号（如 ! ? .）")
-        add("不要和别的账号用同一个密码")
+        if (value.none { !it.isLetterOrDigit() }) add(L10n.t("加上符号（如 ! ? .）"))
+        add(L10n.t("不要和别的账号用同一个密码"))
     }
 }
 
@@ -272,12 +274,12 @@ fun passwordStrengthHints(value: String, kind: PasswordKind): List<String> = whe
 
 /** 设备厂商（接入层按 Build.MANUFACTURER 映射；三星优先，无法识别用 OTHER）。 */
 enum class DeviceManufacturer(val label: String) {
-    SAMSUNG("三星"),
-    XIAOMI("小米 / 红米"),
-    HUAWEI("华为 / 荣耀"),
-    OPPO("OPPO / 一加 / realme"),
+    SAMSUNG(L10n.t("三星")),
+    XIAOMI(L10n.t("小米 / 红米")),
+    HUAWEI(L10n.t("华为 / 荣耀")),
+    OPPO(L10n.t("OPPO / 一加 / realme")),
     VIVO("vivo / iQOO"),
-    OTHER("其他安卓"),
+    OTHER(L10n.t("其他安卓")),
 }
 
 /** 电池优化白名单状态（接入层用 PowerManager.isIgnoringBatteryOptimizations 检测）。 */
@@ -303,10 +305,10 @@ data class BatteryGuideUiState(
  * 点开进应用后才在应用锁/确认弹窗里展示详情。
  */
 object WakeConfirmNotificationCopy {
-    const val TITLE = "互通请求待确认"
-    const val BODY = "有人向你发起互通请求，点开查看并决定是否同意。"
-    const val ACTION_OPEN = "查看"
-    const val ACTION_DISMISS = "忽略"
+    val TITLE: String get() = L10n.t("互通请求待确认")
+    val BODY: String get() = L10n.t("有人向你发起互通请求，点开查看并决定是否同意。")
+    val ACTION_OPEN: String get() = L10n.t("查看")
+    val ACTION_DISMISS: String get() = L10n.t("忽略")
 }
 
 // ---------------------------------------------------------------------------
@@ -394,7 +396,7 @@ internal fun AppLockBackButton(onBack: () -> Unit, modifier: Modifier = Modifier
     ) {
         Icon(
             painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-            contentDescription = "返回",
+            contentDescription = L10n.t("返回"),
             modifier = Modifier.size(22.dp),
             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
         )

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.contact
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -59,7 +61,7 @@ object ContactDisplay {
     fun resolveName(
         remark: String?,
         originalName: String?,
-        fallback: String = "未命名",
+        fallback: String = L10n.t("未命名"),
     ): String = remark?.takeIf { it.isNotBlank() }
         ?: originalName?.takeIf { it.isNotBlank() }
         ?: fallback
@@ -126,7 +128,7 @@ class ContactProfileStore(context: Context) {
         avatarChange: AvatarChange,
     ): String? {
         val cleanKeys = keys.filter { it.isNotBlank() }.distinct()
-        if (cleanKeys.isEmpty()) return "联系人信息不完整，请刷新列表后再试"
+        if (cleanKeys.isEmpty()) return L10n.t("联系人信息不完整，请刷新列表后再试")
         val cleanRemark = ContactDisplay.sanitizeRemark(remark)
 
         val newAvatarName: String? = when (avatarChange) {
@@ -135,7 +137,7 @@ class ContactProfileStore(context: Context) {
             is AvatarChange.Replace -> {
                 val saved = withContext(Dispatchers.IO) {
                     copyAvatarImage(avatarChange.uri, cleanKeys)
-                } ?: return "这张图片读不出来，请换一张再试"
+                } ?: return L10n.t("这张图片读不出来，请换一张再试")
                 saved
             }
         }

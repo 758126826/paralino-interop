@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.bind
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -106,7 +108,7 @@ fun BindDeviceScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                    contentDescription = "返回",
+                    contentDescription = L10n.t("返回"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                 )
@@ -114,13 +116,13 @@ fun BindDeviceScreen(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "绑定对方设备",
+                    text = L10n.t("绑定对方设备"),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "输入对方手机号查找 · 对方确认后绑定",
+                    text = L10n.t("输入对方手机号查找 · 对方确认后绑定"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -136,7 +138,7 @@ fun BindDeviceScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.Refresh.asPainterResource(),
-                    contentDescription = "刷新绑定列表",
+                    contentDescription = L10n.t("刷新绑定列表"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                 )
@@ -176,7 +178,7 @@ fun BindDeviceScreen(
                     ),
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = actions::onDismissNotice) { Text("知道了") }
+                TextButton(onClick = actions::onDismissNotice) { Text(L10n.t("知道了")) }
             }
         }
 
@@ -187,7 +189,7 @@ fun BindDeviceScreen(
         Spacer(Modifier.height(16.dp))
 
         when (val list = state.listState) {
-            is BindListUiState.Loading -> BindLoadingCard("正在加载绑定列表…")
+            is BindListUiState.Loading -> BindLoadingCard(L10n.t("正在加载绑定列表…"))
             is BindListUiState.Failed -> InteropErrorBanner(
                 text = list.message,
                 onRetry = actions::onRefresh,
@@ -229,9 +231,9 @@ private fun BindDistinctionBanner() {
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "绑定设备不用邀请码：手机号只是用来查找对方设备，" +
-                "对方在自己手机上点「同意」后才绑上，知道号码也不能冒充或强绑。" +
-                "邀请码（ML 开头）只在「邀请好友减免」里用于付费减免，不能绑定设备。",
+            text = L10n.t("绑定设备不用邀请码：手机号只是用来查找对方设备，") +
+                L10n.t("对方在自己手机上点「同意」后才绑上，知道号码也不能冒充或强绑。") +
+                L10n.t("邀请码（ML 开头）只在「邀请好友减免」里用于付费减免，不能绑定设备。"),
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 20.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -273,19 +275,19 @@ fun MyPhoneBindSection(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "我的手机号",
+                text = L10n.t("我的手机号"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
         }
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (bound) {
-                "已绑定手机号 ${BindClient.phoneTailText(state.myPhoneTail)}，" +
-                    "家人朋友输入你的手机号就能查到这台设备并发起绑定请求，" +
-                    "是否绑上由你确认。"
+                L10n.tp(L10n.t("已绑定手机号 "), (BindClient.phoneTailText(state.myPhoneTail)), "，") +
+                    L10n.t("家人朋友输入你的手机号就能查到这台设备并发起绑定请求，") +
+                    L10n.t("是否绑上由你确认。")
             } else {
-                "先绑定自己的手机号，家人朋友才能按手机号查到这台设备。" +
-                    "查到不等于绑上，绑定请求要你点「同意」才成立。"
+                L10n.t("先绑定自己的手机号，家人朋友才能按手机号查到这台设备。") +
+                    L10n.t("查到不等于绑上，绑定请求要你点「同意」才成立。")
             },
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 19.sp,
@@ -294,8 +296,8 @@ fun MyPhoneBindSection(
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "服务器只保存手机号的哈希（加密指纹），不保存完整号码；" +
-                "别人查找时只能看到尾号，看不到你的完整手机号。",
+            text = L10n.t("服务器只保存手机号的哈希（加密指纹），不保存完整号码；") +
+                L10n.t("别人查找时只能看到尾号，看不到你的完整手机号。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -307,7 +309,7 @@ fun MyPhoneBindSection(
         if (phoneSuccess != null && !showInput) {
             Spacer(Modifier.height(12.dp))
             BindSuccessRow(
-                "手机号已绑定（${BindClient.phoneTailText(phoneSuccess.phoneTail)}）",
+                L10n.tp(L10n.t("手机号已绑定（"), (BindClient.phoneTailText(phoneSuccess.phoneTail)), "）"),
             )
         }
 
@@ -316,8 +318,8 @@ fun MyPhoneBindSection(
             PhoneInputField(
                 value = state.myPhoneInput,
                 onValueChange = { actions.onMyPhoneInputChange(sanitizePhoneInput(it)) },
-                label = if (bound) "新的手机号" else "我的手机号",
-                placeholder = "11 位手机号",
+                label = if (bound) L10n.t("新的手机号") else L10n.t("我的手机号"),
+                placeholder = L10n.t("11 位手机号"),
                 enabled = state.myPhoneState !is MyPhoneBindUiState.Binding,
             )
             if (state.myPhoneInput.isNotEmpty() && !state.canBindMyPhone &&
@@ -325,7 +327,7 @@ fun MyPhoneBindSection(
             ) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "请填写 11 位手机号（1 开头）。",
+                    text = L10n.t("请填写 11 位手机号（1 开头）。"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -339,7 +341,7 @@ fun MyPhoneBindSection(
                 }
                 is MyPhoneBindUiState.Binding -> {
                     Spacer(Modifier.height(12.dp))
-                    BindBusyRow("正在绑定手机号…")
+                    BindBusyRow(L10n.t("正在绑定手机号…"))
                 }
                 else -> Unit
             }
@@ -350,9 +352,9 @@ fun MyPhoneBindSection(
             ) {
                 InteropPrimaryButton(
                     text = when {
-                        state.myPhoneState is MyPhoneBindUiState.Binding -> "正在绑定…"
-                        bound -> "换绑手机号"
-                        else -> "绑定我的手机号"
+                        state.myPhoneState is MyPhoneBindUiState.Binding -> L10n.t("正在绑定…")
+                        bound -> L10n.t("换绑手机号")
+                        else -> L10n.t("绑定我的手机号")
                     },
                     onClick = actions::onBindMyPhoneSubmit,
                     enabled = state.canBindMyPhone,
@@ -360,7 +362,7 @@ fun MyPhoneBindSection(
                 )
                 if (bound && changing) {
                     InteropSecondaryButton(
-                        text = "取消",
+                        text = L10n.t("取消"),
                         onClick = { changing = false },
                         modifier = Modifier.weight(1f),
                     )
@@ -369,8 +371,8 @@ fun MyPhoneBindSection(
             if (bound) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "换绑后，别人要用新手机号才能查到这台设备；" +
-                        "已经绑定的设备不受影响。",
+                    text = L10n.t("换绑后，别人要用新手机号才能查到这台设备；") +
+                        L10n.t("已经绑定的设备不受影响。"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -380,7 +382,7 @@ fun MyPhoneBindSection(
         } else {
             Spacer(Modifier.height(14.dp))
             InteropSecondaryButton(
-                text = "换绑手机号",
+                text = L10n.t("换绑手机号"),
                 onClick = { changing = true },
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -411,14 +413,14 @@ fun LookupBindSection(
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = "绑定对方设备",
+                text = L10n.t("绑定对方设备"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "输入对方手机号查找他的设备，发起请求后等对方确认。" +
-                "对方还没绑定手机号时查不到，请先让对方在本页绑定自己的手机号。",
+            text = L10n.t("输入对方手机号查找他的设备，发起请求后等对方确认。") +
+                L10n.t("对方还没绑定手机号时查不到，请先让对方在本页绑定自己的手机号。"),
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 19.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -428,8 +430,8 @@ fun LookupBindSection(
         PhoneInputField(
             value = state.lookupInput,
             onValueChange = { actions.onLookupInputChange(sanitizePhoneInput(it)) },
-            label = "对方手机号",
-            placeholder = "对方 11 位手机号",
+            label = L10n.t("对方手机号"),
+            placeholder = L10n.t("对方 11 位手机号"),
             enabled = state.lookupState !is BindLookupUiState.Searching,
         )
         if (state.lookupInput.isNotEmpty() && !state.canLookup &&
@@ -437,7 +439,7 @@ fun LookupBindSection(
         ) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "请填写对方 11 位手机号（1 开头）。",
+                text = L10n.t("请填写对方 11 位手机号（1 开头）。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -447,9 +449,9 @@ fun LookupBindSection(
         Spacer(Modifier.height(12.dp))
         InteropPrimaryButton(
             text = if (state.lookupState is BindLookupUiState.Searching) {
-                "正在查找…"
+                L10n.t("正在查找…")
             } else {
-                "查找对方设备"
+                L10n.t("查找对方设备")
             },
             onClick = actions::onLookupSubmit,
             enabled = state.canLookup,
@@ -461,13 +463,13 @@ fun LookupBindSection(
             is BindLookupUiState.Idle -> Unit
             is BindLookupUiState.Searching -> {
                 Spacer(Modifier.height(14.dp))
-                BindBusyRow("正在查找对方设备…")
+                BindBusyRow(L10n.t("正在查找对方设备…"))
             }
             is BindLookupUiState.Empty -> {
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "没查到设备：对方可能还没绑定手机号，或号码填错了。" +
-                        "请核对号码，并让对方先在本页「我的手机号」里完成绑定。",
+                    text = L10n.t("没查到设备：对方可能还没绑定手机号，或号码填错了。") +
+                        L10n.t("请核对号码，并让对方先在本页「我的手机号」里完成绑定。"),
                     style = MaterialTheme.typography.body2.copy(
                         lineHeight = 19.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -524,7 +526,7 @@ private fun LookupDeviceRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "手机号${BindClient.phoneTailText(device.phoneTail)}",
+                    text = L10n.tp(L10n.t("手机号"), (BindClient.phoneTailText(device.phoneTail))),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -534,16 +536,16 @@ private fun LookupDeviceRow(
         }
         Spacer(Modifier.height(10.dp))
         when {
-            device.alreadyBound -> BindSuccessRow("已经和这台设备绑定了")
+            device.alreadyBound -> BindSuccessRow(L10n.t("已经和这台设备绑定了"))
             device.blocked -> Text(
-                text = "对方已拒绝接收绑定请求，无法发送。",
+                text = L10n.t("对方已拒绝接收绑定请求，无法发送。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = AppColors.redMain,
                 ),
             )
             device.pending || requestState is BindRequestUiState.Sent -> Text(
-                text = "请求已发出，等待对方确认；对方同意后才算绑上。",
+                text = L10n.t("请求已发出，等待对方确认；对方同意后才算绑上。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = interopAccentContent(),
@@ -556,9 +558,9 @@ private fun LookupDeviceRow(
                 }
                 InteropPrimaryButton(
                     text = if (requestState is BindRequestUiState.Sending) {
-                        "正在发送请求…"
+                        L10n.t("正在发送请求…")
                     } else {
-                        "发起绑定请求"
+                        L10n.t("发起绑定请求")
                     },
                     onClick = onRequest,
                     enabled = requestState !is BindRequestUiState.Sending,
@@ -585,15 +587,15 @@ fun BindRequestsSection(
             .padding(20.dp),
     ) {
         Text(
-            text = "收到的绑定请求",
+            text = L10n.t("收到的绑定请求"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "只有你点「同意」才会绑上；不认识的请求直接拒绝。" +
-                "同意绑定不等于开通查看权限：第一次申请时还会弹窗授权，" +
-                "点「同意」一次开通全部 12 项功能和保存，之后对方申请直接" +
-                "进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权。",
+            text = L10n.t("只有你点「同意」才会绑上；不认识的请求直接拒绝。") +
+                L10n.t("同意绑定不等于开通查看权限：第一次申请时还会弹窗授权，") +
+                L10n.t("点「同意」一次开通全部 12 项功能和保存，之后对方申请直接") +
+                L10n.t("进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权。"),
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 19.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -602,7 +604,7 @@ fun BindRequestsSection(
         if (list.incoming.isEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "暂时没有收到的绑定请求。",
+                text = L10n.t("暂时没有收到的绑定请求。"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -622,7 +624,7 @@ fun BindRequestsSection(
         if (list.outgoing.isNotEmpty()) {
             Spacer(Modifier.height(18.dp))
             Text(
-                text = "我发出的请求",
+                text = L10n.t("我发出的请求"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
             list.outgoing.forEach { request ->
@@ -645,7 +647,7 @@ fun BindRequestsSection(
                             overflow = TextOverflow.Ellipsis,
                         )
                         Text(
-                            text = "手机号${BindClient.phoneTailText(request.phoneTail)}",
+                            text = L10n.tp(L10n.t("手机号"), (BindClient.phoneTailText(request.phoneTail))),
                             style = MaterialTheme.typography.body2.copy(
                                 fontSize = 12.5.sp,
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -653,7 +655,7 @@ fun BindRequestsSection(
                         )
                     }
                     Text(
-                        text = "等待对方确认",
+                        text = L10n.t("等待对方确认"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.SemiBold,
                             color = interopAccentContent(),
@@ -702,7 +704,7 @@ private fun IncomingRequestRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "发起方手机号${BindClient.phoneTailText(request.phoneTail)} · 请求绑定你的设备",
+                    text = L10n.tp(L10n.t("发起方手机号"), (BindClient.phoneTailText(request.phoneTail)), L10n.t(" · 请求绑定你的设备")),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -712,19 +714,19 @@ private fun IncomingRequestRow(
         }
         Spacer(Modifier.height(12.dp))
         if (busy) {
-            BindBusyRow("正在处理…")
+            BindBusyRow(L10n.t("正在处理…"))
         } else {
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 InteropPrimaryButton(
-                    text = "同意绑定",
+                    text = L10n.t("同意绑定"),
                     onClick = onAccept,
                     modifier = Modifier.weight(1f),
                 )
                 InteropSecondaryButton(
-                    text = "拒绝",
+                    text = L10n.t("拒绝"),
                     onClick = onReject,
                     danger = true,
                     modifier = Modifier.weight(1f),
@@ -754,16 +756,16 @@ fun BoundDevicesSection(
             .padding(20.dp),
     ) {
         Text(
-            text = "已绑定设备",
+            text = L10n.t("已绑定设备"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "绑定成功不会自动开通互通授权：第一次使用、首次申请时" +
-                "弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后对方" +
-                "申请直接进入功能、不再逐项弹应用同意窗。也可在「常设授权」" +
-                "里提前设置或逐项关闭；逐项关闭或撤销后，该项需重新授权。" +
-                "截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
+            text = L10n.t("绑定成功不会自动开通互通授权：第一次使用、首次申请时") +
+                L10n.t("弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后对方") +
+                L10n.t("申请直接进入功能、不再逐项弹应用同意窗。也可在「常设授权」") +
+                L10n.t("里提前设置或逐项关闭；逐项关闭或撤销后，该项需重新授权。") +
+                L10n.t("截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。"),
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 19.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -772,7 +774,7 @@ fun BoundDevicesSection(
         if (standingGrantEntryEnabled) {
             Spacer(Modifier.height(12.dp))
             InteropSecondaryButton(
-                text = "去设置常设授权",
+                text = L10n.t("去设置常设授权"),
                 onClick = actions::onOpenStandingGrant,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -781,8 +783,8 @@ fun BoundDevicesSection(
         if (list.bound.isEmpty()) {
             Spacer(Modifier.height(12.dp))
             Text(
-                text = "还没有已绑定的设备。在上方输入对方手机号发起请求，" +
-                    "或让对方输入你的手机号请求绑定你。",
+                text = L10n.t("还没有已绑定的设备。在上方输入对方手机号发起请求，") +
+                    L10n.t("或让对方输入你的手机号请求绑定你。"),
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 19.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -805,13 +807,13 @@ fun BoundDevicesSection(
     unbindTarget?.let { peer ->
         AlertDialog(
             onDismissRequest = { unbindTarget = null },
-            title = { Text("解绑这台设备？") },
+            title = { Text(L10n.t("解绑这台设备？")) },
             text = {
                 Text(
-                    "将解除与「${peer.deviceName}」（手机号" +
-                        "${BindClient.phoneTailText(peer.phoneTail)}）的绑定。" +
-                        "解绑后互通请求不能再发给对方；想重新绑定，" +
-                        "需要再次发起请求并等对方确认。解绑不等于拉黑。",
+                    L10n.tp(L10n.t("将解除与「"), (peer.deviceName), L10n.t("」（手机号")) +
+                        L10n.tp((BindClient.phoneTailText(peer.phoneTail)), L10n.t("）的绑定。")) +
+                        L10n.t("解绑后互通请求不能再发给对方；想重新绑定，") +
+                        L10n.t("需要再次发起请求并等对方确认。解绑不等于拉黑。"),
                 )
             },
             confirmButton = {
@@ -820,10 +822,10 @@ fun BoundDevicesSection(
                         unbindTarget = null
                         actions.onUnbind(peer)
                     },
-                ) { Text("确认解绑", color = AppColors.redMain) }
+                ) { Text(L10n.t("确认解绑"), color = AppColors.redMain) }
             },
             dismissButton = {
-                TextButton(onClick = { unbindTarget = null }) { Text("取消") }
+                TextButton(onClick = { unbindTarget = null }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -831,13 +833,13 @@ fun BoundDevicesSection(
     blockTarget?.let { peer ->
         AlertDialog(
             onDismissRequest = { blockTarget = null },
-            title = { Text("拉黑这台设备？") },
+            title = { Text(L10n.t("拉黑这台设备？")) },
             text = {
                 Text(
-                    "拉黑「${peer.deviceName}」（手机号" +
-                        "${BindClient.phoneTailText(peer.phoneTail)}）后，" +
-                        "对方不能再向你发起绑定请求。" +
-                        "之后可在本页取消拉黑，但不会自动恢复绑定。",
+                    L10n.tp(L10n.t("拉黑「"), (peer.deviceName), L10n.t("」（手机号")) +
+                        L10n.tp((BindClient.phoneTailText(peer.phoneTail)), L10n.t("）后，")) +
+                        L10n.t("对方不能再向你发起绑定请求。") +
+                        L10n.t("之后可在本页取消拉黑，但不会自动恢复绑定。"),
                 )
             },
             confirmButton = {
@@ -846,10 +848,10 @@ fun BoundDevicesSection(
                         blockTarget = null
                         actions.onBlock(peer)
                     },
-                ) { Text("确认拉黑", color = AppColors.redMain) }
+                ) { Text(L10n.t("确认拉黑"), color = AppColors.redMain) }
             },
             dismissButton = {
-                TextButton(onClick = { blockTarget = null }) { Text("取消") }
+                TextButton(onClick = { blockTarget = null }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -892,8 +894,8 @@ private fun BoundPeerRow(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "手机号${BindClient.phoneTailText(peer.phoneTail)}" +
-                        if (peer.blocked) " · 已拉黑" else " · 已绑定",
+                    text = L10n.tp(L10n.t("手机号"), (BindClient.phoneTailText(peer.phoneTail))) +
+                        if (peer.blocked) L10n.t(" · 已拉黑") else L10n.t(" · 已绑定"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         color = if (peer.blocked) {
@@ -907,10 +909,10 @@ private fun BoundPeerRow(
         }
         Spacer(Modifier.height(10.dp))
         if (busy) {
-            BindBusyRow("正在处理…")
+            BindBusyRow(L10n.t("正在处理…"))
         } else if (peer.blocked) {
             InteropSecondaryButton(
-                text = "取消拉黑",
+                text = L10n.t("取消拉黑"),
                 onClick = onUnblock,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -920,13 +922,13 @@ private fun BoundPeerRow(
                 horizontalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 InteropSecondaryButton(
-                    text = "解绑",
+                    text = L10n.t("解绑"),
                     onClick = onUnbind,
                     danger = true,
                     modifier = Modifier.weight(1f),
                 )
                 InteropSecondaryButton(
-                    text = "拉黑",
+                    text = L10n.t("拉黑"),
                     onClick = onBlock,
                     danger = true,
                     modifier = Modifier.weight(1f),
@@ -1039,7 +1041,7 @@ private val previewBindActions = object : BindActions {
     override fun onUnblock(peer: BoundPeer) = Unit
 }
 
-@Preview(name = "绑定设备 · 浅色", showBackground = true, heightDp = 1600)
+@Preview(name = L10n.t("绑定设备 · 浅色"), showBackground = true, heightDp = 1600)
 @Composable
 private fun BindPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1052,7 +1054,7 @@ private fun BindPreviewLight() {
                         listOf(
                             BindableDevice(
                                 deviceId = "dev-1",
-                                deviceName = "妈妈的手机",
+                                deviceName = L10n.t("妈妈的手机"),
                                 phoneTail = "5678",
                             ),
                         ),
@@ -1061,7 +1063,7 @@ private fun BindPreviewLight() {
                         bound = listOf(
                             BoundPeer(
                                 peerDeviceId = "dev-2",
-                                deviceName = "爸爸的手机",
+                                deviceName = L10n.t("爸爸的手机"),
                                 phoneTail = "9012",
                             ),
                         ),
@@ -1069,7 +1071,7 @@ private fun BindPreviewLight() {
                             BindRequestItem(
                                 requestId = "req-1",
                                 peerDeviceId = "dev-3",
-                                deviceName = "姐姐的手机",
+                                deviceName = L10n.t("姐姐的手机"),
                                 phoneTail = "3456",
                             ),
                         ),
@@ -1077,7 +1079,7 @@ private fun BindPreviewLight() {
                             BindRequestItem(
                                 requestId = "req-2",
                                 peerDeviceId = "dev-4",
-                                deviceName = "弟弟的手机",
+                                deviceName = L10n.t("弟弟的手机"),
                                 phoneTail = "7890",
                             ),
                         ),
@@ -1091,7 +1093,7 @@ private fun BindPreviewLight() {
 }
 
 @Preview(
-    name = "绑定设备 · 未绑手机号深色",
+    name = L10n.t("绑定设备 · 未绑手机号深色"),
     showBackground = true,
     heightDp = 1200,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

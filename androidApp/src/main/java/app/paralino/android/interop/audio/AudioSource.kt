@@ -1,5 +1,7 @@
 package app.paralino.android.interop.audio
 
+import app.paralino.android.utils.L10n
+
 /**
  * 麦克风音频源接口层（仅抽象，未接真实采集）。
  *
@@ -92,8 +94,8 @@ class PlaceholderAudioSource : AudioSource {
 
     override fun start(config: AudioCaptureConfig, sink: AudioFrameSink): Unit =
         throw NotImplementedError(
-            "麦克风采集未接入：需先引入 org.webrtc:google-webrtc（JavaAudioDeviceModule）" +
-                "或用 AudioRecord 实现 AudioSource，见本文件 TODO 与 INTEGRATION.md",
+            L10n.t("麦克风采集未接入：需先引入 org.webrtc:google-webrtc（JavaAudioDeviceModule）") +
+                L10n.t("或用 AudioRecord 实现 AudioSource，见本文件 TODO 与 INTEGRATION.md"),
         )
 
     override fun setMuted(muted: Boolean) = Unit

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.applock
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.content.SharedPreferences
 import android.util.Base64
@@ -48,7 +50,7 @@ internal object Pbkdf2 {
         try {
             return SecretKeyFactory.getInstance(FACTORY_ALGORITHM)
                 .generateSecret(spec).encoded
-                ?: throw IllegalStateException("PBKDF2 派生失败：无编码输出")
+                ?: throw IllegalStateException(L10n.t("PBKDF2 派生失败：无编码输出"))
         } finally {
             spec.clearPassword()
         }
@@ -115,7 +117,7 @@ class CredentialStore(context: Context) {
     fun setPassword(password: CharArray) {
         try {
             require(password.size in MIN_PASSWORD_LENGTH..MAX_PASSWORD_LENGTH) {
-                "密码长度须为 $MIN_PASSWORD_LENGTH-$MAX_PASSWORD_LENGTH 个字符"
+                L10n.tp(L10n.t("密码长度须为 "), (MIN_PASSWORD_LENGTH), "-", (MAX_PASSWORD_LENGTH), L10n.t(" 个字符"))
             }
             val material = withDomainPrefix(DOMAIN_PASSWORD, password)
             try {
@@ -234,7 +236,7 @@ class CredentialStore(context: Context) {
         if (record.algo != Pbkdf2.ALGO_ID) {
             // 预留迁移点：将来支持新算法时在此按 algo 分派校验，
             // 校验成功后用新算法重存。当前未知算法一律报错，不放行。
-            return AuthResult.Error("凭据算法不受支持，请重置应用锁")
+            return AuthResult.Error(L10n.t("凭据算法不受支持，请重置应用锁"))
         }
 
         val salt: ByteArray
@@ -243,7 +245,7 @@ class CredentialStore(context: Context) {
             salt = Base64.decode(record.saltB64, Base64.NO_WRAP)
             expected = Base64.decode(record.hashB64, Base64.NO_WRAP)
         } catch (e: IllegalArgumentException) {
-            return AuthResult.Error("凭据数据损坏，请重置应用锁")
+            return AuthResult.Error(L10n.t("凭据数据损坏，请重置应用锁"))
         }
 
         val actual = Pbkdf2.derive(material, salt, record.iterations)
@@ -333,10 +335,10 @@ class CredentialStore(context: Context) {
      */
     private fun normalizePattern(nodes: IntArray): CharArray {
         require(nodes.size in MIN_PATTERN_NODES..MAX_PATTERN_NODES) {
-            "图案须连接 $MIN_PATTERN_NODES-$MAX_PATTERN_NODES 个节点"
+            L10n.tp(L10n.t("图案须连接 "), (MIN_PATTERN_NODES), "-", (MAX_PATTERN_NODES), L10n.t(" 个节点"))
         }
-        require(nodes.all { it in 0..8 }) { "图案节点编号须为 0-8" }
-        require(nodes.toSet().size == nodes.size) { "图案节点不可重复" }
+        require(nodes.all { it in 0..8 }) { L10n.t("图案节点编号须为 0-8") }
+        require(nodes.toSet().size == nodes.size) { L10n.t("图案节点不可重复") }
         val material = CharArray(DOMAIN_PATTERN.length + nodes.size)
         DOMAIN_PATTERN.toCharArray(material)
         nodes.forEachIndexed { index, node ->

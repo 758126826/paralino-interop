@@ -1,5 +1,7 @@
 package app.paralino.android.interop.masking
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import com.google.mlkit.vision.common.InputImage
 import com.google.mlkit.vision.text.TextRecognition
@@ -39,15 +41,15 @@ class MlKitOcrEngine : OcrEngine, Closeable {
 
     override suspend fun recognize(bitmap: Bitmap): List<OcrTextBlock> {
         if (closed) {
-            throw OcrUnavailableException("OCR 引擎已关闭")
+            throw OcrUnavailableException(L10n.t("OCR 引擎已关闭"))
         }
         if (bitmap.isRecycled || bitmap.width <= 0 || bitmap.height <= 0) {
-            throw OcrUnavailableException("OCR 输入帧无效")
+            throw OcrUnavailableException(L10n.t("OCR 输入帧无效"))
         }
         val image = try {
             InputImage.fromBitmap(bitmap, 0)
         } catch (e: Exception) {
-            throw OcrUnavailableException("OCR 输入构造失败", e)
+            throw OcrUnavailableException(L10n.t("OCR 输入构造失败"), e)
         }
         val result = suspendCancellableCoroutine { continuation ->
             recognizer.process(image)
@@ -57,7 +59,7 @@ class MlKitOcrEngine : OcrEngine, Closeable {
                 .addOnFailureListener { error ->
                     if (continuation.isActive) {
                         continuation.resumeWithException(
-                            OcrUnavailableException("ML Kit 识别失败", error),
+                            OcrUnavailableException(L10n.t("ML Kit 识别失败"), error),
                         )
                     }
                 }
@@ -84,7 +86,7 @@ class MlKitOcrEngine : OcrEngine, Closeable {
                 if (rect == null) {
                     if (looksSensitive(text)) {
                         throw OcrUnavailableException(
-                            "敏感文本无有效位置，按 fail-closed 整帧屏蔽",
+                            L10n.t("敏感文本无有效位置，按 fail-closed 整帧屏蔽"),
                         )
                     }
                     continue
@@ -112,8 +114,8 @@ class MlKitOcrEngine : OcrEngine, Closeable {
 
     private companion object {
         val SENSITIVE_KEYWORDS = listOf(
-            "验证码", "校验码", "动态码", "动态密码", "一次性密码",
-            "银行卡", "身份证", "密码", "手机号", "电话", "余额", "存款", "卡号", "账号",
+            L10n.t("验证码"), L10n.t("校验码"), L10n.t("动态码"), L10n.t("动态密码"), L10n.t("一次性密码"),
+            L10n.t("银行卡"), L10n.t("身份证"), L10n.t("密码"), L10n.t("手机号"), L10n.t("电话"), L10n.t("余额"), L10n.t("存款"), L10n.t("卡号"), L10n.t("账号"),
             "otp", "verification", "passcode", "password",
         )
     }

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.extras
 
+import app.paralino.android.utils.L10n
+
 import android.content.ClipData
 import android.content.ClipDescription
 import android.content.ClipboardManager
@@ -82,7 +84,7 @@ object ClipboardGuard {
     fun writeClipboardText(
         context: Context,
         text: String,
-        label: String = "My Love 互通",
+        label: String = L10n.t("My Love 互通"),
     ) {
         val manager = context.getSystemService(Context.CLIPBOARD_SERVICE)
             as? ClipboardManager ?: return

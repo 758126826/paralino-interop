@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -61,7 +63,7 @@ data class ActiveSharingItem(
  * 描述共用同一句，永不脱节。
  */
 internal fun sharingStatusBarActionText(isOutgoing: Boolean): String =
-    if (isOutgoing) "点击关闭共享" else "点击停止查看"
+    if (isOutgoing) L10n.t("点击关闭共享") else L10n.t("点击停止查看")
 
 /**
  * 单条共享指示（紧凑版）：图标 ACTIVE 色（更亮嫩粉+呼吸+角标）+
@@ -86,9 +88,9 @@ fun SharingStatusBar(
     onClick: (() -> Unit)? = null,
 ) {
     val caption = if (isOutgoing) {
-        "正在向${memberName}共享"
+        L10n.tp(L10n.t("正在向"), (memberName), L10n.t("共享"))
     } else {
-        "正在查看${memberName}的${feature.title}"
+        L10n.tp(L10n.t("正在查看"), (memberName), L10n.t("的"), (feature.title))
     }
     val actionText = sharingStatusBarActionText(isOutgoing)
     Column(
@@ -108,7 +110,7 @@ fun SharingStatusBar(
             )
             .semantics { contentDescription = "$caption，$actionText" }
             .clickable(
-                onClickLabel = if (isOutgoing) "关闭共享" else "停止查看",
+                onClickLabel = if (isOutgoing) L10n.t("关闭共享") else L10n.t("停止查看"),
                 onClick = onStop,
             )
             .padding(horizontal = 10.dp, vertical = 8.dp),
@@ -146,7 +148,7 @@ fun SharingStatusBar(
         )
         Text(
             text = formatInteropDuration(elapsedSeconds) +
-                if (maskedHint) " · 敏感内容已屏蔽" else "",
+                if (maskedHint) L10n.t(" · 敏感内容已屏蔽") else "",
             style = MaterialTheme.typography.caption.copy(
                 fontSize = 10.sp,
                 fontFamily = FontFamily.Monospace,
@@ -183,7 +185,7 @@ fun SharingStatusBarStack(
     }
 }
 
-@Preview(name = "共享状态条 · 浅色", showBackground = true)
+@Preview(name = L10n.t("共享状态条 · 浅色"), showBackground = true)
 @Composable
 private fun SharingStatusBarPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -191,8 +193,8 @@ private fun SharingStatusBarPreviewLight() {
             Column(modifier = Modifier.padding(20.dp)) {
                 SharingStatusBarStack(
                     items = listOf(
-                        ActiveSharingItem(InteropFeature.SCREEN_LIVE, "妈妈", isOutgoing = true, elapsedSeconds = 754, maskedHint = true),
-                        ActiveSharingItem(InteropFeature.LOCATION, "妈妈", isOutgoing = true, elapsedSeconds = 3725),
+                        ActiveSharingItem(InteropFeature.SCREEN_LIVE, L10n.t("妈妈"), isOutgoing = true, elapsedSeconds = 754, maskedHint = true),
+                        ActiveSharingItem(InteropFeature.LOCATION, L10n.t("妈妈"), isOutgoing = true, elapsedSeconds = 3725),
                     ),
                     onStop = {},
                 )
@@ -202,7 +204,7 @@ private fun SharingStatusBarPreviewLight() {
 }
 
 @Preview(
-    name = "共享状态条 · 深色",
+    name = L10n.t("共享状态条 · 深色"),
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
@@ -213,7 +215,7 @@ private fun SharingStatusBarPreviewDark() {
             Column(modifier = Modifier.padding(20.dp)) {
                 SharingStatusBar(
                     feature = InteropFeature.CAMERA_FRONT,
-                    memberName = "小明",
+                    memberName = L10n.t("小明"),
                     isOutgoing = true,
                     elapsedSeconds = 125,
                     onStop = {},

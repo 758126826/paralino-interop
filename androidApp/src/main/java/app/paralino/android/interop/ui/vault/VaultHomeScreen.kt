@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -169,7 +171,7 @@ fun VaultHomeScreen(
                     ) {
                         Icon(
                             painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                            contentDescription = "返回",
+                            contentDescription = L10n.t("返回"),
                             modifier = Modifier.size(22.dp),
                             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                         )
@@ -178,12 +180,12 @@ fun VaultHomeScreen(
                 }
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "保险库",
+                        text = L10n.t("保险库"),
                         style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                         maxLines = 1,
                     )
                     Text(
-                        text = "共 ${items.size} 项 · 加密保存在本机",
+                        text = L10n.tp(L10n.t("共 "), (items.size), L10n.t(" 项 · 加密保存在本机")),
                         style = MaterialTheme.typography.body2.copy(
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         ),
@@ -201,7 +203,7 @@ fun VaultHomeScreen(
                     ) {
                         Icon(
                             painter = CoreAppIcons.Settings.asPainterResource(),
-                            contentDescription = "保险库设置",
+                            contentDescription = L10n.t("保险库设置"),
                             modifier = Modifier.size(21.dp),
                             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                         )
@@ -235,7 +237,7 @@ fun VaultHomeScreen(
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "保存需对方事先同意：只有对方授权时明确同意保存的内容，才会进入保险库。",
+                    text = L10n.t("保存需对方事先同意：只有对方授权时明确同意保存的内容，才会进入保险库。"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.SemiBold,
@@ -253,7 +255,7 @@ fun VaultHomeScreen(
                 modifier = Modifier.fillMaxWidth(),
                 placeholder = {
                     Text(
-                        text = "搜索标题、对方名字或类型",
+                        text = L10n.t("搜索标题、对方名字或类型"),
                         style = MaterialTheme.typography.body2.copy(
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
                         ),
@@ -278,7 +280,7 @@ fun VaultHomeScreen(
                         ) {
                             Icon(
                                 painter = CoreAppIcons.Close.asPainterResource(),
-                                contentDescription = "清空搜索",
+                                contentDescription = L10n.t("清空搜索"),
                                 modifier = Modifier.size(17.dp),
                                 tint = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                             )
@@ -305,7 +307,7 @@ fun VaultHomeScreen(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 VaultFilterChip(
-                    label = "全部 ${chipBaseItems.size}",
+                    label = L10n.tp(L10n.t("全部 "), (chipBaseItems.size)),
                     selected = selectedType == null,
                     onClick = { onTypeSelect(null) },
                 )
@@ -334,7 +336,7 @@ fun VaultHomeScreen(
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                     )
                     VaultFilterChip(
-                        label = "全部成员",
+                        label = L10n.t("全部成员"),
                         selected = selectedPeerDeviceId == null,
                         onClick = { onPeerSelect(null) },
                     )
@@ -395,7 +397,7 @@ fun VaultHomeScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "${typeItems.size} 项 · " +
+                            text = L10n.tp((typeItems.size), L10n.t(" 项 · ")) +
                                 formatVaultBytes(typeItems.sumOf { it.sizeBytes }),
                             style = MaterialTheme.typography.caption.copy(
                                 color = MaterialTheme.colors.onSurface
@@ -409,16 +411,16 @@ fun VaultHomeScreen(
                         Text(
                             text = when (type) {
                                 VaultItemType.SCREEN_RECORD ->
-                                    "暂无 · 观看对方屏幕时点「录制」，停录后存到这里"
+                                    L10n.t("暂无 · 观看对方屏幕时点「录制」，停录后存到这里")
                                 VaultItemType.CAMERA_RECORD ->
-                                    "暂无 · 观看对方摄像头时点「录制」，停录后存到这里"
+                                    L10n.t("暂无 · 观看对方摄像头时点「录制」，停录后存到这里")
                                 VaultItemType.AUDIO_RECORD ->
-                                    "暂无 · 麦克风录音保存尚未接通"
+                                    L10n.t("暂无 · 麦克风录音保存尚未接通")
                                 VaultItemType.SCREENSHOT ->
-                                    "暂无 · 保存截屏后存到这里"
+                                    L10n.t("暂无 · 保存截屏后存到这里")
                                 VaultItemType.ALBUM_PHOTO ->
-                                    "暂无 · 保存相册照片后存到这里"
-                                else -> "暂无内容"
+                                    L10n.t("暂无 · 保存相册照片后存到这里")
+                                else -> L10n.t("暂无内容")
                             },
                             style = MaterialTheme.typography.body2.copy(
                                 color = MaterialTheme.colors.onSurface
@@ -461,7 +463,7 @@ fun VaultHomeScreen(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "${groupItems.size} 项",
+                            text = L10n.tp((groupItems.size), L10n.t(" 项")),
                             style = MaterialTheme.typography.caption.copy(
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.5f),
                             ),
@@ -520,7 +522,7 @@ private fun VaultCapacityCard(usedBytes: Long, maxTotalBytes: Long) {
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "已用容量",
+                    text = L10n.t("已用容量"),
                     style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
                 )
             }
@@ -566,9 +568,9 @@ private fun VaultCapacityCard(usedBytes: Long, maxTotalBytes: Long) {
                 Spacer(Modifier.width(6.dp))
                 Text(
                     text = if (fraction >= 0.9f) {
-                        "保险库快满了，新的保存可能会失败，请清理或调大上限"
+                        L10n.t("保险库快满了，新的保存可能会失败，请清理或调大上限")
                     } else {
-                        "保险库已用超过四分之三，可在设置里开启自动清理"
+                        L10n.t("保险库已用超过四分之三，可在设置里开启自动清理")
                     },
                     style = MaterialTheme.typography.caption.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.66f),
@@ -677,7 +679,7 @@ private fun VaultItemRow(
                     append(" · ")
                     append(formatVaultBytes(item.sizeBytes))
                     if (item.durationMs != null) {
-                        append(" · 时长 ")
+                        append(L10n.t(" · 时长 "))
                         append(formatVaultDurationMs(item.durationMs))
                     }
                 },
@@ -728,18 +730,18 @@ private fun VaultEmptyState(hasAnyItem: Boolean) {
         }
         Spacer(Modifier.height(20.dp))
         Text(
-            text = if (hasAnyItem) "没有符合条件的内容" else "保险库还是空的",
+            text = if (hasAnyItem) L10n.t("没有符合条件的内容") else L10n.t("保险库还是空的"),
             style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
             text = if (hasAnyItem) {
-                "换个关键词，或清除类型 / 成员筛选再看看。"
+                L10n.t("换个关键词，或清除类型 / 成员筛选再看看。")
             } else {
-                "保存需对方事先同意：互通时对方明确同意保存的内容" +
-                    "（位置、相册照片、截屏、录制、应用情况等）会加密保存在这里，" +
-                    "暂未同意保存的内容不会被保存。"
+                L10n.t("保存需对方事先同意：互通时对方明确同意保存的内容") +
+                    L10n.t("（位置、相册照片、截屏、录制、应用情况等）会加密保存在这里，") +
+                    L10n.t("暂未同意保存的内容不会被保存。")
             },
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -775,7 +777,7 @@ fun VaultLockedScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                    contentDescription = "返回",
+                    contentDescription = L10n.t("返回"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                 )
@@ -807,13 +809,13 @@ fun VaultLockedScreen(
             }
             Spacer(Modifier.height(24.dp))
             Text(
-                text = "保险库已锁定",
+                text = L10n.t("保险库已锁定"),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "这里保存的是对方同意保存的互通内容，解锁后才能查看。",
+                text = L10n.t("这里保存的是对方同意保存的互通内容，解锁后才能查看。"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     lineHeight = 20.sp,
@@ -822,7 +824,7 @@ fun VaultLockedScreen(
             )
             Spacer(Modifier.height(26.dp))
             InteropPrimaryButton(
-                text = "解锁查看",
+                text = L10n.t("解锁查看"),
                 onClick = { onUnlock?.invoke() },
                 enabled = onUnlock != null,
                 icon = CoreAppIcons.LockOpen.asPainterResource(),
@@ -832,7 +834,7 @@ fun VaultLockedScreen(
     }
 }
 
-@Preview(name = "保存库主页 · 浅色", showBackground = true, heightDp = 920)
+@Preview(name = L10n.t("保存库主页 · 浅色"), showBackground = true, heightDp = 920)
 @Composable
 private fun VaultHomePreviewLight() {
     val now = System.currentTimeMillis()
@@ -848,8 +850,8 @@ private fun VaultHomePreviewLight() {
                 selectedType = null,
                 onTypeSelect = {},
                 members = listOf(
-                    VaultMemberOption("device-mom", "妈妈"),
-                    VaultMemberOption("device-dad", "爸爸"),
+                    VaultMemberOption("device-mom", L10n.t("妈妈")),
+                    VaultMemberOption("device-dad", L10n.t("爸爸")),
                 ),
                 selectedPeerDeviceId = null,
                 onPeerSelect = {},
@@ -863,7 +865,7 @@ private fun VaultHomePreviewLight() {
 }
 
 @Preview(
-    name = "保存库主页 · 深色（空状态）",
+    name = L10n.t("保存库主页 · 深色（空状态）"),
     showBackground = true,
     heightDp = 920,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -891,7 +893,7 @@ private fun VaultHomePreviewDarkEmpty() {
     }
 }
 
-@Preview(name = "保存库锁屏 · 浅色", showBackground = true, heightDp = 760)
+@Preview(name = L10n.t("保存库锁屏 · 浅色"), showBackground = true, heightDp = 760)
 @Composable
 private fun VaultLockedPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -902,7 +904,7 @@ private fun VaultLockedPreviewLight() {
 }
 
 @Preview(
-    name = "保存库锁屏 · 深色",
+    name = L10n.t("保存库锁屏 · 深色"),
     showBackground = true,
     heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

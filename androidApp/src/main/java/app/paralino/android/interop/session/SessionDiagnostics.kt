@@ -1,5 +1,7 @@
 package app.paralino.android.interop.session
 
+import app.paralino.android.utils.L10n
+
 import kotlinx.serialization.Serializable
 
 /**
@@ -17,14 +19,14 @@ import kotlinx.serialization.Serializable
  * [DiagStage.FAILED] 并带 [DiagCode] 原因码，不再静默丢弃。
  */
 enum class DiagStage(val label: String) {
-    REQUESTED("已请求"),
-    CONSENTED("已同意"),
-    COLLECTING("对方采集"),
-    SENT("已发送"),
-    RECEIVED("已收到"),
-    DECRYPTED("已解密"),
-    DISPLAYED("已显示"),
-    FAILED("失败"),
+    REQUESTED(L10n.t("已请求")),
+    CONSENTED(L10n.t("已同意")),
+    COLLECTING(L10n.t("对方采集")),
+    SENT(L10n.t("已发送")),
+    RECEIVED(L10n.t("已收到")),
+    DECRYPTED(L10n.t("已解密")),
+    DISPLAYED(L10n.t("已显示")),
+    FAILED(L10n.t("失败")),
 }
 
 /** 失败/卡住原因码：界面原样展示，反馈时报这个码即可定位。 */
@@ -95,7 +97,7 @@ data class SessionDiagnostics(
 ) {
     /** 界面一行展示：「诊断：已同意 · 对方采集中…」失败时带原因码。 */
     fun displayText(): String {
-        val base = "诊断：${stage.label}"
+        val base = L10n.tp(L10n.t("诊断："), (stage.label))
         val withCode = if (code.isBlank()) base else "$base（$code）"
         return if (detail.isBlank()) withCode else "$withCode · $detail"
     }
@@ -138,8 +140,8 @@ data class PeerLocationData(
         ((nowMs - capturedAtMs) / 1000).coerceAtLeast(0)
 
     fun summaryText(nowMs: Long = System.currentTimeMillis()): String {
-        val accuracy = accuracyMeters?.let { "，精度约 %.0f 米".format(it) } ?: ""
-        return "纬度 %.6f，经度 %.6f（%d 秒前%s）".format(
+        val accuracy = accuracyMeters?.let { L10n.t("，精度约 %.0f 米").format(it) } ?: ""
+        return L10n.t("纬度 %.6f，经度 %.6f（%d 秒前%s）").format(
             lat, lng, ageSeconds(nowMs), accuracy,
         )
     }

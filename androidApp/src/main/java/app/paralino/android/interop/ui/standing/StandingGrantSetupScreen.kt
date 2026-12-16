@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -111,16 +113,16 @@ internal fun StandingGrantForm(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (isEdit) "修改常设授权" else "常设授权",
+                    text = if (isEdit) L10n.t("修改常设授权") else L10n.t("常设授权"),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
                     text = if (isEdit) {
-                        "改完保存即生效，对方设备会收到新版本"
+                        L10n.t("改完保存即生效，对方设备会收到新版本")
                     } else {
-                        "配对完成 · 要不要给这台设备开通常设授权"
+                        L10n.t("配对完成 · 要不要给这台设备开通常设授权")
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -169,8 +171,8 @@ internal fun StandingGrantForm(
 
         if (isEdit && state.version != null) {
             StandingBanner(
-                text = "当前授权版本 v${state.version}，保存后递增为 v${state.version + 1}；" +
-                    "旧版本随即失效，对方只能按新设置自动执行。",
+                text = L10n.tp(L10n.t("当前授权版本 v"), (state.version), L10n.t("，保存后递增为 v"), (state.version + 1), "；") +
+                    L10n.t("旧版本随即失效，对方只能按新设置自动执行。"),
                 kind = StandingBannerKind.INFO,
             )
             Spacer(Modifier.height(14.dp))
@@ -183,9 +185,9 @@ internal fun StandingGrantForm(
         // 十二功能逐项开关
         StandingSectionCard(
             icon = CoreAppIcons.ShieldLock.asPainterResource(),
-            title = "允许自动执行的功能",
-            subtitle = "打开的项，之后对方请求时不再弹我方确认窗，直接执行并发通知；" +
-                "没打开的项仍逐次弹确认窗，由你当场决定。",
+            title = L10n.t("允许自动执行的功能"),
+            subtitle = L10n.t("打开的项，之后对方请求时不再弹我方确认窗，直接执行并发通知；") +
+                L10n.t("没打开的项仍逐次弹确认窗，由你当场决定。"),
         ) {
             state.orderedItems.forEachIndexed { index, item ->
                 if (index > 0) {
@@ -208,19 +210,19 @@ internal fun StandingGrantForm(
         // 保存开关：独立决定，默认关
         StandingSectionCard(
             icon = CoreAppIcons.Save.asPainterResource(),
-            title = "允许对方保存",
-            subtitle = "与上面的查看开关是两个独立决定，默认关。",
+            title = L10n.t("允许对方保存"),
+            subtitle = L10n.t("与上面的查看开关是两个独立决定，默认关。"),
         ) {
             StandingSwitchRow(
                 icon = CoreAppIcons.DownloadArrow.asPainterResource(),
-                title = "允许保存到对方手机",
+                title = L10n.t("允许保存到对方手机"),
                 subtitle = if (state.saveAllowed) {
-                    "已允许：对方可将自动执行的内容保存到其手机中随时查看，" +
-                        "保存、查看、删除、导出都会留下双方可见的记录。" +
-                        "截屏完整显示；验证码等敏感内容在源头已屏蔽，" +
-                        "保存下来的也是屏蔽后的画面。"
+                    L10n.t("已允许：对方可将自动执行的内容保存到其手机中随时查看，") +
+                        L10n.t("保存、查看、删除、导出都会留下双方可见的记录。") +
+                        L10n.t("截屏完整显示；验证码等敏感内容在源头已屏蔽，") +
+                        L10n.t("保存下来的也是屏蔽后的画面。")
                 } else {
-                    "不允许：对方只能查看，不能把内容保存到其手机中随时查看"
+                    L10n.t("不允许：对方只能查看，不能把内容保存到其手机中随时查看")
                 },
                 checked = state.saveAllowed,
                 onCheckedChange = callbacks::onSaveAllowedChange,
@@ -232,7 +234,7 @@ internal fun StandingGrantForm(
         // 有效期三档
         StandingSectionCard(
             icon = CoreAppIcons.AccessTime.asPainterResource(),
-            title = "有效期",
+            title = L10n.t("有效期"),
             subtitle = state.validity.description,
         ) {
             Row(
@@ -255,13 +257,13 @@ internal fun StandingGrantForm(
         // 时间段（可选）
         StandingSectionCard(
             icon = CoreAppIcons.NotificationsActive.asPainterResource(),
-            title = "每天的时间段",
-            subtitle = "可选，不选默认全天、照样能开通。选了则只在时间段内" +
-                "自动执行；时间段外回到逐次确认窗，由你当场决定。",
+            title = L10n.t("每天的时间段"),
+            subtitle = L10n.t("可选，不选默认全天、照样能开通。选了则只在时间段内") +
+                L10n.t("自动执行；时间段外回到逐次确认窗，由你当场决定。"),
         ) {
             StandingSwitchRow(
                 icon = CoreAppIcons.AccessTime.asPainterResource(),
-                title = "限定时间段",
+                title = L10n.t("限定时间段"),
                 subtitle = state.timeWindow.label,
                 checked = state.timeWindow.enabled,
                 onCheckedChange = callbacks::onTimeWindowEnabledChange,
@@ -275,7 +277,7 @@ internal fun StandingGrantForm(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     StandingTimePickBox(
-                        label = "开始",
+                        label = L10n.t("开始"),
                         timeText = formatMinuteOfDay(state.timeWindow.startMinuteOfDay),
                         enabled = !state.isSaving,
                         onClick = callbacks::onPickStartTime,
@@ -288,7 +290,7 @@ internal fun StandingGrantForm(
                         ),
                     )
                     StandingTimePickBox(
-                        label = if (state.timeWindow.isOvernight) "次日结束" else "结束",
+                        label = if (state.timeWindow.isOvernight) L10n.t("次日结束") else L10n.t("结束"),
                         timeText = formatMinuteOfDay(state.timeWindow.endMinuteOfDay),
                         enabled = !state.isSaving,
                         onClick = callbacks::onPickEndTime,
@@ -298,13 +300,13 @@ internal fun StandingGrantForm(
                 if (!state.timeWindow.isValid) {
                     Spacer(Modifier.height(12.dp))
                     StandingBanner(
-                        text = "开始和结束不能是同一时刻，请重新选择。",
+                        text = L10n.t("开始和结束不能是同一时刻，请重新选择。"),
                         kind = StandingBannerKind.WARNING,
                     )
                 } else if (state.timeWindow.isOvernight) {
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "结束早于开始，按跨夜计算（如 22:00 到次日 07:00）。",
+                        text = L10n.t("结束早于开始，按跨夜计算（如 22:00 到次日 07:00）。"),
                         style = MaterialTheme.typography.body2.copy(
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -331,9 +333,9 @@ internal fun StandingGrantForm(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "随时可撤销：之后在「设置 → 常设授权管理」里一键撤销，立即生效。" +
-                    "常设授权只免我方确认窗，免不了系统弹窗——屏幕共享 / 截屏每次系统弹窗必弹" +
-                    "（安卓规则，无法免除）；摄像头 / 麦克风 / 相册 / 定位 / 使用情况首次授权后不再弹。",
+                text = L10n.t("随时可撤销：之后在「设置 → 常设授权管理」里一键撤销，立即生效。") +
+                    L10n.t("常设授权只免我方确认窗，免不了系统弹窗——屏幕共享 / 截屏每次系统弹窗必弹") +
+                    L10n.t("（安卓规则，无法免除）；摄像头 / 麦克风 / 相册 / 定位 / 使用情况首次授权后不再弹。"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                     lineHeight = 20.sp,
@@ -344,8 +346,8 @@ internal fun StandingGrantForm(
 
         if (state.timeWindow.enabled && !state.timeWindow.isValid) {
             Text(
-                text = "时间段开始和结束不能是同一时刻：改一下时间，" +
-                    "或关掉「限定时间段」按全天开通。",
+                text = L10n.t("时间段开始和结束不能是同一时刻：改一下时间，") +
+                    L10n.t("或关掉「限定时间段」按全天开通。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -357,10 +359,10 @@ internal fun StandingGrantForm(
         if (state.enabledCount == 0) {
             Text(
                 text = if (isEdit) {
-                    "已全部关闭：点「保存修改」即撤销长期授权，" +
-                        "以后每次请求都逐次确认。"
+                    L10n.t("已全部关闭：点「保存修改」即撤销长期授权，") +
+                        L10n.t("以后每次请求都逐次确认。")
                 } else {
-                    "已全部关闭：一项都不想开，就点「暂不设置，跳过」。"
+                    L10n.t("已全部关闭：一项都不想开，就点「暂不设置，跳过」。")
                 },
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
@@ -375,7 +377,7 @@ internal fun StandingGrantForm(
         Row(modifier = Modifier.fillMaxWidth()) {
             if (!isEdit) {
                 InteropSecondaryButton(
-                    text = "暂不设置，跳过",
+                    text = L10n.t("暂不设置，跳过"),
                     onClick = callbacks::onSkip,
                     enabled = !state.isSaving,
                     modifier = Modifier.weight(1f),
@@ -399,7 +401,7 @@ internal fun StandingGrantForm(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "保存中…",
+                            text = L10n.t("保存中…"),
                             style = MaterialTheme.typography.button.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
@@ -410,9 +412,9 @@ internal fun StandingGrantForm(
             } else {
                 InteropPrimaryButton(
                     text = if (isEdit) {
-                        "保存修改"
+                        L10n.t("保存修改")
                     } else {
-                        "开通常设授权（${state.enabledCount} 项）"
+                        L10n.tp(L10n.t("开通常设授权（"), (state.enabledCount), L10n.t(" 项）"))
                     },
                     onClick = callbacks::onConfirm,
                     // 不用 disabled 静默吞点击：没开项/时间段不对时
@@ -426,9 +428,9 @@ internal fun StandingGrantForm(
         Spacer(Modifier.height(10.dp))
         Text(
             text = if (isEdit) {
-                "保存即递增授权版本并同步给对方设备，旧设置随即失效"
+                L10n.t("保存即递增授权版本并同步给对方设备，旧设置随即失效")
             } else {
-                "跳过不会影响配对，之后仍可在设置里随时开通；不开通时每次都逐次确认"
+                L10n.t("跳过不会影响配对，之后仍可在设置里随时开通；不开通时每次都逐次确认")
             },
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -453,7 +455,7 @@ internal fun StandingIronLawCard(peerName: String, modifier: Modifier = Modifier
             .padding(18.dp),
     ) {
         Text(
-            text = "一次同意、长期有效、随时可撤销",
+            text = L10n.t("一次同意、长期有效、随时可撤销"),
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
                 color = interopAccentContent(),
@@ -461,20 +463,20 @@ internal fun StandingIronLawCard(peerName: String, modifier: Modifier = Modifier
         )
         Spacer(Modifier.height(10.dp))
         StandingBullet(
-            "开通后，对方请求已打开的功能时，不再弹我方确认窗，直接执行；" +
-                "你随时可以在设置里修改或一键撤销，立即生效。",
+            L10n.t("开通后，对方请求已打开的功能时，不再弹我方确认窗，直接执行；") +
+                L10n.t("你随时可以在设置里修改或一键撤销，立即生效。"),
         )
         Spacer(Modifier.height(8.dp))
         StandingBullet(
-            "系统硬弹窗无法免除：屏幕共享 / 截屏每次系统弹窗必弹（安卓规则），" +
-                "需你在系统弹窗里点确认；摄像头 / 麦克风 / 相册 / 定位 / 使用情况" +
-                "首次授权后不再弹。常设授权只免我方确认窗。",
+            L10n.t("系统硬弹窗无法免除：屏幕共享 / 截屏每次系统弹窗必弹（安卓规则），") +
+                L10n.t("需你在系统弹窗里点确认；摄像头 / 麦克风 / 相册 / 定位 / 使用情况") +
+                L10n.t("首次授权后不再弹。常设授权只免我方确认窗。"),
         )
         Spacer(Modifier.height(8.dp))
         StandingBullet(
-            "自动执行时你的手机会发通知，如「" +
+            L10n.t("自动执行时你的手机会发通知，如「") +
                 StandingAutoExecNotificationCopy.title(peerName, InteropFeature.SCREEN_LIVE) +
-                "」，点「停止」可立即结束本次查看，不会静默执行。",
+                L10n.t("」，点「停止」可立即结束本次查看，不会静默执行。"),
         )
     }
 }
@@ -596,7 +598,7 @@ internal val previewStandingFormCallbacks = object : StandingGrantFormCallbacks 
 }
 
 internal fun previewStandingFormState(): StandingGrantFormState = StandingGrantFormState(
-    deviceName = "妈妈的手机",
+    deviceName = L10n.t("妈妈的手机"),
     items = defaultStandingFeatureItems().map {
         it.copy(
             enabled = it.feature in listOf(
@@ -611,7 +613,7 @@ internal fun previewStandingFormState(): StandingGrantFormState = StandingGrantF
     timeWindow = StandingTimeWindow(enabled = true, startMinuteOfDay = 8 * 60, endMinuteOfDay = 22 * 60),
 )
 
-@Preview(name = "常设授权设置 · 浅色", showBackground = true, heightDp = 1600)
+@Preview(name = L10n.t("常设授权设置 · 浅色"), showBackground = true, heightDp = 1600)
 @Composable
 private fun StandingSetupPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -625,7 +627,7 @@ private fun StandingSetupPreviewLight() {
 }
 
 @Preview(
-    name = "常设授权设置 · 深色",
+    name = L10n.t("常设授权设置 · 深色"),
     showBackground = true,
     heightDp = 1600,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

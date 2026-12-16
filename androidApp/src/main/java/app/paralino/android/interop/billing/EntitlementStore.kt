@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
@@ -181,12 +183,12 @@ sealed interface EntitlementTokenResult {
     data class Invalid(val reason: Reason) : EntitlementTokenResult
 
     enum class Reason(val label: String) {
-        MALFORMED("令牌格式错误"),
-        NON_CANONICAL("令牌内容不规范"),
-        BAD_SIGNATURE("令牌签名无效"),
-        WRONG_ACCOUNT("令牌不属于当前账号"),
-        WRONG_DEVICE("令牌不属于当前设备"),
-        UNKNOWN_PRODUCT("令牌商品未知"),
+        MALFORMED(L10n.t("令牌格式错误")),
+        NON_CANONICAL(L10n.t("令牌内容不规范")),
+        BAD_SIGNATURE(L10n.t("令牌签名无效")),
+        WRONG_ACCOUNT(L10n.t("令牌不属于当前账号")),
+        WRONG_DEVICE(L10n.t("令牌不属于当前设备")),
+        UNKNOWN_PRODUCT(L10n.t("令牌商品未知")),
     }
 }
 
@@ -515,7 +517,7 @@ class EntitlementStore(
             .putString(KEY_TOKEN, encryptToBase64(token.trim().toByteArray(Charsets.UTF_8)))
             .putString(KEY_META, encryptToBase64(json.encodeToString(meta).toByteArray(Charsets.UTF_8)))
             .commit()
-        check(committed) { "权益令牌保存失败（本地存储写入失败）" }
+        check(committed) { L10n.t("权益令牌保存失败（本地存储写入失败）") }
         return result
     }
 
@@ -529,13 +531,13 @@ class EntitlementStore(
         val encryptedToken = prefs.getString(KEY_TOKEN, null)
             ?: return EntitlementLoadResult.None
         val token = decryptFromBase64(encryptedToken)?.toString(Charsets.UTF_8)
-            ?: return EntitlementLoadResult.Tampered("权益数据损坏或被篡改")
+            ?: return EntitlementLoadResult.Tampered(L10n.t("权益数据损坏或被篡改"))
         val meta = loadMeta()
         if (meta != null && meta.tokenHash.isNotEmpty() && meta.tokenHash != tokenHash(token)) {
-            return EntitlementLoadResult.Tampered("权益数据校验不符")
+            return EntitlementLoadResult.Tampered(L10n.t("权益数据校验不符"))
         }
         val publicKey = pinnedPublicKey()
-            ?: return EntitlementLoadResult.Tampered("缺少验签公钥，请联网恢复购买")
+            ?: return EntitlementLoadResult.Tampered(L10n.t("缺少验签公钥，请联网恢复购买"))
         val source = meta?.source?.let { name ->
             EntitlementSource.entries.firstOrNull { it.name == name }
         } ?: EntitlementSource.UNKNOWN
@@ -549,7 +551,7 @@ class EntitlementStore(
             )
         ) {
             is EntitlementTokenResult.Invalid ->
-                EntitlementLoadResult.Tampered("权益令牌无效（${result.reason.label}）")
+                EntitlementLoadResult.Tampered(L10n.tp(L10n.t("权益令牌无效（"), (result.reason.label), "）"))
             is EntitlementTokenResult.Valid -> {
                 val now = nowProvider()
                 val lastCheck = meta?.lastServerCheckAt

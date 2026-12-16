@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 import android.content.Context
 import android.content.ContextWrapper
@@ -118,13 +120,13 @@ fun VaultHostScreen(
                 }
                 override fun onBiometricClick() {
                     val activity = context.findActivity() ?: run {
-                        unlockError = "无法拉起人脸/指纹验证，请用密码或手势"
+                        unlockError = L10n.t("无法拉起人脸/指纹验证，请用密码或手势")
                         return
                     }
                     lockManager.authenticateWithBiometric(
                         activity = activity,
-                        title = "解锁保险库",
-                        subtitle = "验证后查看保存的内容",
+                        title = L10n.t("解锁保险库"),
+                        subtitle = L10n.t("验证后查看保存的内容"),
                     ) { result -> handleAuth(result) { unlocked = true } }
                 }
                 private fun handleAuth(result: AuthResult, onOk: () -> Unit) {
@@ -132,14 +134,14 @@ fun VaultHostScreen(
                         is AuthResult.Success -> { unlockError = null; onOk() }
                         is AuthResult.Failed -> {
                             failedAttempts += 1
-                            unlockError = "不对，还可试 ${result.attemptsLeft} 次"
+                            unlockError = L10n.tp(L10n.t("不对，还可试 "), (result.attemptsLeft), L10n.t(" 次"))
                         }
                         is AuthResult.LockedOut -> {
                             failedAttempts += 1
-                            unlockError = "尝试过多，请稍后再试"
+                            unlockError = L10n.t("尝试过多，请稍后再试")
                         }
                         is AuthResult.Error -> unlockError = result.message
-                        is AuthResult.NotConfigured -> unlockError = "应用锁未配置解锁方式"
+                        is AuthResult.NotConfigured -> unlockError = L10n.t("应用锁未配置解锁方式")
                     }
                 }
             },
@@ -165,7 +167,7 @@ fun VaultHostScreen(
         runCatching {
             items = repository.list()
             usedBytes = repository.totalSizeBytes()
-        }.onFailure { loadError = "保险库读取失败：${it.message}" }
+        }.onFailure { loadError = L10n.tp(L10n.t("保险库读取失败："), (it.message)) }
     }
 
     val currentDetail = detail
@@ -206,14 +208,14 @@ fun VaultHostScreen(
                 }
                 playbackFile = runCatching {
                     val bytes = repository.readDecrypted(currentDetail.id)
-                        ?: error("条目内容为空")
+                        ?: error(L10n.t("条目内容为空"))
                     val dir = File(context.cacheDir, "vault-play")
                         .apply { mkdirs() }
                     File(dir, "${currentDetail.id}.$ext").apply {
                         writeBytes(bytes)
                     }
                 }.onFailure {
-                    loadError = "录制内容读取失败：${it.message}"
+                    loadError = L10n.tp(L10n.t("录制内容读取失败："), (it.message))
                 }.getOrNull()
                 playbackState = playbackState.copy(isBuffering = false)
             }
@@ -262,7 +264,7 @@ fun VaultHostScreen(
                     runCatching { repository.delete(currentDetail.id) }
                     detail = null
                     reloadTick += 1
-                    Toast.makeText(context, "已删除", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, L10n.t("已删除"), Toast.LENGTH_SHORT).show()
                 }
             },
             onExport = {
@@ -292,9 +294,9 @@ fun VaultHostScreen(
                             putExtra(Intent.EXTRA_STREAM, uri)
                             addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         }
-                        context.startActivity(Intent.createChooser(intent, "导出保险库内容"))
+                        context.startActivity(Intent.createChooser(intent, L10n.t("导出保险库内容")))
                     }.onFailure {
-                        Toast.makeText(context, "导出失败：${it.message}", Toast.LENGTH_LONG).show()
+                        Toast.makeText(context, L10n.tp(L10n.t("导出失败："), (it.message)), Toast.LENGTH_LONG).show()
                     }
                 }
             },
@@ -306,7 +308,7 @@ fun VaultHostScreen(
                     val file = playbackFile
                     if (file == null) {
                         Toast.makeText(
-                            context, "录制内容还没准备好", Toast.LENGTH_SHORT,
+                            context, L10n.t("录制内容还没准备好"), Toast.LENGTH_SHORT,
                         ).show()
                     } else if (currentDetail.type ==
                         VaultItemType.AUDIO_RECORD
@@ -374,7 +376,7 @@ fun VaultHostScreen(
                             contentScale = ContentScale.FillWidth,
                         )
                     } else {
-                        Text("图片解码失败")
+                        Text(L10n.t("图片解码失败"))
                     }
                 }
                 }

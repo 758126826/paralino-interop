@@ -1,5 +1,7 @@
 package app.paralino.android.interop.wake
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -122,8 +124,8 @@ class WakeNotificationPresenter(
             // 通用文案：不写谁、不写什么范围、不写理由（见类注释）。
             // 第五阶段紧凑化只缩短文案、去时间显示；唤醒确认不是常驻提示，
             // 保留 IMPORTANCE_HIGH/heads-up/全屏意图与醒目确认操作，不弱化。
-            .setContentTitle("互通请求 · 待确认")
-            .setContentText("点开确认或拒绝")
+            .setContentTitle(L10n.t("互通请求 · 待确认"))
+            .setContentText(L10n.t("点开确认或拒绝"))
             .setShowWhen(false)
             .setPriority(NotificationCompat.PRIORITY_HIGH)
             .setCategory(NotificationCompat.CATEGORY_MESSAGE)
@@ -139,10 +141,10 @@ class WakeNotificationPresenter(
                 }
             }
             // 「查看并确认」打开确认界面（不是同意本身）；「拒绝」直接回执拒绝。
-            .addAction(0, "查看并确认", consentIntent)
+            .addAction(0, L10n.t("查看并确认"), consentIntent)
             .addAction(
                 0,
-                "拒绝",
+                L10n.t("拒绝"),
                 actionPendingIntent(command.commandId, ACTION_REJECT),
             )
             .setDeleteIntent(actionPendingIntent(command.commandId, ACTION_TIMEOUT))
@@ -186,10 +188,10 @@ class WakeNotificationPresenter(
         if (manager.getNotificationChannel(CHANNEL_ID) != null) return
         val channel = NotificationChannel(
             CHANNEL_ID,
-            "互通请求确认",
+            L10n.t("互通请求确认"),
             NotificationManager.IMPORTANCE_HIGH,
         ).apply {
-            description = "对方发起互通会话时弹出确认；同意前不会开始任何共享"
+            description = L10n.t("对方发起互通会话时弹出确认；同意前不会开始任何共享")
             lockscreenVisibility = android.app.Notification.VISIBILITY_PRIVATE
             setShowBadge(false)
         }

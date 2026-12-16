@@ -1,5 +1,7 @@
 package app.paralino.core.ui.settings
 
+import androidx.compose.ui.text.intl.Locale
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -160,12 +162,17 @@ fun SettingsScreenCore(
             name = stringResource(MR.strings.setting_title_share),
             icon = CoreAppIcons.Share.asPainterResource(),
             // 界面明示下载链接，分享文案含同一链接（任务 H）。
-            description = "下载链接（分享文案含此链接）：" + MY_LOVE_DOWNLOAD_URL
+            description = (if (Locale.current.language == "zh") "下载链接（分享文案含此链接）：" else "Download link (included in share text): ") + MY_LOVE_DOWNLOAD_URL
         ) {
             onShareApp(
                 myLoveShareText(
-                    "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
-                        "联系微信 " + BackendResourceIDs.supportContact + "。"
+                    if (Locale.current.language == "zh") {
+                        "邀请你一起用 My Love（双方同意后才能互看位置、屏幕与摄像头）。" +
+                            "联系微信 " + BackendResourceIDs.supportContact + "。"
+                    } else {
+                        "Join me on My Love (location, screen and camera are shared only with mutual consent). " +
+                            "WeChat: " + BackendResourceIDs.supportContact + "."
+                    }
                 )
             )
         }

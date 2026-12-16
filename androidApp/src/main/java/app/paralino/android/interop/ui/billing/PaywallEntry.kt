@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.billing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
@@ -152,9 +154,9 @@ fun PaywallEntryCard(
             .heightIn(min = 48.dp)
             .semantics {
                 contentDescription = if (unlocked) {
-                    "完整功能已开通，点这里查看开通状态"
+                    L10n.t("完整功能已开通，点这里查看开通状态")
                 } else {
-                    "完整功能 ¥50，点这里了解并开通"
+                    L10n.t("完整功能 ¥50，点这里了解并开通")
                 }
             }
             .clip(RoundedCornerShape(12.dp))
@@ -177,7 +179,7 @@ fun PaywallEntryCard(
         Spacer(Modifier.width(8.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = if (unlocked) "完整功能已开通 · 点此查看" else "完整功能 ¥50 · 点此了解",
+                text = if (unlocked) L10n.t("完整功能已开通 · 点此查看") else L10n.t("完整功能 ¥50 · 点此了解"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
                     fontWeight = FontWeight.SemiBold,
@@ -292,7 +294,7 @@ fun PaywallRoute(
             )
             is ClaimStatusResult.Rejected -> state.copy(
                 claimState = ClaimUiState.Rejected(
-                    result.record.rejectReason ?: "提交未通过，请核对交易单号后重新提交",
+                    result.record.rejectReason ?: L10n.t("提交未通过，请核对交易单号后重新提交"),
                 ),
             )
             is ClaimStatusResult.Failed ->
@@ -360,8 +362,8 @@ fun PaywallRoute(
             entitlement.status == EntitlementStatus.REVOKED ->
                 state.copy(
                     entitlement = PaywallEntitlement.Revoked(
-                        "权益已被撤销（如退款或虚假交易单号查实封禁），付费功能已停用。" +
-                            "如有疑问请联系 JL39023 核对，不要重复付款。",
+                        L10n.t("权益已被撤销（如退款或虚假交易单号查实封禁），付费功能已停用。") +
+                            L10n.t("如有疑问请联系 JL39023 核对，不要重复付款。"),
                     ),
                 )
             entitlement.isExpiredAt(System.currentTimeMillis()) ->
@@ -388,7 +390,7 @@ fun PaywallRoute(
                 // 官方商户支付未开通（无营业执照）：不假装能付，引导收款码+单号。
                 state = state.copy(
                     orderState = PaywallOrderState.Failed(
-                        "微信/支付宝官方支付暂未开通。请扫本页收款码付款后提交交易单号自动开通，或用激活码兑换。",
+                        L10n.t("微信/支付宝官方支付暂未开通。请扫本页收款码付款后提交交易单号自动开通，或用激活码兑换。"),
                         canRetry = false,
                     ),
                 )
@@ -416,7 +418,7 @@ fun PaywallRoute(
                 if (account.isNullOrBlank()) {
                     state = state.copy(
                         codeState = ActivationCodeState.Failed(
-                            "请先登录账号再兑换激活码；已付款可改用交易单号提交开通。",
+                            L10n.t("请先登录账号再兑换激活码；已付款可改用交易单号提交开通。"),
                         ),
                     )
                     return
@@ -437,7 +439,7 @@ fun PaywallRoute(
                                     ActivationCodeState.AlreadyRedeemed
                                 RedeemFailureKind.RATE_LIMITED ->
                                     ActivationCodeState.RateLimited(
-                                        "${((result.retryAfterMs ?: 0) + 999) / 1000} 秒后",
+                                        L10n.tp((((result.retryAfterMs ?: 0) + 999) / 1000), L10n.t(" 秒后")),
                                     )
                                 else -> ActivationCodeState.Failed(result.message)
                             },
@@ -506,8 +508,8 @@ fun PaywallRoute(
                     if (fresh == null) {
                         state = state.copy(
                             claimState = ClaimUiState.Failed(
-                                "邀请减免刷新失败，交易单号未提交；" +
-                                    "请检查网络后重试，勿重复付款。",
+                                L10n.t("邀请减免刷新失败，交易单号未提交；") +
+                                    L10n.t("请检查网络后重试，勿重复付款。"),
                             ),
                         )
                         return@launch
@@ -518,13 +520,13 @@ fun PaywallRoute(
                         state = state.copy(
                             claimState = ClaimUiState.Failed(
                                 if (freshPayableFen == 0L) {
-                                    "邀请人数已达标，应付已变为 ¥0，交易单号未提交；" +
-                                        "请点「免费开通」，不用付款。"
+                                    L10n.t("邀请人数已达标，应付已变为 ¥0，交易单号未提交；") +
+                                        L10n.t("请点「免费开通」，不用付款。")
                                 } else {
-                                    "邀请减免已更新：应付从 ${formatFenText(shownPayableFen)} " +
-                                        "变为 ${formatFenText(freshPayableFen)}，交易单号未提交。" +
-                                        "请确认你的付款金额等于最新应付再提交；" +
-                                        "已按旧金额付款的联系 JL39023 核对，勿重复付款。"
+                                    L10n.tp(L10n.t("邀请减免已更新：应付从 "), (formatFenText(shownPayableFen)), " ") +
+                                        L10n.tp(L10n.t("变为 "), (formatFenText(freshPayableFen)), L10n.t("，交易单号未提交。")) +
+                                        L10n.t("请确认你的付款金额等于最新应付再提交；") +
+                                        L10n.t("已按旧金额付款的联系 JL39023 核对，勿重复付款。")
                                 },
                             ),
                         )
@@ -557,7 +559,7 @@ fun PaywallRoute(
                                 result.record.status == ClaimStatus.REJECTED -> state.copy(
                                     claimState = ClaimUiState.Rejected(
                                         result.record.rejectReason
-                                            ?: "提交未通过，请核对交易单号后重新提交",
+                                            ?: L10n.t("提交未通过，请核对交易单号后重新提交"),
                                     ),
                                 )
                                 else -> state.copy(
@@ -583,7 +585,7 @@ fun PaywallRoute(
                     } else {
                         state = state.copy(
                             claimState = ClaimUiState.Failed(
-                                "本机没有待确认的提交记录；如已付款，请重新提交交易单号或联系 JL39023。",
+                                L10n.t("本机没有待确认的提交记录；如已付款，请重新提交交易单号或联系 JL39023。"),
                             ),
                         )
                     }
@@ -593,12 +595,12 @@ fun PaywallRoute(
             override fun onOpenPurchaseLink(link: PurchaseLink) {
                 val url = state.config.urlOf(link)
                 if (url.isNullOrBlank()) {
-                    Toast.makeText(context, "该购买渠道还没上架", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, L10n.t("该购买渠道还没上架"), Toast.LENGTH_SHORT).show()
                 } else {
                     runCatching {
                         context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
                     }.onFailure {
-                        Toast.makeText(context, "打不开链接，请稍后重试", Toast.LENGTH_SHORT).show()
+                        Toast.makeText(context, L10n.t("打不开链接，请稍后重试"), Toast.LENGTH_SHORT).show()
                     }
                 }
             }
@@ -610,7 +612,7 @@ fun PaywallRoute(
                 }
                 if (!value.isNullOrBlank()) {
                     clipboard.setText(AnnotatedString(value))
-                    Toast.makeText(context, "已复制${kind.label}：$value", Toast.LENGTH_SHORT).show()
+                    Toast.makeText(context, L10n.tp(L10n.t("已复制"), (kind.label), "：", (value)), Toast.LENGTH_SHORT).show()
                 }
             }
 
@@ -618,7 +620,7 @@ fun PaywallRoute(
                 val account = accountId
                 if (account.isNullOrBlank()) {
                     state = state.copy(
-                        restoreMessage = "请先登录账号再恢复权益；本机已开通的权益不受影响。",
+                        restoreMessage = L10n.t("请先登录账号再恢复权益；本机已开通的权益不受影响。"),
                     )
                     return
                 }
@@ -629,18 +631,18 @@ fun PaywallRoute(
                             onUnlockedChanged(true)
                             ownedState(result.entitlement).copy(
                                 isRestoring = false,
-                                restoreMessage = "已恢复开通，完整功能可正常使用。",
+                                restoreMessage = L10n.t("已恢复开通，完整功能可正常使用。"),
                             )
                         }
                         RestoreResult.NotPurchased -> state.copy(
                             isRestoring = false,
-                            restoreMessage = "这个账号下没查到已开通记录；如已付款，请提交交易单号或联系 JL39023。",
+                            restoreMessage = L10n.t("这个账号下没查到已开通记录；如已付款，请提交交易单号或联系 JL39023。"),
                         )
                         RestoreResult.Revoked -> state.copy(
                             isRestoring = false,
                             entitlement = PaywallEntitlement.Revoked(
-                                "权益已被撤销（如退款或虚假交易单号查实封禁），付费功能已停用。" +
-                                    "如有疑问请联系 JL39023 核对，不要重复付款。",
+                                L10n.t("权益已被撤销（如退款或虚假交易单号查实封禁），付费功能已停用。") +
+                                    L10n.t("如有疑问请联系 JL39023 核对，不要重复付款。"),
                             ),
                         )
                         is RestoreResult.Failed -> state.copy(
@@ -652,16 +654,16 @@ fun PaywallRoute(
             }
 
             override fun onOpenTerms() {
-                legalText = "用户协议" to
-                    "¥50 为一次性解锁本机摄像头、实时屏幕与完整截屏功能使用权，长期有效、无自动续费。" +
-                    "付费不等于对方同意查看：对方第一次使用、首次申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后申请直接进入功能、不再逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。敏感内容屏蔽照常生效。" +
-                    "提交虚假交易单号查实将封禁权益且不予退款。"
+                legalText = L10n.t("用户协议") to
+                    L10n.t("¥50 为一次性解锁本机摄像头、实时屏幕与完整截屏功能使用权，长期有效、无自动续费。") +
+                    L10n.t("付费不等于对方同意查看：对方第一次使用、首次申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后申请直接进入功能、不再逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。敏感内容屏蔽照常生效。") +
+                    L10n.t("提交虚假交易单号查实将封禁权益且不予退款。")
             }
 
             override fun onOpenPrivacy() {
-                legalText = "隐私政策" to
-                    "付款交易单号只用于开通与事后核查；权益令牌只存本机加密存储。" +
-                    "互通查看内容在对方授权下传输：对方首次申请弹窗点「同意」一次开通全部 12 项功能并包含保存，之后直接进入、不再逐项弹应用同意窗；对方逐项关闭保存或撤销后，保存需重新授权。截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。"
+                legalText = L10n.t("隐私政策") to
+                    L10n.t("付款交易单号只用于开通与事后核查；权益令牌只存本机加密存储。") +
+                    L10n.t("互通查看内容在对方授权下传输：对方首次申请弹窗点「同意」一次开通全部 12 项功能并包含保存，之后直接进入、不再逐项弹应用同意窗；对方逐项关闭保存或撤销后，保存需重新授权。截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。")
             }
 
             override fun onStartUsing() = closeRoute()
@@ -678,7 +680,7 @@ fun PaywallRoute(
             title = { Text(title) },
             text = { Text(body) },
             confirmButton = {
-                TextButton(onClick = { legalText = null }) { Text("知道了") }
+                TextButton(onClick = { legalText = null }) { Text(L10n.t("知道了")) }
             },
         )
     }

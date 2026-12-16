@@ -1,5 +1,7 @@
 package app.paralino.android.interop.parity
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -55,14 +57,14 @@ import kotlinx.serialization.json.put
  * FEATURE_PARITY.md）。绝不降级明文上送。
  */
 enum class ParityKind(val wire: String, val title: String) {
-    PLACE("place", "地点围栏"),
-    PRIVACY_ZONE("privacy-zone", "隐私区"),
-    FALSE_LOCATION("false-location", "假位置修正"),
-    BATTERY_ALERT("battery-alert", "电量提醒"),
-    NOTIFICATION_SETTINGS("notification-settings", "通知设置"),
-    SHARING_CONTRACT("sharing-contract", "共享时长/精度"),
-    BLOCKLIST("blocklist", "拉黑名单"),
-    PERSONAL_SPACE_SETTINGS("personal-space-settings", "个人空间设置"),
+    PLACE("place", L10n.t("地点围栏")),
+    PRIVACY_ZONE("privacy-zone", L10n.t("隐私区")),
+    FALSE_LOCATION("false-location", L10n.t("假位置修正")),
+    BATTERY_ALERT("battery-alert", L10n.t("电量提醒")),
+    NOTIFICATION_SETTINGS("notification-settings", L10n.t("通知设置")),
+    SHARING_CONTRACT("sharing-contract", L10n.t("共享时长/精度")),
+    BLOCKLIST("blocklist", L10n.t("拉黑名单")),
+    PERSONAL_SPACE_SETTINGS("personal-space-settings", L10n.t("个人空间设置")),
 }
 
 data class ParityRecord(
@@ -195,7 +197,7 @@ class ParityClient(context: Context) {
             if (expiresAtMs != null) put("expiresAt", expiresAtMs)
         }
         parseRecord(http.postJson("/parity/record/upsert", body))
-            ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")
+            ?: throw BillingApiException(-1, "bad_response", L10n.t("服务器响应异常，请稍后重试"))
     }
 
     suspend fun listRecords(
@@ -237,7 +239,7 @@ class ParityClient(context: Context) {
             put("targetGroupId", targetGroupId ?: "")
         }
         parseStatus(http.postJson("/device/status/report", body))
-            ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")
+            ?: throw BillingApiException(-1, "bad_response", L10n.t("服务器响应异常，请稍后重试"))
     }
 
     suspend fun deviceStatuses(groupId: String?): ParityResult<List<ParityDeviceStatus>> =
@@ -332,7 +334,7 @@ class ParityClient(context: Context) {
             buildJsonObject { put("groupId", groupId) },
         )
         obj.stringOrNull("inviteCode")
-            ?: throw BillingApiException(-1, "bad_response", "服务器响应异常，请稍后重试")
+            ?: throw BillingApiException(-1, "bad_response", L10n.t("服务器响应异常，请稍后重试"))
     }
 
     suspend fun removeMember(groupId: String, deviceId: String): ParityResult<Boolean> =
@@ -370,15 +372,15 @@ class ParityClient(context: Context) {
                 try {
                     ParityResult.Success(block(httpWith(refreshed)))
                 } catch (e2: BillingApiException) {
-                    ParityResult.Failed(e2.message ?: "请求失败，请稍后重试")
+                    ParityResult.Failed(e2.message ?: L10n.t("请求失败，请稍后重试"))
                 } catch (e2: Exception) {
-                    ParityResult.Failed("请求失败，请检查网络后重试")
+                    ParityResult.Failed(L10n.t("请求失败，请检查网络后重试"))
                 }
             } else {
-                ParityResult.Failed(e.message ?: "请求失败，请稍后重试")
+                ParityResult.Failed(e.message ?: L10n.t("请求失败，请稍后重试"))
             }
         } catch (e: Exception) {
-            ParityResult.Failed("请求失败，请检查网络后重试")
+            ParityResult.Failed(L10n.t("请求失败，请检查网络后重试"))
         }
     }
 

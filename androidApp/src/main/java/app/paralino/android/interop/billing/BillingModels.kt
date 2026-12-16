@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.model.ConsentScope
 import kotlinx.serialization.Serializable
 
@@ -26,8 +28,8 @@ import kotlinx.serialization.Serializable
 /** 支付渠道。wireName 与服务器契约 provider 字段一致（"wechat" / "alipay"）。 */
 @Serializable
 enum class PayProvider(val wireName: String, val label: String) {
-    WECHAT("wechat", "微信支付"),
-    ALIPAY("alipay", "支付宝");
+    WECHAT("wechat", L10n.t("微信支付")),
+    ALIPAY("alipay", L10n.t("支付宝"));
 
     companion object {
         fun fromWireName(wireName: String?): PayProvider? =
@@ -102,10 +104,10 @@ data class PaidFeatureConfig(
  */
 enum class CaptureQuality(val label: String) {
     /** 旧版半屏标记（兼容保留，新截屏不再产生）。 */
-    HALF_FREE("旧版半屏"),
+    HALF_FREE(L10n.t("旧版半屏")),
 
     /** 完整截屏（敏感内容屏蔽照常生效），未付费同样适用。 */
-    FULL_PAID("完整截屏"),
+    FULL_PAID(L10n.t("完整截屏")),
 }
 
 /**
@@ -135,7 +137,7 @@ data class Product(
             amountFen = 5000L,
             currency = "CNY",
             features = PaidFeatureConfig.ENTITLEMENT_FEATURES,
-            title = "完整功能包",
+            title = L10n.t("完整功能包"),
         )
     }
 }
@@ -146,16 +148,16 @@ data class Product(
  */
 enum class EntitlementStatus(val label: String) {
     /** 未购：本机没有验签通过的令牌。 */
-    NOT_PURCHASED("未购"),
+    NOT_PURCHASED(L10n.t("未购")),
 
     /** 已购且有效。 */
-    ACTIVE("已购"),
+    ACTIVE(L10n.t("已购")),
 
     /** 已过期：令牌 expiresAt 非 0 且已过（买断商品不会出现，订阅预留）。 */
-    EXPIRED("已过期"),
+    EXPIRED(L10n.t("已过期")),
 
     /** 退款 / 撤销：服务器确认退款或撤销后立即失效（见 EntitlementStore）。 */
-    REVOKED("已退款撤销"),
+    REVOKED(L10n.t("已退款撤销")),
 }
 
 /**
@@ -165,14 +167,14 @@ enum class EntitlementStatus(val label: String) {
  * 放行只认签名令牌本身，来源标注改了也不能变出权益。
  */
 enum class EntitlementSource(val label: String) {
-    ORDER("官方支付"),
-    LICENSE("激活码"),
+    ORDER(L10n.t("官方支付")),
+    LICENSE(L10n.t("激活码")),
 
     /** 个人收款码付款 + 提交交易单号自动开通（事后核查封禁，第七阶段 B 组主路径）。 */
-    CLAIM("付款单号确认"),
+    CLAIM(L10n.t("付款单号确认")),
     /** 邀请满 25 人减 ¥50、应付为 0 免费开通（POST /invite/free-activate）。 */
-    INVITE_FREE("邀请免费开通"),
-    UNKNOWN("未知来源"),
+    INVITE_FREE(L10n.t("邀请免费开通")),
+    UNKNOWN(L10n.t("未知来源")),
 }
 
 /**
@@ -245,14 +247,14 @@ data class Entitlement(
 
 /** 订单状态，wireName 与服务器契约 status 字段一致。 */
 enum class OrderStatus(val wireName: String, val label: String) {
-    PENDING("pending", "待支付"),
-    PAID("paid", "已支付"),
-    EXPIRED("expired", "订单已过期"),
-    REFUNDED("refunded", "已退款"),
-    REVOKED("revoked", "已撤销"),
+    PENDING("pending", L10n.t("待支付")),
+    PAID("paid", L10n.t("已支付")),
+    EXPIRED("expired", L10n.t("订单已过期")),
+    REFUNDED("refunded", L10n.t("已退款")),
+    REVOKED("revoked", L10n.t("已撤销")),
 
     /** 服务器返回了客户端不认识的状态：不放行、不假装成功，提示稍后重试 / 联系客服。 */
-    UNKNOWN("unknown", "状态未知");
+    UNKNOWN("unknown", L10n.t("状态未知"));
 
     /** 终态：轮询到这里就停。PAID 也是终态（之后看权益令牌，不再轮询订单）。 */
     val isFinal: Boolean
@@ -292,13 +294,13 @@ data class WechatPayParams(
 
     /** 字段完整性检查；不完整直接报错，不调起 SDK 免得微信侧报晦涩错误。 */
     fun validate(): String? = when {
-        appId.isBlank() -> "微信支付参数缺 appId"
-        partnerId.isBlank() -> "微信支付参数缺 partnerId（商户号）"
-        prepayId.isBlank() -> "微信支付参数缺 prepayId"
-        packageValue != "Sign=WXPay" -> "微信支付参数 packageValue 应为 Sign=WXPay"
-        nonceStr.isBlank() -> "微信支付参数缺 nonceStr"
-        timeStamp.isBlank() -> "微信支付参数缺 timeStamp"
-        sign.isBlank() -> "微信支付参数缺 sign（服务器调起签名）"
+        appId.isBlank() -> L10n.t("微信支付参数缺 appId")
+        partnerId.isBlank() -> L10n.t("微信支付参数缺 partnerId（商户号）")
+        prepayId.isBlank() -> L10n.t("微信支付参数缺 prepayId")
+        packageValue != "Sign=WXPay" -> L10n.t("微信支付参数 packageValue 应为 Sign=WXPay")
+        nonceStr.isBlank() -> L10n.t("微信支付参数缺 nonceStr")
+        timeStamp.isBlank() -> L10n.t("微信支付参数缺 timeStamp")
+        sign.isBlank() -> L10n.t("微信支付参数缺 sign（服务器调起签名）")
         else -> null
     }
 }
@@ -313,7 +315,7 @@ data class AlipayPayParams(
     override val provider: PayProvider = PayProvider.ALIPAY
 
     fun validate(): String? =
-        if (orderString.isBlank()) "支付宝支付参数缺 orderString" else null
+        if (orderString.isBlank()) L10n.t("支付宝支付参数缺 orderString") else null
 }
 
 /**

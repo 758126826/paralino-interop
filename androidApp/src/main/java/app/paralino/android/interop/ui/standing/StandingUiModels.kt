@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -91,14 +93,14 @@ enum class StandingSystemDialogKind(
 ) {
     /** 屏幕共享 / 截屏：安卓 MediaProjection 规则，每次必弹，无法免除。 */
     EVERY_TIME(
-        label = "每次弹系统弹窗",
-        hint = "每次都会弹系统弹窗（安卓规则，无法免除），你在系统弹窗里点确认后才会开始",
+        label = L10n.t("每次弹系统弹窗"),
+        hint = L10n.t("每次都会弹系统弹窗（安卓规则，无法免除），你在系统弹窗里点确认后才会开始"),
     ),
 
     /** 摄像头 / 麦克风 / 相册 / 定位 / 使用情况等：首次授权后不再弹。 */
     FIRST_TIME_ONLY(
-        label = "首次授权后不再弹",
-        hint = "首次授权后不再弹系统弹窗，之后按常设授权自动执行，并发通知，你可点击停止",
+        label = L10n.t("首次授权后不再弹"),
+        hint = L10n.t("首次授权后不再弹系统弹窗，之后按常设授权自动执行，并发通知，你可点击停止"),
     ),
 }
 
@@ -137,38 +139,38 @@ enum class StandingValidityOption(
     val wireName: String,
 ) {
     ONE_HOUR(
-        label = "临时 1 小时",
-        description = "临时共享：1 小时后自动过期，过期后对方再请求要重新经你同意",
+        label = L10n.t("临时 1 小时"),
+        description = L10n.t("临时共享：1 小时后自动过期，过期后对方再请求要重新经你同意"),
         durationMillis = 60L * 60 * 1000,
         wireName = "1h",
     ),
     ONE_DAY(
-        label = "临时 24 小时",
-        description = "临时共享：24 小时后自动过期，过期后对方再请求要重新经你同意",
+        label = L10n.t("临时 24 小时"),
+        description = L10n.t("临时共享：24 小时后自动过期，过期后对方再请求要重新经你同意"),
         durationMillis = 24L * 60 * 60 * 1000,
         wireName = "24h",
     ),
     SEVEN_DAYS(
-        label = "临时 7 天",
-        description = "临时共享：7 天后自动过期，到期前会提醒续期",
+        label = L10n.t("临时 7 天"),
+        description = L10n.t("临时共享：7 天后自动过期，到期前会提醒续期"),
         durationMillis = 7L * 24 * 60 * 60 * 1000,
         wireName = "7d",
     ),
     THIRTY_DAYS(
-        label = "30 天",
-        description = "30 天后自动过期，到期前会提醒续期",
+        label = L10n.t("30 天"),
+        description = L10n.t("30 天后自动过期，到期前会提醒续期"),
         durationMillis = 30L * 24 * 60 * 60 * 1000,
         wireName = "30d",
     ),
     NINETY_DAYS(
-        label = "90 天",
-        description = "90 天后自动过期，到期前会提醒续期",
+        label = L10n.t("90 天"),
+        description = L10n.t("90 天后自动过期，到期前会提醒续期"),
         durationMillis = 90L * 24 * 60 * 60 * 1000,
         wireName = "90d",
     ),
     UNTIL_REVOKED(
-        label = "直至撤销",
-        description = "长期有效，不自动过期；你随时可以在设置里一键撤销",
+        label = L10n.t("直至撤销"),
+        description = L10n.t("长期有效，不自动过期；你随时可以在设置里一键撤销"),
         durationMillis = null,
         wireName = "until_revoked",
     );
@@ -201,11 +203,11 @@ data class StandingTimeWindow(
     /** 如「每天 08:00–22:00」/「每天 22:00–次日 07:00」/「全天」。 */
     val label: String
         get() = if (!enabled) {
-            "全天可自动执行"
+            L10n.t("全天可自动执行")
         } else if (isOvernight) {
-            "每天 ${formatMinuteOfDay(startMinuteOfDay)}–次日 ${formatMinuteOfDay(endMinuteOfDay)}"
+            L10n.tp(L10n.t("每天 "), (formatMinuteOfDay(startMinuteOfDay)), L10n.t("–次日 "), (formatMinuteOfDay(endMinuteOfDay)))
         } else {
-            "每天 ${formatMinuteOfDay(startMinuteOfDay)}–${formatMinuteOfDay(endMinuteOfDay)}"
+            L10n.tp(L10n.t("每天 "), (formatMinuteOfDay(startMinuteOfDay)), "–", (formatMinuteOfDay(endMinuteOfDay)))
         }
 }
 
@@ -217,10 +219,10 @@ fun formatMinuteOfDay(minuteOfDay: Int): String {
 
 /** 授权状态四态。已撤销 / 已过期是终态，必须明确展示，不许悄悄消失。 */
 enum class StandingGrantStatus(val label: String) {
-    ACTIVE("生效中"),
-    EXPIRING_SOON("即将到期"),
-    EXPIRED("已过期"),
-    REVOKED("已撤销"),
+    ACTIVE(L10n.t("生效中")),
+    EXPIRING_SOON(L10n.t("即将到期")),
+    EXPIRED(L10n.t("已过期")),
+    REVOKED(L10n.t("已撤销")),
 }
 
 /** 「即将到期」阈值：到期前 7 天起标黄提醒续期。核心层口径须与此一致。 */
@@ -257,23 +259,23 @@ fun resolveStandingStatus(
 
 /** 到期倒计时文案，如「还剩 23 天」/「还剩 5 小时」/「长期有效」/「已过期」。 */
 fun formatStandingCountdown(expiresAtMillis: Long?, nowMillis: Long): String {
-    if (expiresAtMillis == null) return "长期有效 · 直至撤销"
+    if (expiresAtMillis == null) return L10n.t("长期有效 · 直至撤销")
     val remain = expiresAtMillis - nowMillis
-    if (remain <= 0) return "已过期"
+    if (remain <= 0) return L10n.t("已过期")
     val days = remain / (24L * 60 * 60 * 1000)
     val hours = remain / (60L * 60 * 1000)
     val minutes = remain / (60L * 1000)
     return when {
-        days >= 1 -> "还剩 $days 天"
-        hours >= 1 -> "还剩 $hours 小时"
-        minutes >= 1 -> "还剩 $minutes 分钟"
-        else -> "即将过期"
+        days >= 1 -> L10n.tp(L10n.t("还剩 "), (days), L10n.t(" 天"))
+        hours >= 1 -> L10n.tp(L10n.t("还剩 "), (hours), L10n.t(" 小时"))
+        minutes >= 1 -> L10n.tp(L10n.t("还剩 "), (minutes), L10n.t(" 分钟"))
+        else -> L10n.t("即将过期")
     }
 }
 
 /** 完整日期文案，如「2027年1月13日」。 */
 fun formatStandingDate(millis: Long): String =
-    SimpleDateFormat("yyyy年M月d日", Locale.CHINA).format(Date(millis))
+    SimpleDateFormat(if (L10n.isEnglish()) "MMM d, yyyy" else "yyyy年M月d日", if (L10n.isEnglish()) Locale.US else Locale.CHINA).format(Date(millis))
 
 // ---------------------------------------------------------------------------
 // 表单模型（设置页 / 编辑页共用）
@@ -353,8 +355,8 @@ data class StandingGrantFormState(
     /** 一句话摘要，如「已开 3 项 · 30 天 · 全天可自动执行 · 不允许保存」。 */
     val summaryText: String
         get() = buildString {
-            append("已开 $enabledCount 项 · ${validity.label} · ${timeWindow.label}")
-            append(if (saveAllowed) " · 允许对方保存" else " · 不允许保存")
+            append(L10n.tp(L10n.t("已开 "), (enabledCount), L10n.t(" 项 · "), (validity.label), " · ", (timeWindow.label)))
+            append(if (saveAllowed) L10n.t(" · 允许对方保存") else L10n.t(" · 不允许保存"))
         }
 }
 
@@ -408,20 +410,20 @@ data class StandingGrantSummary(
         StandingGrantStatus.ACTIVE, StandingGrantStatus.EXPIRING_SOON -> buildString {
             append(formatStandingCountdown(expiresAtMillis, nowMillis))
             if (expiresAtMillis != null) {
-                append(" · ${formatStandingDate(expiresAtMillis)}到期")
+                append(L10n.tp(" · ", (formatStandingDate(expiresAtMillis)), L10n.t("到期")))
             }
         }
         StandingGrantStatus.EXPIRED ->
             if (expiresAtMillis != null) {
-                "${formatStandingDate(expiresAtMillis)}已过期，不再自动执行"
+                L10n.tp((formatStandingDate(expiresAtMillis)), L10n.t("已过期，不再自动执行"))
             } else {
-                "已过期，不再自动执行"
+                L10n.t("已过期，不再自动执行")
             }
         StandingGrantStatus.REVOKED ->
             if (revokedAtMillis != null) {
-                "${formatStandingDate(revokedAtMillis)}已撤销，不再自动执行"
+                L10n.tp((formatStandingDate(revokedAtMillis)), L10n.t("已撤销，不再自动执行"))
             } else {
-                "已撤销，不再自动执行"
+                L10n.t("已撤销，不再自动执行")
             }
     }
 }
@@ -438,31 +440,31 @@ data class StandingGrantSummary(
  */
 object StandingAutoExecNotificationCopy {
     /** 停止动作按钮文案。 */
-    const val ACTION_STOP = "停止"
+    val ACTION_STOP: String get() = L10n.t("停止")
 
     /** 正文：说明这是常设授权自动执行 + 如何停止 / 撤销。 */
-    const val BODY = "这是你设置的常设授权在自动执行。点「停止」立即结束本次查看；" +
-        "想长期关闭，去设置里撤销常设授权。"
+    val BODY: String get() = L10n.t("这是你设置的常设授权在自动执行。点「停止」立即结束本次查看；") +
+        L10n.t("想长期关闭，去设置里撤销常设授权。")
 
     /** 十二功能「正在…」动词短语（不含人名）。 */
     fun ongoingPhrase(feature: InteropFeature): String = when (feature) {
-        InteropFeature.LOCATION -> "正在查看你的位置"
-        InteropFeature.ALBUM -> "正在查看你的相册"
-        InteropFeature.SCREEN_LIVE -> "正在查看你的屏幕"
-        InteropFeature.SCREEN_CAPTURE -> "正在截取你的屏幕画面"
-        InteropFeature.CAMERA_FRONT -> "正在查看你的前置摄像头画面"
-        InteropFeature.CAMERA_BACK -> "正在查看你的后置摄像头画面"
-        InteropFeature.MIC -> "正在收听你的麦克风声音"
-        InteropFeature.APPS_USAGE -> "正在查看你的应用使用情况"
-        InteropFeature.DEVICE_STATUS -> "正在查看你的设备状态"
-        InteropFeature.CLIPBOARD -> "正在与你同步剪贴板"
-        InteropFeature.FILE_SEND -> "正在给你发送文件"
-        InteropFeature.VOICE_MESSAGE -> "正在给你发送语音消息"
+        InteropFeature.LOCATION -> L10n.t("正在查看你的位置")
+        InteropFeature.ALBUM -> L10n.t("正在查看你的相册")
+        InteropFeature.SCREEN_LIVE -> L10n.t("正在查看你的屏幕")
+        InteropFeature.SCREEN_CAPTURE -> L10n.t("正在截取你的屏幕画面")
+        InteropFeature.CAMERA_FRONT -> L10n.t("正在查看你的前置摄像头画面")
+        InteropFeature.CAMERA_BACK -> L10n.t("正在查看你的后置摄像头画面")
+        InteropFeature.MIC -> L10n.t("正在收听你的麦克风声音")
+        InteropFeature.APPS_USAGE -> L10n.t("正在查看你的应用使用情况")
+        InteropFeature.DEVICE_STATUS -> L10n.t("正在查看你的设备状态")
+        InteropFeature.CLIPBOARD -> L10n.t("正在与你同步剪贴板")
+        InteropFeature.FILE_SEND -> L10n.t("正在给你发送文件")
+        InteropFeature.VOICE_MESSAGE -> L10n.t("正在给你发送语音消息")
     }
 
     /** 通知标题，如「妈妈 正在查看你的屏幕，点击停止」。 */
     fun title(peerName: String, feature: InteropFeature): String =
-        "$peerName ${ongoingPhrase(feature)}，点击停止"
+        L10n.tp((peerName), " ", (ongoingPhrase(feature)), L10n.t("，点击停止"))
 }
 
 // ---------------------------------------------------------------------------
@@ -535,7 +537,7 @@ internal fun StandingBackButton(onBack: () -> Unit, modifier: Modifier = Modifie
     ) {
         Icon(
             painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-            contentDescription = "返回",
+            contentDescription = L10n.t("返回"),
             modifier = Modifier.size(22.dp),
             tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
         )
@@ -885,7 +887,7 @@ internal fun StandingConfirmDialog(
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InteropSecondaryButton(
-                        text = "取消",
+                        text = L10n.t("取消"),
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )

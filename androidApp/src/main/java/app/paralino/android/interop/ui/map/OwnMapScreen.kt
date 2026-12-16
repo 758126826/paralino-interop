@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.map
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -94,8 +96,8 @@ private fun peerStatusText(marker: PeerMapMarker, motionState: MotionState?): St
     if (motionState == null) {
         marker.speedText()?.let { parts += it }
     }
-    parts += "${marker.ageSeconds()} 秒前" +
-        if (marker.isStale()) "（已过期）" else ""
+    parts += L10n.tp((marker.ageSeconds()), L10n.t(" 秒前")) +
+        if (marker.isStale()) L10n.t("（已过期）") else ""
     return parts.joinToString(" · ")
 }
 
@@ -221,10 +223,10 @@ fun OwnMapScreen(
     var statusText by remember {
         mutableStateOf(
             if (isGuest) {
-                "游客模式：可自由浏览地图，不上传你的位置。点「我的位置」只在本机显示。"
+                L10n.t("游客模式：可自由浏览地图，不上传你的位置。点「我的位置」只在本机显示。")
             } else {
-                "地图默认显示中国范围。点「我的位置」查看本机位置；" +
-                    "互相确认的家人位置接通后会显示在这里。"
+                L10n.t("地图默认显示中国范围。点「我的位置」查看本机位置；") +
+                    L10n.t("互相确认的家人位置接通后会显示在这里。")
             },
         )
     }
@@ -258,11 +260,11 @@ fun OwnMapScreen(
             trafficTimestampMs = System.currentTimeMillis()
         }
         statusText = when (layer) {
-            MapLayer.STANDARD -> "已切换到标准图。"
-            MapLayer.SATELLITE -> "已切换到高德卫星图。"
-            MapLayer.GOOGLE_SATELLITE -> "正在加载谷歌卫星图，请稍候…"
-            MapLayer.TRAFFIC -> "已切换到路况图：绿畅通、黄缓行、红拥堵、深红严重拥堵；" +
-                "再点一次「路况」可刷新。"
+            MapLayer.STANDARD -> L10n.t("已切换到标准图。")
+            MapLayer.SATELLITE -> L10n.t("已切换到高德卫星图。")
+            MapLayer.GOOGLE_SATELLITE -> L10n.t("正在加载谷歌卫星图，请稍候…")
+            MapLayer.TRAFFIC -> L10n.t("已切换到路况图：绿畅通、黄缓行、红拥堵、深红严重拥堵；") +
+                L10n.t("再点一次「路况」可刷新。")
         }
     }
 
@@ -320,18 +322,18 @@ fun OwnMapScreen(
     @SuppressLint("MissingPermission")
     fun fetchMyLocation() {
         if (!hasLocationPermission()) {
-            statusText = "还没有定位权限，点「我的位置」允许后才能显示本机位置；" +
-                "不允许也可以继续浏览地图。"
+            statusText = L10n.t("还没有定位权限，点「我的位置」允许后才能显示本机位置；") +
+                L10n.t("不允许也可以继续浏览地图。")
             return
         }
         val manager = context.getSystemService(Context.LOCATION_SERVICE)
             as? LocationManager
         if (manager == null) {
-            statusText = "这台手机暂时取不到定位服务，地图仍可浏览。"
+            statusText = L10n.t("这台手机暂时取不到定位服务，地图仍可浏览。")
             return
         }
         locating = true
-        statusText = "正在定位…"
+        statusText = L10n.t("正在定位…")
         val lastKnown = listOf(
             LocationManager.GPS_PROVIDER,
             LocationManager.NETWORK_PROVIDER,
@@ -358,8 +360,8 @@ fun OwnMapScreen(
         fun staleNote(location: Location): String {
             val ageMin = ((System.currentTimeMillis() - location.time) / 60_000)
                 .coerceAtLeast(0)
-            return "这是约 $ageMin 分钟前的位置，暂时定不到新位置；" +
-                "到窗边或打开定位开关后再点「我的位置」刷新。"
+            return L10n.tp(L10n.t("这是约 "), (ageMin), L10n.t(" 分钟前的位置，暂时定不到新位置；")) +
+                L10n.t("到窗边或打开定位开关后再点「我的位置」刷新。")
         }
 
         // 2 分钟内的最近位置够新，直接居中，不等新定位。
@@ -374,7 +376,7 @@ fun OwnMapScreen(
                 applyLocation(lastKnown, staleNote(lastKnown))
             } else {
                 locating = false
-                statusText = "手机定位开关没打开，打开后再点「我的位置」。地图仍可浏览。"
+                statusText = L10n.t("手机定位开关没打开，打开后再点「我的位置」。地图仍可浏览。")
             }
             return
         }
@@ -389,8 +391,8 @@ fun OwnMapScreen(
                 applyLocation(lastKnown, staleNote(lastKnown))
             } else {
                 locating = false
-                statusText = "暂时定不到位：请确认手机定位开关已打开，到窗边再试。" +
-                    "地图仍可浏览。"
+                statusText = L10n.t("暂时定不到位：请确认手机定位开关已打开，到窗边再试。") +
+                    L10n.t("地图仍可浏览。")
             }
         }
         val timeout = Runnable {
@@ -400,8 +402,8 @@ fun OwnMapScreen(
                 applyLocation(lastKnown, staleNote(lastKnown))
             } else {
                 locating = false
-                statusText = "定位超时：请确认手机定位开关已打开，到窗边再点" +
-                    "「我的位置」重试。地图仍可浏览。"
+                statusText = L10n.t("定位超时：请确认手机定位开关已打开，到窗边再点") +
+                    L10n.t("「我的位置」重试。地图仍可浏览。")
             }
         }
         locateTimeout.runnable = timeout
@@ -417,7 +419,7 @@ fun OwnMapScreen(
             mainHandler.removeCallbacks(timeout)
             locateTimeout.runnable = null
             locating = false
-            statusText = "定位启动失败，请稍后再试。地图仍可浏览。"
+            statusText = L10n.t("定位启动失败，请稍后再试。地图仍可浏览。")
         }
     }
 
@@ -427,8 +429,8 @@ fun OwnMapScreen(
         if (grants.values.any { it }) {
             fetchMyLocation()
         } else {
-            statusText = "你拒绝了定位权限，地图仍可自由浏览；" +
-                "想看自己的位置时再点「我的位置」允许即可。"
+            statusText = L10n.t("你拒绝了定位权限，地图仍可自由浏览；") +
+                L10n.t("想看自己的位置时再点「我的位置」允许即可。")
         }
     }
 
@@ -456,7 +458,7 @@ fun OwnMapScreen(
                         isFocused = true,
                         isSatelliteMode = tileFallback.effectiveLayer.isSatellite,
                         onClick = {
-                            statusText = "圆圈是定位精度范围，位置只在本机显示。"
+                            statusText = L10n.t("圆圈是定位精度范围，位置只在本机显示。")
                         },
                     )
                 }
@@ -473,7 +475,7 @@ fun OwnMapScreen(
                 MapLibreMyLocationMarker(
                     source = source,
                     onClick = {
-                        statusText = "这是你的位置（只在本机显示，不上传）。"
+                        statusText = L10n.t("这是你的位置（只在本机显示，不上传）。")
                     },
                 )
             }
@@ -495,8 +497,8 @@ fun OwnMapScreen(
                             isSatelliteMode =
                                 tileFallback.effectiveLayer.isSatellite,
                             onClick = {
-                                statusText = "${marker.title}的位置精度范围" +
-                                    "（${marker.ageSeconds()} 秒前）"
+                                statusText = L10n.tp((marker.title), L10n.t("的位置精度范围")) +
+                                    L10n.tp("（", (marker.ageSeconds()), L10n.t(" 秒前）"))
                             },
                         )
                     }
@@ -584,13 +586,13 @@ fun OwnMapScreen(
             ),
             onMapClick = {
                 statusText = if (myLocation != null) {
-                    "拖动、缩放可自由浏览地图。"
+                    L10n.t("拖动、缩放可自由浏览地图。")
                 } else {
-                    "拖动、缩放可自由浏览地图；点「我的位置」显示本机位置。"
+                    L10n.t("拖动、缩放可自由浏览地图；点「我的位置」显示本机位置。")
                 }
             },
             onMapLongClick = {
-                statusText = "长按位置暂不保存；家人位置需互相确认后才显示。"
+                statusText = L10n.t("长按位置暂不保存；家人位置需互相确认后才显示。")
             },
             onMapLoaded = {
                 mapLoaded = true
@@ -619,17 +621,17 @@ fun OwnMapScreen(
         ) {
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
+                    TextButton(onClick = onBack) { Text(L10n.t("← 返回"), fontSize = 15.sp) }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "位置共享",
+                            text = L10n.t("位置共享"),
                             style = MaterialTheme.typography.subtitle1.copy(
                                 fontWeight = FontWeight.Bold,
                             ),
                         )
                         Text(
-                            text = (if (isGuest) "游客浏览 · 高德地图" else "高德地图 · 中国默认视角") +
-                                " · ${mapLayer.label}图",
+                            text = (if (isGuest) L10n.t("游客浏览 · 高德地图") else L10n.t("高德地图 · 中国默认视角")) +
+                                L10n.tp(" · ", (mapLayer.label), L10n.t("图")),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                         )
@@ -675,7 +677,7 @@ fun OwnMapScreen(
                 val tileStatus = tileFallback.statusText
                 if (tileStatus != null) {
                     Text(
-                        text = tileStatus,
+                        text = L10n.t(tileStatus),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.accentDark,
                         modifier = Modifier.padding(horizontal = 8.dp, vertical = 4.dp),
@@ -729,10 +731,10 @@ fun OwnMapScreen(
                                     staleNavWarnedFor != marker.deviceId
                                 ) {
                                     staleNavWarnedFor = marker.deviceId
-                                    statusText = "${marker.title}的位置已过期" +
-                                        "（${marker.ageSeconds()} 秒前），" +
-                                        "再点一次「导航」按最后位置走；" +
-                                        "或等对方位置刷新后再导航。"
+                                    statusText = L10n.tp((marker.title), L10n.t("的位置已过期")) +
+                                        L10n.tp("（", (marker.ageSeconds()), L10n.t(" 秒前），")) +
+                                        L10n.t("再点一次「导航」按最后位置走；") +
+                                        L10n.t("或等对方位置刷新后再导航。")
                                 } else {
                                     staleNavWarnedFor = null
                                     statusText = when (
@@ -743,18 +745,18 @@ fun OwnMapScreen(
                                         )
                                     ) {
                                         AmapNavResult.AMAP_NAVI ->
-                                            "已打开高德地图导航到${marker.title}的位置。"
+                                            L10n.tp(L10n.t("已打开高德地图导航到"), (marker.title), L10n.t("的位置。"))
                                         AmapNavResult.AMAP_ROUTE ->
-                                            "已打开高德地图路线规划到${marker.title}的位置。"
+                                            L10n.tp(L10n.t("已打开高德地图路线规划到"), (marker.title), L10n.t("的位置。"))
                                         AmapNavResult.AMAP_WEB ->
-                                            "没装高德地图，已打开高德网页导航到" +
-                                                "${marker.title}的位置。"
+                                            L10n.t("没装高德地图，已打开高德网页导航到") +
+                                                L10n.tp((marker.title), L10n.t("的位置。"))
                                         AmapNavResult.SYSTEM_CHOOSER ->
-                                            "没装高德地图，请选择地图 App 导航到" +
-                                                "${marker.title}的位置。"
+                                            L10n.t("没装高德地图，请选择地图 App 导航到") +
+                                                L10n.tp((marker.title), L10n.t("的位置。"))
                                         AmapNavResult.FAILED ->
-                                            "打不开地图导航：请确认已装高德地图" +
-                                                "或浏览器可用，再点「导航」重试。"
+                                            L10n.t("打不开地图导航：请确认已装高德地图") +
+                                                L10n.t("或浏览器可用，再点「导航」重试。")
                                     }
                                 }
                             },
@@ -765,7 +767,7 @@ fun OwnMapScreen(
                                 contentColor = Color.White,
                             ),
                         ) {
-                            Text("导航", fontSize = 15.sp)
+                            Text(L10n.t("导航"), fontSize = 15.sp)
                         }
                     }
                     Spacer(Modifier.height(6.dp))
@@ -789,8 +791,8 @@ fun OwnMapScreen(
                         if (hasLocationPermission()) {
                             fetchMyLocation()
                         } else {
-                            statusText = "需要定位权限才能显示你的位置，" +
-                                "位置只在本机显示、不上传。"
+                            statusText = L10n.t("需要定位权限才能显示你的位置，") +
+                                L10n.t("位置只在本机显示、不上传。")
                             permissionLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -808,7 +810,7 @@ fun OwnMapScreen(
                     ),
                 ) {
                     Text(
-                        if (locating) "定位中…" else "我的位置",
+                        if (locating) L10n.t("定位中…") else L10n.t("我的位置"),
                         fontSize = 15.sp,
                     )
                 }
@@ -829,10 +831,10 @@ fun OwnMapScreen(
                     .padding(horizontal = 16.dp, vertical = 10.dp),
             ) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Text("地图加载中…", style = MaterialTheme.typography.body2)
+                    Text(L10n.t("地图加载中…"), style = MaterialTheme.typography.body2)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        "高德地图",
+                        L10n.t("高德地图"),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.accentDark,
                     )
@@ -854,7 +856,7 @@ fun OwnMapScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "地图还没加载出来",
+                        text = L10n.t("地图还没加载出来"),
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                         ),
@@ -862,9 +864,9 @@ fun OwnMapScreen(
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = (tileFallback.failureReason?.let {
-                            "失败原因：" + it + "。"
-                        } ?: "可能是网络慢，或地图瓦片暂时连不上。") +
-                            "检查网络后点重试；也可以先切换标准/卫星图试试。",
+                            L10n.t("失败原因：") + it + "。"
+                        } ?: L10n.t("可能是网络慢，或地图瓦片暂时连不上。")) +
+                            L10n.t("检查网络后点重试；也可以先切换标准/卫星图试试。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
@@ -876,7 +878,7 @@ fun OwnMapScreen(
                             mapLoaded = false
                             tileFallback.prepareRetry()
                             reloadNonce += 1
-                            statusText = "正在重新加载地图…"
+                            statusText = L10n.t("正在重新加载地图…")
                         },
                         modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
@@ -885,7 +887,7 @@ fun OwnMapScreen(
                             contentColor = Color.White,
                         ),
                     ) {
-                        Text("重试加载地图", fontSize = 15.sp)
+                        Text(L10n.t("重试加载地图"), fontSize = 15.sp)
                     }
                 }
             }

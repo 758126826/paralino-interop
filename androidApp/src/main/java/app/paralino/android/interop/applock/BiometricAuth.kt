@@ -1,5 +1,7 @@
 package app.paralino.android.interop.applock
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.Context
@@ -134,7 +136,7 @@ class BiometricAuth(context: Context) {
         subtitle: String? = null,
         allowDeviceCredential: Boolean = true,
         cryptoObject: BiometricPrompt.CryptoObject? = null,
-        negativeButtonText: String = "取消",
+        negativeButtonText: String = L10n.t("取消"),
         callback: Callback,
     ): CancellationSignal {
         val cancellationSignal = CancellationSignal()
@@ -142,7 +144,7 @@ class BiometricAuth(context: Context) {
         if (activity.isFinishing || activity.isDestroyed) {
             callback.onError(
                 BiometricPrompt.BIOMETRIC_ERROR_CANCELED,
-                "页面已关闭，认证取消",
+                L10n.t("页面已关闭，认证取消"),
                 userCancelled = true,
             )
             return cancellationSignal
@@ -247,36 +249,36 @@ class BiometricAuth(context: Context) {
          */
         fun errorMessage(code: Int, systemMessage: CharSequence? = null): String = when (code) {
             BiometricPrompt.BIOMETRIC_ERROR_HW_UNAVAILABLE ->
-                "生物识别硬件暂时不可用，请稍后再试或使用密码"
+                L10n.t("生物识别硬件暂时不可用，请稍后再试或使用密码")
             BiometricPrompt.BIOMETRIC_ERROR_UNABLE_TO_PROCESS ->
-                "未能识别，请重试"
+                L10n.t("未能识别，请重试")
             BiometricPrompt.BIOMETRIC_ERROR_TIMEOUT ->
-                "认证超时，请重试"
+                L10n.t("认证超时，请重试")
             BiometricPrompt.BIOMETRIC_ERROR_NO_SPACE ->
-                "设备存储空间不足，无法完成认证"
+                L10n.t("设备存储空间不足，无法完成认证")
             BiometricPrompt.BIOMETRIC_ERROR_CANCELED ->
-                "认证已取消"
+                L10n.t("认证已取消")
             BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT ->
-                "尝试次数过多，生物识别已被系统暂时锁定，请稍后再试或使用密码"
+                L10n.t("尝试次数过多，生物识别已被系统暂时锁定，请稍后再试或使用密码")
             BiometricPrompt.BIOMETRIC_ERROR_VENDOR ->
-                "生物识别出现厂商错误，请重试或使用密码"
+                L10n.t("生物识别出现厂商错误，请重试或使用密码")
             BiometricPrompt.BIOMETRIC_ERROR_LOCKOUT_PERMANENT ->
-                "生物识别已被系统锁定，请先用锁屏密码解锁设备后再试"
+                L10n.t("生物识别已被系统锁定，请先用锁屏密码解锁设备后再试")
             BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED ->
-                "认证已取消"
+                L10n.t("认证已取消")
             BiometricPrompt.BIOMETRIC_ERROR_NO_BIOMETRICS ->
-                "尚未录入指纹或人脸，请先在系统设置中录入"
+                L10n.t("尚未录入指纹或人脸，请先在系统设置中录入")
             BiometricPrompt.BIOMETRIC_ERROR_HW_NOT_PRESENT ->
-                "此设备没有生物识别硬件"
+                L10n.t("此设备没有生物识别硬件")
             ERROR_NEGATIVE_BUTTON ->
-                "已切换到其他解锁方式"
+                L10n.t("已切换到其他解锁方式")
             BiometricPrompt.BIOMETRIC_ERROR_NO_DEVICE_CREDENTIAL ->
-                "设备未设置锁屏密码、PIN 或图案"
+                L10n.t("设备未设置锁屏密码、PIN 或图案")
             // API 30+ 错误码，常量编译期内联，旧系统不会返回。
             BiometricPrompt.BIOMETRIC_ERROR_SECURITY_UPDATE_REQUIRED ->
-                "生物识别传感器需要安全更新后才能使用"
+                L10n.t("生物识别传感器需要安全更新后才能使用")
             else -> systemMessage?.toString()?.takeIf { it.isNotBlank() }
-                ?: "生物识别认证失败，请重试或使用密码"
+                ?: L10n.t("生物识别认证失败，请重试或使用密码")
         }
     }
 }

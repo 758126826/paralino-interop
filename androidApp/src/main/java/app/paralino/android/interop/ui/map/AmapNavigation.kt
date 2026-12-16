@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.map
 
+import app.paralino.android.utils.L10n
+
 import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
@@ -52,7 +54,7 @@ object AmapNavUris {
     fun routeUri(destGcj: LatLng, destName: String, originGcj: LatLng?): String {
         val origin = if (originGcj != null) {
             "&slat=${originGcj.lat}&slon=${originGcj.lng}" +
-                "&sname=${encode("我的位置")}"
+                "&sname=${encode(L10n.t("我的位置"))}"
         } else {
             ""
         }
@@ -110,7 +112,7 @@ fun navigateToPeerInAmap(
 ): AmapNavResult = navigateToLatLngInAmap(
     context = context,
     destWgs = LatLng(marker.lat, marker.lng),
-    destName = marker.title.ifBlank { "对方位置" },
+    destName = marker.title.ifBlank { L10n.t("对方位置") },
     originWgs = myLocationWgs,
 )
 
@@ -132,7 +134,7 @@ fun navigateToLatLngInAmap(
     val originGcj = originWgs
         ?.takeIf { it.isValidCoordinate() }
         ?.toMapLatLng()
-    val safeDestName = destName.ifBlank { "标记位置" }
+    val safeDestName = destName.ifBlank { L10n.t("标记位置") }
 
     fun tryStart(uri: String, chooserTitle: String? = null): Boolean =
         try {
@@ -160,7 +162,7 @@ fun navigateToLatLngInAmap(
     if (tryStart(AmapNavUris.webUri(destGcj, safeDestName))) {
         return AmapNavResult.AMAP_WEB
     }
-    if (tryStart(AmapNavUris.geoUri(destGcj, safeDestName), "选择地图导航")) {
+    if (tryStart(AmapNavUris.geoUri(destGcj, safeDestName), L10n.t("选择地图导航"))) {
         return AmapNavResult.SYSTEM_CHOOSER
     }
     return AmapNavResult.FAILED

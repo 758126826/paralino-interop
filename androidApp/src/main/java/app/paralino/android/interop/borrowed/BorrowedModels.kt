@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.Transient
 import kotlin.math.asin
@@ -102,18 +104,18 @@ data class PlaceFence(
 
     /** 列表/编辑器展示用的一句监测对象说明。 */
     fun watchText(): String = if (!isWatchingMember) {
-        "监测：我自己"
+        L10n.t("监测：我自己")
     } else {
-        val group = watchGroupName?.takeIf { it.isNotBlank() } ?: "群组"
-        val member = watchName?.takeIf { it.isNotBlank() } ?: "群成员"
-        "监测：$group·$member"
+        val group = watchGroupName?.takeIf { it.isNotBlank() } ?: L10n.t("群组")
+        val member = watchName?.takeIf { it.isNotBlank() } ?: L10n.t("群成员")
+        L10n.tp(L10n.t("监测："), (group), "·", (member))
     }
 
     /** 列表展示用的一句形状说明。 */
     fun shapeText(): String = if (isPolygon) {
-        "手画围栏 · ${polygon.size} 个点"
+        L10n.tp(L10n.t("手画围栏 · "), (polygon.size), L10n.t(" 个点"))
     } else {
-        "半径 $radiusMeters 米"
+        L10n.tp(L10n.t("半径 "), (radiusMeters), L10n.t(" 米"))
     }
 
     fun isValid(): Boolean =
@@ -123,7 +125,7 @@ data class PlaceFence(
 
     companion object {
         private val ARRIVAL_NAME_HINTS = listOf(
-            "家", "公司", "学校", "单位", "宿舍", "办公室", "home", "work", "school",
+            L10n.t("家"), L10n.t("公司"), L10n.t("学校"), L10n.t("单位"), L10n.t("宿舍"), L10n.t("办公室"), "home", "work", "school",
         )
 
         /** 手画多边形建围栏：质心与等效半径由顶点算出，调用方只给顶点。 */
@@ -192,9 +194,9 @@ data class TrackSession(
         }
 
     fun sourceText(): String = when (source) {
-        TrackSource.AUTO_SHARING -> "位置共享时自动记录"
-        TrackSource.MANUAL -> "手动记录"
-        TrackSource.SOS -> "SOS 求助时记录"
+        TrackSource.AUTO_SHARING -> L10n.t("位置共享时自动记录")
+        TrackSource.MANUAL -> L10n.t("手动记录")
+        TrackSource.SOS -> L10n.t("SOS 求助时记录")
     }
 }
 
@@ -319,13 +321,13 @@ data class BorrowedEvent(
     /** 上传目标的一句明示：指定群组带群名，全部群组直说全部。 */
     fun uploadTargetText(): String =
         targetGroupName?.takeIf { it.isNotBlank() }
-            ?.let { "指定群组「$it」" } ?: "全部群组"
+            ?.let { L10n.tp(L10n.t("指定群组「"), (it), "」") } ?: L10n.t("全部群组")
 
     fun titleText(): String = when (kind) {
-        BorrowedEventKind.FENCE_ENTER -> "已进入「${placeName ?: "地点"}」"
-        BorrowedEventKind.FENCE_EXIT -> "已离开「${placeName ?: "地点"}」"
-        BorrowedEventKind.ARRIVED -> "已到${placeName ?: "目的地"}"
-        BorrowedEventKind.SOS -> "SOS 求助（我需要帮助）"
+        BorrowedEventKind.FENCE_ENTER -> L10n.tp(L10n.t("已进入「"), (placeName ?: L10n.t("地点")), "」")
+        BorrowedEventKind.FENCE_EXIT -> L10n.tp(L10n.t("已离开「"), (placeName ?: L10n.t("地点")), "」")
+        BorrowedEventKind.ARRIVED -> L10n.tp(L10n.t("已到"), (placeName ?: L10n.t("目的地")))
+        BorrowedEventKind.SOS -> L10n.t("SOS 求助（我需要帮助）")
     }
 }
 
@@ -343,9 +345,9 @@ data class SafetyUploadTarget(
     val isAllGroups: Boolean get() = groupId.isNullOrBlank()
 
     fun text(): String = if (isAllGroups) {
-        "全部群组"
+        L10n.t("全部群组")
     } else {
-        "指定群组「${groupName?.takeIf { it.isNotBlank() } ?: "所选群组"}」"
+        L10n.tp(L10n.t("指定群组「"), (groupName?.takeIf { it.isNotBlank() } ?: L10n.t("所选群组")), "」")
     }
 
     companion object {
@@ -660,17 +662,17 @@ object GeoTrack {
     const val MAX_POLYGON_VERTICES = 200
 
     fun humanDistance(meters: Double): String = when {
-        meters < 1000 -> "${meters.toInt()} 米"
-        else -> "%.2f 公里".format(meters / 1000.0)
+        meters < 1000 -> L10n.tp((meters.toInt()), L10n.t(" 米"))
+        else -> L10n.t("%.2f 公里").format(meters / 1000.0)
     }
 
     fun humanDuration(ms: Long): String {
-        if (ms <= 0) return "0 分钟"
+        if (ms <= 0) return L10n.t("0 分钟")
         val minutes = ms / 60_000
         return when {
-            minutes < 1 -> "不到 1 分钟"
-            minutes < 60 -> "$minutes 分钟"
-            else -> "${minutes / 60} 小时 ${minutes % 60} 分钟"
+            minutes < 1 -> L10n.t("不到 1 分钟")
+            minutes < 60 -> L10n.tp((minutes), L10n.t(" 分钟"))
+            else -> L10n.tp((minutes / 60), L10n.t(" 小时 "), (minutes % 60), L10n.t(" 分钟"))
         }
     }
 }

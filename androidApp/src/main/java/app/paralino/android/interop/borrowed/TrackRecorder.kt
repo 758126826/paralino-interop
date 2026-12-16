@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -60,18 +62,18 @@ object TrackRecorder {
         val startedAtMs: Long = 0L,
         val pointCount: Int = 0,
         /** 没在记录时的原因说明（界面如实展示，不假装在记）。 */
-        val idleReason: String = "位置共享开启时自动记录",
+        val idleReason: String = L10n.t("位置共享开启时自动记录"),
     ) {
         fun statusText(): String = if (recording) {
             when (source) {
                 TrackSource.SOS ->
-                    "SOS 进行中，正在记录实时轨迹并同步给群组成员" +
-                        " · 本段已记 $pointCount 个点"
+                    L10n.t("SOS 进行中，正在记录实时轨迹并同步给群组成员") +
+                        L10n.tp(L10n.t(" · 本段已记 "), (pointCount), L10n.t(" 个点"))
                 TrackSource.AUTO_SHARING ->
-                    "位置共享中，正在自动记录轨迹" +
-                        " · 已记 $pointCount 个点（只存本机）"
+                    L10n.t("位置共享中，正在自动记录轨迹") +
+                        L10n.tp(L10n.t(" · 已记 "), (pointCount), L10n.t(" 个点（只存本机）"))
                 else ->
-                    "正在手动记录轨迹 · 已记 $pointCount 个点（只存本机）"
+                    L10n.tp(L10n.t("正在手动记录轨迹 · 已记 "), (pointCount), L10n.t(" 个点（只存本机）"))
             }
         } else {
             idleReason
@@ -138,7 +140,7 @@ object TrackRecorder {
         start(context)
         if (!hasLocationPermission()) {
             _state.value = RecorderState(
-                idleReason = "没有定位权限，不能记录轨迹",
+                idleReason = L10n.t("没有定位权限，不能记录轨迹"),
             )
             return false
         }
@@ -221,8 +223,8 @@ object TrackRecorder {
             stopRecordingLocked(
                 idleReason = when {
                     sharingActive && !borrowedStore.autoTrackEnabled() ->
-                        "位置共享中，但自动记录已在设置里关闭，不记录轨迹"
-                    else -> "位置共享开启时自动记录轨迹（只存本机）"
+                        L10n.t("位置共享中，但自动记录已在设置里关闭，不记录轨迹")
+                    else -> L10n.t("位置共享开启时自动记录轨迹（只存本机）")
                 },
             )
             return
@@ -230,9 +232,9 @@ object TrackRecorder {
         if (!hasLocationPermission()) {
             stopRecordingLocked(
                 idleReason = if (sosActive) {
-                    "SOS 进行中，但没有定位权限，实时轨迹没有在记录"
+                    L10n.t("SOS 进行中，但没有定位权限，实时轨迹没有在记录")
                 } else {
-                    "没有定位权限，轨迹没有在记录"
+                    L10n.t("没有定位权限，轨迹没有在记录")
                 },
             )
             return
@@ -462,24 +464,24 @@ object TrackRecorder {
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_ID,
-                    "轨迹记录状态",
+                    L10n.t("轨迹记录状态"),
                     NotificationManager.IMPORTANCE_LOW,
                 ).apply {
-                    description = "位置共享/手动记录期间明示正在记录轨迹"
+                    description = L10n.t("位置共享/手动记录期间明示正在记录轨迹")
                 },
             )
         }
         val what = when (activeSource) {
-            TrackSource.SOS -> "SOS 进行中，正在记录并同步你的实时轨迹"
-            TrackSource.AUTO_SHARING -> "位置共享中，正在自动记录你的轨迹"
-            else -> "正在记录你的轨迹"
+            TrackSource.SOS -> L10n.t("SOS 进行中，正在记录并同步你的实时轨迹")
+            TrackSource.AUTO_SHARING -> L10n.t("位置共享中，正在自动记录你的轨迹")
+            else -> L10n.t("正在记录你的轨迹")
         }
         val detail = if (activeSource == TrackSource.SOS) {
-            "实时轨迹正在同步给群组成员。在「更多功能 → 安全与轨迹」" +
-                "点「结束 SOS」即停止记录与同步；已同步的轨迹不会撤回。"
+            L10n.t("实时轨迹正在同步给群组成员。在「更多功能 → 安全与轨迹」") +
+                L10n.t("点「结束 SOS」即停止记录与同步；已同步的轨迹不会撤回。")
         } else {
-            "轨迹只存本机、不上送。停止位置共享即停止记录；" +
-                "也可在「更多功能 → 安全与轨迹」关闭自动记录或删除轨迹。"
+            L10n.t("轨迹只存本机、不上送。停止位置共享即停止记录；") +
+                L10n.t("也可在「更多功能 → 安全与轨迹」关闭自动记录或删除轨迹。")
         }
         val launch = ctx.packageManager.getLaunchIntentForPackage(ctx.packageName)
         val pendingIntent = launch?.let {

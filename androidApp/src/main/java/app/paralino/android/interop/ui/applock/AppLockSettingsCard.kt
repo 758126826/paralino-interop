@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.applock
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -79,13 +81,13 @@ fun AppLockSettingsCard(
             )
             Spacer(Modifier.width(9.dp))
             Text(
-                text = "应用锁",
+                text = L10n.t("应用锁"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "打开保存库前先验证身份；导出、删除等重要操作可要求再次验证。",
+            text = L10n.t("打开保存库前先验证身份；导出、删除等重要操作可要求再次验证。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -97,11 +99,11 @@ fun AppLockSettingsCard(
         // 总开关
         AppLockSwitchRow(
             icon = CoreAppIcons.Lock.asPainterResource(),
-            title = "启用应用锁",
+            title = L10n.t("启用应用锁"),
             subtitle = if (state.enabled) {
-                "进入保存库需要解锁"
+                L10n.t("进入保存库需要解锁")
             } else {
-                "关闭后进入保存库不再验证"
+                L10n.t("关闭后进入保存库不再验证")
             },
             checked = state.enabled,
             onCheckedChange = callbacks::onEnabledChange,
@@ -110,8 +112,8 @@ fun AppLockSettingsCard(
         if (state.enabled && state.usableMethods.isEmpty()) {
             Spacer(Modifier.height(14.dp))
             AppLockBanner(
-                text = "应用锁已打开，但还没有可用的解锁方式。请先设置密码或手势图案，" +
-                    "否则将无法打开保存库。",
+                text = L10n.t("应用锁已打开，但还没有可用的解锁方式。请先设置密码或手势图案，") +
+                    L10n.t("否则将无法打开保存库。"),
                 kind = AppLockBannerKind.WARNING,
             )
         }
@@ -123,7 +125,7 @@ fun AppLockSettingsCard(
         // 密码 / PIN
         MethodSwitchRow(
             method = UnlockMethod.PASSWORD,
-            title = state.passwordKind.label + "解锁",
+            title = state.passwordKind.label + L10n.t("解锁"),
             subtitle = methodSubtitle(
                 state = state,
                 method = UnlockMethod.PASSWORD,
@@ -136,9 +138,9 @@ fun AppLockSettingsCard(
         Spacer(Modifier.height(10.dp))
         CredentialEntryRow(
             label = if (state.passwordSet) {
-                "修改${state.passwordKind.label}"
+                L10n.tp(L10n.t("修改"), (state.passwordKind.label))
             } else {
-                "设置${state.passwordKind.label}"
+                L10n.tp(L10n.t("设置"), (state.passwordKind.label))
             },
             enabled = state.enabled,
             onClick = callbacks::onSetPasswordClick,
@@ -148,7 +150,7 @@ fun AppLockSettingsCard(
         // 手势图案
         MethodSwitchRow(
             method = UnlockMethod.PATTERN,
-            title = "手势图案解锁",
+            title = L10n.t("手势图案解锁"),
             subtitle = methodSubtitle(
                 state = state,
                 method = UnlockMethod.PATTERN,
@@ -160,7 +162,7 @@ fun AppLockSettingsCard(
         )
         Spacer(Modifier.height(10.dp))
         CredentialEntryRow(
-            label = if (state.patternSet) "修改手势图案" else "设置手势图案",
+            label = if (state.patternSet) L10n.t("修改手势图案") else L10n.t("设置手势图案"),
             enabled = state.enabled,
             onClick = callbacks::onSetPatternClick,
         )
@@ -169,7 +171,7 @@ fun AppLockSettingsCard(
         // 人脸 / 指纹
         MethodSwitchRow(
             method = UnlockMethod.BIOMETRIC,
-            title = "人脸 / 指纹解锁",
+            title = L10n.t("人脸 / 指纹解锁"),
             subtitle = biometricSubtitle(state),
             checked = state.biometricEnabled,
             switchEnabled = methodSwitchEnabled(state, UnlockMethod.BIOMETRIC),
@@ -199,7 +201,7 @@ fun AppLockSettingsCard(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "自动上锁",
+                    text = L10n.t("自动上锁"),
                     style = MaterialTheme.typography.subtitle2.copy(
                         fontWeight = FontWeight.Bold,
                         color = MaterialTheme.colors.onSurface.copy(
@@ -208,7 +210,7 @@ fun AppLockSettingsCard(
                     ),
                 )
                 Text(
-                    text = "离开保存库多久后重新锁定",
+                    text = L10n.t("离开保存库多久后重新锁定"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -239,8 +241,8 @@ fun AppLockSettingsCard(
         // 二次验证
         AppLockSwitchRow(
             icon = CoreAppIcons.DownloadArrow.asPainterResource(),
-            title = "导出时再次验证",
-            subtitle = "导出内容脱离加密保护前，再验证一次身份",
+            title = L10n.t("导出时再次验证"),
+            subtitle = L10n.t("导出内容脱离加密保护前，再验证一次身份"),
             checked = state.requireForExport,
             onCheckedChange = callbacks::onRequireForExportChange,
             enabled = state.enabled,
@@ -248,8 +250,8 @@ fun AppLockSettingsCard(
         Spacer(Modifier.height(16.dp))
         AppLockSwitchRow(
             icon = CoreAppIcons.Delete.asPainterResource(),
-            title = "删除时再次验证",
-            subtitle = "删除保存内容前，再验证一次身份",
+            title = L10n.t("删除时再次验证"),
+            subtitle = L10n.t("删除保存内容前，再验证一次身份"),
             checked = state.requireForDelete,
             onCheckedChange = callbacks::onRequireForDeleteChange,
             enabled = state.enabled,
@@ -285,7 +287,7 @@ fun AppLockSettingsCard(
                 Spacer(Modifier.width(11.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "电池优化白名单",
+                        text = L10n.t("电池优化白名单"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -293,7 +295,7 @@ fun AppLockSettingsCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "不设置可能收不到互通唤醒请求",
+                        text = L10n.t("不设置可能收不到互通唤醒请求"),
                         style = MaterialTheme.typography.body2.copy(
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -399,9 +401,9 @@ internal fun methodSubtitle(
     method: UnlockMethod,
     set: Boolean,
 ): String = when {
-    !set -> "尚未设置，先点下方「设置」"
+    !set -> L10n.t("尚未设置，先点下方「设置」")
     state.enabled && state.usableMethods == listOf(method) ->
-        "当前唯一解锁方式，至少保留一种"
+        L10n.t("当前唯一解锁方式，至少保留一种")
     else -> method.description
 }
 
@@ -410,9 +412,9 @@ internal fun biometricSubtitle(state: AppLockSettingsUiState): String = when {
     state.biometricAvailability != BiometricAvailability.AVAILABLE ->
         state.biometricAvailability.reasonZh ?: UnlockMethod.BIOMETRIC.description
     !state.biometricEnabled && !state.hasFallbackMethod ->
-        "需先启用密码或手势作为备用，才能打开人脸 / 指纹"
+        L10n.t("需先启用密码或手势作为备用，才能打开人脸 / 指纹")
     state.enabled && state.usableMethods == listOf(UnlockMethod.BIOMETRIC) ->
-        "当前唯一解锁方式，至少保留一种"
+        L10n.t("当前唯一解锁方式，至少保留一种")
     else -> UnlockMethod.BIOMETRIC.description
 }
 
@@ -427,7 +429,7 @@ private val previewSettingsCallbacks = object : AppLockSettingsCallbacks {
     override fun onOpenBatteryGuideClick() = Unit
 }
 
-@Preview(name = "应用锁设置卡 · 浅色", showBackground = true, heightDp = 1080)
+@Preview(name = L10n.t("应用锁设置卡 · 浅色"), showBackground = true, heightDp = 1080)
 @Composable
 private fun AppLockSettingsPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -459,7 +461,7 @@ private fun AppLockSettingsPreviewLight() {
 }
 
 @Preview(
-    name = "应用锁设置卡 · 深色（生物识别未录入）",
+    name = L10n.t("应用锁设置卡 · 深色（生物识别未录入）"),
     showBackground = true,
     heightDp = 1080,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

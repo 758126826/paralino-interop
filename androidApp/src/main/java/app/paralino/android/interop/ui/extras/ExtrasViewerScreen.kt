@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.extras
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.content.pm.PackageManager
 import androidx.activity.compose.rememberLauncherForActivityResult
@@ -72,7 +74,7 @@ fun ExtrasViewerContent(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = ui?.detail ?: "对方暂未同意，请等待…",
+            text = ui?.detail ?: L10n.t("对方暂未同意，请等待…"),
             style = MaterialTheme.typography.body2,
         )
         Spacer(Modifier.height(16.dp))
@@ -94,7 +96,7 @@ fun ExtrasViewerContent(
                 memberDeviceId = memberDeviceId,
                 ui = ui,
             )
-            else -> Text("该功能不在本页", style = MaterialTheme.typography.body2)
+            else -> Text(L10n.t("该功能不在本页"), style = MaterialTheme.typography.body2)
         }
 
         Spacer(Modifier.height(24.dp))
@@ -104,9 +106,9 @@ fun ExtrasViewerContent(
                     InteropSessionManager.stopSession(memberDeviceId, scope)
                 }
                 onBack()
-            }) { Text("停止") }
+            }) { Text(L10n.t("停止")) }
             Spacer(Modifier.height(8.dp))
-            TextButton(onClick = onBack) { Text("返回") }
+            TextButton(onClick = onBack) { Text(L10n.t("返回")) }
         }
     }
 }
@@ -122,7 +124,7 @@ private fun DeviceStatusSection(memberDeviceId: String, ui: OutgoingSessionUi?) 
     val status = ui?.deviceStatus
     if (status == null) {
         Text(
-            "对方已同意，正在回传手机详细信息（型号/电量/Wi-Fi/存储等）…",
+            L10n.t("对方已同意，正在回传手机详细信息（型号/电量/Wi-Fi/存储等）…"),
             style = MaterialTheme.typography.body2,
         )
     } else {
@@ -130,8 +132,8 @@ private fun DeviceStatusSection(memberDeviceId: String, ui: OutgoingSessionUi?) 
         if (!status.hasDetail) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "对方是旧版本，只回传了电量和网络；对方更新到新版本后" +
-                    "这里会显示型号、系统版本、Wi-Fi、存储等详细信息。",
+                L10n.t("对方是旧版本，只回传了电量和网络；对方更新到新版本后") +
+                    L10n.t("这里会显示型号、系统版本、Wi-Fi、存储等详细信息。"),
                 style = MaterialTheme.typography.body2,
             )
         } else {
@@ -162,7 +164,7 @@ private fun DeviceStatusSection(memberDeviceId: String, ui: OutgoingSessionUi?) 
         }
         Spacer(Modifier.height(12.dp))
         val updatedText = if (status.capturedAtMs > 0L) {
-            "更新于 " + java.text.SimpleDateFormat(
+            L10n.t("更新于 ") + java.text.SimpleDateFormat(
                 "HH:mm:ss",
                 java.util.Locale.CHINA,
             ).format(java.util.Date(status.capturedAtMs)) + "；"
@@ -170,14 +172,14 @@ private fun DeviceStatusSection(memberDeviceId: String, ui: OutgoingSessionUi?) 
             ""
         }
         Text(
-            updatedText + "每 15 秒自动更新；对方停止共享后不再更新。",
+            updatedText + L10n.t("每 15 秒自动更新；对方停止共享后不再更新。"),
             style = MaterialTheme.typography.body2,
         )
     }
     Spacer(Modifier.height(12.dp))
     TextButton(onClick = {
         InteropSessionManager.requestDeviceStatusRefresh(memberDeviceId)
-    }) { Text("立即刷新") }
+    }) { Text(L10n.t("立即刷新")) }
 }
 
 @Composable
@@ -190,33 +192,33 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
     }
     var confirmSensitive by remember { mutableStateOf<ClipboardPayload?>(null) }
     var myClipboardHint by remember { mutableStateOf<String?>(null) }
-    Text("对方的剪贴板", style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold))
+    Text(L10n.t("对方的剪贴板"), style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold))
     Spacer(Modifier.height(8.dp))
     when {
         received == null ->
-            Text("等待对方同步剪贴板…", style = MaterialTheme.typography.body2)
+            Text(L10n.t("等待对方同步剪贴板…"), style = MaterialTheme.typography.body2)
         received.state == ClipboardPayload.STATE_EMPTY ||
             (received.text.isEmpty() &&
                 received.state != ClipboardPayload.STATE_UNREADABLE &&
                 received.state != ClipboardPayload.STATE_NON_TEXT &&
                 received.state != ClipboardPayload.STATE_SENSITIVE_BLOCKED) ->
-            Text("对方剪贴板是空的（没有文字）。", style = MaterialTheme.typography.body2)
+            Text(L10n.t("对方剪贴板是空的（没有文字）。"), style = MaterialTheme.typography.body2)
         received.state == ClipboardPayload.STATE_UNREADABLE ->
             Text(
-                "对方手机系统不让后台读取剪贴板（安卓 10+ 限制）。" +
-                    "请对方把 My Love 打开到前台——切回前台会自动同步；" +
-                    "或对方打开后点下面「立即刷新」。",
+                L10n.t("对方手机系统不让后台读取剪贴板（安卓 10+ 限制）。") +
+                    L10n.t("请对方把 My Love 打开到前台——切回前台会自动同步；") +
+                    L10n.t("或对方打开后点下面「立即刷新」。"),
                 style = MaterialTheme.typography.body2,
             )
         received.state == ClipboardPayload.STATE_NON_TEXT ->
             Text(
-                "对方剪贴板里不是文字（图片/文件等），没有可同步的文字。",
+                L10n.t("对方剪贴板里不是文字（图片/文件等），没有可同步的文字。"),
                 style = MaterialTheme.typography.body2,
             )
         received.state == ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
             Text(
-                "对方剪贴板含敏感内容（疑似验证码/卡号），未自动发送。" +
-                    "请对方在自己手机的剪贴板页确认后再发。",
+                L10n.t("对方剪贴板含敏感内容（疑似验证码/卡号），未自动发送。") +
+                    L10n.t("请对方在自己手机的剪贴板页确认后再发。"),
                 style = MaterialTheme.typography.body2,
             )
         else -> {
@@ -225,45 +227,45 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
                 ClipboardGuard.looksSensitive(received.text)
             if (sensitive && !reveal) {
                 Text(
-                    "含敏感内容（疑似验证码/卡号），已打码：\n" +
+                    L10n.t("含敏感内容（疑似验证码/卡号），已打码：\n") +
                         ClipboardGuard.maskForPreview(received.text),
                     style = MaterialTheme.typography.body2,
                 )
-                TextButton(onClick = { reveal = true }) { Text("查看原文") }
+                TextButton(onClick = { reveal = true }) { Text(L10n.t("查看原文")) }
             } else {
                 // 已揭示原文长按复制整段（与下方按钮同值）；
                 // 打码预览不挂复制，防误拷打码文本/绕过确认。
                 CopyableText(
                     text = received.text,
-                    copyLabel = "剪贴板内容",
+                    copyLabel = L10n.t("剪贴板内容"),
                     style = MaterialTheme.typography.body2,
                 )
             }
             if (received.truncated) {
-                Text("（内容过长，已截断）", style = MaterialTheme.typography.body2)
+                Text(L10n.t("（内容过长，已截断）"), style = MaterialTheme.typography.body2)
             }
             TextButton(onClick = {
                 InteropSessionManager.copyTextToLocalClipboard(received.text)
-            }) { Text("复制到本机剪贴板") }
+            }) { Text(L10n.t("复制到本机剪贴板")) }
         }
     }
     if (received != null && received.sentAtMs > 0L) {
         Text(
-            "同步于 " + java.text.SimpleDateFormat(
+            L10n.t("同步于 ") + java.text.SimpleDateFormat(
                 "HH:mm:ss",
                 java.util.Locale.CHINA,
             ).format(java.util.Date(received.sentAtMs)) +
-                "；对方复制新内容（My Love 在前台时）或切回 My Love 前台会自动更新。",
+                L10n.t("；对方复制新内容（My Love 在前台时）或切回 My Love 前台会自动更新。"),
             style = MaterialTheme.typography.body2,
         )
     }
     TextButton(onClick = {
         InteropSessionManager.requestClipboardRefresh(memberDeviceId)
-    }) { Text("立即刷新对方剪贴板") }
+    }) { Text(L10n.t("立即刷新对方剪贴板")) }
     Spacer(Modifier.height(16.dp))
-    Text("我的剪贴板", style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold))
+    Text(L10n.t("我的剪贴板"), style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold))
     Text(
-        "点下面按钮才读取本机剪贴板发送；含敏感内容会先打码预览、确认后才发。",
+        L10n.t("点下面按钮才读取本机剪贴板发送；含敏感内容会先打码预览、确认后才发。"),
         style = MaterialTheme.typography.body2,
     )
     myClipboardHint?.let { hint ->
@@ -274,11 +276,11 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
         val preview = InteropSessionManager.localClipboardPreview()
         when {
             preview.state == ClipboardPayload.STATE_EMPTY ->
-                myClipboardHint = "本机剪贴板是空的（没有文字），先复制一段文字再发送。"
+                myClipboardHint = L10n.t("本机剪贴板是空的（没有文字），先复制一段文字再发送。")
             preview.state == ClipboardPayload.STATE_NON_TEXT ->
-                myClipboardHint = "本机剪贴板里不是文字（图片/文件等），没有可发送的文字。"
+                myClipboardHint = L10n.t("本机剪贴板里不是文字（图片/文件等），没有可发送的文字。")
             preview.state == ClipboardPayload.STATE_UNREADABLE ->
-                myClipboardHint = "系统不让后台读取剪贴板，请把 My Love 打开到前台再点发送。"
+                myClipboardHint = L10n.t("系统不让后台读取剪贴板，请把 My Love 打开到前台再点发送。")
             preview.sensitive -> {
                 myClipboardHint = null
                 confirmSensitive = preview
@@ -290,17 +292,17 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
                 )
             }
         }
-    }) { Text("发送我的剪贴板") }
+    }) { Text(L10n.t("发送我的剪贴板")) }
 
     confirmSensitive?.let { payload ->
         AlertDialog(
             onDismissRequest = { confirmSensitive = null },
-            title = { Text("含敏感内容，确认发送？") },
+            title = { Text(L10n.t("含敏感内容，确认发送？")) },
             text = {
                 Text(
-                    "你的剪贴板疑似含验证码/卡号/身份证等敏感内容，打码预览：\n\n" +
+                    L10n.t("你的剪贴板疑似含验证码/卡号/身份证等敏感内容，打码预览：\n\n") +
                         ClipboardGuard.maskForPreview(payload.text) +
-                        "\n\n发送后对方可查看原文。确认要发送吗？",
+                        L10n.t("\n\n发送后对方可查看原文。确认要发送吗？"),
                 )
             },
             confirmButton = {
@@ -312,10 +314,10 @@ private fun ClipboardSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
                         confirmedSensitive = true,
                         confirmedPayload = payload,
                     )
-                }) { Text("确认发送") }
+                }) { Text(L10n.t("确认发送")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmSensitive = null }) { Text("取消") }
+                TextButton(onClick = { confirmSensitive = null }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -331,17 +333,17 @@ private fun FileSendSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
         }
     }
     Text(
-        "选择不超过 ${ExtrasLimits.humanBytes(ExtrasLimits.FILE_MAX_BYTES)} 的文件发给对方，" +
-            "对方同意接收后保存在其应用内。",
+        L10n.tp(L10n.t("选择不超过 "), (ExtrasLimits.humanBytes(ExtrasLimits.FILE_MAX_BYTES)), L10n.t(" 的文件发给对方，")) +
+            L10n.t("对方同意接收后保存在其应用内。"),
         style = MaterialTheme.typography.body2,
     )
     Spacer(Modifier.height(12.dp))
     TextButton(onClick = { picker.launch(arrayOf("*/*")) }) {
-        Text("选择文件发送")
+        Text(L10n.t("选择文件发送"))
     }
     ui?.receivedFileName?.let { name ->
         Spacer(Modifier.height(12.dp))
-        Text("已收到文件：$name（保存在应用内）", style = MaterialTheme.typography.body2)
+        Text(L10n.tp(L10n.t("已收到文件："), (name), L10n.t("（保存在应用内）")), style = MaterialTheme.typography.body2)
     }
 }
 
@@ -388,14 +390,14 @@ private fun VoiceSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
         if (granted) {
             runCatching { recorder.start() }
                 .onSuccess { recording = true; errorText = null }
-                .onFailure { errorText = it.message ?: "录音启动失败" }
+                .onFailure { errorText = it.message ?: L10n.t("录音启动失败") }
         } else {
-            errorText = "没有录音权限，请在系统设置里允许后重试"
+            errorText = L10n.t("没有录音权限，请在系统设置里允许后重试")
         }
     }
 
     Text(
-        "录最长 ${ExtrasLimits.VOICE_MAX_SECONDS} 秒语音发给对方；录制需要系统录音权限。",
+        L10n.tp(L10n.t("录最长 "), (ExtrasLimits.VOICE_MAX_SECONDS), L10n.t(" 秒语音发给对方；录制需要系统录音权限。")),
         style = MaterialTheme.typography.body2,
     )
     Spacer(Modifier.height(12.dp))
@@ -407,13 +409,13 @@ private fun VoiceSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
             if (granted) {
                 runCatching { recorder.start() }
                     .onSuccess { recording = true; errorText = null }
-                    .onFailure { errorText = it.message ?: "录音启动失败" }
+                    .onFailure { errorText = it.message ?: L10n.t("录音启动失败") }
             } else {
                 permissionLauncher.launch(Manifest.permission.RECORD_AUDIO)
             }
-        }) { Text("开始录音") }
+        }) { Text(L10n.t("开始录音")) }
     } else {
-        Text("正在录音 $elapsed 秒…", style = MaterialTheme.typography.body1)
+        Text(L10n.tp(L10n.t("正在录音 "), (elapsed), L10n.t(" 秒…")), style = MaterialTheme.typography.body1)
         Row {
             TextButton(onClick = {
                 runCatching { recorder.stop() }
@@ -424,11 +426,11 @@ private fun VoiceSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
                     }
                     .onFailure { errorText = it.message }
                 recording = false
-            }) { Text("停止并发送") }
+            }) { Text(L10n.t("停止并发送")) }
             TextButton(onClick = {
                 recorder.cancel()
                 recording = false
-            }) { Text("取消") }
+            }) { Text(L10n.t("取消")) }
         }
     }
     errorText?.let {
@@ -438,7 +440,7 @@ private fun VoiceSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
     ui?.receivedVoicePath?.let { path ->
         Spacer(Modifier.height(16.dp))
         Text(
-            "已收到语音 ${ui.receivedVoiceSeconds} 秒",
+            L10n.tp(L10n.t("已收到语音 "), (ui.receivedVoiceSeconds), L10n.t(" 秒")),
             style = MaterialTheme.typography.body2,
         )
         TextButton(onClick = {
@@ -449,9 +451,9 @@ private fun VoiceSection(memberDeviceId: String, ui: OutgoingSessionUi?) {
                 runCatching {
                     player.play(File(path)) { playing = false }
                     playing = true
-                }.onFailure { errorText = "播放失败" }
+                }.onFailure { errorText = L10n.t("播放失败") }
             }
-        }) { Text(if (playing) "停止播放" else "播放") }
+        }) { Text(if (playing) L10n.t("停止播放") else L10n.t("播放")) }
     }
 }
 
@@ -476,7 +478,7 @@ fun ExtrasInboxSection(
             .padding(horizontal = 20.dp, vertical = 8.dp),
     ) {
         Text(
-            "刚收到的",
+            L10n.t("刚收到的"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         items.forEach { item ->
@@ -487,24 +489,24 @@ fun ExtrasInboxSection(
                     when (item.clipboardState) {
                         ClipboardPayload.STATE_EMPTY ->
                             Text(
-                                "对方剪贴板是空的（没有文字）。",
+                                L10n.t("对方剪贴板是空的（没有文字）。"),
                                 style = MaterialTheme.typography.body2,
                             )
                         ClipboardPayload.STATE_UNREADABLE ->
                             Text(
-                                "对方手机系统不让后台读取剪贴板（安卓 10+ 限制），" +
-                                    "请对方把 My Love 打开到前台后重新同步。",
+                                L10n.t("对方手机系统不让后台读取剪贴板（安卓 10+ 限制），") +
+                                    L10n.t("请对方把 My Love 打开到前台后重新同步。"),
                                 style = MaterialTheme.typography.body2,
                             )
                         ClipboardPayload.STATE_NON_TEXT ->
                             Text(
-                                "对方剪贴板里不是文字（图片/文件等）。",
+                                L10n.t("对方剪贴板里不是文字（图片/文件等）。"),
                                 style = MaterialTheme.typography.body2,
                             )
                         ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
                             Text(
-                                "对方剪贴板含敏感内容（疑似验证码/卡号），" +
-                                    "未自动发送，请对方确认后再发。",
+                                L10n.t("对方剪贴板含敏感内容（疑似验证码/卡号），") +
+                                    L10n.t("未自动发送，请对方确认后再发。"),
                                 style = MaterialTheme.typography.body2,
                             )
                         else -> {
@@ -513,19 +515,19 @@ fun ExtrasInboxSection(
                                 ClipboardGuard.looksSensitive(item.body)
                             if (sensitive && item.id !in revealedIds) {
                                 Text(
-                                    "含敏感内容，已打码：\n" +
+                                    L10n.t("含敏感内容，已打码：\n") +
                                         ClipboardGuard.maskForPreview(item.body),
                                     style = MaterialTheme.typography.body2,
                                 )
                                 TextButton(
                                     onClick = { revealedIds = revealedIds + item.id },
                                 ) {
-                                    Text("查看原文")
+                                    Text(L10n.t("查看原文"))
                                 }
                             } else {
                                 CopyableText(
                                     text = item.body,
-                                    copyLabel = "剪贴板内容",
+                                    copyLabel = L10n.t("剪贴板内容"),
                                     style = MaterialTheme.typography.body2,
                                 )
                             }
@@ -533,7 +535,7 @@ fun ExtrasInboxSection(
                                 TextButton(onClick = {
                                     InteropSessionManager
                                         .copyTextToLocalClipboard(item.body)
-                                }) { Text("复制到本机剪贴板") }
+                                }) { Text(L10n.t("复制到本机剪贴板")) }
                             }
                         }
                     }
@@ -554,16 +556,16 @@ fun ExtrasInboxSection(
                                 playingId = item.id
                             }
                         }
-                    }) { Text(if (playingId == item.id) "停止播放" else "播放") }
+                    }) { Text(if (playingId == item.id) L10n.t("停止播放") else L10n.t("播放")) }
                 }
                 else -> Text(
-                    item.body + (item.filePath?.let { "\n保存在应用内" } ?: ""),
+                    item.body + (item.filePath?.let { L10n.t("\n保存在应用内") } ?: ""),
                     style = MaterialTheme.typography.body2,
                 )
             }
             TextButton(onClick = {
                 InteropSessionManager.dismissInboxItem(item.id)
-            }) { Text("关闭这条") }
+            }) { Text(L10n.t("关闭这条")) }
         }
     }
 }

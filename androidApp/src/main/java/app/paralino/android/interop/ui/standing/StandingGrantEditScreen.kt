@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Surface
@@ -49,7 +51,7 @@ fun StandingGrantEditScreen(
     )
 }
 
-@Preview(name = "常设授权编辑 · 浅色", showBackground = true, heightDp = 1600)
+@Preview(name = L10n.t("常设授权编辑 · 浅色"), showBackground = true, heightDp = 1600)
 @Composable
 private fun StandingEditPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -63,7 +65,7 @@ private fun StandingEditPreviewLight() {
 }
 
 @Preview(
-    name = "常设授权编辑 · 深色",
+    name = L10n.t("常设授权编辑 · 深色"),
     showBackground = true,
     heightDp = 1600,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

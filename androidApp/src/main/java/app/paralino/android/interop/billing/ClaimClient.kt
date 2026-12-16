@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -82,12 +84,12 @@ class ClaimClient(
         validateLocally(tradeNo, paidAtMs)?.let { return ClaimSubmitResult.Failed(it) }
         if (amountFen == 0L) {
             return ClaimSubmitResult.Failed(
-                "已邀满 25 人应付为 0，请点「免费开通」，不要提交交易单号",
+                L10n.t("已邀满 25 人应付为 0，请点「免费开通」，不要提交交易单号"),
             )
         }
         if (amountFen !in 1L..Product.PAID_FEATURES_V1.amountFen) {
             return ClaimSubmitResult.Failed(
-                "应付金额异常，请刷新邀请减免后重试；已付款请联系作者核对，勿重复付款",
+                L10n.t("应付金额异常，请刷新邀请减免后重试；已付款请联系作者核对，勿重复付款"),
             )
         }
         val response = try {
@@ -111,7 +113,7 @@ class ClaimClient(
             fallbackTradeNo = tradeNo,
             fallbackPaidAtMs = paidAtMs,
             fallbackAmountFen = amountFen,
-        ) ?: return ClaimSubmitResult.Failed("服务器未返回受理编号，请稍后重试或联系作者")
+        ) ?: return ClaimSubmitResult.Failed(L10n.t("服务器未返回受理编号，请稍后重试或联系作者"))
         saveRecord(record)
         return ClaimSubmitResult.Submitted(
             record = record,
@@ -140,9 +142,9 @@ class ClaimClient(
             return ClaimStatusResult.Failed(
                 when {
                     error.httpCode == 404 ->
-                        "未找到这条提交记录，请重新提交交易单号，或联系作者核对"
+                        L10n.t("未找到这条提交记录，请重新提交交易单号，或联系作者核对")
                     error.serverCode == "network_error" ->
-                        "网络连接失败，请检查网络后重试"
+                        L10n.t("网络连接失败，请检查网络后重试")
                     else -> error.userMessage
                 },
             )
@@ -154,7 +156,7 @@ class ClaimClient(
             fallbackTradeNo = saved?.tradeNo ?: "",
             fallbackPaidAtMs = saved?.paidAtMs ?: 0L,
             fallbackClaimId = claimId,
-        ) ?: return ClaimStatusResult.Failed("服务器返回状态异常，请稍后重试")
+        ) ?: return ClaimStatusResult.Failed(L10n.t("服务器返回状态异常，请稍后重试"))
         return when (record.status) {
             ClaimStatus.PENDING -> {
                 saveRecord(record)
@@ -172,12 +174,12 @@ class ClaimClient(
                 } else {
                     saveRecord(record)
                     ClaimStatusResult.Failed(
-                        "已开通但权益下发未完成，请点「刷新状态」重试；" +
-                            "仍不行请联系作者，不会重复收费",
+                        L10n.t("已开通但权益下发未完成，请点「刷新状态」重试；") +
+                            L10n.t("仍不行请联系作者，不会重复收费"),
                     )
                 }
             }
-            ClaimStatus.UNKNOWN -> ClaimStatusResult.Failed("服务器返回状态未知，请稍后重试")
+            ClaimStatus.UNKNOWN -> ClaimStatusResult.Failed(L10n.t("服务器返回状态未知，请稍后重试"))
         }
     }
 
@@ -294,27 +296,27 @@ class ClaimClient(
     }
 
     private fun validateLocally(tradeNo: String, paidAtMs: Long): String? = when {
-        tradeNo.isEmpty() -> "请先粘贴交易单号"
+        tradeNo.isEmpty() -> L10n.t("请先粘贴交易单号")
         !isWellFormedTradeNo(tradeNo) ->
-            "交易单号格式不对：请在微信 / 支付宝账单详情里复制完整的交易单号再粘贴"
-        paidAtMs <= 0 -> "请填写付款时间"
+            L10n.t("交易单号格式不对：请在微信 / 支付宝账单详情里复制完整的交易单号再粘贴")
+        paidAtMs <= 0 -> L10n.t("请填写付款时间")
         // 容忍手机时钟误差 10 分钟；明显未来时间多半填错，拦下免作者对不上账。
         paidAtMs > nowProvider() + 10 * 60 * 1000L ->
-            "付款时间不能晚于现在，请检查后重新填写"
+            L10n.t("付款时间不能晚于现在，请检查后重新填写")
         else -> null
     }
 
     private fun mapSubmitError(error: BillingApiException, amountFen: Long): String = when {
-        error.isRateLimited -> error.rateLimitMessage("提交")
+        error.isRateLimited -> error.rateLimitMessage(L10n.t("提交"))
         error.serverCode in DUPLICATE_CODES || error.httpCode == 409 ->
-            "这个交易单号已提交过，请勿重复提交；如长时间未开通请联系作者核对"
+            L10n.t("这个交易单号已提交过，请勿重复提交；如长时间未开通请联系作者核对")
         error.serverCode in AMOUNT_CODES ->
-            "付款金额与当前应付 ${formatFen(amountFen)} 不符，无法受理；" +
-                "邀请人数变化会让应付同步减少，请刷新邀请减免核对最新应付，" +
-                "已按旧金额付款的联系作者处理，勿重复付款"
+            L10n.tp(L10n.t("付款金额与当前应付 "), (formatFen(amountFen)), L10n.t(" 不符，无法受理；")) +
+                L10n.t("邀请人数变化会让应付同步减少，请刷新邀请减免核对最新应付，") +
+                L10n.t("已按旧金额付款的联系作者处理，勿重复付款")
         error.serverCode == "use_free_activation" ->
-            "邀请减免已抵扣全额，应付为 ¥0，请点「免费开通」，不要提交交易单号"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
+            L10n.t("邀请减免已抵扣全额，应付为 ¥0，请点「免费开通」，不要提交交易单号")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
         else -> error.userMessage
     }
 
@@ -368,16 +370,16 @@ class ClaimClient(
 /** claim 状态，wireName 与服务器契约 status 字段一致。 */
 enum class ClaimStatus(val wireName: String, val label: String) {
     /** 异常兜底：服务器处理中（正常提交直接 CONFIRMED，不经此状态）。 */
-    PENDING("pending", "处理中"),
+    PENDING("pending", L10n.t("处理中")),
 
     /** 已自动开通，权益令牌已签发（事后核查虚假可撤销封禁）。 */
-    CONFIRMED("confirmed", "已开通"),
+    CONFIRMED("confirmed", L10n.t("已开通")),
 
     /** 提交未通过（如单号重复 / 格式不对），带 rejectReason，可改后重提。 */
-    REJECTED("rejected", "已拒绝"),
+    REJECTED("rejected", L10n.t("已拒绝")),
 
     /** 服务器返回了客户端不认识的状态：不放行、不假装成功。 */
-    UNKNOWN("unknown", "状态未知");
+    UNKNOWN("unknown", L10n.t("状态未知"));
 
     companion object {
         fun fromWireName(wireName: String?): ClaimStatus = when (wireName?.lowercase()) {

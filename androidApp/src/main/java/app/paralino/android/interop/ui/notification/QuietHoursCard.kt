@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.notification
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -49,13 +51,13 @@ fun QuietHoursCard() {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "勿扰时段（夜间免打扰）",
+                    text = L10n.t("勿扰时段（夜间免打扰）"),
                     style = MaterialTheme.typography.body2,
                 )
                 Text(
-                    text = "时段内群聊、到达离开、低电量等普通通知不弹，" +
-                        "消息与未读照常保留，打开应用能看到。" +
-                        "SOS 求助与家人首次共享请求不受勿扰影响，照常提醒。",
+                    text = L10n.t("时段内群聊、到达离开、低电量等普通通知不弹，") +
+                        L10n.t("消息与未读照常保留，打开应用能看到。") +
+                        L10n.t("SOS 求助与家人首次共享请求不受勿扰影响，照常提醒。"),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
@@ -68,25 +70,25 @@ fun QuietHoursCard() {
         if (quietHours.enabled) {
             Spacer(Modifier.height(6.dp))
             QuietTimeRow(
-                label = "开始",
+                label = L10n.t("开始"),
                 minute = quietHours.startMinute,
                 onChange = { update(quietHours.copy(startMinute = it)) },
             )
             QuietTimeRow(
-                label = "结束",
+                label = L10n.t("结束"),
                 minute = quietHours.endMinute,
                 onChange = { update(quietHours.copy(endMinute = it)) },
             )
             Text(
                 text = when {
                     quietHours.startMinute == quietHours.endMinute ->
-                        "开始和结束相同，勿扰不生效，请改一下时间。"
+                        L10n.t("开始和结束相同，勿扰不生效，请改一下时间。")
                     QuietHoursPrefs.isQuietNow(context.applicationContext) ->
-                        "现在正在勿扰时段内，普通通知暂时不弹。"
+                        L10n.t("现在正在勿扰时段内，普通通知暂时不弹。")
                     else ->
-                        "每天 " + QuietHours.format(quietHours.startMinute) +
-                            " 到 " + QuietHours.format(quietHours.endMinute) +
-                            " 安静，拨动立刻生效。"
+                        L10n.t("每天 ") + QuietHours.format(quietHours.startMinute) +
+                            L10n.t(" 到 ") + QuietHours.format(quietHours.endMinute) +
+                            L10n.t(" 安静，拨动立刻生效。")
                 },
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
@@ -117,7 +119,7 @@ private fun QuietTimeRow(
                 )
             },
             modifier = Modifier.heightIn(min = 44.dp),
-        ) { Text("－半小时") }
+        ) { Text(L10n.t("－半小时")) }
         Spacer(Modifier.width(10.dp))
         Text(
             text = QuietHours.format(minute),
@@ -133,6 +135,6 @@ private fun QuietTimeRow(
                 )
             },
             modifier = Modifier.heightIn(min = 44.dp),
-        ) { Text("＋半小时") }
+        ) { Text(L10n.t("＋半小时")) }
     }
 }

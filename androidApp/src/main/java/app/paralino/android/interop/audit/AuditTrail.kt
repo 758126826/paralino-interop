@@ -1,5 +1,7 @@
 package app.paralino.android.interop.audit
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.model.AuditAction
 import app.paralino.android.interop.model.AuditEntry
 import app.paralino.android.interop.model.ConsentScope
@@ -22,38 +24,38 @@ object AuditTrail {
 
     /** 结果枚举（与中继 PEER_AUDIT_RESULTS 一致）。 */
     val RESULTS = setOf(
-        "成功", "已同意", "已拒绝", "已停止", "失败", "等待对方",
-        "已保存", "已查看", "已删除", "已导出", "已发送", "已接收",
+        L10n.t("成功"), L10n.t("已同意"), L10n.t("已拒绝"), L10n.t("已停止"), L10n.t("失败"), L10n.t("等待对方"),
+        L10n.t("已保存"), L10n.t("已查看"), L10n.t("已删除"), L10n.t("已导出"), L10n.t("已发送"), L10n.t("已接收"),
     )
 
     /** 动作默认结果；detail 明示失败/拒绝时以 detail 为准。 */
     fun resultOf(action: AuditAction, detail: String = ""): String {
         val d = detail
         return when {
-            action == AuditAction.REJECTED -> "已拒绝"
-            action == AuditAction.STOPPED -> "已停止"
-            action == AuditAction.REQUESTED -> "等待对方"
-            action == AuditAction.GRANTED -> "已同意"
+            action == AuditAction.REJECTED -> L10n.t("已拒绝")
+            action == AuditAction.STOPPED -> L10n.t("已停止")
+            action == AuditAction.REQUESTED -> L10n.t("等待对方")
+            action == AuditAction.GRANTED -> L10n.t("已同意")
             action == AuditAction.VAULT_SAVED ->
                 if (d.contains("rejected") || d.contains("拒绝") ||
                     d.contains("失败")
                 ) {
-                    "失败"
+                    L10n.t("失败")
                 } else {
-                    "已保存"
+                    L10n.t("已保存")
                 }
-            action == AuditAction.VAULT_VIEWED -> "已查看"
-            action == AuditAction.VAULT_DELETED -> "已删除"
-            action == AuditAction.VAULT_EXPORTED -> "已导出"
+            action == AuditAction.VAULT_VIEWED -> L10n.t("已查看")
+            action == AuditAction.VAULT_DELETED -> L10n.t("已删除")
+            action == AuditAction.VAULT_EXPORTED -> L10n.t("已导出")
             action == AuditAction.VIEWED -> when {
-                d.contains("拒绝") || d.contains("未自动发送") -> "已拒绝"
-                d.contains("失败") || d.contains("没发出去") -> "失败"
-                d.startsWith("发送") || d.startsWith("回传") -> "已发送"
-                d.startsWith("收到") -> "已接收"
-                else -> "已查看"
+                d.contains("拒绝") || d.contains("未自动发送") -> L10n.t("已拒绝")
+                d.contains("失败") || d.contains("没发出去") -> L10n.t("失败")
+                d.startsWith("发送") || d.startsWith("回传") -> L10n.t("已发送")
+                d.startsWith("收到") -> L10n.t("已接收")
+                else -> L10n.t("已查看")
             }
-            d.contains("失败") -> "失败"
-            else -> "成功"
+            d.contains("失败") -> L10n.t("失败")
+            else -> L10n.t("成功")
         }
     }
 
@@ -101,66 +103,66 @@ object AuditTrail {
         return when {
             Regex("^手机号 \\*\\*\\*\\*\\d{4}$").matches(v) -> v
             Regex("^手机号尾号\\d{4}$").matches(v) ->
-                "手机号 ****" + v.takeLast(4)
+                L10n.t("手机号 ****") + v.takeLast(4)
             Regex("^邮箱 [A-Za-z0-9]\\*\\*\\*@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
                 .matches(v) -> v
             Regex("^[A-Za-z0-9]\\*\\*\\*@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
-                .matches(v) -> "邮箱 $v"
-            Regex("^\\d{11}$").matches(v) -> "手机号 ****" + v.takeLast(4)
+                .matches(v) -> L10n.tp(L10n.t("邮箱 "), (v))
+            Regex("^\\d{11}$").matches(v) -> L10n.t("手机号 ****") + v.takeLast(4)
             Regex("^[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\\.[A-Za-z]{2,}$")
-                .matches(v) -> "邮箱 ${v.first()}***@${v.substringAfter('@')}"
+                .matches(v) -> L10n.tp(L10n.t("邮箱 "), (v.first()), "***@", (v.substringAfter('@')))
             else -> ""
         }
     }
 
     /** 功能中文名：互通 scope 用线缆名映射，中继扩展类一并覆盖。 */
     fun scopeTitle(scopeWire: String): String = when (scopeWire) {
-        ConsentScope.ALBUM_READ.wireName -> "相册"
-        ConsentScope.SCREEN_LIVE.wireName -> "实时屏幕"
-        ConsentScope.SCREEN_CAPTURE.wireName -> "截屏"
-        ConsentScope.LOCATION_SHARE.wireName -> "位置"
-        ConsentScope.CAMERA_FRONT.wireName -> "前置摄像头"
-        ConsentScope.CAMERA_BACK.wireName -> "后置摄像头"
-        ConsentScope.MIC_LIVE.wireName -> "麦克风"
-        ConsentScope.APPS_USAGE.wireName -> "应用情况"
-        ConsentScope.DEVICE_STATUS.wireName -> "设备状态"
-        ConsentScope.CLIPBOARD_SHARE.wireName -> "剪贴板"
-        ConsentScope.FILE_SEND.wireName -> "文件"
-        ConsentScope.VOICE_MESSAGE.wireName -> "语音消息"
-        ConsentScope.CALL_AUDIO.wireName -> "语音通话"
-        ConsentScope.CALL_VIDEO.wireName -> "视频通话"
-        ConsentScope.VAULT_SAVE.wireName -> "保险库保存"
-        "friend" -> "好友"
-        "bind" -> "设备绑定"
-        "group" -> "群组"
-        "standing" -> "长期授权"
+        ConsentScope.ALBUM_READ.wireName -> L10n.t("相册")
+        ConsentScope.SCREEN_LIVE.wireName -> L10n.t("实时屏幕")
+        ConsentScope.SCREEN_CAPTURE.wireName -> L10n.t("截屏")
+        ConsentScope.LOCATION_SHARE.wireName -> L10n.t("位置")
+        ConsentScope.CAMERA_FRONT.wireName -> L10n.t("前置摄像头")
+        ConsentScope.CAMERA_BACK.wireName -> L10n.t("后置摄像头")
+        ConsentScope.MIC_LIVE.wireName -> L10n.t("麦克风")
+        ConsentScope.APPS_USAGE.wireName -> L10n.t("应用情况")
+        ConsentScope.DEVICE_STATUS.wireName -> L10n.t("设备状态")
+        ConsentScope.CLIPBOARD_SHARE.wireName -> L10n.t("剪贴板")
+        ConsentScope.FILE_SEND.wireName -> L10n.t("文件")
+        ConsentScope.VOICE_MESSAGE.wireName -> L10n.t("语音消息")
+        ConsentScope.CALL_AUDIO.wireName -> L10n.t("语音通话")
+        ConsentScope.CALL_VIDEO.wireName -> L10n.t("视频通话")
+        ConsentScope.VAULT_SAVE.wireName -> L10n.t("保险库保存")
+        "friend" -> L10n.t("好友")
+        "bind" -> L10n.t("设备绑定")
+        "group" -> L10n.t("群组")
+        "standing" -> L10n.t("长期授权")
         "sos" -> "SOS"
-        "chat" -> "聊天"
+        "chat" -> L10n.t("聊天")
         else -> scopeWire
     }
 
     fun actionTitle(action: AuditAction): String = when (action) {
-        AuditAction.REQUESTED -> "发起申请"
-        AuditAction.GRANTED -> "已同意/已授权"
-        AuditAction.REJECTED -> "已拒绝"
-        AuditAction.STARTED -> "开始共享/查看"
-        AuditAction.STOPPED -> "已停止"
-        AuditAction.VIEWED -> "查看"
-        AuditAction.CAPTURED -> "截屏"
-        AuditAction.VAULT_SAVED -> "保存到保险库"
-        AuditAction.VAULT_VIEWED -> "查看保险库"
-        AuditAction.VAULT_DELETED -> "删除保险库内容"
-        AuditAction.VAULT_EXPORTED -> "导出保险库内容"
+        AuditAction.REQUESTED -> L10n.t("发起申请")
+        AuditAction.GRANTED -> L10n.t("已同意/已授权")
+        AuditAction.REJECTED -> L10n.t("已拒绝")
+        AuditAction.STARTED -> L10n.t("开始共享/查看")
+        AuditAction.STOPPED -> L10n.t("已停止")
+        AuditAction.VIEWED -> L10n.t("查看")
+        AuditAction.CAPTURED -> L10n.t("截屏")
+        AuditAction.VAULT_SAVED -> L10n.t("保存到保险库")
+        AuditAction.VAULT_VIEWED -> L10n.t("查看保险库")
+        AuditAction.VAULT_DELETED -> L10n.t("删除保险库内容")
+        AuditAction.VAULT_EXPORTED -> L10n.t("导出保险库内容")
     }
 
     /** 筛选分类：全部/查看/保存/停止/拒绝/申请。 */
     enum class Category(val title: String) {
-        ALL("全部"),
-        VIEW("查看"),
-        SAVE("保存"),
-        STOP("停止"),
-        REJECT("拒绝"),
-        REQUEST("申请"),
+        ALL(L10n.t("全部")),
+        VIEW(L10n.t("查看")),
+        SAVE(L10n.t("保存")),
+        STOP(L10n.t("停止")),
+        REJECT(L10n.t("拒绝")),
+        REQUEST(L10n.t("申请")),
     }
 
     fun categoryOf(action: AuditAction): Category = when (action) {
@@ -201,7 +203,7 @@ data class AuditDisplayEntry(
     val scopeTitle: String get() = AuditTrail.scopeTitle(scopeWire)
     val actionTitle: String get() = AuditTrail.actionTitle(action)
     val deviceTail: String
-        get() = peerDeviceId.takeLast(6).ifBlank { "未知" }
+        get() = peerDeviceId.takeLast(6).ifBlank { L10n.t("未知") }
 
     /** 信息完整度：合并去重时保留更全的一条。 */
     internal fun richness(): Int =

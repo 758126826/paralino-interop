@@ -1,9 +1,14 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.billing.BillingHttp
 import app.paralino.android.interop.group.GroupClient
+import android.util.Base64
+import app.paralino.android.interop.crypto.E2eEnvelope
+import app.paralino.android.interop.crypto.E2eLocalStore
 import app.paralino.android.interop.group.GroupResult
 import java.net.URLEncoder
 import java.time.Instant
@@ -95,9 +100,9 @@ class SosTrackClient(context: Context) {
         after: Long,
         groupId: String? = null,
     ): GroupEventResult<SosTrackPage> {
-        if (sosId.isBlank()) return GroupEventResult.Failed("SOS 编号为空")
+        if (sosId.isBlank()) return GroupEventResult.Failed(L10n.t("SOS 编号为空"))
         if (groupId.isNullOrBlank()) {
-            return GroupEventResult.Failed("缺少群组信息，轨迹暂时拉不到")
+            return GroupEventResult.Failed(L10n.t("缺少群组信息，轨迹暂时拉不到"))
         }
         val token = when (val r = groupClient.deviceToken()) {
             is GroupResult.Success -> r.data
@@ -120,7 +125,7 @@ class SosTrackClient(context: Context) {
         fun toResult(): GroupEventResult<SosTrackPage> = when (this) {
             is Ok -> GroupEventResult.Success(page)
             is Failed -> GroupEventResult.Failed(message)
-            Unauthorized -> GroupEventResult.Failed("设备登录状态失效，请重试")
+            Unauthorized -> GroupEventResult.Failed(L10n.t("设备登录状态失效，请重试"))
         }
     }
 
@@ -132,7 +137,7 @@ class SosTrackClient(context: Context) {
     ): FetchOutcome = withContext(Dispatchers.IO) {
         val base = runCatching { ServerConfig.requireBaseUrl() }
             .getOrElse {
-                return@withContext FetchOutcome.Failed("服务器地址还没配置好")
+                return@withContext FetchOutcome.Failed(L10n.t("服务器地址还没配置好"))
             }
         // 定版参数：groupId + sosId + since 游标 + limit。
         val url = base + "/group/sos/track?groupId=" + enc(groupId.orEmpty()) +
@@ -150,11 +155,11 @@ class SosTrackClient(context: Context) {
                 when {
                     response.code == 401 -> FetchOutcome.Unauthorized
                     response.code == 404 -> FetchOutcome.Failed(
-                        "服务器还没有这条 SOS 的轨迹" +
-                            "（对方可能还没开始上报位置）",
+                        L10n.t("服务器还没有这条 SOS 的轨迹") +
+                            L10n.t("（对方可能还没开始上报位置）"),
                     )
                     response.code == 403 -> FetchOutcome.Failed(
-                        "你不在这个 SOS 所在的群组里，看不到轨迹",
+                        L10n.t("你不在这个 SOS 所在的群组里，看不到轨迹"),
                     )
                     response.code == 429 -> {
                         BillingHttp.noteRateLimited(
@@ -164,16 +169,21 @@ class SosTrackClient(context: Context) {
                             ),
                         )
                         FetchOutcome.Failed(
-                            "轨迹拉得太频繁，稍后自动重试",
+                            L10n.t("轨迹拉得太频繁，稍后自动重试"),
                         )
                     }
                     !response.isSuccessful -> FetchOutcome.Failed(
-                        "轨迹暂时拉不到（服务器 ${response.code}），稍后自动重试",
+                        L10n.tp(L10n.t("轨迹暂时拉不到（服务器 "), (response.code), L10n.t("），稍后自动重试")),
                     )
                     else -> {
-                        val page = SosTrackParser.parse(text)
+                        // 第71阶段：密文点先在本机用 SOS 会话钥
+                        // 解密成明文点 JSON 再走原解析；解不开的
+                        // 点丢弃（不编造坐标），游标照常推进。
+                        val page = SosTrackParser.parse(
+                            decryptTrackPoints(text, sosId),
+                        )
                         if (page == null) {
-                            FetchOutcome.Failed("轨迹数据看不懂，稍后自动重试")
+                            FetchOutcome.Failed(L10n.t("轨迹数据看不懂，稍后自动重试"))
                         } else {
                             FetchOutcome.Ok(page)
                         }
@@ -181,11 +191,43 @@ class SosTrackClient(context: Context) {
                 }
             }
         } catch (e: Exception) {
-            FetchOutcome.Failed("网络连接失败，轨迹稍后自动重试")
+            FetchOutcome.Failed(L10n.t("网络连接失败，轨迹稍后自动重试"))
         }
     }
 
     private fun enc(value: String): String = URLEncoder.encode(value, "UTF-8")
+
+    /**
+     * 把响应里带 ciphertext 的点解密合并回明文字段。没有会话
+     * 钥（明文 SOS/还没收到事件信封）时原样返回，解析器会丢
+     * 掉无坐标的密文点，下一轮事件到达存钥后再拉。
+     */
+    private fun decryptTrackPoints(text: String, sosId: String): String {
+        val key = E2eLocalStore(appContext).sosSessionKey(sosId)
+            ?: return text
+        return runCatching {
+            val root = Json.parseToJsonElement(text) as? JsonObject
+                ?: return text
+            val points = root["points"] as? JsonArray ?: return text
+            val decrypted = points.map { element ->
+                val obj = element as? JsonObject ?: return@map element
+                val ciphertext = (obj["ciphertext"] as? JsonPrimitive)
+                    ?.contentOrNull ?: return@map element
+                val pointId = (obj["clientPointId"] as? JsonPrimitive)
+                    ?.contentOrNull ?: return@map element
+                val plain = E2eEnvelope.decryptWithKey(
+                    key,
+                    Base64.decode(ciphertext, Base64.NO_WRAP),
+                    "sos-track\n$sosId\n$pointId",
+                ) ?: return@map element
+                val fields = Json.parseToJsonElement(
+                    String(plain, Charsets.UTF_8),
+                ) as? JsonObject ?: return@map element
+                JsonObject(obj + fields)
+            }
+            JsonObject(root + ("points" to JsonArray(decrypted))).toString()
+        }.getOrDefault(text)
+    }
 }
 
 /** 纯解析（无 Android 依赖，可 JVM 单测锁定容错口径）。 */

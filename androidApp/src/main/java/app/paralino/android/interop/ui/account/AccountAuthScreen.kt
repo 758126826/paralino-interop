@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.account
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -123,7 +125,7 @@ fun AccountAuthScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                    contentDescription = "返回",
+                    contentDescription = L10n.t("返回"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                 )
@@ -131,13 +133,13 @@ fun AccountAuthScreen(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = if (state.isRegister) "注册账号" else "登录账号",
+                    text = if (state.isRegister) L10n.t("注册账号") else L10n.t("登录账号"),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "邮箱或手机号 + 密码 · 登录后绑定与邀请自动关联",
+                    text = L10n.t("邮箱或手机号 + 密码 · 登录后绑定与邀请自动关联"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -197,8 +199,8 @@ fun AccountAuthScreen(
                     onValueChange = {
                         actions.onPhoneInputChange(sanitizeAccountPhoneInput(it))
                     },
-                    label = "手机号",
-                    placeholder = "11 位手机号",
+                    label = L10n.t("手机号"),
+                    placeholder = L10n.t("11 位手机号"),
                     icon = CoreAppIcons.PhoneAndroid.asPainterResource(),
                     keyboardType = KeyboardType.Phone,
                     enabled = !state.isSubmitting,
@@ -208,8 +210,8 @@ fun AccountAuthScreen(
                     onValueChange = {
                         actions.onEmailInputChange(sanitizeAccountEmailInput(it))
                     },
-                    label = "邮箱",
-                    placeholder = "例如 name@example.com",
+                    label = L10n.t("邮箱"),
+                    placeholder = L10n.t("例如 name@example.com"),
                     icon = CoreAppIcons.Email.asPainterResource(),
                     keyboardType = KeyboardType.Email,
                     enabled = !state.isSubmitting,
@@ -219,8 +221,8 @@ fun AccountAuthScreen(
                 Spacer(Modifier.height(8.dp))
                 AccountFieldHint(
                     when (state.identifierType) {
-                        AccountIdentifierType.PHONE -> "请填写 11 位手机号（1 开头）。"
-                        AccountIdentifierType.EMAIL -> "邮箱格式不对，请检查 @ 和域名。"
+                        AccountIdentifierType.PHONE -> L10n.t("请填写 11 位手机号（1 开头）。")
+                        AccountIdentifierType.EMAIL -> L10n.t("邮箱格式不对，请检查 @ 和域名。")
                     },
                 )
             }
@@ -246,7 +248,7 @@ fun AccountAuthScreen(
                 state.identifierType == AccountIdentifierType.PHONE
             ) {
                 Spacer(Modifier.height(8.dp))
-                AccountFieldHint("手机号注册不需要验证码，设置密码即可注册。")
+                AccountFieldHint(L10n.t("手机号注册不需要验证码，设置密码即可注册。"))
             }
 
             Spacer(Modifier.height(14.dp))
@@ -254,8 +256,8 @@ fun AccountAuthScreen(
             if (state.isRegister) {
                 Spacer(Modifier.height(8.dp))
                 AccountFieldHint(
-                    "密码至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位，" +
-                        "请不要和其它网站用同一个密码。",
+                    L10n.tp(L10n.t("密码至少 "), (AccountClient.MIN_PASSWORD_LENGTH), L10n.t(" 位，")) +
+                        L10n.t("请不要和其它网站用同一个密码。"),
                 )
             }
 
@@ -266,21 +268,21 @@ fun AccountAuthScreen(
                     onValueChange = {
                         actions.onInviteCodeInputChange(sanitizeInviteCodeInput(it))
                     },
-                    label = "邀请码（可选填）",
-                    placeholder = "ML 开头，没有可留空",
+                    label = L10n.t("邀请码（可选填）"),
+                    placeholder = L10n.t("ML 开头，没有可留空"),
                     icon = CoreAppIcons.PersonAdd.asPainterResource(),
                     keyboardType = KeyboardType.Ascii,
                     enabled = !state.isSubmitting,
                 )
                 Spacer(Modifier.height(8.dp))
                 AccountFieldHint(
-                    "邀请码只用于付费减免（邀请一人减 ¥2），与设备绑定无关；" +
-                        "绑定对方设备不用邀请码，登录后输入对方手机号、" +
-                        "对方确认后绑定。邀请码绑定后不能更改。",
+                    L10n.t("邀请码只用于付费减免（邀请一人减 ¥2），与设备绑定无关；") +
+                        L10n.t("绑定对方设备不用邀请码，登录后输入对方手机号、") +
+                        L10n.t("对方确认后绑定。邀请码绑定后不能更改。"),
                 )
                 if (state.inviteCodeInput.isNotBlank() && !state.inviteCodeValid) {
                     Spacer(Modifier.height(8.dp))
-                    AccountFieldHint("邀请码以 ML 开头，请核对好友发你的码，或清空后注册。")
+                    AccountFieldHint(L10n.t("邀请码以 ML 开头，请核对好友发你的码，或清空后注册。"))
                 }
             }
 
@@ -288,9 +290,9 @@ fun AccountAuthScreen(
             // 填入/自动登录；取消勾选立即清除（连带记住密码）。
             Spacer(Modifier.height(10.dp))
             RememberCheckboxRow(
-                title = "记住账号",
-                subtitle = "记住手机号/邮箱，下次自动登录，更新软件也" +
-                    "不用重新登录。取消勾选立即清除。",
+                title = L10n.t("记住账号"),
+                subtitle = L10n.t("记住手机号/邮箱，下次自动登录，更新软件也") +
+                    L10n.t("不用重新登录。取消勾选立即清除。"),
                 checked = state.rememberAccount,
                 enabled = !state.isSubmitting,
                 onCheckedChange = actions::onRememberAccountChange,
@@ -299,10 +301,10 @@ fun AccountAuthScreen(
             // 保存密码，退出后自动填入；取消勾选立即清除已存密码。
             // 文案如实说明加密保存，不说「不存密码」。
             RememberCheckboxRow(
-                title = "记住密码",
-                subtitle = "勾选后密码用系统密钥库加密保存在本机" +
-                    "（不存明文），退出登录后自动填入；取消勾选立即" +
-                    "清除。勾选记住密码会自动勾选记住账号。",
+                title = L10n.t("记住密码"),
+                subtitle = L10n.t("勾选后密码用系统密钥库加密保存在本机") +
+                    L10n.t("（不存明文），退出登录后自动填入；取消勾选立即") +
+                    L10n.t("清除。勾选记住密码会自动勾选记住账号。"),
                 checked = state.rememberPassword,
                 enabled = !state.isSubmitting,
                 onCheckedChange = actions::onRememberPasswordChange,
@@ -343,7 +345,7 @@ fun AccountAuthScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = if (state.isRegister) "正在注册…" else "正在登录…",
+                            text = if (state.isRegister) L10n.t("正在注册…") else L10n.t("正在登录…"),
                             style = MaterialTheme.typography.body2.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -357,9 +359,9 @@ fun AccountAuthScreen(
             InteropPrimaryButton(
                 text = when {
                     state.submitCooldownSeconds > 0 ->
-                        "请等 ${state.submitCooldownSeconds} 秒后再试"
-                    state.isRegister -> "注册并登录"
-                    else -> "登录"
+                        L10n.tp(L10n.t("请等 "), (state.submitCooldownSeconds), L10n.t(" 秒后再试"))
+                    state.isRegister -> L10n.t("注册并登录")
+                    else -> L10n.t("登录")
                 },
                 onClick = actions::onSubmit,
                 enabled = state.canSubmit,
@@ -372,7 +374,7 @@ fun AccountAuthScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = if (state.isRegister) "已经有账号？" else "还没有账号？",
+                    text = if (state.isRegister) L10n.t("已经有账号？") else L10n.t("还没有账号？"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -391,7 +393,7 @@ fun AccountAuthScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = if (state.isRegister) "去登录" else "去注册",
+                        text = if (state.isRegister) L10n.t("去登录") else L10n.t("去注册"),
                         style = MaterialTheme.typography.button.copy(
                             fontWeight = FontWeight.Bold,
                             color = interopAccentContent(),
@@ -420,7 +422,7 @@ fun AccountAuthScreen(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = "忘记密码 / 账号找回",
+                        text = L10n.t("忘记密码 / 账号找回"),
                         style = MaterialTheme.typography.button.copy(
                             fontWeight = FontWeight.Bold,
                             fontSize = 16.sp,
@@ -431,10 +433,10 @@ fun AccountAuthScreen(
                 }
                 Spacer(Modifier.height(8.dp))
                 AccountFieldHint(
-                    "忘记密码点「账号找回」：填完整账号，再加上旧密码、" +
-                        "绑定邮箱验证码、常用设备、常用网络等信息，满 60 分" +
-                        "且至少两项通过就能重置；信息越完整把握越高。" +
-                        "不要把密码发给任何人。",
+                    L10n.t("忘记密码点「账号找回」：填完整账号，再加上旧密码、") +
+                        L10n.t("绑定邮箱验证码、常用设备、常用网络等信息，满 60 分") +
+                        L10n.t("且至少两项通过就能重置；信息越完整把握越高。") +
+                        L10n.t("不要把密码发给任何人。"),
                 )
             }
         }
@@ -479,7 +481,7 @@ fun AccountAuthScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "游客进入",
+                    text = L10n.t("游客进入"),
                     style = MaterialTheme.typography.button.copy(
                         fontWeight = FontWeight.Bold,
                         fontSize = 16.sp,
@@ -490,8 +492,8 @@ fun AccountAuthScreen(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "游客可浏览地图与功能介绍，不用注册、不会上传任何信息。" +
-                    "绑定对方设备、邀请好友、付费开通和互通请求需要先注册/登录。",
+                text = L10n.t("游客可浏览地图与功能介绍，不用注册、不会上传任何信息。") +
+                    L10n.t("绑定对方设备、邀请好友、付费开通和互通请求需要先注册/登录。"),
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -520,11 +522,11 @@ fun AccountAuthScreen(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "密码只通过加密连接（https）发送，服务器只保存密码的" +
-                    "加密指纹、不保存明文；本机只在勾选「记住密码」时用" +
-                    "系统密钥库加密保存密码，未勾选不保存，取消勾选立即" +
-                    "清除。登录令牌加密保存在本机。登录只是确认身份，不" +
-                    "自动开通任何互通授权；第一次申请时对方弹窗授权、同意一次开通全部功能，之后申请直接进入，不再逐项弹窗。",
+                text = L10n.t("密码只通过加密连接（https）发送，服务器只保存密码的") +
+                    L10n.t("加密指纹、不保存明文；本机只在勾选「记住密码」时用") +
+                    L10n.t("系统密钥库加密保存密码，未勾选不保存，取消勾选立即") +
+                    L10n.t("清除。登录令牌加密保存在本机。登录只是确认身份，不") +
+                    L10n.t("自动开通任何互通授权；第一次申请时对方弹窗授权、同意一次开通全部功能，之后申请直接进入，不再逐项弹窗。"),
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -571,7 +573,7 @@ private fun AccountRecoverScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                    contentDescription = "返回登录",
+                    contentDescription = L10n.t("返回登录"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                 )
@@ -579,7 +581,7 @@ private fun AccountRecoverScreen(
             Spacer(Modifier.width(12.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "账号找回",
+                    text = L10n.t("账号找回"),
                     style = MaterialTheme.typography.h6.copy(
                         fontWeight = FontWeight.Bold,
                     ),
@@ -587,7 +589,7 @@ private fun AccountRecoverScreen(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "忘记密码时，用你能证明的信息重置新密码",
+                    text = L10n.t("忘记密码时，用你能证明的信息重置新密码"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -610,9 +612,9 @@ private fun AccountRecoverScreen(
                 .padding(20.dp),
         ) {
             Text(
-                text = "怎么找回：系统按你能证明的信息打分，满 60 分、" +
-                    "且至少两项通过，才能重置密码。这不是抽奖，信息" +
-                    "越完整把握越高。",
+                text = L10n.t("怎么找回：系统按你能证明的信息打分，满 60 分、") +
+                    L10n.t("且至少两项通过，才能重置密码。这不是抽奖，信息") +
+                    L10n.t("越完整把握越高。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                     lineHeight = 20.sp,
@@ -620,13 +622,13 @@ private fun AccountRecoverScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "· 完整账号（手机号/邮箱填对）：5 分\n" +
-                    "· 以前用过的旧密码：35 分\n" +
-                    "· 绑定邮箱验证码：40 分\n" +
-                    "· 常用设备：本机是已登记设备 40 分，曾用设备 " +
-                    "20 分（自动验证，不用填）\n" +
-                    "· 常用网络：当前网络是常用网络 20 分" +
-                    "（自动验证，不用填）",
+                text = L10n.t("· 完整账号（手机号/邮箱填对）：5 分\n") +
+                    L10n.t("· 以前用过的旧密码：35 分\n") +
+                    L10n.t("· 绑定邮箱验证码：40 分\n") +
+                    L10n.t("· 常用设备：本机是已登记设备 40 分，曾用设备 ") +
+                    L10n.t("20 分（自动验证，不用填）\n") +
+                    L10n.t("· 常用网络：当前网络是常用网络 20 分") +
+                    L10n.t("（自动验证，不用填）"),
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -634,11 +636,11 @@ private fun AccountRecoverScreen(
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "尽量用以前登录过的这台手机、在家里常用网络操作。" +
-                    "旧密码和邮箱验证码可以都不填，只靠常用设备 + " +
-                    "常用网络也可能够分，但填了把握更高。为防盗号，" +
-                    "失败时不会提示哪一项不对。仍找不回请联系作者 " +
-                    "JL39023，不要把密码发给任何人。",
+                text = L10n.t("尽量用以前登录过的这台手机、在家里常用网络操作。") +
+                    L10n.t("旧密码和邮箱验证码可以都不填，只靠常用设备 + ") +
+                    L10n.t("常用网络也可能够分，但填了把握更高。为防盗号，") +
+                    L10n.t("失败时不会提示哪一项不对。仍找不回请联系作者 ") +
+                    L10n.t("JL39023，不要把密码发给任何人。"),
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -687,8 +689,8 @@ private fun AccountRecoverScreen(
                     onValueChange = {
                         actions.onPhoneInputChange(sanitizeAccountPhoneInput(it))
                     },
-                    label = "手机号（完整账号）",
-                    placeholder = "注册时用的 11 位手机号",
+                    label = L10n.t("手机号（完整账号）"),
+                    placeholder = L10n.t("注册时用的 11 位手机号"),
                     icon = CoreAppIcons.PhoneAndroid.asPainterResource(),
                     keyboardType = KeyboardType.Phone,
                     enabled = !state.isSubmitting,
@@ -698,8 +700,8 @@ private fun AccountRecoverScreen(
                     onValueChange = {
                         actions.onEmailInputChange(sanitizeAccountEmailInput(it))
                     },
-                    label = "邮箱（完整账号）",
-                    placeholder = "注册时用的邮箱",
+                    label = L10n.t("邮箱（完整账号）"),
+                    placeholder = L10n.t("注册时用的邮箱"),
                     icon = CoreAppIcons.Email.asPainterResource(),
                     keyboardType = KeyboardType.Email,
                     enabled = !state.isSubmitting,
@@ -710,9 +712,9 @@ private fun AccountRecoverScreen(
                 AccountFieldHint(
                     when (state.identifierType) {
                         AccountIdentifierType.PHONE ->
-                            "请填写完整的 11 位手机号（1 开头）。"
+                            L10n.t("请填写完整的 11 位手机号（1 开头）。")
                         AccountIdentifierType.EMAIL ->
-                            "邮箱格式不对，请检查 @ 和域名。"
+                            L10n.t("邮箱格式不对，请检查 @ 和域名。")
                     },
                 )
             }
@@ -721,12 +723,12 @@ private fun AccountRecoverScreen(
             AccountPasswordInput(
                 value = state.recoverOldPasswordInput,
                 onValueChange = actions::onRecoverOldPasswordInputChange,
-                label = "旧密码（可选）",
-                placeholder = "以前用过的密码，想不起来可留空",
+                label = L10n.t("旧密码（可选）"),
+                placeholder = L10n.t("以前用过的密码，想不起来可留空"),
                 enabled = !state.isSubmitting,
             )
             Spacer(Modifier.height(8.dp))
-            AccountFieldHint("填你以前在这个账号用过的密码，填对加 35 分；不确定也可留空靠其它信息。")
+            AccountFieldHint(L10n.t("填你以前在这个账号用过的密码，填对加 35 分；不确定也可留空靠其它信息。"))
 
             Spacer(Modifier.height(14.dp))
             AccountTextField(
@@ -736,22 +738,22 @@ private fun AccountRecoverScreen(
                         sanitizeAccountEmailInput(it),
                     )
                 },
-                label = "绑定邮箱（可选）",
-                placeholder = "注册/绑定时用的邮箱，没有可留空",
+                label = L10n.t("绑定邮箱（可选）"),
+                placeholder = L10n.t("注册/绑定时用的邮箱，没有可留空"),
                 icon = CoreAppIcons.Email.asPainterResource(),
                 keyboardType = KeyboardType.Email,
                 enabled = !state.isSubmitting,
             )
             Spacer(Modifier.height(8.dp))
             AccountFieldHint(
-                "手机号账号如果绑过邮箱也能填；邮箱验证码填对加 40 分。" +
-                    "填了绑定邮箱就要填验证码，两项都不填也可以提交。",
+                L10n.t("手机号账号如果绑过邮箱也能填；邮箱验证码填对加 40 分。") +
+                    L10n.t("填了绑定邮箱就要填验证码，两项都不填也可以提交。"),
             )
             if (state.recoverBoundEmailInput.isNotBlank() &&
                 !state.recoverBoundEmailValid
             ) {
                 Spacer(Modifier.height(8.dp))
-                AccountFieldHint("绑定邮箱格式不对，请检查 @ 和域名，或清空后靠其它信息找回。")
+                AccountFieldHint(L10n.t("绑定邮箱格式不对，请检查 @ 和域名，或清空后靠其它信息找回。"))
             }
             if (state.recoverBoundEmailInput.isNotBlank()) {
                 Spacer(Modifier.height(14.dp))
@@ -778,8 +780,8 @@ private fun AccountRecoverScreen(
             AccountPasswordInput(
                 value = state.recoverNewPasswordInput,
                 onValueChange = actions::onRecoverNewPasswordInputChange,
-                label = "新密码",
-                placeholder = "至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位",
+                label = L10n.t("新密码"),
+                placeholder = L10n.tp(L10n.t("至少 "), (AccountClient.MIN_PASSWORD_LENGTH), L10n.t(" 位")),
                 enabled = !state.isSubmitting,
             )
             if (state.recoverNewPasswordInput.isNotEmpty() &&
@@ -789,8 +791,8 @@ private fun AccountRecoverScreen(
             ) {
                 Spacer(Modifier.height(8.dp))
                 AccountFieldHint(
-                    "新密码至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位，" +
-                        "请不要和其它网站用同一个密码。",
+                    L10n.tp(L10n.t("新密码至少 "), (AccountClient.MIN_PASSWORD_LENGTH), L10n.t(" 位，")) +
+                        L10n.t("请不要和其它网站用同一个密码。"),
                 )
             }
 
@@ -798,8 +800,8 @@ private fun AccountRecoverScreen(
             AccountPasswordInput(
                 value = state.recoverConfirmPasswordInput,
                 onValueChange = actions::onRecoverConfirmPasswordInputChange,
-                label = "确认新密码",
-                placeholder = "再输入一遍新密码",
+                label = L10n.t("确认新密码"),
+                placeholder = L10n.t("再输入一遍新密码"),
                 enabled = !state.isSubmitting,
                 onDone = {
                     if (state.canSubmitRecover) actions.onSubmitRecover()
@@ -810,7 +812,7 @@ private fun AccountRecoverScreen(
                 state.recoverNewPasswordInput
             ) {
                 Spacer(Modifier.height(8.dp))
-                AccountFieldHint("两次输入的新密码不一致，请重新输入。")
+                AccountFieldHint(L10n.t("两次输入的新密码不一致，请重新输入。"))
             }
 
             when (val submit = state.submitState) {
@@ -849,7 +851,7 @@ private fun AccountRecoverScreen(
                         )
                         Spacer(Modifier.width(10.dp))
                         Text(
-                            text = "正在验证找回信息…",
+                            text = L10n.t("正在验证找回信息…"),
                             style = MaterialTheme.typography.body2.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -863,8 +865,8 @@ private fun AccountRecoverScreen(
             InteropPrimaryButton(
                 text = when {
                     state.submitCooldownSeconds > 0 ->
-                        "请等 ${state.submitCooldownSeconds} 秒后再试"
-                    else -> "重置密码并找回账号"
+                        L10n.tp(L10n.t("请等 "), (state.submitCooldownSeconds), L10n.t(" 秒后再试"))
+                    else -> L10n.t("重置密码并找回账号")
                 },
                 onClick = actions::onSubmitRecover,
                 enabled = state.canSubmitRecover,
@@ -877,7 +879,7 @@ private fun AccountRecoverScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "想起密码了？",
+                    text = L10n.t("想起密码了？"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -888,7 +890,7 @@ private fun AccountRecoverScreen(
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
                     Text(
-                        text = "返回登录",
+                        text = L10n.t("返回登录"),
                         style = MaterialTheme.typography.button.copy(
                             fontWeight = FontWeight.Bold,
                             color = interopAccentContent(),
@@ -922,10 +924,10 @@ private fun AccountRecoverScreen(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "找回时填的旧密码、新密码和验证码只通过加密连接" +
-                    "（https）发送，不保存在本机；本机设备与当前网络" +
-                    "只用于确认是不是常用设备、常用网络。找回成功后" +
-                    "请用新密码重新登录，旧密码随即失效。",
+                text = L10n.t("找回时填的旧密码、新密码和验证码只通过加密连接") +
+                    L10n.t("（https）发送，不保存在本机；本机设备与当前网络") +
+                    L10n.t("只用于确认是不是常用设备、常用网络。找回成功后") +
+                    L10n.t("请用新密码重新登录，旧密码随即失效。"),
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -1114,8 +1116,8 @@ private fun AccountEmailCodeRow(
                 .heightIn(min = 56.dp),
             enabled = inputEnabled,
             singleLine = true,
-            label = { Text("邮箱验证码") },
-            placeholder = { Text("邮箱收到的 6 位数字") },
+            label = { Text(L10n.t("邮箱验证码")) },
+            placeholder = { Text(L10n.t("邮箱收到的 6 位数字")) },
             leadingIcon = {
                 Icon(
                     painter = CoreAppIcons.Email.asPainterResource(),
@@ -1172,7 +1174,7 @@ private fun AccountEmailCodeRow(
                     )
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "发送中…",
+                        text = L10n.t("发送中…"),
                         style = MaterialTheme.typography.button.copy(
                             fontWeight = FontWeight.Bold,
                             color = interopAccentContent(),
@@ -1183,8 +1185,8 @@ private fun AccountEmailCodeRow(
             } else {
                 Text(
                     text = when {
-                        countdownSeconds > 0 -> "${countdownSeconds}秒后重发"
-                        else -> "获取验证码"
+                        countdownSeconds > 0 -> L10n.tp((countdownSeconds), L10n.t("秒后重发"))
+                        else -> L10n.t("获取验证码")
                     },
                     style = MaterialTheme.typography.button.copy(
                         fontWeight = FontWeight.Bold,
@@ -1202,7 +1204,7 @@ private fun AccountEmailCodeRow(
     }
     if (showFormatHint) {
         Spacer(Modifier.height(8.dp))
-        AccountFieldHint("请填写邮箱收到的 6 位验证码；没收到看垃圾邮件箱，或等倒计时结束重发。")
+        AccountFieldHint(L10n.t("请填写邮箱收到的 6 位验证码；没收到看垃圾邮件箱，或等倒计时结束重发。"))
     }
 }
 
@@ -1214,11 +1216,11 @@ private fun AccountPasswordField(
     AccountPasswordInput(
         value = state.passwordInput,
         onValueChange = actions::onPasswordInputChange,
-        label = "密码",
+        label = L10n.t("密码"),
         placeholder = if (state.isRegister) {
-            "至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位"
+            L10n.tp(L10n.t("至少 "), (AccountClient.MIN_PASSWORD_LENGTH), L10n.t(" 位"))
         } else {
-            "请输入密码"
+            L10n.t("请输入密码")
         },
         enabled = !state.isSubmitting,
         onDone = { if (state.canSubmit) actions.onSubmit() },
@@ -1265,7 +1267,7 @@ private fun AccountPasswordInput(
                     } else {
                         CoreAppIcons.Visibility.asPainterResource()
                     },
-                    contentDescription = if (visible) "隐藏密码" else "显示密码",
+                    contentDescription = if (visible) L10n.t("隐藏密码") else L10n.t("显示密码"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 )
@@ -1332,7 +1334,7 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onSubmitRecover() = Unit
 }
 
-@Preview(name = "登录 · 手机号浅色", showBackground = true, heightDp = 900)
+@Preview(name = L10n.t("登录 · 手机号浅色"), showBackground = true, heightDp = 900)
 @Composable
 private fun AccountLoginPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1346,7 +1348,7 @@ private fun AccountLoginPreviewLight() {
 }
 
 @Preview(
-    name = "注册 · 邮箱深色大字体",
+    name = L10n.t("注册 · 邮箱深色大字体"),
     showBackground = true,
     heightDp = 1100,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -1363,7 +1365,7 @@ private fun AccountRegisterPreviewDark() {
                     emailInput = "name@example.com",
                     emailCodeInput = "123456",
                     emailCodeCountdownSeconds = 42,
-                    emailCodeNotice = "验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱",
+                    emailCodeNotice = L10n.t("验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱"),
                     inviteCodeInput = "ML123456",
                 ),
                 actions = previewAccountActions,
@@ -1372,7 +1374,7 @@ private fun AccountRegisterPreviewDark() {
     }
 }
 
-@Preview(name = "账号找回 · 浅色", showBackground = true, heightDp = 1400)
+@Preview(name = L10n.t("账号找回 · 浅色"), showBackground = true, heightDp = 1400)
 @Composable
 private fun AccountRecoverPreviewLight() {
     AppTheme(useDarkTheme = false) {

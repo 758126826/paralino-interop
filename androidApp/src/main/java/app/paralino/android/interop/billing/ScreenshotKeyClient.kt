@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import java.util.Base64
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -84,10 +86,10 @@ class ScreenshotKeyClient(
         accountId: String? = null,
     ) {
         require(SCREENSHOT_ID_PATTERN.matches(screenshotId)) {
-            "screenshotId 须为 8-128 位字母/数字/下划线/连字符"
+            L10n.t("screenshotId 须为 8-128 位字母/数字/下划线/连字符")
         }
-        require(requesterDeviceId.isNotBlank()) { "requesterDeviceId 不能为空" }
-        require(key.size == KEY_LENGTH_BYTES) { "完整图密钥长度不对" }
+        require(requesterDeviceId.isNotBlank()) { L10n.t("requesterDeviceId 不能为空") }
+        require(key.size == KEY_LENGTH_BYTES) { L10n.t("完整图密钥长度不对") }
         http.postJson(
             "/screenshot/key/escrow",
             buildJsonObject {
@@ -111,9 +113,9 @@ class ScreenshotKeyClient(
         entitlementToken: String? = null,
     ): ByteArray {
         require(SCREENSHOT_ID_PATTERN.matches(screenshotId)) {
-            "screenshotId 须为 8-128 位字母/数字/下划线/连字符"
+            L10n.t("screenshotId 须为 8-128 位字母/数字/下划线/连字符")
         }
-        require(deviceId.isNotBlank()) { "deviceId 不能为空" }
+        require(deviceId.isNotBlank()) { L10n.t("deviceId 不能为空") }
         val response = http.postJson(
             "/screenshot/key/release",
             buildJsonObject {
@@ -128,20 +130,20 @@ class ScreenshotKeyClient(
             ?: throw BillingApiException(
                 httpCode = 200,
                 serverCode = "bad_response",
-                message = "服务器未返回完整图密钥，请稍后重试",
+                message = L10n.t("服务器未返回完整图密钥，请稍后重试"),
             )
         val key = runCatching { Base64.getDecoder().decode(keyBase64) }.getOrNull()
             ?: throw BillingApiException(
                 httpCode = 200,
                 serverCode = "bad_response",
-                message = "服务器返回的完整图密钥格式不对，请稍后重试",
+                message = L10n.t("服务器返回的完整图密钥格式不对，请稍后重试"),
             )
         if (key.size != KEY_LENGTH_BYTES) {
             key.fill(0)
             throw BillingApiException(
                 httpCode = 200,
                 serverCode = "bad_response",
-                message = "服务器返回的完整图密钥长度不对，请稍后重试",
+                message = L10n.t("服务器返回的完整图密钥长度不对，请稍后重试"),
             )
         }
         return key

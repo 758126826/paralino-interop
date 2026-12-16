@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.billing
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.ui.InteropFeature
 
@@ -137,9 +139,9 @@ data class InviteDetailUiItem(
 ) {
     val statusText: String
         get() = when (status) {
-            "qualified" -> "已达标，减 ${formatFenText(rewardFen.coerceAtLeast(0L))}"
-            "disqualified_paid" -> "不计入减免"
-            else -> "已注册，待完成配对"
+            "qualified" -> L10n.tp(L10n.t("已达标，减 "), (formatFenText(rewardFen.coerceAtLeast(0L))))
+            "disqualified_paid" -> L10n.t("不计入减免")
+            else -> L10n.t("已注册，待完成配对")
         }
 }
 
@@ -179,8 +181,8 @@ fun InteropFeature.isPaidFeature(): Boolean =
 
 /** 支付渠道。wireName 供核心组与服务端约定，UI 只展示 [label]。 */
 enum class PayProvider(val label: String, val wireName: String) {
-    WECHAT("微信支付", "wechat"),
-    ALIPAY("支付宝", "alipay"),
+    WECHAT(L10n.t("微信支付"), "wechat"),
+    ALIPAY(L10n.t("支付宝"), "alipay"),
 }
 
 /**
@@ -478,8 +480,8 @@ sealed interface ActivationCodeState {
 
 /** 购买渠道链接类型（闲鱼 / 爱发电卖码，见 BILLING.md）。 */
 enum class PurchaseLink(val label: String) {
-    XIANYU("闲鱼"),
-    AFDIAN("爱发电"),
+    XIANYU(L10n.t("闲鱼")),
+    AFDIAN(L10n.t("爱发电")),
 }
 
 /**
@@ -508,13 +510,13 @@ data class PaywallConfig(
     val xianyuUrl: String? = null,
     val afdianUrl: String? = null,
     val authorContactText: String =
-        "提交后未自动开通，或付款遇到问题，请联系作者并提供付款时间与交易单号后四位核对。",
+        L10n.t("提交后未自动开通，或付款遇到问题，请联系作者并提供付款时间与交易单号后四位核对。"),
     /**
      * 自动开通提示（定版文案）：提交即开通 + 虚假单号封禁警告。
      * 不得改写为服务器向微信 / 支付宝核实真伪（个人码无此接口）。
      */
     val claimAutoUnlockNoticeText: String =
-        "提交交易单号后自动开通；请勿提交虚假单号，查实将封禁权益。",
+        L10n.t("提交交易单号后自动开通；请勿提交虚假单号，查实将封禁权益。"),
 ) {
     /** 该渠道链接是否已配置（未配置不展示入口，不放死链接）。 */
     fun urlOf(link: PurchaseLink): String? = when (link) {
@@ -525,7 +527,7 @@ data class PaywallConfig(
 
 /** 作者联系方式类型（付款后联系领取激活码）。 */
 enum class ContactKind(val label: String) {
-    WECHAT_ID("微信号"),
+    WECHAT_ID(L10n.t("微信号")),
     QQ("QQ"),
 }
 

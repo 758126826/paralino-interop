@@ -1,5 +1,7 @@
 package app.paralino.android.interop.apps
 
+import app.paralino.android.utils.L10n
+
 /**
  * 应用情况显示名解析：名称为主，包名只作最后回退/小字辅助。
  *
@@ -17,8 +19,8 @@ object AppDisplayNames {
 
     private val knownChineseNames: Map<String, String> = mapOf(
         "com.tencent.mobileqq" to "QQ",
-        "com.tencent.mm" to "微信",
-        "com.ss.android.ugc.aweme" to "抖音",
+        "com.tencent.mm" to L10n.t("微信"),
+        "com.ss.android.ugc.aweme" to L10n.t("抖音"),
     )
 
     fun resolve(

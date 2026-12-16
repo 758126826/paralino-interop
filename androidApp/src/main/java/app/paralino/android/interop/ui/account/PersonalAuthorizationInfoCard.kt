@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.account
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Column
@@ -124,21 +126,21 @@ fun PersonalAuthorizationInfoCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "个人授权信息",
+                    text = L10n.t("个人授权信息"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "对方操作记录 · 谁何时查看/保存/停止/拒绝了什么",
+                    text = L10n.t("对方操作记录 · 谁何时查看/保存/停止/拒绝了什么"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.82f),
                 )
                 Spacer(Modifier.height(2.dp))
                 Text(
-                    text = "对方账号脱敏显示（手机号/邮箱掩码），保存明示内容标识，不显示原图",
+                    text = L10n.t("对方账号脱敏显示（手机号/邮箱掩码），保存明示内容标识，不显示原图"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.62f),
@@ -160,15 +162,15 @@ fun PersonalAuthorizationInfoCard(
             ) {
                 Text(
                     text = when {
-                        loading -> "正在读取操作记录…"
-                        loadFailed -> "读取失败，请点刷新重试"
+                        loading -> L10n.t("正在读取操作记录…")
+                        loadFailed -> L10n.t("读取失败，请点刷新重试")
                         entries == null -> ""
                         all.isEmpty() ->
-                            "暂无记录：对方查看/保存后这里会出现"
-                        else -> "最近 ${all.size} 条 · 查看 " +
-                            "${all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.VIEW }} · 保存 " +
-                            "${all.count { it.action == AuditAction.VAULT_SAVED }} · 停止 " +
-                            "${all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.STOP }} · 拒绝 " +
+                            L10n.t("暂无记录：对方查看/保存后这里会出现")
+                        else -> L10n.tp(L10n.t("最近 "), (all.size), L10n.t(" 条 · 查看 ")) +
+                            L10n.tp((all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.VIEW }), L10n.t(" · 保存 ")) +
+                            L10n.tp((all.count { it.action == AuditAction.VAULT_SAVED }), L10n.t(" · 停止 ")) +
+                            L10n.tp((all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.STOP }), L10n.t(" · 拒绝 ")) +
                             "${all.count { AuditTrail.categoryOf(it.action) == AuditTrail.Category.REJECT }}"
                     },
                     style = MaterialTheme.typography.body2,
@@ -177,13 +179,13 @@ fun PersonalAuthorizationInfoCard(
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { reloadKey += 1 }) {
-                    Text("刷新")
+                    Text(L10n.t("刷新"))
                 }
             }
             if (relayFailed && !loading) {
                 Text(
-                    text = "服务器记录暂时拉不到（网络/未登录），" +
-                        "下面只有本机记录，可能不完整",
+                    text = L10n.t("服务器记录暂时拉不到（网络/未登录），") +
+                        L10n.t("下面只有本机记录，可能不完整"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.62f),
@@ -216,7 +218,7 @@ fun PersonalAuthorizationInfoCard(
                 }
                 if (filtered.isEmpty()) {
                     Text(
-                        text = "这类记录暂无",
+                        text = L10n.t("这类记录暂无"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.62f),
@@ -272,22 +274,22 @@ private fun AuthorizationAuditRow(entry: AuditDisplayEntry) {
         val name = remark?.takeIf { it.isNotBlank() }
             ?: entry.peerDisplayName.takeIf { it.isNotBlank() }
         buildString {
-            append("对方：")
+            append(L10n.t("对方："))
             if (name != null) append(name).append(" · ")
             // 账号必显：有脱敏账号显掩码，没有明示未提供，
             // 不只剩设备尾号让人对不上是谁。
             if (entry.peerAccountMasked.isNotBlank()) {
-                append("账号 ").append(entry.peerAccountMasked)
+                append(L10n.t("账号 ")).append(entry.peerAccountMasked)
             } else {
-                append("账号未提供（旧记录/对方未绑定账号）")
+                append(L10n.t("账号未提供（旧记录/对方未绑定账号）"))
             }
-            append(" · 设备尾号 ").append(entry.deviceTail)
+            append(L10n.t(" · 设备尾号 ")).append(entry.deviceTail)
         }
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
             text = "$timeText · ${entry.scopeTitle} · " +
-                "${entry.actionTitle} · 结果：${entry.result}",
+                L10n.tp((entry.actionTitle), L10n.t(" · 结果："), (entry.result)),
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.Bold,
             ),
@@ -301,7 +303,7 @@ private fun AuthorizationAuditRow(entry: AuditDisplayEntry) {
         if (entry.contentRef.isNotBlank()) {
             Spacer(Modifier.height(2.dp))
             Text(
-                text = "内容标识：${entry.contentRef.take(140)}",
+                text = L10n.tp(L10n.t("内容标识："), (entry.contentRef.take(140))),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface
                     .copy(alpha = 0.82f),
@@ -321,14 +323,14 @@ private fun AuthorizationAuditRow(entry: AuditDisplayEntry) {
         Spacer(Modifier.height(2.dp))
         Text(
             text = when (entry.actor) {
-                AuditTrail.ACTOR_PEER -> "方向：对方对本机"
-                AuditTrail.ACTOR_SELF -> "方向：本机对对方"
-                AuditTrail.ACTOR_SYSTEM -> "方向：系统自动"
-                else -> "方向：未标注（旧记录）"
-            } + " · 来源：" + if (entry.source == "relay") {
-                "服务器记录"
+                AuditTrail.ACTOR_PEER -> L10n.t("方向：对方对本机")
+                AuditTrail.ACTOR_SELF -> L10n.t("方向：本机对对方")
+                AuditTrail.ACTOR_SYSTEM -> L10n.t("方向：系统自动")
+                else -> L10n.t("方向：未标注（旧记录）")
+            } + L10n.t(" · 来源：") + if (entry.source == "relay") {
+                L10n.t("服务器记录")
             } else {
-                "本机记录"
+                L10n.t("本机记录")
             },
             style = MaterialTheme.typography.caption,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),

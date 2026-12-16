@@ -1,5 +1,7 @@
 package app.paralino.android.ui.settings
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -66,7 +68,7 @@ fun LanguageSelectorButton(modifier: Modifier = Modifier) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = "语言 / Language · ${current.label}",
+            text = L10n.tp(L10n.t("语言 / Language · "), (current.label)),
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.Bold,
             ),

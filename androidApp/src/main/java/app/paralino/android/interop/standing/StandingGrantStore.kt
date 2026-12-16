@@ -1,5 +1,7 @@
 package app.paralino.android.interop.standing
 
+import app.paralino.android.utils.L10n
+
 import java.io.File
 import java.io.FileOutputStream
 import java.io.RandomAccessFile
@@ -332,7 +334,7 @@ class FileStandingGrantStore(
                 // rename 失败（个别 OEM 文件系统）时复制留证再删原
                 // 文件兜底，不让损坏文件把保存永久堵死。
                 check(moveFile(file, quarantine)) {
-                    "长期授权文件损坏且隔离失败，请重启应用后再试"
+                    L10n.t("长期授权文件损坏且隔离失败，请重启应用后再试")
                 }
             }
         }
@@ -353,7 +355,7 @@ class FileStandingGrantStore(
         if (!moveFile(tmpFile, file)) {
             tmpFile.delete()
             throw IllegalStateException(
-                "长期授权文件写入失败（rename/复制均失败），请检查手机存储空间后重试",
+                L10n.t("长期授权文件写入失败（rename/复制均失败），请检查手机存储空间后重试"),
             )
         }
         // fsync 父目录，保证 rename 本身落盘（进程被杀/断电不丢授权）。

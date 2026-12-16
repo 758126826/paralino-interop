@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.applock
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -109,19 +111,19 @@ fun SetPasswordScreen(
     }
 
     val title = when (step) {
-        SetPasswordStep.VERIFY_OLD -> "先验证旧${kind.label}"
+        SetPasswordStep.VERIFY_OLD -> L10n.tp(L10n.t("先验证旧"), (kind.label))
         SetPasswordStep.ENTER_NEW ->
-            if (mode == CredentialSetupMode.CHANGE) "设置新${kind.label}" else "设置${kind.label}"
-        SetPasswordStep.CONFIRM_NEW -> "再输入一次确认"
+            if (mode == CredentialSetupMode.CHANGE) L10n.tp(L10n.t("设置新"), (kind.label)) else L10n.tp(L10n.t("设置"), (kind.label))
+        SetPasswordStep.CONFIRM_NEW -> L10n.t("再输入一次确认")
     }
     val subtitle = when (step) {
-        SetPasswordStep.VERIFY_OLD -> "修改前先确认是你本人在操作。"
+        SetPasswordStep.VERIFY_OLD -> L10n.t("修改前先确认是你本人在操作。")
         SetPasswordStep.ENTER_NEW -> if (kind == PasswordKind.PIN) {
-            "设置 ${kind.minLength}–${kind.maxLength} 位数字 PIN，解锁保存库时使用。"
+            L10n.tp(L10n.t("设置 "), (kind.minLength), "–", (kind.maxLength), L10n.t(" 位数字 PIN，解锁保存库时使用。"))
         } else {
-            "设置至少 ${kind.minLength} 位密码，解锁保存库时使用。"
+            L10n.tp(L10n.t("设置至少 "), (kind.minLength), L10n.t(" 位密码，解锁保存库时使用。"))
         }
-        SetPasswordStep.CONFIRM_NEW -> "两次输入一致才能保存，防止记错。"
+        SetPasswordStep.CONFIRM_NEW -> L10n.t("两次输入一致才能保存，防止记错。")
     }
     val stepIndex = step.ordinal + 1
     val stepCount = if (mode == CredentialSetupMode.CHANGE) 3 else 2
@@ -140,7 +142,7 @@ fun SetPasswordScreen(
             if (onBack != null) AppLockBackButton(onBack = onBack)
             Spacer(Modifier.weight(1f))
             Text(
-                text = "第 $displayStep / $stepCount 步",
+                text = L10n.tp(L10n.t("第 "), (displayStep), " / ", (stepCount), L10n.t(" 步")),
                 style = MaterialTheme.typography.caption.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -186,7 +188,7 @@ fun SetPasswordScreen(
                     kind = kind,
                     value = oldInput,
                     onValueChange = { oldInput = it; localError = null },
-                    label = "旧${kind.label}",
+                    label = L10n.tp(L10n.t("旧"), (kind.label)),
                     visible = visible,
                     onVisibleChange = { visible = it },
                     enabled = !isSaving,
@@ -198,7 +200,7 @@ fun SetPasswordScreen(
                 )
                 Spacer(Modifier.height(16.dp))
                 InteropPrimaryButton(
-                    text = "验证并继续",
+                    text = L10n.t("验证并继续"),
                     onClick = { callbacks.onVerifyOldPassword(oldInput) },
                     enabled = !isSaving && oldInput.length >= kind.minLength,
                     modifier = Modifier.fillMaxWidth(),
@@ -209,7 +211,7 @@ fun SetPasswordScreen(
                     kind = kind,
                     value = newInput,
                     onValueChange = { newInput = it; localError = null },
-                    label = "新${kind.label}",
+                    label = L10n.tp(L10n.t("新"), (kind.label)),
                     visible = visible,
                     onVisibleChange = { visible = it },
                     enabled = !isSaving,
@@ -219,13 +221,13 @@ fun SetPasswordScreen(
                 PasswordStrengthMeter(value = newInput, kind = kind)
                 Spacer(Modifier.height(20.dp))
                 InteropPrimaryButton(
-                    text = "下一步",
+                    text = L10n.t("下一步"),
                     onClick = {
                         localError = when {
                             newInput.length < kind.minLength ->
-                                "${kind.label}至少 ${kind.minLength} 位。"
+                                L10n.tp((kind.label), L10n.t("至少 "), (kind.minLength), L10n.t(" 位。"))
                             mode == CredentialSetupMode.CHANGE && newInput == oldInput ->
-                                "新${kind.label}不能和旧的一样。"
+                                L10n.tp(L10n.t("新"), (kind.label), L10n.t("不能和旧的一样。"))
                             else -> null
                         }
                         if (localError == null) {
@@ -242,7 +244,7 @@ fun SetPasswordScreen(
                     kind = kind,
                     value = confirmInput,
                     onValueChange = { confirmInput = it; localError = null },
-                    label = "再次输入新${kind.label}",
+                    label = L10n.tp(L10n.t("再次输入新"), (kind.label)),
                     visible = visible,
                     onVisibleChange = { visible = it },
                     enabled = !isSaving,
@@ -254,10 +256,10 @@ fun SetPasswordScreen(
                 )
                 Spacer(Modifier.height(16.dp))
                 InteropPrimaryButton(
-                    text = if (isSaving) "正在保存…" else "保存${kind.label}",
+                    text = if (isSaving) L10n.t("正在保存…") else L10n.tp(L10n.t("保存"), (kind.label)),
                     onClick = {
                         if (confirmInput != newInput) {
-                            localError = "两次输入不一致，请重新确认。"
+                            localError = L10n.t("两次输入不一致，请重新确认。")
                             confirmInput = ""
                         } else {
                             callbacks.onSavePassword(newInput)
@@ -269,7 +271,7 @@ fun SetPasswordScreen(
                 )
                 Spacer(Modifier.height(12.dp))
                 InteropSecondaryButton(
-                    text = "重新设置",
+                    text = L10n.t("重新设置"),
                     onClick = {
                         newInput = ""
                         confirmInput = ""
@@ -292,7 +294,7 @@ fun SetPasswordScreen(
                 )
                 Spacer(Modifier.width(9.dp))
                 Text(
-                    text = "正在保存…",
+                    text = L10n.t("正在保存…"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -302,7 +304,7 @@ fun SetPasswordScreen(
 
         Spacer(Modifier.height(22.dp))
         Text(
-            text = "忘记${kind.label}将无法打开保存库，应用里没有找回入口，请记牢或写在安全的地方。",
+            text = L10n.tp(L10n.t("忘记"), (kind.label), L10n.t("将无法打开保存库，应用里没有找回入口，请记牢或写在安全的地方。")),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -344,9 +346,9 @@ internal fun CredentialTextField(
         placeholder = {
             Text(
                 if (kind == PasswordKind.PIN) {
-                    "${kind.minLength}–${kind.maxLength} 位数字"
+                    L10n.tp((kind.minLength), "–", (kind.maxLength), L10n.t(" 位数字"))
                 } else {
-                    "至少 ${kind.minLength} 位"
+                    L10n.tp(L10n.t("至少 "), (kind.minLength), L10n.t(" 位"))
                 },
             )
         },
@@ -372,7 +374,7 @@ internal fun CredentialTextField(
                     } else {
                         CoreAppIcons.Visibility.asPainterResource()
                     },
-                    contentDescription = if (visible) "隐藏输入" else "显示输入",
+                    contentDescription = if (visible) L10n.t("隐藏输入") else L10n.t("显示输入"),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
             }
@@ -419,7 +421,7 @@ internal fun PasswordStrengthMeter(value: String, kind: PasswordKind) {
             }
             Spacer(Modifier.width(10.dp))
             Text(
-                text = if (value.isEmpty()) "强度" else "强度：${strength.label}",
+                text = if (value.isEmpty()) L10n.t("强度") else L10n.tp(L10n.t("强度："), (strength.label)),
                 style = MaterialTheme.typography.caption.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = if (value.isEmpty()) {
@@ -461,7 +463,7 @@ private val previewCredentialCallbacks = object : AppLockCredentialCallbacks {
     override fun onSavePattern(nodes: List<Int>) = Unit
 }
 
-@Preview(name = "设置 PIN · 浅色", showBackground = true, heightDp = 820)
+@Preview(name = L10n.t("设置 PIN · 浅色"), showBackground = true, heightDp = 820)
 @Composable
 private fun SetPasswordPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -477,7 +479,7 @@ private fun SetPasswordPreviewLight() {
 }
 
 @Preview(
-    name = "修改密码 · 深色（验旧凭据）",
+    name = L10n.t("修改密码 · 深色（验旧凭据）"),
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -490,7 +492,7 @@ private fun SetPasswordPreviewDark() {
                 mode = CredentialSetupMode.CHANGE,
                 kind = PasswordKind.PASSWORD,
                 callbacks = previewCredentialCallbacks,
-                oldVerifyError = "旧密码不正确，再试一次。",
+                oldVerifyError = L10n.t("旧密码不正确，再试一次。"),
                 onBack = {},
             )
         }

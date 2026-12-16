@@ -1,5 +1,7 @@
 package app.paralino.android.ui.settings
 
+import app.paralino.android.utils.L10n
+
 import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.layout.Column
@@ -105,7 +107,7 @@ private suspend fun checkAppUpdate(): AppUpdateCheckResult =
     withContext(Dispatchers.IO) {
         if (!ServerConfig.isConfigured) {
             return@withContext AppUpdateCheckResult.Failed(
-                "服务器地址还没配置好，暂时没法检查更新。",
+                L10n.t("服务器地址还没配置好，暂时没法检查更新。"),
             )
         }
         runCatching {
@@ -125,17 +127,17 @@ private suspend fun checkAppUpdate(): AppUpdateCheckResult =
             connection.disconnect()
             if (code !in 200..299) {
                 return@runCatching AppUpdateCheckResult.Failed(
-                    "服务器暂时没法检查更新（HTTP $code），稍后再试。",
+                    L10n.tp(L10n.t("服务器暂时没法检查更新（HTTP "), (code), L10n.t("），稍后再试。")),
                 )
             }
             val info = parseAppVersionInfo(body)
                 ?: return@runCatching AppUpdateCheckResult.Failed(
-                    "服务器返回的版本信息看不懂，稍后再试或联系管理员。",
+                    L10n.t("服务器返回的版本信息看不懂，稍后再试或联系管理员。"),
                 )
             evaluateAppUpdate(BuildConfig.VERSION_CODE, info)
         }.getOrElse {
             AppUpdateCheckResult.Failed(
-                "检查更新失败：网络不通或服务器连不上，联网后再试。",
+                L10n.t("检查更新失败：网络不通或服务器连不上，联网后再试。"),
             )
         }
     }
@@ -158,14 +160,14 @@ fun AppUpdateSettingsCard() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "版本更新",
+                    text = L10n.t("版本更新"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "当前版本 ${BuildConfig.VERSION_NAME}" +
+                    text = L10n.tp(L10n.t("当前版本 "), (BuildConfig.VERSION_NAME)) +
                         "（${BuildConfig.VERSION_CODE}）",
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
@@ -183,7 +185,7 @@ fun AppUpdateSettingsCard() {
                     }
                 },
             ) {
-                Text(text = if (checking) "检查中…" else "检查更新")
+                Text(text = if (checking) L10n.t("检查中…") else L10n.t("检查更新"))
             }
         }
         when (val current = result) {
@@ -191,7 +193,7 @@ fun AppUpdateSettingsCard() {
             is AppUpdateCheckResult.UpToDate -> {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
-                    text = "已是最新版本，不用更新。",
+                    text = L10n.t("已是最新版本，不用更新。"),
                     style = MaterialTheme.typography.body2,
                 )
             }
@@ -208,14 +210,14 @@ fun AppUpdateSettingsCard() {
                 Spacer(modifier = Modifier.height(6.dp))
                 Text(
                     text = buildString {
-                        append("有新版本")
+                        append(L10n.t("有新版本"))
                         current.info.latestVersionName?.let { append(" $it") }
-                        append("（${current.info.latestVersionCode}），建议更新。")
+                        append(L10n.tp("（", (current.info.latestVersionCode), L10n.t("），建议更新。")))
                         if (current.forceRecommended) {
-                            append("当前版本太旧，部分功能可能已不能用，请尽快更新。")
+                            append(L10n.t("当前版本太旧，部分功能可能已不能用，请尽快更新。"))
                         }
                         current.info.releaseNotes?.let {
-                            append("\n更新说明：")
+                            append(L10n.t("\n更新说明："))
                             append(it)
                         }
                     },
@@ -230,12 +232,12 @@ fun AppUpdateSettingsCard() {
                             )
                         }
                     }) {
-                        Text(text = "去下载新版本")
+                        Text(text = L10n.t("去下载新版本"))
                     }
                 } else {
                     Spacer(modifier = Modifier.height(4.dp))
                     Text(
-                        text = "下载地址还没公布，请联系管理员拿新安装包。",
+                        text = L10n.t("下载地址还没公布，请联系管理员拿新安装包。"),
                         style = MaterialTheme.typography.body2.copy(
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.82f),

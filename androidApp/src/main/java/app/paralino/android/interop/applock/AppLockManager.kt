@@ -1,5 +1,7 @@
 package app.paralino.android.interop.applock
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 import android.content.Context
 import android.os.CancellationSignal
@@ -154,7 +156,7 @@ class AppLockManager(
         title: String,
         subtitle: String? = null,
         allowDeviceCredential: Boolean = true,
-        negativeButtonText: String = "取消",
+        negativeButtonText: String = L10n.t("取消"),
         onResult: (AuthResult) -> Unit,
     ): CancellationSignal = biometricAuth.authenticate(
         activity = activity,
@@ -200,7 +202,7 @@ class AppLockManager(
             markAuthenticated()
             AuthResult.Success
         } catch (e: IllegalArgumentException) {
-            AuthResult.Error(e.message ?: "密码不合规")
+            AuthResult.Error(e.message ?: L10n.t("密码不合规"))
         }
     }
 
@@ -216,7 +218,7 @@ class AppLockManager(
             markAuthenticated()
             AuthResult.Success
         } catch (e: IllegalArgumentException) {
-            AuthResult.Error(e.message ?: "图案不合规")
+            AuthResult.Error(e.message ?: L10n.t("图案不合规"))
         }
     }
 
@@ -378,7 +380,7 @@ class AppLockManager(
     private fun settingsChangeGate(): AuthResult.Error? {
         if (!settings.enabled) return null
         return if (requiresReauth(SensitiveAction.SETTINGS_CHANGE)) {
-            AuthResult.Error("请先验证身份再修改应用锁设置")
+            AuthResult.Error(L10n.t("请先验证身份再修改应用锁设置"))
         } else {
             null
         }

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -56,18 +58,18 @@ object BorrowedNotifier {
             (event.kind == BorrowedEventKind.FENCE_EXIT ||
                 event.kind == BorrowedEventKind.FENCE_ENTER)
         ) {
-            val place = event.placeName?.takeIf { it.isNotBlank() } ?: "地点"
+            val place = event.placeName?.takeIf { it.isNotBlank() } ?: L10n.t("地点")
             val isExit = event.kind == BorrowedEventKind.FENCE_EXIT
             show(
                 context = context,
                 notificationId = event.id.hashCode(),
-                title = if (isExit) "$place 出圈" else "$place 进圈",
+                title = if (isExit) L10n.tp((place), L10n.t(" 出圈")) else L10n.tp((place), L10n.t(" 进圈")),
                 body = if (isExit) {
-                    "本机检测到对方已离开围栏范围，请留意。" +
-                        "这条只提醒你，不会上传群组。"
+                    L10n.t("本机检测到对方已离开围栏范围，请留意。") +
+                        L10n.t("这条只提醒你，不会上传群组。")
                 } else {
-                    "本机检测到对方已进入围栏范围。" +
-                        "这条只提醒你，不会上传群组。"
+                    L10n.t("本机检测到对方已进入围栏范围。") +
+                        L10n.t("这条只提醒你，不会上传群组。")
                 },
                 isSos = false,
                 groupId = event.groupId,
@@ -78,16 +80,16 @@ object BorrowedNotifier {
         }
         val body = when (event.kind) {
             BorrowedEventKind.SOS ->
-                "SOS 已记录在本机发件箱，正在投递给群组成员；" +
-                    "实时轨迹记录已开启并同步中，在应用内「安全与轨迹」" +
-                    "点「结束 SOS」停止。" +
-                    "紧急情况请同时打电话或发微信给家人。"
+                L10n.t("SOS 已记录在本机发件箱，正在投递给群组成员；") +
+                    L10n.t("实时轨迹记录已开启并同步中，在应用内「安全与轨迹」") +
+                    L10n.t("点「结束 SOS」停止。") +
+                    L10n.t("紧急情况请同时打电话或发微信给家人。")
             BorrowedEventKind.ARRIVED ->
-                "到达提醒已记录，正在通知群组成员。"
+                L10n.t("到达提醒已记录，正在通知群组成员。")
             BorrowedEventKind.FENCE_EXIT ->
-                "离开提醒已记录，正在通知群组成员。"
+                L10n.t("离开提醒已记录，正在通知群组成员。")
             BorrowedEventKind.FENCE_ENTER ->
-                "进入地点提醒已记录，正在通知群组成员。"
+                L10n.t("进入地点提醒已记录，正在通知群组成员。")
         }
         show(
             context = context,
@@ -107,25 +109,25 @@ object BorrowedNotifier {
             .format(Date(event.createdAtMs))
         val place = event.placeName?.takeIf { it.isNotBlank() }
         val title = when (event.kind) {
-            BorrowedEventKind.SOS -> "${event.senderName} 发出 SOS 求助"
+            BorrowedEventKind.SOS -> L10n.tp((event.senderName), L10n.t(" 发出 SOS 求助"))
             BorrowedEventKind.ARRIVED ->
-                "${event.senderName} 已到${place ?: "目的地"}"
+                L10n.tp((event.senderName), L10n.t(" 已到"), (place ?: L10n.t("目的地")))
             BorrowedEventKind.FENCE_EXIT ->
-                "${event.senderName} 已离开${place ?: "地点"}"
+                L10n.tp((event.senderName), L10n.t(" 已离开"), (place ?: L10n.t("地点")))
             BorrowedEventKind.FENCE_ENTER ->
-                "${event.senderName} 已进入「${place ?: "地点"}」"
+                L10n.tp((event.senderName), L10n.t(" 已进入「"), (place ?: L10n.t("地点")), "」")
         }
         val body = buildString {
             append(event.senderName).append(" · ").append(time)
-            event.batteryPercent?.let { append(" · 电量 ").append(it).append("%") }
+            event.batteryPercent?.let { append(L10n.t(" · 电量 ")).append(it).append("%") }
             if (event.kind == BorrowedEventKind.SOS) {
                 if (event.lat != null && event.lng != null) {
-                    append(" · 位置 ")
+                    append(L10n.t(" · 位置 "))
                         .append("%.6f, %.6f".format(event.lat, event.lng))
                 } else {
-                    append(" · 没取到位置")
+                    append(L10n.t(" · 没取到位置"))
                 }
-                append("。请尽快联系确认平安。")
+                append(L10n.t("。请尽快联系确认平安。"))
             }
         }
         show(
@@ -198,9 +200,9 @@ object BorrowedNotifier {
             val channel = NotificationChannel(
                 channelId,
                 when {
-                    isSos -> "SOS 求助提醒"
-                    alarmEnabled -> "出圈警报"
-                    else -> "到达与安全提醒"
+                    isSos -> L10n.t("SOS 求助提醒")
+                    alarmEnabled -> L10n.t("出圈警报")
+                    else -> L10n.t("到达与安全提醒")
                 },
                 if (isSos || alarmEnabled) {
                     NotificationManager.IMPORTANCE_HIGH
@@ -209,9 +211,9 @@ object BorrowedNotifier {
                 },
             ).apply {
                 description = when {
-                    isSos -> "家人 SOS 求助提醒"
-                    alarmEnabled -> "自己或家人离开地点围栏时的警报提醒"
-                    else -> "家人 SOS、地点到达/离开提醒"
+                    isSos -> L10n.t("家人 SOS 求助提醒")
+                    alarmEnabled -> L10n.t("自己或家人离开地点围栏时的警报提醒")
+                    else -> L10n.t("家人 SOS、地点到达/离开提醒")
                 }
                 if (alarmEnabled) {
                     // 渠道带 alarm 声音：进程不在/铃声播放失败时

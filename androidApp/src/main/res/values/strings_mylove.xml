@@ -3,8 +3,8 @@
     <!-- My Love custom UI strings: base=English (authoritative with values-zh Simplified Chinese, the default). All 24 other packaged languages have values-<language> machine translations; core UI uses moko translations. Keep keys/placeholders aligned across every locale when editing. -->
     <string name="mylove_language_title">Language</string>
     <string name="mylove_language_desc">Tap to choose · takes effect immediately · current: %1$s</string>
-    <string name="mylove_language_select">Select language / 选择语言</string>
-    <string name="mylove_cancel">Cancel / 取消</string>
+    <string name="mylove_language_select">Select language</string>
+    <string name="mylove_cancel">Cancel</string>
     <string name="mylove_interop_optout_note">If you do not want the other person to see certain content, go to Settings → Long-term authorization, or the interop switches in Sharing settings, and turn off each item you do not want to share (such as location, album, screenshots, live screen, camera, microphone, app usage, clipboard, or saving). Once an item is off, the other person can no longer see it; turning everything off revokes all authorization. You do not need the other person\'s permission or any reason to turn items off, and an item you turn off or revoke needs re-authorization before it works again and does not reopen automatically.</string>
     <string name="mylove_consent_risk_title">Risk notice: what happens if you agree</string>
     <string name="mylove_consent_risk_all_features">· Not just this item: on first use, the first request shows an authorization dialog; tapping Agree once turns on all 12 features (location, album, screenshots, live screen, front/back camera, microphone, etc.) and allows saving. After that, requests go straight into the feature with no per-item in-app consent pop-up. An item turned off or revoked needs re-authorization; screenshots/live screen still show the Android system confirmation every time, and calls must still be answered by hand every time.</string>

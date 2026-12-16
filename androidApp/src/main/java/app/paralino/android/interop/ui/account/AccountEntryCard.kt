@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.account
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -90,13 +92,13 @@ fun AccountEntryCard(
             when (state) {
                 AccountEntryUiState.LoggedOut -> {
                     Text(
-                        text = "登录 / 注册",
+                        text = L10n.t("登录 / 注册"),
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                         ),
                     )
                     Text(
-                        text = "手机号或邮箱登录 · 绑定与邀请自动关联",
+                        text = L10n.t("手机号或邮箱登录 · 绑定与邀请自动关联"),
                         style = MaterialTheme.typography.body2.copy(
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         ),
@@ -106,7 +108,7 @@ fun AccountEntryCard(
                 }
                 is AccountEntryUiState.LoggedIn -> {
                     Text(
-                        text = "已登录 ${state.maskedIdentifier}",
+                        text = L10n.tp(L10n.t("已登录 "), (state.maskedIdentifier)),
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                         ),
@@ -114,7 +116,7 @@ fun AccountEntryCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "${state.identifierType.label}账号 · 绑定手机号可自动预填",
+                        text = L10n.tp((state.identifierType.label), L10n.t("账号 · 绑定手机号可自动预填")),
                         style = MaterialTheme.typography.body2.copy(
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                         ),
@@ -130,7 +132,7 @@ fun AccountEntryCard(
                 modifier = Modifier.heightIn(min = 48.dp),
             ) {
                 Text(
-                    text = "退出",
+                    text = L10n.t("退出"),
                     style = MaterialTheme.typography.button.copy(
                         fontWeight = FontWeight.Bold,
                         color = AppColors.redMain,
@@ -150,11 +152,11 @@ fun AccountEntryCard(
     if (confirmLogout) {
         AlertDialog(
             onDismissRequest = { confirmLogout = false },
-            title = { Text("退出登录？") },
+            title = { Text(L10n.t("退出登录？")) },
             text = {
                 Text(
-                    "退出后本机登录状态会被清除，绑定与邀请需要重新登录后" +
-                        "才能继续；已绑定的设备和已开通的权益不受影响。",
+                    L10n.t("退出后本机登录状态会被清除，绑定与邀请需要重新登录后") +
+                        L10n.t("才能继续；已绑定的设备和已开通的权益不受影响。"),
                 )
             },
             confirmButton = {
@@ -165,7 +167,7 @@ fun AccountEntryCard(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("退出", color = AppColors.redMain)
+                    Text(L10n.t("退出"), color = AppColors.redMain)
                 }
             },
             dismissButton = {
@@ -173,14 +175,14 @@ fun AccountEntryCard(
                     onClick = { confirmLogout = false },
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
     }
 }
 
-@Preview(name = "账号入口 · 未登录浅色", showBackground = true)
+@Preview(name = L10n.t("账号入口 · 未登录浅色"), showBackground = true)
 @Composable
 private fun AccountEntryLoggedOutPreview() {
     AppTheme(useDarkTheme = false) {
@@ -196,7 +198,7 @@ private fun AccountEntryLoggedOutPreview() {
 }
 
 @Preview(
-    name = "账号入口 · 已登录深色",
+    name = L10n.t("账号入口 · 已登录深色"),
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )

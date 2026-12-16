@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -118,23 +120,23 @@ internal fun formatVaultDurationMs(durationMs: Long): String =
 
 /** 完整时间文案，如「2026年12月14日 09:41」。 */
 internal fun formatVaultDateTime(millis: Long): String =
-    SimpleDateFormat("yyyy年M月d日 HH:mm", Locale.CHINA).format(Date(millis))
+    SimpleDateFormat(if (L10n.isEnglish()) "MMM d, yyyy HH:mm" else "yyyy年M月d日 HH:mm", if (L10n.isEnglish()) Locale.US else Locale.CHINA).format(Date(millis))
 
 /** 列表时间文案：今天只显示时刻，昨天加前缀，更早显示月日。 */
 internal fun formatVaultListTime(millis: Long, nowMillis: Long): String {
     val time = SimpleDateFormat("HH:mm", Locale.CHINA).format(Date(millis))
     return when (vaultDayGroup(millis, nowMillis)) {
-        VaultDayGroup.TODAY -> "今天 $time"
-        VaultDayGroup.YESTERDAY -> "昨天 $time"
+        VaultDayGroup.TODAY -> L10n.tp(L10n.t("今天 "), (time))
+        VaultDayGroup.YESTERDAY -> L10n.tp(L10n.t("昨天 "), (time))
         VaultDayGroup.EARLIER ->
-            SimpleDateFormat("M月d日 HH:mm", Locale.CHINA).format(Date(millis))
+            SimpleDateFormat(if (L10n.isEnglish()) "MMM d HH:mm" else "M月d日 HH:mm", if (L10n.isEnglish()) Locale.US else Locale.CHINA).format(Date(millis))
     }
 }
 
 internal enum class VaultDayGroup(val label: String) {
-    TODAY("今天"),
-    YESTERDAY("昨天"),
-    EARLIER("更早"),
+    TODAY(L10n.t("今天")),
+    YESTERDAY(L10n.t("昨天")),
+    EARLIER(L10n.t("更早")),
 }
 
 internal fun vaultDayGroup(millis: Long, nowMillis: Long): VaultDayGroup {
@@ -384,7 +386,7 @@ internal fun VaultConfirmDialog(
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InteropSecondaryButton(
-                        text = "取消",
+                        text = L10n.t("取消"),
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )
@@ -443,7 +445,7 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             id = "preview-1",
             type = VaultItemType.SCREEN_RECORD,
             peerDeviceId = "device-mom",
-            peerName = "妈妈",
+            peerName = L10n.t("妈妈"),
             createdAt = nowMillis - 2 * hour,
             durationMs = 3 * 60 * 1000L + 24 * 1000L,
             sizeBytes = 48L * 1024 * 1024,
@@ -452,14 +454,14 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = "mom/screen_record_1.mp4",
             thumbnailRelativePath = "mom/screen_record_1.jpg",
             sha256 = "9f2ac41bd807e6f5a1c3d9b27e04f6a8c1d5e7f09a2b4c6d8e0f1a3b5c7d9e2f4",
-            title = "妈妈的屏幕录制",
+            title = L10n.t("妈妈的屏幕录制"),
             detailJson = "{}",
         ),
         VaultItem(
             id = "preview-2",
             type = VaultItemType.ALBUM_PHOTO,
             peerDeviceId = "device-mom",
-            peerName = "妈妈",
+            peerName = L10n.t("妈妈"),
             createdAt = nowMillis - 5 * hour,
             durationMs = null,
             sizeBytes = 3L * 1024 * 1024 + 512 * 1024,
@@ -468,14 +470,14 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = "mom/album_photo_1.jpg",
             thumbnailRelativePath = "mom/album_photo_1_thumb.jpg",
             sha256 = "1a2b3c4d5e6f708192a3b4c5d6e7f8091a2b3c4d5e6f708192a3b4c5d6e7f809",
-            title = "相册照片 IMG_2041",
+            title = L10n.t("相册照片 IMG_2041"),
             detailJson = "{}",
         ),
         VaultItem(
             id = "preview-3",
             type = VaultItemType.LOCATION,
             peerDeviceId = "device-dad",
-            peerName = "爸爸",
+            peerName = L10n.t("爸爸"),
             createdAt = nowMillis - day - 3 * hour,
             durationMs = null,
             sizeBytes = 2 * 1024L,
@@ -484,15 +486,15 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = null,
             thumbnailRelativePath = null,
             sha256 = "abcdef0123456789abcdef0123456789abcdef0123456789abcdef0123456789",
-            title = "爸爸的位置快照",
+            title = L10n.t("爸爸的位置快照"),
             detailJson = "{\"latitude\":39.9042,\"longitude\":116.4074," +
-                "\"address\":\"北京市东城区东华门街道\",\"accuracyMeters\":18}",
+                L10n.t("\"address\":\"北京市东城区东华门街道\",\"accuracyMeters\":18}"),
         ),
         VaultItem(
             id = "preview-4",
             type = VaultItemType.AUDIO_RECORD,
             peerDeviceId = "device-mom",
-            peerName = "妈妈",
+            peerName = L10n.t("妈妈"),
             createdAt = nowMillis - day - 6 * hour,
             durationMs = 58 * 1000L,
             sizeBytes = 940 * 1024L,
@@ -501,14 +503,14 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = "mom/audio_record_1.m4a",
             thumbnailRelativePath = null,
             sha256 = "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef",
-            title = "妈妈的麦克风录音",
+            title = L10n.t("妈妈的麦克风录音"),
             detailJson = "{}",
         ),
         VaultItem(
             id = "preview-5",
             type = VaultItemType.APP_USAGE,
             peerDeviceId = "device-dad",
-            peerName = "爸爸",
+            peerName = L10n.t("爸爸"),
             createdAt = nowMillis - 3 * day,
             durationMs = null,
             sizeBytes = 6 * 1024L,
@@ -517,15 +519,15 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = null,
             thumbnailRelativePath = null,
             sha256 = "fedcba9876543210fedcba9876543210fedcba9876543210fedcba9876543210",
-            title = "爸爸的应用情况快照",
-            detailJson = "{\"snapshotText\":\"当前正在用：微信\\n最近使用：抖音 42 分钟、" +
-                "今日头条 18 分钟、地图 6 分钟\"}",
+            title = L10n.t("爸爸的应用情况快照"),
+            detailJson = L10n.t("{\"snapshotText\":\"当前正在用：微信\\n最近使用：抖音 42 分钟、") +
+                L10n.t("今日头条 18 分钟、地图 6 分钟\"}"),
         ),
         VaultItem(
             id = "preview-6",
             type = VaultItemType.SCREENSHOT,
             peerDeviceId = "device-dad",
-            peerName = "爸爸",
+            peerName = L10n.t("爸爸"),
             createdAt = nowMillis - 4 * day,
             durationMs = null,
             sizeBytes = 1L * 1024 * 1024 + 200 * 1024,
@@ -534,14 +536,14 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = "dad/screenshot_1.png",
             thumbnailRelativePath = "dad/screenshot_1_thumb.jpg",
             sha256 = "aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44ee55ff66aa11bb22cc33dd44",
-            title = "爸爸的截屏",
+            title = L10n.t("爸爸的截屏"),
             detailJson = "{}",
         ),
         VaultItem(
             id = "preview-7",
             type = VaultItemType.CAMERA_RECORD,
             peerDeviceId = "device-mom",
-            peerName = "妈妈",
+            peerName = L10n.t("妈妈"),
             createdAt = nowMillis - 6 * day,
             durationMs = 65 * 1000L,
             sizeBytes = 22L * 1024 * 1024,
@@ -550,7 +552,7 @@ internal fun vaultPreviewItems(nowMillis: Long = System.currentTimeMillis()): Li
             relativePath = "mom/camera_record_1.mp4",
             thumbnailRelativePath = "mom/camera_record_1.jpg",
             sha256 = "1234567890abcdef1234567890abcdef1234567890abcdef1234567890abcdef",
-            title = "妈妈的摄像头录制",
+            title = L10n.t("妈妈的摄像头录制"),
             detailJson = "{}",
         ),
     )

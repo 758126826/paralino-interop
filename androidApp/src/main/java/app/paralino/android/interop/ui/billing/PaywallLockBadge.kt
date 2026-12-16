@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.billing
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -52,7 +54,7 @@ import app.paralino.android.interop.ui.interopGoldContent
 fun PaidLockBadge(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .semantics { contentDescription = "付费功能，$PAYWALL_PRICE_TEXT 一次性解锁" }
+            .semantics { contentDescription = L10n.tp(L10n.t("付费功能，"), (PAYWALL_PRICE_TEXT), L10n.t(" 一次性解锁")) }
             .clip(RoundedCornerShape(percent = 50))
             .background(AppColors.highlightGold.copy(alpha = 0.20f))
             .border(
@@ -90,7 +92,7 @@ fun PaidLockBadge(modifier: Modifier = Modifier) {
 fun PaidUnlockedBadge(modifier: Modifier = Modifier) {
     Row(
         modifier = modifier
-            .semantics { contentDescription = "已解锁，可正常使用" }
+            .semantics { contentDescription = L10n.t("已解锁，可正常使用") }
             .clip(RoundedCornerShape(percent = 50))
             .background(AppColors.accent.copy(alpha = 0.16f))
             .padding(horizontal = 8.dp, vertical = 4.dp),
@@ -104,7 +106,7 @@ fun PaidUnlockedBadge(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.width(4.dp))
         Text(
-            text = "已解锁",
+            text = L10n.t("已解锁"),
             style = MaterialTheme.typography.caption.copy(
                 fontSize = 11.sp,
                 fontWeight = FontWeight.Bold,
@@ -120,7 +122,7 @@ fun PaidUnlockedBadge(modifier: Modifier = Modifier) {
 fun PaidLockIcon(modifier: Modifier = Modifier) {
     Box(
         modifier = modifier
-            .semantics { contentDescription = "付费功能" }
+            .semantics { contentDescription = L10n.t("付费功能") }
             .size(26.dp)
             .clip(CircleShape)
             .background(AppColors.highlightGold.copy(alpha = 0.20f)),
@@ -135,7 +137,7 @@ fun PaidLockIcon(modifier: Modifier = Modifier) {
     }
 }
 
-@Preview(name = "付费锁标识 · 浅色", showBackground = true)
+@Preview(name = L10n.t("付费锁标识 · 浅色"), showBackground = true)
 @Composable
 private fun PaidLockBadgePreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -155,7 +157,7 @@ private fun PaidLockBadgePreviewLight() {
 }
 
 @Preview(
-    name = "付费锁标识 · 深色",
+    name = L10n.t("付费锁标识 · 深色"),
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )

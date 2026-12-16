@@ -48,7 +48,7 @@ import app.paralino.android.BuildConfig
  * （pt/nb/sr/zh…），保证上述 values 目录不被打包过滤。
  */
 enum class AppLanguage(val tag: String?, val label: String) {
-    ZH_CN(tag = "zh-CN", label = "简体中文"),
+    ZH_CN(tag = "zh-CN", label = L10n.t("简体中文")),
     EN(tag = "en", label = "English"),
     BS(tag = "bs", label = "Bosanski"),
     CA(tag = "ca", label = "Català"),
@@ -74,7 +74,7 @@ enum class AppLanguage(val tag: String?, val label: String) {
     SV(tag = "sv", label = "Svenska"),
     TR(tag = "tr", label = "Türkçe"),
     UK(tag = "uk", label = "Українська"),
-    SYSTEM(tag = null, label = "跟随系统 / Follow system"),
+    SYSTEM(tag = null, label = L10n.t("跟随系统 / Follow system")),
 }
 
 object AppLanguageManager {

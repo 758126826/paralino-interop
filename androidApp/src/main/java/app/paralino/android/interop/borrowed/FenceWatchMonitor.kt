@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.session.InteropSessionManager
@@ -167,14 +169,14 @@ object FenceWatchMonitor {
                 }
                 val memberName = memberFences
                     .firstNotNullOfOrNull { it.watchName?.takeIf { n -> n.isNotBlank() } }
-                    ?: "家人"
+                    ?: L10n.t("家人")
                 InteropSessionManager.sendRequest(
                     peerDeviceId = deviceId,
                     peerName = memberName,
                     scope = ConsentScope.LOCATION_SHARE,
-                    reason = "围栏进出检测：你为「$memberName」建了" +
-                        "${memberFences.size} 个地点围栏，" +
-                        "需要对方位置判定进圈/出圈",
+                    reason = L10n.tp(L10n.t("围栏进出检测：你为「"), (memberName), L10n.t("」建了")) +
+                        L10n.tp((memberFences.size), L10n.t(" 个地点围栏，")) +
+                        L10n.t("需要对方位置判定进圈/出圈"),
                     // 只看不存的本意；sendRequest 内部按「一次同意
                     // 全功能」口径恒申请保存，对方关保存则只看不存。
                     saveRequested = false,
@@ -265,7 +267,7 @@ object FenceWatchMonitor {
             val memberName = fence.watchName?.takeIf { it.isNotBlank() }
                 ?: location.displayName.takeIf { it.isNotBlank() }
                 ?: sessionPeerName.takeIf { it.isNotBlank() }
-                ?: "家人"
+                ?: L10n.t("家人")
             val event = BorrowedEvent(
                 id = store.newEventId(),
                 kind = kind,

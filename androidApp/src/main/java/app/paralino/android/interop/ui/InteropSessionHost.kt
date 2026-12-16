@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.Activity
 import android.content.Context
@@ -101,14 +103,14 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 .navigationBarsPadding()
                 .padding(horizontal = 4.dp, vertical = 2.dp),
         ) {
-            Text(text = "崩溃日志", fontSize = 11.sp)
+            Text(text = L10n.t("崩溃日志"), fontSize = 11.sp)
         }
     }
     if (showCrashLog) {
         val pending = remember { CrashLog.pendingCrashText(context) }
         val logText = remember {
             if (pending != null) {
-                pending + "\n\n---- 完整日志 ----\n" + CrashLog.readLog(context)
+                pending + L10n.t("\n\n---- 完整日志 ----\n") + CrashLog.readLog(context)
             } else {
                 CrashLog.readLog(context)
             }
@@ -118,7 +120,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 CrashLog.acknowledge(context)
                 showCrashLog = false
             },
-            title = { Text(if (pending != null) "上次闪退记录" else "崩溃日志") },
+            title = { Text(if (pending != null) L10n.t("上次闪退记录") else L10n.t("崩溃日志")) },
             text = {
                 Column(
                     modifier = Modifier
@@ -136,7 +138,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 TextButton(onClick = {
                     CrashLog.acknowledge(context)
                     showCrashLog = false
-                }) { Text("知道了") }
+                }) { Text(L10n.t("知道了")) }
             },
             dismissButton = {
                 Row {
@@ -144,13 +146,13 @@ fun InteropSessionHost(loggedIn: Boolean) {
                         // 带标签+敏感标记写入：系统剪贴板里能认出这是
                         // 崩溃日志（不是普通复制内容），预览打码显示。
                         ClipboardGuard.writeClipboardText(
-                            context, logText, label = "My Love 崩溃日志",
+                            context, logText, label = L10n.t("My Love 崩溃日志"),
                         )
-                    }) { Text("复制") }
+                    }) { Text(L10n.t("复制")) }
                     TextButton(onClick = {
                         CrashLog.clear(context)
                         showCrashLog = false
-                    }) { Text("清除") }
+                    }) { Text(L10n.t("清除")) }
                 }
             },
         )
@@ -380,8 +382,8 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 },
                 onReject = { InteropSessionManager.rejectIncoming() },
                 requestExpiresText =
-                    "请求将在 ${remainSeconds / 60} 分 ${remainSeconds % 60} 秒后过期，" +
-                        "暂未同意请及时处理；到期后请求过期，不会自动同意",
+                    L10n.tp(L10n.t("请求将在 "), (remainSeconds / 60), L10n.t(" 分 "), (remainSeconds % 60), L10n.t(" 秒后过期，")) +
+                        L10n.t("暂未同意请及时处理；到期后请求过期，不会自动同意"),
                 saveRequestedByRequester = incoming.saveRequested,
                 grantsAllStanding = incoming.grantsAllStanding,
                 standingDiag = incoming.standingDiag,
@@ -400,7 +402,7 @@ fun InteropSessionHost(loggedIn: Boolean) {
         val savedType = vaultSavedTypeOfNotice(notice)
         AlertDialog(
             onDismissRequest = { InteropSessionManager.clearNotice() },
-            title = { Text(if (savedType != null) "已保存到保险库" else "互通") },
+            title = { Text(if (savedType != null) L10n.t("已保存到保险库") else L10n.t("互通")) },
             text = {
                 Text(
                     if (savedType != null) {
@@ -417,18 +419,18 @@ fun InteropSessionHost(loggedIn: Boolean) {
                             InteropSessionManager.clearNotice()
                             vaultTypeToOpen = savedType
                         },
-                    ) { Text("去保险库查看") }
+                    ) { Text(L10n.t("去保险库查看")) }
                 } else {
                     TextButton(
                         onClick = { InteropSessionManager.clearNotice() },
-                    ) { Text("知道了") }
+                    ) { Text(L10n.t("知道了")) }
                 }
             },
             dismissButton = if (savedType != null) {
                 {
                     TextButton(
                         onClick = { InteropSessionManager.clearNotice() },
-                    ) { Text("知道了") }
+                    ) { Text(L10n.t("知道了")) }
                 }
             } else {
                 null

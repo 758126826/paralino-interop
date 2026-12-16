@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -69,7 +71,7 @@ fun ContactWechatLink(modifier: Modifier = Modifier) {
     ) {
         Text(
             text = buildAnnotatedString {
-                append("联系微信 ")
+                append(L10n.t("联系微信 "))
                 withStyle(
                     SpanStyle(
                         color = accent,
@@ -80,7 +82,7 @@ fun ContactWechatLink(modifier: Modifier = Modifier) {
                     append(CONTACT_WECHAT_ID)
                 }
                 withStyle(SpanStyle(color = accent)) {
-                    append("（点击查看二维码）")
+                    append(L10n.t("（点击查看二维码）"))
                 }
             },
             style = MaterialTheme.typography.body2.copy(
@@ -111,9 +113,9 @@ private fun ContactWechatQrDialog(onDismiss: () -> Unit) {
         ) {
             // 标题长按只复制微信号，与下方复制按钮同值。
             CopyableText(
-                text = "扫码加微信 $CONTACT_WECHAT_ID",
+                text = L10n.tp(L10n.t("扫码加微信 "), (CONTACT_WECHAT_ID)),
                 copyText = CONTACT_WECHAT_ID,
-                copyLabel = "微信号",
+                copyLabel = L10n.t("微信号"),
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                     color = AppColors.qrCardText,
@@ -122,14 +124,14 @@ private fun ContactWechatQrDialog(onDismiss: () -> Unit) {
             Spacer(Modifier.height(14.dp))
             Image(
                 painter = painterResource(R.drawable.contact_wechat_qr),
-                contentDescription = "作者微信二维码大图 $CONTACT_WECHAT_ID",
+                contentDescription = L10n.tp(L10n.t("作者微信二维码大图 "), (CONTACT_WECHAT_ID)),
                 modifier = Modifier.size(320.dp),
                 contentScale = ContentScale.Fit,
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "用另一台手机扫码，或截图保存后用微信扫一扫识别。" +
-                    "也可以点击下方复制微信号，粘贴到微信搜索添加。",
+                text = L10n.t("用另一台手机扫码，或截图保存后用微信扫一扫识别。") +
+                    L10n.t("也可以点击下方复制微信号，粘贴到微信搜索添加。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -154,7 +156,7 @@ private fun ContactWechatQrDialog(onDismiss: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "复制微信号 $CONTACT_WECHAT_ID",
+                    text = L10n.tp(L10n.t("复制微信号 "), (CONTACT_WECHAT_ID)),
                     style = MaterialTheme.typography.button.copy(
                         fontWeight = FontWeight.Bold,
                         color = AppColors.accentDark,
@@ -172,7 +174,7 @@ private fun ContactWechatQrDialog(onDismiss: () -> Unit) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "关闭",
+                    text = L10n.t("关闭"),
                     style = MaterialTheme.typography.button.copy(
                         fontWeight = FontWeight.Bold,
                         color = AppColors.qrCardText,
@@ -187,9 +189,9 @@ private fun ContactWechatQrDialog(onDismiss: () -> Unit) {
 private fun copyWechatId(context: Context) {
     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as? ClipboardManager
     if (clipboard == null) {
-        Toast.makeText(context, "复制失败，请手动输入微信号 $CONTACT_WECHAT_ID", Toast.LENGTH_SHORT).show()
+        Toast.makeText(context, L10n.tp(L10n.t("复制失败，请手动输入微信号 "), (CONTACT_WECHAT_ID)), Toast.LENGTH_SHORT).show()
         return
     }
-    clipboard.setPrimaryClip(ClipData.newPlainText("My Love 作者微信", CONTACT_WECHAT_ID))
-    Toast.makeText(context, "已复制微信号", Toast.LENGTH_SHORT).show()
+    clipboard.setPrimaryClip(ClipData.newPlainText(L10n.t("My Love 作者微信"), CONTACT_WECHAT_ID))
+    Toast.makeText(context, L10n.t("已复制微信号"), Toast.LENGTH_SHORT).show()
 }

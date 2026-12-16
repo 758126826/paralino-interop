@@ -1,5 +1,7 @@
 package app.paralino.android.interop.chat
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.billing.BillingApiException
@@ -9,6 +11,9 @@ import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.group.OwnGroup
+import app.paralino.android.interop.crypto.DeviceEncryptionKey
+import app.paralino.android.interop.crypto.E2eEnvelope
+import app.paralino.android.interop.crypto.E2eLocalStore
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.android.interop.notification.CategoryNotifiers
 import java.net.URLEncoder
@@ -27,7 +32,11 @@ import kotlinx.serialization.json.put
 
 /**
  * 群聊（自研，接自有 relay 定版契约）：群组内文字消息交流。
- * - 发送：POST /group/message {groupId, messageId, text}；
+ * - 发送：POST /group/message {groupId, messageId, ciphertext}；
+ *   第71阶段三层加密：全群每台设备都登记了加密公钥时，文本
+ *   在本机加密成 E2E 信封（内容钥逐设备包裹）才上送，服务器
+ *   只存密文；有旧版设备没加密钥时为兼容暂发明文（relay 开
+ *   RELAY_REQUIRE_E2E_CONTENT=1 后明文会被拒，须全员升级）。
  *   messageId 是本机稳定幂等键（本机 clientId 即 messageId，
  *   重发同 id 不重复，内容不同 relay 409）。响应
  *   {messageId, seq, groupId, duplicate, recipientCount,
@@ -75,9 +84,11 @@ data class GroupChatMessage(
      * 报人数。旧版本存的消息没有此字段，默认空表兼容。
      */
     val readByDeviceIds: List<String> = emptyList(),
+    /** 未解密的 E2E 信封（拉取后本机解密填充 text 后清空）。 */
+    val ciphertext: String? = null,
 ) {
     val senderName: String
-        get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
+        get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: L10n.t("家人")
 
     /**
      * 是否本机发出的消息（发送方口径）：本机 clientId 标记
@@ -186,9 +197,12 @@ object GroupChatParser {
     }
 
     fun parseMessage(obj: JsonObject, groupId: String): GroupChatMessage? {
+        val ciphertext = obj.stringOrNull("ciphertext")
+            ?.takeIf { it.isNotBlank() }
         val text = listOf("text", "content", "body", "message")
             .firstNotNullOfOrNull { obj.stringOrNull(it) }
-            ?.takeIf { it.isNotBlank() } ?: return null
+            ?.takeIf { it.isNotBlank() }
+            ?: if (ciphertext != null) "" else return null
         val seq = listOf("seq", "sequence", "cursor")
             .firstNotNullOfOrNull { obj.longOrNull(it) } ?: 0L
         val clientId = listOf("clientId", "client_id")
@@ -228,6 +242,7 @@ object GroupChatParser {
                 ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
                 ?.filter { it.isNotBlank() }
                 .orEmpty(),
+            ciphertext = ciphertext,
         )
     }
 
@@ -269,13 +284,59 @@ class GroupChatClient(context: Context) {
         text: String,
         clientId: String,
         createdAtMs: Long = System.currentTimeMillis(),
+    ): GroupChatResult<GroupChatMessage?> {
+        // 第71阶段：全群设备都有加密公钥才发 E2E 信封；任一台
+        // 旧版设备没钥就暂发明文保兼容（不让家人收不到消息），
+        // 成员表拉不到同样明文兜底。信封按 clientId 缓存，重试
+        // 发逐字节相同密文，relay 幂等判定才认 duplicate。
+        val envelope = runCatching {
+            val store = E2eLocalStore(appContext)
+            store.cachedEnvelope("chat:$clientId") ?: run {
+                val members = when (val r = groupClient.members(groupId)) {
+                    is GroupResult.Success -> r.data
+                    is GroupResult.Failed -> return@run null
+                }
+                val recipients = mutableListOf<E2eEnvelope.Recipient>()
+                for (member in members) {
+                    for (deviceId in member.deviceIds) {
+                        val encKey = member.deviceEncPublicKeys[deviceId]
+                            ?: if (deviceId == member.deviceId) {
+                                member.encPublicKeyBase64
+                            } else {
+                                null
+                            }
+                            ?: return@run null
+                        recipients += E2eEnvelope.Recipient(deviceId, encKey)
+                    }
+                }
+                if (recipients.isEmpty()) return@run null
+                E2eEnvelope.encrypt(
+                    plain = text.toByteArray(Charsets.UTF_8),
+                    recipients = recipients,
+                    context = "chat\n$groupId\n$clientId",
+                ).also { store.cacheEnvelope("chat:$clientId", it) }
+            }
+        }.getOrNull()
+        return sendInternal(groupId, text, clientId, createdAtMs, envelope)
+    }
+
+    private suspend fun sendInternal(
+        groupId: String,
+        text: String,
+        clientId: String,
+        createdAtMs: Long,
+        envelope: String?,
     ): GroupChatResult<GroupChatMessage?> = request { http ->
         val response = http.postJson(
             "/group/message",
             buildJsonObject {
                 put("groupId", groupId)
                 put("messageId", clientId)
-                put("text", text)
+                if (envelope != null) {
+                    put("ciphertext", envelope)
+                } else {
+                    put("text", text)
+                }
             },
         )
         val confirmed = GroupChatParser.parseSent(
@@ -286,7 +347,7 @@ class GroupChatClient(context: Context) {
             throw BillingApiException(
                 httpCode = -1,
                 serverCode = "bad_response",
-                message = "服务器回执对不上，消息留在本机可点重试",
+                message = L10n.t("服务器回执对不上，消息留在本机可点重试"),
             )
         }
         confirmed
@@ -304,7 +365,32 @@ class GroupChatClient(context: Context) {
         val path = "/group/messages?groupId=${enc(groupId)}" +
             "&since=${since.coerceAtLeast(0L)}" +
             "&includeOwn=1&includeRead=1&includeUnread=1&limit=100"
-        GroupChatParser.parsePage(http.getJson(path), groupId)
+        val page = GroupChatParser.parsePage(http.getJson(path), groupId)
+        page.copy(messages = page.messages.map { decryptMessage(it, groupId) })
+    }
+
+    /** 本机解密 E2E 信封；解不开明示占位，绝不把密文当文本展示。 */
+    private fun decryptMessage(
+        message: GroupChatMessage,
+        groupId: String,
+    ): GroupChatMessage {
+        val ciphertext = message.ciphertext ?: return message
+        val plain = runCatching {
+            E2eEnvelope.decrypt(
+                envelopeBase64 = ciphertext,
+                context = "chat\n$groupId\n${message.id}",
+                myDeviceId = myDeviceId(),
+                myPrivateKey = DeviceEncryptionKey(appContext).privateKey(),
+            )
+        }.getOrNull()
+        return if (plain != null) {
+            message.copy(
+                text = String(plain, Charsets.UTF_8),
+                ciphertext = null,
+            )
+        } else {
+            message.copy(text = L10n.t("（加密消息，当前设备无法解密）"))
+        }
     }
 
     /** 已读回执：ack 到 [upToSeq] 为止，relay 停重投未读。 */
@@ -346,13 +432,13 @@ class GroupChatClient(context: Context) {
                 } catch (e2: BillingApiException) {
                     GroupChatResult.Failed(mapError(e2))
                 } catch (e2: Exception) {
-                    GroupChatResult.Failed("请求失败，请检查网络后重试")
+                    GroupChatResult.Failed(L10n.t("请求失败，请检查网络后重试"))
                 }
             } else {
                 GroupChatResult.Failed(mapError(e))
             }
         } catch (e: Exception) {
-            GroupChatResult.Failed("请求失败，请检查网络后重试")
+            GroupChatResult.Failed(L10n.t("请求失败，请检查网络后重试"))
         }
     }
 
@@ -362,19 +448,20 @@ class GroupChatClient(context: Context) {
 
     private fun mapError(error: BillingApiException): String =
         when (error.serverCode) {
-            "not_group_member" -> "你不在这个群组里了，消息没发出去"
-            "group_not_found" -> "这个群组不存在了"
-            "rate_limited" -> error.rateLimitMessage("发送")
-            "invalid_text" -> "消息内容不合规（太长或含特殊字符），改一下再发"
-            "duplicate_message_id" -> "这条消息编号与服务器记录冲突"
-            "bad_response" -> "服务器回执对不上，消息留在本机可点重试"
-            "network_error" -> "网络连接失败，消息留在本机，联网后点重试"
+            "not_group_member" -> L10n.t("你不在这个群组里了，消息没发出去")
+            "group_not_found" -> L10n.t("这个群组不存在了")
+            "rate_limited" -> error.rateLimitMessage(L10n.t("发送"))
+            "invalid_text" -> L10n.t("消息内容不合规（太长或含特殊字符），改一下再发")
+            "duplicate_message_id" -> L10n.t("这条消息编号与服务器记录冲突")
+            "e2e_required" -> L10n.t("服务器已开启加密要求，请升级应用后再发")
+            "bad_response" -> L10n.t("服务器回执对不上，消息留在本机可点重试")
+            "network_error" -> L10n.t("网络连接失败，消息留在本机，联网后点重试")
             else -> when {
-                error.httpCode == 401 -> "设备登录状态失效，请重试"
-                error.httpCode == 404 -> "服务器还没有群聊功能，请等服务器更新后再试"
+                error.httpCode == 401 -> L10n.t("设备登录状态失效，请重试")
+                error.httpCode == 404 -> L10n.t("服务器还没有群聊功能，请等服务器更新后再试")
                 error.httpCode == 429 -> error.rateLimitMessage()
-                error.httpCode in 500..599 -> "服务器繁忙，稍后重试"
-                else -> "发送失败，消息留在本机，可点重试"
+                error.httpCode in 500..599 -> L10n.t("服务器繁忙，稍后重试")
+                else -> L10n.t("发送失败，消息留在本机，可点重试")
             }
         }
 
@@ -580,7 +667,7 @@ object GroupChatSync {
         if (waitMs > 0L) {
             val waitSeconds = ((waitMs + 999L) / 1000L).toInt()
             return GroupChatResult.Failed(
-                "操作太频繁，请等 $waitSeconds 秒后再试",
+                L10n.tp(L10n.t("操作太频繁，请等 "), (waitSeconds), L10n.t(" 秒后再试")),
             )
         }
         val appContext = context.applicationContext

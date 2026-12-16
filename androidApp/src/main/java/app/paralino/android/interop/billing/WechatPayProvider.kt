@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 
 /**
@@ -49,15 +51,15 @@ class WechatPayProvider(
     ): PayLaunchResult {
         if (!billingConfig.officialPaymentEnabled) {
             return PayLaunchResult.NotConfigured(
-                "微信官方支付暂未开通，请使用激活码兑换",
+                L10n.t("微信官方支付暂未开通，请使用激活码兑换"),
             )
         }
         if (order.provider != PayProvider.WECHAT) {
-            return PayLaunchResult.InvalidParams("订单渠道不是微信支付")
+            return PayLaunchResult.InvalidParams(L10n.t("订单渠道不是微信支付"))
         }
         val params = order.payParams as? WechatPayParams
             ?: return PayLaunchResult.NotConfigured(
-                "服务器未下发微信支付参数，官方支付可能未配置",
+                L10n.t("服务器未下发微信支付参数，官方支付可能未配置"),
             )
         params.validate()?.let { return PayLaunchResult.InvalidParams(it) }
         if (officialConfig.wechatAppId.isNotBlank() &&
@@ -65,16 +67,16 @@ class WechatPayProvider(
         ) {
             // 服务器下发的 AppID 与本机配置不一致，多为环境串了（测试/正式），
             // 调起必然失败且难排查，直接拦下报错。
-            return PayLaunchResult.InvalidParams("微信 AppID 与配置不一致，请联系客服")
+            return PayLaunchResult.InvalidParams(L10n.t("微信 AppID 与配置不一致，请联系客服"))
         }
         val launcher = sdkLauncher
             ?: return PayLaunchResult.NotConfigured(
-                "微信支付 SDK 未接入，请使用激活码兑换",
+                L10n.t("微信支付 SDK 未接入，请使用激活码兑换"),
             )
         BillingCallbackRegistry.register(order.orderId, onResult)
         val result = runCatching { launcher(activity, order, params) }
             .getOrElse { error ->
-                PayLaunchResult.Failed("sdk_exception", error.message ?: "微信支付调起异常")
+                PayLaunchResult.Failed("sdk_exception", error.message ?: L10n.t("微信支付调起异常"))
             }
         if (result !is PayLaunchResult.Launched) {
             BillingCallbackRegistry.clear()
@@ -93,7 +95,7 @@ class WechatPayProvider(
             else -> PayCallbackResult.Failed(
                 provider = PayProvider.WECHAT,
                 code = errCode.toString(),
-                message = errStr?.takeIf { it.isNotBlank() } ?: "微信支付失败（$errCode）",
+                message = errStr?.takeIf { it.isNotBlank() } ?: L10n.tp(L10n.t("微信支付失败（"), (errCode), "）"),
             )
         }
     }

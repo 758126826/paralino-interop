@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -103,13 +105,13 @@ fun StandingGrantManageScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "常设授权管理",
+                    text = L10n.t("常设授权管理"),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "一次同意、长期有效、随时可撤销",
+                    text = L10n.t("一次同意、长期有效、随时可撤销"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -120,13 +122,13 @@ fun StandingGrantManageScreen(
         }
         Spacer(Modifier.height(18.dp))
 
-        StandingIronLawCard(peerName = "对方")
+        StandingIronLawCard(peerName = L10n.t("对方"))
         Spacer(Modifier.height(14.dp))
 
         if (expiringCount > 0) {
             StandingBanner(
-                text = "有 $expiringCount 台设备的常设授权即将到期，过期后回到逐次确认；" +
-                    "需要继续自动执行的，请提前续期。",
+                text = L10n.tp(L10n.t("有 "), (expiringCount), L10n.t(" 台设备的常设授权即将到期，过期后回到逐次确认；")) +
+                    L10n.t("需要继续自动执行的，请提前续期。"),
                 kind = StandingBannerKind.WARNING,
             )
             Spacer(Modifier.height(14.dp))
@@ -139,12 +141,12 @@ fun StandingGrantManageScreen(
             )
         } else {
             Text(
-                text = "共 ${grants.size} 台设备 · $activeCount 台生效中",
+                text = L10n.tp(L10n.t("共 "), (grants.size), L10n.t(" 台设备 · "), (activeCount), L10n.t(" 台生效中")),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "撤销立即生效：撤销后对方再请求，一律回到逐次确认窗。",
+                text = L10n.t("撤销立即生效：撤销后对方再请求，一律回到逐次确认窗。"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -190,13 +192,13 @@ fun StandingGrantManageScreen(
                     Spacer(Modifier.width(11.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "为新设备设置常设授权",
+                            text = L10n.t("为新设备设置常设授权"),
                             style = MaterialTheme.typography.body2.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
                         )
                         Text(
-                            text = "新设备配对时也会询问，这里可随时补开",
+                            text = L10n.t("新设备配对时也会询问，这里可随时补开"),
                             style = MaterialTheme.typography.body2.copy(
                                 fontSize = 12.5.sp,
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -218,12 +220,12 @@ fun StandingGrantManageScreen(
     revokeTarget?.let { grant ->
         StandingConfirmDialog(
             icon = CoreAppIcons.Block.asPainterResource(),
-            title = "撤销对${grant.deviceName}的常设授权？",
-            message = "撤销立即生效：之后对方再请求" +
+            title = L10n.tp(L10n.t("撤销对"), (grant.deviceName), L10n.t("的常设授权？")),
+            message = L10n.t("撤销立即生效：之后对方再请求") +
                 grant.enabledFeatures.joinToString("、") { it.title } +
-                "，一律回到逐次确认窗，由你当场决定；正在进行的查看也会被停止。" +
-                "想恢复需要重新走一遍常设授权设置。",
-            confirmText = "确认撤销",
+                L10n.t("，一律回到逐次确认窗，由你当场决定；正在进行的查看也会被停止。") +
+                L10n.t("想恢复需要重新走一遍常设授权设置。"),
+            confirmText = L10n.t("确认撤销"),
             danger = true,
             onConfirm = {
                 revokeTarget = null
@@ -348,7 +350,7 @@ private fun StandingGrantCard(
             Spacer(Modifier.width(6.dp))
             Text(
                 text = grant.statusDetailText(nowMillis) +
-                    " · 有效期 ${grant.validity.label} · 版本 v${grant.version}",
+                    L10n.tp(L10n.t(" · 有效期 "), (grant.validity.label), L10n.t(" · 版本 v"), (grant.version)),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -369,7 +371,7 @@ private fun StandingGrantCard(
 
         // 已开通范围（终态展示曾经开通的范围）
         Text(
-            text = if (isTerminal) "曾经开通的功能" else "已开通的功能",
+            text = if (isTerminal) L10n.t("曾经开通的功能") else L10n.t("已开通的功能"),
             style = MaterialTheme.typography.caption.copy(
                 fontWeight = FontWeight.Bold,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -378,7 +380,7 @@ private fun StandingGrantCard(
         Spacer(Modifier.height(8.dp))
         if (grant.enabledFeatures.isEmpty()) {
             Text(
-                text = "未开通任何功能",
+                text = L10n.t("未开通任何功能"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -398,9 +400,9 @@ private fun StandingGrantCard(
         Text(
             text = buildString {
                 append(grant.timeWindow.label)
-                append(if (grant.saveAllowed) " · 允许对方保存" else " · 不允许保存")
+                append(if (grant.saveAllowed) L10n.t(" · 允许对方保存") else L10n.t(" · 不允许保存"))
                 if (grant.grantedAtMillis != null) {
-                    append(" · ${formatStandingDate(grant.grantedAtMillis)}开通")
+                    append(L10n.tp(" · ", (formatStandingDate(grant.grantedAtMillis)), L10n.t("开通")))
                 }
             },
             style = MaterialTheme.typography.body2.copy(
@@ -427,19 +429,19 @@ private fun StandingGrantCard(
             StandingGrantStatus.ACTIVE, StandingGrantStatus.EXPIRING_SOON -> {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InteropSecondaryButton(
-                        text = "修改",
+                        text = L10n.t("修改"),
                         onClick = onEdit,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(10.dp))
                     InteropSecondaryButton(
-                        text = "续期",
+                        text = L10n.t("续期"),
                         onClick = onRenew,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(10.dp))
                     InteropSecondaryButton(
-                        text = "一键撤销",
+                        text = L10n.t("一键撤销"),
                         onClick = onRevoke,
                         danger = true,
                         modifier = Modifier.weight(1.1f),
@@ -449,13 +451,13 @@ private fun StandingGrantCard(
             StandingGrantStatus.EXPIRED -> {
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InteropSecondaryButton(
-                        text = "重新设置",
+                        text = L10n.t("重新设置"),
                         onClick = onSetupAgain,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(10.dp))
                     InteropPrimaryButton(
-                        text = "续期重新生效",
+                        text = L10n.t("续期重新生效"),
                         onClick = onRenew,
                         modifier = Modifier.weight(1.2f),
                     )
@@ -463,7 +465,7 @@ private fun StandingGrantCard(
             }
             StandingGrantStatus.REVOKED -> {
                 InteropSecondaryButton(
-                    text = "重新设置常设授权",
+                    text = L10n.t("重新设置常设授权"),
                     onClick = onSetupAgain,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -504,14 +506,14 @@ private fun StandingRenewDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "续期${grant.deviceName}的常设授权",
+                    text = L10n.tp(L10n.t("续期"), (grant.deviceName), L10n.t("的常设授权")),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "续期从现在起重新计算有效期，已开通的功能、保存与时间段设置不变；" +
-                        "续期后授权版本递增。一次同意、长期有效、随时可撤销——" +
-                        "续期后你仍可随时一键撤销。",
+                    text = L10n.t("续期从现在起重新计算有效期，已开通的功能、保存与时间段设置不变；") +
+                        L10n.t("续期后授权版本递增。一次同意、长期有效、随时可撤销——") +
+                        L10n.t("续期后你仍可随时一键撤销。"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                         lineHeight = 20.sp,
@@ -542,13 +544,13 @@ private fun StandingRenewDialog(
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InteropSecondaryButton(
-                        text = "取消",
+                        text = L10n.t("取消"),
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )
                     Spacer(Modifier.width(12.dp))
                     InteropPrimaryButton(
-                        text = "确认续期",
+                        text = L10n.t("确认续期"),
                         onClick = { onConfirm(selected) },
                         modifier = Modifier.weight(1.2f),
                     )
@@ -589,14 +591,14 @@ private fun StandingManageEmptyState(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "还没有常设授权",
+            text = L10n.t("还没有常设授权"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "第一次互通申请会弹确认窗，由你当场决定；点同意一次开通全部12项+保存，之后申请直接进入、不再逐项弹窗。" +
-                "开通常设授权后，已打开的功能一次同意、长期有效、随时可撤销，" +
-                "自动执行时发通知可点击停止。",
+            text = L10n.t("第一次互通申请会弹确认窗，由你当场决定；点同意一次开通全部12项+保存，之后申请直接进入、不再逐项弹窗。") +
+                L10n.t("开通常设授权后，已打开的功能一次同意、长期有效、随时可撤销，") +
+                L10n.t("自动执行时发通知可点击停止。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
                 lineHeight = 20.sp,
@@ -605,7 +607,7 @@ private fun StandingManageEmptyState(
         if (showAddDevice) {
             Spacer(Modifier.height(18.dp))
             InteropPrimaryButton(
-                text = "为设备设置常设授权",
+                text = L10n.t("为设备设置常设授权"),
                 onClick = onAddDevice,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -628,8 +630,8 @@ internal fun previewStandingGrants(nowMillis: Long): List<StandingGrantSummary> 
         StandingGrantSummary(
             grantId = "grant-mom",
             deviceId = "device-mom",
-            deviceName = "妈妈的手机",
-            deviceSubtitle = "家人组 · 在线",
+            deviceName = L10n.t("妈妈的手机"),
+            deviceSubtitle = L10n.t("家人组 · 在线"),
             status = StandingGrantStatus.ACTIVE,
             enabledFeatures = listOf(
                 InteropFeature.LOCATION,
@@ -646,13 +648,13 @@ internal fun previewStandingGrants(nowMillis: Long): List<StandingGrantSummary> 
             grantedAtMillis = nowMillis - 7 * day,
             expiresAtMillis = nowMillis + 23 * day,
             version = 3,
-            lastAutoExecText = "最近自动执行：今天 09:12 查看了位置（已发通知）",
+            lastAutoExecText = L10n.t("最近自动执行：今天 09:12 查看了位置（已发通知）"),
         ),
         StandingGrantSummary(
             grantId = "grant-dad",
             deviceId = "device-dad",
-            deviceName = "爸爸的手机",
-            deviceSubtitle = "家人组 · 离线",
+            deviceName = L10n.t("爸爸的手机"),
+            deviceSubtitle = L10n.t("家人组 · 离线"),
             status = StandingGrantStatus.EXPIRING_SOON,
             enabledFeatures = listOf(InteropFeature.LOCATION, InteropFeature.ALBUM),
             saveAllowed = true,
@@ -664,7 +666,7 @@ internal fun previewStandingGrants(nowMillis: Long): List<StandingGrantSummary> 
         StandingGrantSummary(
             grantId = "grant-old",
             deviceId = "device-old",
-            deviceName = "旧手机",
+            deviceName = L10n.t("旧手机"),
             status = StandingGrantStatus.EXPIRED,
             enabledFeatures = listOf(InteropFeature.CAMERA_FRONT, InteropFeature.MIC),
             validity = StandingValidityOption.THIRTY_DAYS,
@@ -675,7 +677,7 @@ internal fun previewStandingGrants(nowMillis: Long): List<StandingGrantSummary> 
         StandingGrantSummary(
             grantId = "grant-revoked",
             deviceId = "device-revoked",
-            deviceName = "弟弟的手机",
+            deviceName = L10n.t("弟弟的手机"),
             status = StandingGrantStatus.REVOKED,
             enabledFeatures = listOf(InteropFeature.SCREEN_CAPTURE),
             validity = StandingValidityOption.UNTIL_REVOKED,
@@ -686,7 +688,7 @@ internal fun previewStandingGrants(nowMillis: Long): List<StandingGrantSummary> 
     )
 }
 
-@Preview(name = "常设授权管理 · 浅色", showBackground = true, heightDp = 1800)
+@Preview(name = L10n.t("常设授权管理 · 浅色"), showBackground = true, heightDp = 1800)
 @Composable
 private fun StandingManagePreviewLight() {
     val now = System.currentTimeMillis()
@@ -702,7 +704,7 @@ private fun StandingManagePreviewLight() {
 }
 
 @Preview(
-    name = "常设授权管理 · 深色",
+    name = L10n.t("常设授权管理 · 深色"),
     showBackground = true,
     heightDp = 1800,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

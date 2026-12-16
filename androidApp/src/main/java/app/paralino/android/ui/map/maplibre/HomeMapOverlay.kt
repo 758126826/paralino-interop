@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map.maplibre
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
@@ -118,7 +120,7 @@ fun HomeMapSearchRow(
                 .shadow(elevation = 3.dp, shape = RoundedCornerShape(16.dp)),
             placeholder = {
                 Text(
-                    text = "搜地名，或输入经纬度 39.90,116.40",
+                    text = L10n.t("搜地名，或输入经纬度 39.90,116.40"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
                     ),
@@ -156,7 +158,7 @@ fun HomeMapSearchRow(
                             modifier = Modifier.heightIn(min = 40.dp),
                         ) {
                             Text(
-                                text = "搜索",
+                                text = L10n.t("搜索"),
                                 fontSize = 15.sp,
                                 fontWeight = FontWeight.Bold,
                                 color = AppColors.accentDark,
@@ -231,7 +233,7 @@ fun HomeMapLayerMenu(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
-                text = "选择地图（只影响主页地图）",
+                text = L10n.t("选择地图（只影响主页地图）"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
             )
@@ -267,10 +269,10 @@ fun HomeMapLayerMenu(
                     ) {
                         Text(
                             text = when (layer) {
-                                MapLayer.STANDARD -> "标准"
-                                MapLayer.SATELLITE -> "卫星"
-                                MapLayer.GOOGLE_SATELLITE -> "谷歌"
-                                MapLayer.TRAFFIC -> "路况"
+                                MapLayer.STANDARD -> L10n.t("标准")
+                                MapLayer.SATELLITE -> L10n.t("卫星")
+                                MapLayer.GOOGLE_SATELLITE -> L10n.t("谷歌")
+                                MapLayer.TRAFFIC -> L10n.t("路况")
                             },
                             fontSize = 15.sp,
                             fontWeight = if (selected) {
@@ -284,7 +286,7 @@ fun HomeMapLayerMenu(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "标准/卫星/路况为高德地图，谷歌为谷歌卫星图（加载中请稍候）。",
+                text = L10n.t("标准/卫星/路况为高德地图，谷歌为谷歌卫星图（加载中请稍候）。"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
             )
@@ -390,13 +392,13 @@ fun HomeMapMarkerCard(
                     CopyableText(
                         text = String.format(
                             Locale.US,
-                            "纬度 %.6f · 经度 %.6f（地图坐标）",
+                            L10n.t("纬度 %.6f · 经度 %.6f（地图坐标）"),
                             display.lat,
                             display.lng,
                         ),
                         copyText = HomeMapCoordinateParser
                             .formatForCopy(display),
-                        copyLabel = "经纬度",
+                        copyLabel = L10n.t("经纬度"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.65f),
@@ -405,23 +407,23 @@ fun HomeMapMarkerCard(
                     if (!markerAddress.isNullOrBlank()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             CopyableText(
-                                text = "地址：" + markerAddress,
+                                text = L10n.t("地址：") + markerAddress,
                                 copyText = markerAddress,
-                                copyLabel = "地址",
+                                copyLabel = L10n.t("地址"),
                                 style = MaterialTheme.typography.body2,
                                 color = AppColors.accentDark,
                                 modifier = Modifier.weight(1f),
                             )
                             CopyTextButton(
-                                text = "复制地址",
+                                text = L10n.t("复制地址"),
                                 copyText = markerAddress,
-                                copyLabel = "地址",
+                                copyLabel = L10n.t("地址"),
                             )
                         }
                     }
                 }
                 TextButton(onClick = onClose) {
-                    Text("收起", fontSize = 15.sp)
+                    Text(L10n.t("收起"), fontSize = 15.sp)
                 }
             }
             if (!statusText.isNullOrBlank()) {
@@ -444,7 +446,7 @@ fun HomeMapMarkerCard(
                     contentColor = Color.White,
                 ),
             ) {
-                Text("高德导航到这里", fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                Text(L10n.t("高德导航到这里"), fontSize = 15.sp, fontWeight = FontWeight.Bold)
             }
             Spacer(Modifier.height(4.dp))
             Row(
@@ -455,12 +457,12 @@ fun HomeMapMarkerCard(
                 Row {
                     if (showCreatePlace) {
                         TextButton(onClick = onCreatePlace) {
-                            Text("建地点", fontSize = 15.sp)
+                            Text(L10n.t("建地点"), fontSize = 15.sp)
                         }
                     }
                     if (showCreatePrivacyZone) {
                         TextButton(onClick = onCreatePrivacyZone) {
-                            Text("隐私区", fontSize = 15.sp)
+                            Text(L10n.t("隐私区"), fontSize = 15.sp)
                         }
                     }
                 }
@@ -477,14 +479,14 @@ fun HomeMapMarkerCard(
                         },
                     ) {
                         Text(
-                            text = if (copied) "已复制" else "复制经纬度",
+                            text = if (copied) L10n.t("已复制") else L10n.t("复制经纬度"),
                             fontSize = 15.sp,
                             fontWeight = FontWeight.Bold,
                             color = AppColors.accentDark,
                         )
                     }
                     TextButton(onClick = onClear) {
-                        Text("清除标记", fontSize = 15.sp)
+                        Text(L10n.t("清除标记"), fontSize = 15.sp)
                     }
                 }
             }
@@ -517,13 +519,13 @@ fun HomeMarkModeButton(
             )
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
-                contentDescription = if (active) "正在标记，点地图放标记" else "标记"
+                contentDescription = if (active) L10n.t("正在标记，点地图放标记") else L10n.t("标记")
             }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         Text(
-            text = if (active) "点地图放标记" else "标记",
+            text = if (active) L10n.t("点地图放标记") else L10n.t("标记"),
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             color = if (active) Color.White else AppColors.accentDark,

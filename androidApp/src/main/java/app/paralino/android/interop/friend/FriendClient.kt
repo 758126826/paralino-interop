@@ -1,5 +1,7 @@
 package app.paralino.android.interop.friend
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.bind.BindClient
 import app.paralino.android.interop.billing.BillingApiException
 import app.paralino.android.interop.billing.BillingHttp
@@ -57,14 +59,14 @@ class FriendClient(
         val input = rawIdentifier.trim()
         val body = if (input.contains('@')) {
             if (!isValidEmail(input)) {
-                return FriendResult.Failed("邮箱格式不对，请填写对方注册时用的完整邮箱")
+                return FriendResult.Failed(L10n.t("邮箱格式不对，请填写对方注册时用的完整邮箱"))
             }
             buildJsonObject { put("email", input.lowercase()) }
         } else {
             val phone = BindClient.normalizePhone(input)
             if (!BindClient.isValidPhone(phone)) {
                 return FriendResult.Failed(
-                    "请填写对方注册时用的 11 位手机号，或完整邮箱",
+                    L10n.t("请填写对方注册时用的 11 位手机号，或完整邮箱"),
                 )
             }
             buildJsonObject { put("phone", phone) }
@@ -72,7 +74,7 @@ class FriendClient(
         val response = try {
             http.postJson("/friend/search", body)
         } catch (error: BillingApiException) {
-            return FriendResult.Failed(mapError(error, "搜索失败，请稍后重试"))
+            return FriendResult.Failed(mapError(error, L10n.t("搜索失败，请稍后重试")))
         }
         val hits = response.arrayOrNull("results").orEmpty().mapNotNull { element ->
             val obj = element as? JsonObject ?: return@mapNotNull null
@@ -97,11 +99,11 @@ class FriendClient(
         note: String? = null,
     ): FriendResult<FriendRequestItem> {
         if (targetAccountId.isBlank()) {
-            return FriendResult.Failed("账号信息不完整，请重新搜索后再试")
+            return FriendResult.Failed(L10n.t("账号信息不完整，请重新搜索后再试"))
         }
         val trimmedNote = note?.trim()?.takeIf { it.isNotEmpty() }
         if (trimmedNote != null && trimmedNote.length > 60) {
-            return FriendResult.Failed("验证消息最多 60 个字")
+            return FriendResult.Failed(L10n.t("验证消息最多 60 个字"))
         }
         val response = try {
             http.postJson(
@@ -115,7 +117,7 @@ class FriendClient(
             return FriendResult.Failed(mapRequestError(error))
         }
         val item = parseRequest(response)
-            ?: return FriendResult.Failed("申请已发出，但服务器返回不完整，请刷新列表确认")
+            ?: return FriendResult.Failed(L10n.t("申请已发出，但服务器返回不完整，请刷新列表确认"))
         return FriendResult.Success(item)
     }
 
@@ -125,7 +127,7 @@ class FriendClient(
         accept: Boolean,
     ): FriendResult<String> {
         if (requestId.isBlank()) {
-            return FriendResult.Failed("申请信息不完整，请刷新列表后再试")
+            return FriendResult.Failed(L10n.t("申请信息不完整，请刷新列表后再试"))
         }
         val response = try {
             http.postJson(
@@ -136,7 +138,7 @@ class FriendClient(
                 },
             )
         } catch (error: BillingApiException) {
-            return FriendResult.Failed(mapError(error, "处理失败，请刷新后重试"))
+            return FriendResult.Failed(mapError(error, L10n.t("处理失败，请刷新后重试")))
         }
         return FriendResult.Success(
             response.stringOrNull("status") ?: if (accept) "accepted" else "rejected",
@@ -146,7 +148,7 @@ class FriendClient(
     /** 撤回自己发出的好友申请（幂等）。 */
     suspend fun cancelRequest(requestId: String): FriendResult<String> {
         if (requestId.isBlank()) {
-            return FriendResult.Failed("申请信息不完整，请刷新列表后再试")
+            return FriendResult.Failed(L10n.t("申请信息不完整，请刷新列表后再试"))
         }
         val response = try {
             http.postJson(
@@ -154,7 +156,7 @@ class FriendClient(
                 buildJsonObject { put("requestId", requestId) },
             )
         } catch (error: BillingApiException) {
-            return FriendResult.Failed(mapError(error, "撤回失败，请刷新后重试"))
+            return FriendResult.Failed(mapError(error, L10n.t("撤回失败，请刷新后重试")))
         }
         return FriendResult.Success(response.stringOrNull("status") ?: "cancelled")
     }
@@ -164,7 +166,7 @@ class FriendClient(
         val response = try {
             http.getJson("/friend/list")
         } catch (error: BillingApiException) {
-            return FriendResult.Failed(mapError(error, "好友列表加载失败，请稍后重试"))
+            return FriendResult.Failed(mapError(error, L10n.t("好友列表加载失败，请稍后重试")))
         }
         return FriendResult.Success(
             FriendList(
@@ -186,15 +188,15 @@ class FriendClient(
 
     /** 删除好友（任一方）。删除不是拉黑，之后可重新申请。 */
     suspend fun removeFriend(targetAccountId: String): FriendResult<Unit> =
-        targetAction("/friend/remove", targetAccountId, "删除好友失败，请稍后重试")
+        targetAction("/friend/remove", targetAccountId, L10n.t("删除好友失败，请稍后重试"))
 
     /** 拉黑账号：删好友+取消申请+关闭互通门禁，对方搜索不到你。 */
     suspend fun block(targetAccountId: String): FriendResult<Unit> =
-        targetAction("/friend/block", targetAccountId, "拉黑失败，请稍后重试")
+        targetAction("/friend/block", targetAccountId, L10n.t("拉黑失败，请稍后重试"))
 
     /** 取消拉黑。不恢复好友/申请，须重新申请并经对方同意。 */
     suspend fun unblock(targetAccountId: String): FriendResult<Unit> =
-        targetAction("/friend/unblock", targetAccountId, "取消拉黑失败，请稍后重试")
+        targetAction("/friend/unblock", targetAccountId, L10n.t("取消拉黑失败，请稍后重试"))
 
     private suspend fun targetAction(
         path: String,
@@ -202,7 +204,7 @@ class FriendClient(
         fallback: String,
     ): FriendResult<Unit> {
         if (targetAccountId.isBlank()) {
-            return FriendResult.Failed("账号信息不完整，请刷新列表后再试")
+            return FriendResult.Failed(L10n.t("账号信息不完整，请刷新列表后再试"))
         }
         return try {
             http.postJson(
@@ -230,6 +232,7 @@ class FriendClient(
             deviceCount = obj.longOrNull("deviceCount")?.toInt() ?: 0,
             deviceId = obj.stringOrNull("deviceId"),
             publicKeyBase64 = obj.stringOrNull("publicKey"),
+            encPublicKeyBase64 = obj.stringOrNull("encPublicKey"),
             devices = obj.arrayOrNull("devices").orEmpty().mapNotNull { element ->
                 val device = element as? JsonObject ?: return@mapNotNull null
                 val deviceId = device.stringOrNull("deviceId")
@@ -238,6 +241,7 @@ class FriendClient(
                     deviceId = deviceId,
                     displayName = device.stringOrNull("displayName"),
                     publicKeyBase64 = device.stringOrNull("publicKey"),
+                    encPublicKeyBase64 = device.stringOrNull("encPublicKey"),
                     online = device.booleanOrNull("online") ?: false,
                     lastSeenAtMs = normalizeEpochMs(
                         device.longOrNull("lastSeenAt"),
@@ -271,22 +275,22 @@ class FriendClient(
 
     private fun mapRequestError(error: BillingApiException): String = when {
         error.isRateLimited -> error.rateLimitMessage()
-        error.serverCode == "already_friend" -> "你们已经是好友了，不用重复申请"
+        error.serverCode == "already_friend" -> L10n.t("你们已经是好友了，不用重复申请")
         error.serverCode == "friend_request_reverse_pending" ->
-            "对方已经向你发送了好友申请，请在下方申请列表里处理"
+            L10n.t("对方已经向你发送了好友申请，请在下方申请列表里处理")
         error.serverCode == "friend_reject_cooldown" ->
-            "对方不久前拒绝过你的申请，请过段时间再试"
+            L10n.t("对方不久前拒绝过你的申请，请过段时间再试")
         error.serverCode == "friend_request_not_accepted" ->
-            "暂时无法向该账号发送好友申请"
-        error.serverCode == "cannot_friend_self" -> "不能添加自己为好友"
-        error.serverCode == "friend_limit" -> "好友数量已达上限"
-        else -> mapError(error, "好友申请发送失败，请稍后重试")
+            L10n.t("暂时无法向该账号发送好友申请")
+        error.serverCode == "cannot_friend_self" -> L10n.t("不能添加自己为好友")
+        error.serverCode == "friend_limit" -> L10n.t("好友数量已达上限")
+        else -> mapError(error, L10n.t("好友申请发送失败，请稍后重试"))
     }
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
         error.isRateLimited -> error.rateLimitMessage()
-        error.httpCode == 401 -> "登录状态已失效，请重新登录后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
+        error.httpCode == 401 -> L10n.t("登录状态已失效，请重新登录后重试")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
         // 服务器中文 message 优先（relay 好友接口错误都带中文 message，
         // BillingHttp 已把它放进 userMessage）。
         else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
@@ -342,8 +346,8 @@ data class FriendSearchHit(
     /** 脱敏展示：手机号尾号 / 脱敏邮箱。 */
     val maskedIdentifier: String
         get() = emailMasked
-            ?: phoneTail?.let { "手机号尾号 $it" }
-            ?: "账号"
+            ?: phoneTail?.let { L10n.tp(L10n.t("手机号尾号 "), (it)) }
+            ?: L10n.t("账号")
 }
 
 /** 好友的一台已证明设备（公钥只用于验签，UI 不展示）。 */
@@ -351,6 +355,8 @@ data class FriendDevice(
     val deviceId: String,
     val displayName: String? = null,
     val publicKeyBase64: String? = null,
+    /** 设备加密公钥（第71阶段第二层），旧版/旧服务器为 null。 */
+    val encPublicKeyBase64: String? = null,
     val online: Boolean = false,
     val lastSeenAtMs: Long? = null,
 )
@@ -373,6 +379,7 @@ data class FriendPeer(
     val deviceCount: Int = 0,
     val deviceId: String? = null,
     val publicKeyBase64: String? = null,
+    val encPublicKeyBase64: String? = null,
     val devices: List<FriendDevice> = emptyList(),
     val friendSinceMs: Long? = null,
     val blockedAtMs: Long? = null,
@@ -383,8 +390,8 @@ data class FriendPeer(
 
     val maskedIdentifier: String
         get() = emailMasked
-            ?: phoneTail?.let { "手机号尾号 $it" }
-            ?: "账号"
+            ?: phoneTail?.let { L10n.tp(L10n.t("手机号尾号 "), (it)) }
+            ?: L10n.t("账号")
 }
 
 /** 一条好友申请（收到/发出共用；peer 为对方账号）。 */

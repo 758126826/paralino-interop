@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.app.PendingIntent
 import android.app.Service
 import android.content.Context
@@ -94,7 +96,7 @@ class SosEvidenceScreenService : Service() {
         } catch (error: Throwable) {
             runCatching {
                 SosEvidenceRecorder.onScreenshotProjectionStopped(
-                    "截图服务启动失败：${error.message ?: "系统拒绝启动"}",
+                    L10n.tp(L10n.t("截图服务启动失败："), (error.message ?: L10n.t("系统拒绝启动"))),
                 )
             }
             runCatching { releaseCapture() }
@@ -106,7 +108,7 @@ class SosEvidenceScreenService : Service() {
     private fun handleStartCommand(intent: Intent?): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopCapture("你在通知栏点了停止截图")
+                stopCapture(L10n.t("你在通知栏点了停止截图"))
                 return START_NOT_STICKY
             }
             ACTION_START -> {
@@ -116,7 +118,7 @@ class SosEvidenceScreenService : Service() {
                 if (resultCode == Int.MIN_VALUE || data == null) {
                     // 没有系统授权结果绝不启动采集。
                     SosEvidenceRecorder.onScreenshotProjectionStopped(
-                        "缺少系统截屏授权",
+                        L10n.t("缺少系统截屏授权"),
                     )
                     stopSelf()
                     return START_NOT_STICKY
@@ -140,8 +142,8 @@ class SosEvidenceScreenService : Service() {
             CompactShareNotification.ensureChannel(
                 context = this,
                 channelId = CHANNEL_ID,
-                channelName = "SOS 警方信息包截图",
-                description = "SOS 进行中每 5 分钟截一张屏幕时显示，可随时停止",
+                channelName = L10n.t("SOS 警方信息包截图"),
+                description = L10n.t("SOS 进行中每 5 分钟截一张屏幕时显示，可随时停止"),
             )
         }
         val stopIntent = Intent(this, SosEvidenceScreenService::class.java)
@@ -156,8 +158,8 @@ class SosEvidenceScreenService : Service() {
             context = this,
             channelId = CHANNEL_ID,
             smallIconRes = android.R.drawable.ic_menu_camera,
-            title = "SOS 截图中 · 每 5 分钟截一张 · 点击停止",
-            subText = "警方信息包",
+            title = L10n.t("SOS 截图中 · 每 5 分钟截一张 · 点击停止"),
+            subText = L10n.t("警方信息包"),
             stopPendingIntent = stopPendingIntent,
         )
         val foregroundOk = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
@@ -176,7 +178,7 @@ class SosEvidenceScreenService : Service() {
         }
         if (!foregroundOk) {
             SosEvidenceRecorder.onScreenshotProjectionStopped(
-                "系统拒绝启动截图服务",
+                L10n.t("系统拒绝启动截图服务"),
             )
             stopSelf()
             return
@@ -188,9 +190,9 @@ class SosEvidenceScreenService : Service() {
         }.getOrNull()
         if (projection == null) {
             SosEvidenceRecorder.onScreenshotProjectionStopped(
-                "系统截屏授权已失效",
+                L10n.t("系统截屏授权已失效"),
             )
-            stopCapture("系统截屏授权已失效")
+            stopCapture(L10n.t("系统截屏授权已失效"))
             return
         }
         mediaProjection = projection
@@ -200,7 +202,7 @@ class SosEvidenceScreenService : Service() {
                     override fun onStop() {
                         if (mediaProjection !== projection) return
                         runCatching {
-                            stopCapture("系统停止了截屏授权")
+                            stopCapture(L10n.t("系统停止了截屏授权"))
                         }
                     }
                 },
@@ -208,7 +210,7 @@ class SosEvidenceScreenService : Service() {
             )
         }.isSuccess
         if (!registered) {
-            stopCapture("截屏授权注册失败")
+            stopCapture(L10n.t("截屏授权注册失败"))
             return
         }
 
@@ -229,7 +231,7 @@ class SosEvidenceScreenService : Service() {
             ImageReader.newInstance(width, height, PixelFormat.RGBA_8888, 2)
         }.getOrNull()
         if (reader == null) {
-            stopCapture("屏幕采集通道创建失败")
+            stopCapture(L10n.t("屏幕采集通道创建失败"))
             return
         }
         imageReader = reader
@@ -273,7 +275,7 @@ class SosEvidenceScreenService : Service() {
             )
         }.getOrNull()
         if (virtualDisplay == null) {
-            stopCapture("屏幕画面创建失败（系统授权可能已失效）")
+            stopCapture(L10n.t("屏幕画面创建失败（系统授权可能已失效）"))
             return
         }
         instance = this

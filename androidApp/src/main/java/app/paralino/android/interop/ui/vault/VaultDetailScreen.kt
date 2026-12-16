@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -148,7 +150,7 @@ fun VaultDetailScreen(
                 ) {
                     Icon(
                         painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                        contentDescription = "返回",
+                        contentDescription = L10n.t("返回"),
                         modifier = Modifier.size(22.dp),
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
@@ -221,13 +223,13 @@ fun VaultDetailScreen(
         // 操作：导出（次按钮）+ 删除（红色描边），都先弹二次确认
         Row(modifier = Modifier.fillMaxWidth()) {
             InteropSecondaryButton(
-                text = "导出",
+                text = L10n.t("导出"),
                 onClick = { showExportConfirm = true },
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
             InteropSecondaryButton(
-                text = "删除",
+                text = L10n.t("删除"),
                 onClick = { showDeleteConfirm = true },
                 modifier = Modifier.weight(1f),
                 danger = true,
@@ -243,8 +245,8 @@ fun VaultDetailScreen(
             )
             Spacer(Modifier.width(7.dp))
             Text(
-                text = "保存需对方事先同意，这条内容是对方授权时明确同意保存的。" +
-                    "导出后文件将脱离保存库的加密保护，请妥善保管。",
+                text = L10n.t("保存需对方事先同意，这条内容是对方授权时明确同意保存的。") +
+                    L10n.t("导出后文件将脱离保存库的加密保护，请妥善保管。"),
                 style = MaterialTheme.typography.caption.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                     lineHeight = 17.sp,
@@ -256,10 +258,10 @@ fun VaultDetailScreen(
     if (showDeleteConfirm) {
         VaultConfirmDialog(
             icon = CoreAppIcons.Delete.asPainterResource(),
-            title = "删除这条保存？",
-            message = "「${item.title.ifBlank { item.type.labelZh }}」将从保存库中删除，" +
-                "加密文件一并清除，删除后无法恢复。",
-            confirmText = "删除",
+            title = L10n.t("删除这条保存？"),
+            message = L10n.tp("「", (item.title.ifBlank { item.type.labelZh }), L10n.t("」将从保存库中删除，")) +
+                L10n.t("加密文件一并清除，删除后无法恢复。"),
+            confirmText = L10n.t("删除"),
             danger = true,
             onConfirm = {
                 showDeleteConfirm = false
@@ -271,10 +273,10 @@ fun VaultDetailScreen(
     if (showExportConfirm) {
         VaultConfirmDialog(
             icon = CoreAppIcons.DownloadArrow.asPainterResource(),
-            title = "导出这条保存？",
-            message = "导出后文件将脱离保存库的加密保护，变成普通文件，" +
-                "拿到文件的人都能打开。请确认接收方和存放位置安全后再导出。",
-            confirmText = "仍要导出",
+            title = L10n.t("导出这条保存？"),
+            message = L10n.t("导出后文件将脱离保存库的加密保护，变成普通文件，") +
+                L10n.t("拿到文件的人都能打开。请确认接收方和存放位置安全后再导出。"),
+            confirmText = L10n.t("仍要导出"),
             onConfirm = {
                 showExportConfirm = false
                 onExport()
@@ -316,7 +318,7 @@ private fun VaultScreenshotEscrowBanner(
         if (!paid && onOpenPaywall != null) {
             Spacer(Modifier.height(12.dp))
             InteropSecondaryButton(
-                text = "付费解锁完整截图",
+                text = L10n.t("付费解锁完整截图"),
                 onClick = onOpenPaywall,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -324,7 +326,7 @@ private fun VaultScreenshotEscrowBanner(
         if (paid && onRetryUnlock != null) {
             Spacer(Modifier.height(12.dp))
             InteropSecondaryButton(
-                text = if (unlocking) "正在解锁完整图…" else "重试解锁完整图",
+                text = if (unlocking) L10n.t("正在解锁完整图…") else L10n.t("重试解锁完整图"),
                 onClick = onRetryUnlock,
                 modifier = Modifier.fillMaxWidth(),
                 enabled = !unlocking,
@@ -374,7 +376,7 @@ private fun VaultImageArea(
                     ),
                 )
                 Text(
-                    text = "图片将显示在这里",
+                    text = L10n.t("图片将显示在这里"),
                     style = MaterialTheme.typography.body2.copy(
                         color = Color.White.copy(alpha = 0.8f),
                     ),
@@ -419,14 +421,14 @@ private fun VaultVideoArea(
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "${item.type.labelZh}画面",
+                        text = L10n.tp((item.type.labelZh), L10n.t("画面")),
                         style = MaterialTheme.typography.subtitle1.copy(
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
                         ),
                     )
                     Text(
-                        text = "视频将显示在这里",
+                        text = L10n.t("视频将显示在这里"),
                         style = MaterialTheme.typography.body2.copy(
                             color = Color.White.copy(alpha = 0.68f),
                         ),
@@ -467,7 +469,7 @@ private fun VaultVideoArea(
                         } else {
                             vaultPlayPainter()
                         },
-                        contentDescription = if (playbackState.isPlaying) "暂停" else "播放",
+                        contentDescription = if (playbackState.isPlaying) L10n.t("暂停") else L10n.t("播放"),
                         modifier = Modifier.size(30.dp),
                         tint = Color.White,
                     )
@@ -537,7 +539,7 @@ private fun VaultAudioArea(
                         } else {
                             vaultPlayPainter()
                         },
-                        contentDescription = if (playbackState.isPlaying) "暂停" else "播放",
+                        contentDescription = if (playbackState.isPlaying) L10n.t("暂停") else L10n.t("播放"),
                         modifier = Modifier.size(27.dp),
                         tint = Color.White,
                     )
@@ -644,7 +646,7 @@ private fun VaultLocationArea(
         longitude = vaultDetailJsonDouble(item.detailJson, "longitude"),
         addressText = vaultDetailJsonString(item.detailJson, "address"),
         accuracyText = vaultDetailJsonDouble(item.detailJson, "accuracyMeters")
-            ?.let { "精度约 ${it.toInt()} 米" },
+            ?.let { L10n.tp(L10n.t("精度约 "), (it.toInt()), L10n.t(" 米")) },
     )
     Column {
         Box(
@@ -678,7 +680,7 @@ private fun VaultLocationArea(
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "地图将显示在这里",
+                    text = L10n.t("地图将显示在这里"),
                     style = MaterialTheme.typography.body2.copy(
                         color = Color.White.copy(alpha = 0.9f),
                         fontWeight = FontWeight.SemiBold,
@@ -696,25 +698,25 @@ private fun VaultLocationArea(
         ) {
             // 坐标/地址长按复制本身；未知/暂无时不复制占位文案。
             VaultInfoRow(
-                label = "坐标",
+                label = L10n.t("坐标"),
                 value = if (detail.latitude != null && detail.longitude != null) {
                     "%.6f, %.6f".format(detail.latitude, detail.longitude)
                 } else {
-                    "未知"
+                    L10n.t("未知")
                 },
                 monospace = true,
                 copyable = detail.latitude != null &&
                     detail.longitude != null,
             )
             VaultInfoRow(
-                label = "地址",
-                value = detail.addressText ?: "暂无地址信息",
+                label = L10n.t("地址"),
+                value = detail.addressText ?: L10n.t("暂无地址信息"),
                 copyable = !detail.addressText.isNullOrBlank(),
             )
             if (detail.accuracyText != null) {
-                VaultInfoRow(label = "精度", value = detail.accuracyText)
+                VaultInfoRow(label = L10n.t("精度"), value = detail.accuracyText)
             }
-            VaultInfoRow(label = "记录时间", value = formatVaultDateTime(item.createdAt), last = true)
+            VaultInfoRow(label = L10n.t("记录时间"), value = formatVaultDateTime(item.createdAt), last = true)
         }
     }
 }
@@ -724,7 +726,7 @@ private fun VaultLocationArea(
 private fun VaultAppUsageArea(item: VaultItem, snapshotText: String?) {
     val text = snapshotText
         ?: vaultDetailJsonString(item.detailJson, "snapshotText")
-        ?: "暂无快照文本"
+        ?: L10n.t("暂无快照文本")
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -751,7 +753,7 @@ private fun VaultAppUsageArea(item: VaultItem, snapshotText: String?) {
             Spacer(Modifier.width(12.dp))
             Column {
                 Text(
-                    text = "应用情况快照",
+                    text = L10n.t("应用情况快照"),
                     style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
                 )
                 Text(
@@ -793,12 +795,12 @@ private fun VaultGrantInfoCard(item: VaultItem) {
             )
             Spacer(Modifier.width(9.dp))
             Text(
-                text = "授权信息",
+                text = L10n.t("授权信息"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
         }
         Spacer(Modifier.height(14.dp))
-        VaultInfoRow(label = "来自", value = item.peerName)
+        VaultInfoRow(label = L10n.t("来自"), value = item.peerName)
         // 保存同意标记：同意=绿勾，未同意=红警告（正常不应出现未同意条目，出现即异常明示）
         Row(
             modifier = Modifier
@@ -807,7 +809,7 @@ private fun VaultGrantInfoCard(item: VaultItem) {
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "保存同意",
+                text = L10n.t("保存同意"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),
@@ -826,9 +828,9 @@ private fun VaultGrantInfoCard(item: VaultItem) {
             Spacer(Modifier.width(6.dp))
             Text(
                 text = if (item.saveAllowed) {
-                    "对方已同意保存"
+                    L10n.t("对方已同意保存")
                 } else {
-                    "未记录保存同意（异常，请删除）"
+                    L10n.t("未记录保存同意（异常，请删除）")
                 },
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
@@ -840,19 +842,19 @@ private fun VaultGrantInfoCard(item: VaultItem) {
                 ),
             )
         }
-        VaultInfoRow(label = "授权票据", value = vaultTail(item.grantNonce), monospace = true)
-        VaultInfoRow(label = "保存时间", value = formatVaultDateTime(item.createdAt))
+        VaultInfoRow(label = L10n.t("授权票据"), value = vaultTail(item.grantNonce), monospace = true)
+        VaultInfoRow(label = L10n.t("保存时间"), value = formatVaultDateTime(item.createdAt))
         VaultInfoRow(
-            label = "文件大小",
+            label = L10n.t("文件大小"),
             value = buildString {
                 append(formatVaultBytes(item.sizeBytes))
                 if (item.durationMs != null) {
-                    append(" · 时长 ")
+                    append(L10n.t(" · 时长 "))
                     append(formatVaultDurationMs(item.durationMs))
                 }
             },
         )
-        VaultInfoRow(label = "文件哈希", value = vaultTail(item.sha256, 12), monospace = true, last = true)
+        VaultInfoRow(label = L10n.t("文件哈希"), value = vaultTail(item.sha256, 12), monospace = true, last = true)
     }
 }
 
@@ -917,7 +919,7 @@ private fun VaultInfoRow(
     }
 }
 
-@Preview(name = "保存库详情 · 视频浅色", showBackground = true, heightDp = 920)
+@Preview(name = L10n.t("保存库详情 · 视频浅色"), showBackground = true, heightDp = 920)
 @Composable
 private fun VaultDetailPreviewLightVideo() {
     val item = vaultPreviewItems().first { it.type == VaultItemType.SCREEN_RECORD }
@@ -941,7 +943,7 @@ private fun VaultDetailPreviewLightVideo() {
 }
 
 @Preview(
-    name = "保存库详情 · 定位深色",
+    name = L10n.t("保存库详情 · 定位深色"),
     showBackground = true,
     heightDp = 920,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -961,7 +963,7 @@ private fun VaultDetailPreviewDarkLocation() {
     }
 }
 
-@Preview(name = "保存库详情 · 音频浅色", showBackground = true, heightDp = 820)
+@Preview(name = L10n.t("保存库详情 · 音频浅色"), showBackground = true, heightDp = 820)
 @Composable
 private fun VaultDetailPreviewLightAudio() {
     val item = vaultPreviewItems().first { it.type == VaultItemType.AUDIO_RECORD }
@@ -985,7 +987,7 @@ private fun VaultDetailPreviewLightAudio() {
 }
 
 @Preview(
-    name = "保存库详情 · 应用情况深色",
+    name = L10n.t("保存库详情 · 应用情况深色"),
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

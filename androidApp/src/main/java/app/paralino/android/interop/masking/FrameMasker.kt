@@ -1,5 +1,7 @@
 package app.paralino.android.interop.masking
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
@@ -109,7 +111,7 @@ object FrameMasker {
      */
     fun maskRegions(bitmap: Bitmap, regions: List<MaskRegion>): Bitmap {
         val copy = bitmap.copy(Bitmap.Config.ARGB_8888, true)
-            ?: throw IllegalStateException("无法复制帧进行打码")
+            ?: throw IllegalStateException(L10n.t("无法复制帧进行打码"))
         if (regions.isEmpty()) return copy
         val canvas = Canvas(copy)
         val overlayPaint = Paint().apply { color = OVERLAY; style = Paint.Style.FILL }
@@ -165,7 +167,7 @@ object FrameMasker {
             textAlign = Paint.Align.CENTER
             isAntiAlias = true
         }
-        val title = "敏感内容已屏蔽"
+        val title = L10n.t("敏感内容已屏蔽")
         titlePaint.textSize = fitTextSize(titlePaint, title, w * 0.85f, minOf(w, h) * 0.09f)
         val centerY = h / 2f
         canvas.drawText(title, w / 2f, centerY, titlePaint)
@@ -175,7 +177,7 @@ object FrameMasker {
             textAlign = Paint.Align.CENTER
             isAntiAlias = true
         }
-        val subLines = listOf("为保护验证码、银行等敏感信息", "此画面未传输原文")
+        val subLines = listOf(L10n.t("为保护验证码、银行等敏感信息"), L10n.t("此画面未传输原文"))
         subPaint.textSize = fitTextSize(
             subPaint,
             subLines.maxByOrNull { it.length } ?: "",

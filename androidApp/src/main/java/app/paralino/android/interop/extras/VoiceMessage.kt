@@ -1,5 +1,7 @@
 package app.paralino.android.interop.extras
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.media.MediaPlayer
 import android.media.MediaRecorder
@@ -21,7 +23,7 @@ class VoiceRecorder(private val context: Context) {
     val isRecording: Boolean get() = recorder != null
 
     fun start(): File {
-        check(recorder == null) { "正在录音" }
+        check(recorder == null) { L10n.t("正在录音") }
         val dir = File(context.cacheDir, "interop-voice").apply { mkdirs() }
         val file = File(dir, "voice-${System.currentTimeMillis()}.m4a")
         val rec = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
@@ -47,8 +49,8 @@ class VoiceRecorder(private val context: Context) {
 
     /** 停止并返回 (文件, 秒数)；太短（<1 秒）视为误触，删文件抛错。 */
     fun stop(): Pair<File, Int> {
-        val rec = recorder ?: throw IllegalStateException("没有正在进行的录音")
-        val file = outputFile ?: throw IllegalStateException("录音文件丢失")
+        val rec = recorder ?: throw IllegalStateException(L10n.t("没有正在进行的录音"))
+        val file = outputFile ?: throw IllegalStateException(L10n.t("录音文件丢失"))
         val seconds = ((System.currentTimeMillis() - startedAtMs) / 1000)
             .toInt().coerceAtLeast(0)
         runCatching { rec.stop() }
@@ -57,11 +59,11 @@ class VoiceRecorder(private val context: Context) {
         outputFile = null
         if (seconds < 1 || !file.exists() || file.length() == 0L) {
             file.delete()
-            throw IllegalStateException("录音太短，请重录")
+            throw IllegalStateException(L10n.t("录音太短，请重录"))
         }
         if (file.length() > ExtrasLimits.VOICE_MAX_BYTES) {
             file.delete()
-            throw IllegalStateException("语音文件过大，请缩短后重录")
+            throw IllegalStateException(L10n.t("语音文件过大，请缩短后重录"))
         }
         return file to seconds.coerceAtMost(ExtrasLimits.VOICE_MAX_SECONDS)
     }

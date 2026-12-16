@@ -1,5 +1,7 @@
 package app.paralino.android.interop.presence
 
+import app.paralino.android.utils.L10n
+
 /**
  * 水平移动方式（第三十阶段 A，presence 核心）。
  *
@@ -8,14 +10,14 @@ package app.paralino.android.interop.presence
  * [label] 是界面中文文案。
  */
 enum class TransportMode(val label: String) {
-    STILL("静止"),
-    WALK("走路"),
-    RUN("跑步"),
-    BIKE("骑车"),
-    CAR("坐车"),
-    RAIL("高铁"),
-    PLANE("飞机"),
-    UNKNOWN("未知"),
+    STILL(L10n.t("静止")),
+    WALK(L10n.t("走路")),
+    RUN(L10n.t("跑步")),
+    BIKE(L10n.t("骑车")),
+    CAR(L10n.t("坐车")),
+    RAIL(L10n.t("高铁")),
+    PLANE(L10n.t("飞机")),
+    UNKNOWN(L10n.t("未知")),
 }
 
 /**
@@ -27,11 +29,11 @@ enum class TransportMode(val label: String) {
  * 拼组合文案时 [NONE] 不显示（见 [MotionState.label]）。
  */
 enum class VerticalMode(val label: String) {
-    NONE("无"),
-    UP_STAIRS("上楼"),
-    DOWN_STAIRS("下楼"),
-    CLIMBING("爬山"),
-    DESCENDING("下山"),
+    NONE(L10n.t("无")),
+    UP_STAIRS(L10n.t("上楼")),
+    DOWN_STAIRS(L10n.t("下楼")),
+    CLIMBING(L10n.t("爬山")),
+    DESCENDING(L10n.t("下山")),
 }
 
 /**

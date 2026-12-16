@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.map
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.Paint
@@ -97,7 +99,7 @@ fun PersonPresenceMarker(
     }
     val pose = poseOf(motionState?.transport)
     val verticalDir = verticalDirOf(motionState?.vertical)
-    val label = motionState?.label?.takeIf { it.isNotBlank() } ?: "位置"
+    val label = motionState?.label?.takeIf { it.isNotBlank() } ?: L10n.t("位置")
     val stale = marker.isStale()
     // 只有真正在动且数据新鲜时才推帧；静止/过期冻结在站立帧。
     val animated = !stale && pose != PersonPose.STILL

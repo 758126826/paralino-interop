@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import android.app.TimePickerDialog
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -134,8 +136,8 @@ fun StandingGrantHostScreen(
                 // 则无可撤销，直接说清，不静默。
                 if (current.enabledCount == 0) {
                     if (existing == null || existing?.revoked == true) {
-                        notice = "还没打开任何一项功能，也没有生效中的" +
-                            "长期授权。打开任意一项再点开通，或点跳过。"
+                        notice = L10n.t("还没打开任何一项功能，也没有生效中的") +
+                            L10n.t("长期授权。打开任意一项再点开通，或点跳过。")
                         return
                     }
                     form = current.copy(isSaving = true, errorMessage = null)
@@ -157,30 +159,30 @@ fun StandingGrantHostScreen(
                             refreshFrom(revoked)
                             notice = when {
                                 revoked == null ->
-                                    "当前没有生效中的长期授权。"
+                                    L10n.t("当前没有生效中的长期授权。")
                                 sync is StandingSyncResult.Failed ->
-                                    "已全部关闭，长期授权已在本机撤销" +
-                                        "并立即生效。" + sync.message
+                                    L10n.t("已全部关闭，长期授权已在本机撤销") +
+                                        L10n.t("并立即生效。") + sync.message
                                 else ->
-                                    "已全部关闭并同步撤销。以后对方请求" +
-                                        "直接不开始、不弹窗打扰你，申请方" +
-                                        "会看到已关闭。"
+                                    L10n.t("已全部关闭并同步撤销。以后对方请求") +
+                                        L10n.t("直接不开始、不弹窗打扰你，申请方") +
+                                        L10n.t("会看到已关闭。")
                             }
                         }.onFailure { error ->
                             val reason = error.message
-                                ?: "撤销失败（${error.javaClass.simpleName}）"
+                                ?: L10n.tp(L10n.t("撤销失败（"), (error.javaClass.simpleName), "）")
                             form = current.copy(
                                 isSaving = false, errorMessage = reason,
                             )
-                            notice = "全部关闭失败，授权仍生效：$reason"
+                            notice = L10n.tp(L10n.t("全部关闭失败，授权仍生效："), (reason))
                         }
                     }
                     return
                 }
                 if (!current.timeWindow.isValid) {
-                    notice = "时间段的开始和结束不能是同一时刻。" +
-                        "改一下时间，或者关掉「限定时间段」按全天开通" +
-                        "（不选时间段也能开通，默认全天）。"
+                    notice = L10n.t("时间段的开始和结束不能是同一时刻。") +
+                        L10n.t("改一下时间，或者关掉「限定时间段」按全天开通") +
+                        L10n.t("（不选时间段也能开通，默认全天）。")
                     return
                 }
                 form = current.copy(isSaving = true, errorMessage = null)
@@ -225,26 +227,26 @@ fun StandingGrantHostScreen(
                         }
                         notice = when (sync) {
                             StandingSyncResult.Synced ->
-                                "开通成功：已签名保存到本机并同步到服务器。" +
-                                    "以后${peerName}发起已开的" +
-                                    "${grant.scopes.size} 项功能，不再弹同意窗，" +
-                                    "直接开始并常驻提示；屏幕/截屏仍会弹系统弹窗。" +
-                                    "随时可回到这里修改或一键撤销。"
+                                L10n.t("开通成功：已签名保存到本机并同步到服务器。") +
+                                    L10n.tp(L10n.t("以后"), (peerName), L10n.t("发起已开的")) +
+                                    L10n.tp((grant.scopes.size), L10n.t(" 项功能，不再弹同意窗，")) +
+                                    L10n.t("直接开始并常驻提示；屏幕/截屏仍会弹系统弹窗。") +
+                                    L10n.t("随时可回到这里修改或一键撤销。")
                             is StandingSyncResult.Failed ->
-                                "已签名保存到本机并已生效（对方请求命中即免弹），" +
-                                    "但" + sync.message +
-                                    "。可点「重新同步」再试一次。"
+                                L10n.t("已签名保存到本机并已生效（对方请求命中即免弹），") +
+                                    L10n.t("但") + sync.message +
+                                    L10n.t("。可点「重新同步」再试一次。")
                         }
                     }.onFailure { error ->
                         // 失败必须弹窗说清卡在哪一步；只在长表单顶部
                         // 横幅报错，用户在底部根本看不见，等于点了没反应。
                         val reason = error.message
-                            ?: "保存失败（${error.javaClass.simpleName}），请重试"
+                            ?: L10n.tp(L10n.t("保存失败（"), (error.javaClass.simpleName), L10n.t("），请重试"))
                         form = current.copy(
                             isSaving = false,
                             errorMessage = reason,
                         )
-                        notice = "开通失败，授权没有保存：$reason"
+                        notice = L10n.tp(L10n.t("开通失败，授权没有保存："), (reason))
                     }
                 }
             }
@@ -264,11 +266,11 @@ fun StandingGrantHostScreen(
                 lastReport = it
                 existing = runCatching { repository.load(peerDeviceId) }
                     .getOrNull() ?: existing
-                notice = "自检结果（${it.summaryText}）：\n" + it.detailText
+                notice = L10n.tp(L10n.t("自检结果（"), (it.summaryText), "）：\n") + it.detailText
             }.onFailure { error ->
-                notice = "自检没跑完：" +
+                notice = L10n.t("自检没跑完：") +
                     (error.message ?: error.javaClass.simpleName) +
-                    "。授权本身不受影响，可稍后再自检。"
+                    L10n.t("。授权本身不受影响，可稍后再自检。")
             }
         }
     }
@@ -283,26 +285,26 @@ fun StandingGrantHostScreen(
             StandingSelfCheckCard(
                 statusText = when {
                     existing == null ->
-                        "还没开通。默认十二项全开，点「开通常设授权」" +
-                            "即签名保存并同步；不想给的项逐项关掉，" +
-                            "时间段不选默认全天。"
+                        L10n.t("还没开通。默认十二项全开，点「开通常设授权」") +
+                            L10n.t("即签名保存并同步；不想给的项逐项关掉，") +
+                            L10n.t("时间段不选默认全天。")
                     existing?.revoked == true ->
-                        "已撤销，当前对方请求直接不开始、不弹窗。" +
-                            "重新打开开关" +
-                            "点开通即可再次生效。"
+                        L10n.t("已撤销，当前对方请求直接不开始、不弹窗。") +
+                            L10n.t("重新打开开关") +
+                            L10n.t("点开通即可再次生效。")
                     existing?.isExpiredAt(System.currentTimeMillis()) == true ->
-                        "已过期，当前对方请求直接不开始、不弹窗。" +
-                            "点保存修改" +
-                            "即可重新生效。"
+                        L10n.t("已过期，当前对方请求直接不开始、不弹窗。") +
+                            L10n.t("点保存修改") +
+                            L10n.t("即可重新生效。")
                     else ->
-                        "生效中：已开 ${existing?.scopes?.size ?: 0} 项 · " +
-                            "版本 v${existing?.version ?: 0} · " +
+                        L10n.tp(L10n.t("生效中：已开 "), (existing?.scopes?.size ?: 0), L10n.t(" 项 · ")) +
+                            L10n.tp(L10n.t("版本 v"), (existing?.version ?: 0), " · ") +
                             (if (existing?.allowedTimeWindow == null) {
-                                "全天"
+                                L10n.t("全天")
                             } else {
-                                "限定时间段"
+                                L10n.t("限定时间段")
                             }) +
-                            "。对方请求命中即免弹（屏幕/截屏仍弹系统弹窗）。"
+                            L10n.t("。对方请求命中即免弹（屏幕/截屏仍弹系统弹窗）。")
                 },
                 lastSyncText = existing?.let {
                     runCatching { repository.lastSyncText(it.grantId) }
@@ -327,7 +329,7 @@ fun StandingGrantHostScreen(
                     .padding(bottom = 24.dp),
             ) {
                 InteropSecondaryButton(
-                    text = "一键撤销长期授权",
+                    text = L10n.t("一键撤销长期授权"),
                     onClick = { confirmRevoke = true },
                     enabled = !form.isSaving,
                     danger = true,
@@ -335,9 +337,9 @@ fun StandingGrantHostScreen(
                 )
                 Spacer(Modifier.height(6.dp))
                 Text(
-                    text = "撤销后立即生效：以后对方请求直接不开始、" +
-                        "不弹窗打扰你，申请方明示已关闭；正在向对方" +
-                        "共享的会立刻停止。",
+                    text = L10n.t("撤销后立即生效：以后对方请求直接不开始、") +
+                        L10n.t("不弹窗打扰你，申请方明示已关闭；正在向对方") +
+                        L10n.t("共享的会立刻停止。"),
                 )
             }
         } else {
@@ -352,11 +354,11 @@ fun StandingGrantHostScreen(
     if (confirmRevoke) {
         AlertDialog(
             onDismissRequest = { confirmRevoke = false },
-            title = { Text("撤销长期授权？") },
+            title = { Text(L10n.t("撤销长期授权？")) },
             text = {
                 Text(
-                    "撤销后，${peerName}以后发起任何功能都要你逐次点「同意」，" +
-                        "不再自动开始。已保存到对方手机的内容不会因此删除。",
+                    L10n.tp(L10n.t("撤销后，"), (peerName), L10n.t("以后发起任何功能都要你逐次点「同意」，")) +
+                        L10n.t("不再自动开始。已保存到对方手机的内容不会因此删除。"),
                 )
             },
             confirmButton = {
@@ -380,29 +382,29 @@ fun StandingGrantHostScreen(
                                 refreshFrom(revoked)
                                 notice = when {
                                     revoked == null ->
-                                        "当前没有生效中的长期授权，无需撤销。"
+                                        L10n.t("当前没有生效中的长期授权，无需撤销。")
                                     sync is StandingSyncResult.Failed ->
-                                        "长期授权已在本机撤销并立即生效。" + sync.message
+                                        L10n.t("长期授权已在本机撤销并立即生效。") + sync.message
                                     else ->
-                                        "长期授权已撤销并同步。以后对方请求" +
-                                            "直接不开始、不弹窗，申请方" +
-                                            "明示已关闭。"
+                                        L10n.t("长期授权已撤销并同步。以后对方请求") +
+                                            L10n.t("直接不开始、不弹窗，申请方") +
+                                            L10n.t("明示已关闭。")
                                 }
                             }.onFailure { error ->
                                 val reason = error.message
-                                    ?: "撤销失败（${error.javaClass.simpleName}）"
+                                    ?: L10n.tp(L10n.t("撤销失败（"), (error.javaClass.simpleName), "）")
                                 form = form.copy(
                                     isSaving = false,
                                     errorMessage = reason,
                                 )
-                                notice = "撤销失败，授权仍生效：$reason"
+                                notice = L10n.tp(L10n.t("撤销失败，授权仍生效："), (reason))
                             }
                         }
                     },
-                ) { Text("确认撤销") }
+                ) { Text(L10n.t("确认撤销")) }
             },
             dismissButton = {
-                TextButton(onClick = { confirmRevoke = false }) { Text("取消") }
+                TextButton(onClick = { confirmRevoke = false }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -410,10 +412,10 @@ fun StandingGrantHostScreen(
     notice?.let { text ->
         AlertDialog(
             onDismissRequest = { notice = null },
-            title = { Text("长期授权") },
+            title = { Text(L10n.t("长期授权")) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { notice = null }) { Text("知道了") }
+                TextButton(onClick = { notice = null }) { Text(L10n.t("知道了")) }
             },
             dismissButton = if (retrySyncGrant == null) {
                 null
@@ -427,17 +429,17 @@ fun StandingGrantHostScreen(
                                 when (val sync = repository.sync(grant)) {
                                     StandingSyncResult.Synced -> {
                                         retrySyncGrant = null
-                                        notice = "重新同步成功：长期授权已" +
-                                            "同步到服务器，本机一直生效中。"
+                                        notice = L10n.t("重新同步成功：长期授权已") +
+                                            L10n.t("同步到服务器，本机一直生效中。")
                                     }
                                     is StandingSyncResult.Failed ->
-                                        notice = "重新同步还是没成功：" +
+                                        notice = L10n.t("重新同步还是没成功：") +
                                             sync.message +
-                                            "。本机授权已生效，不影响免弹。"
+                                            L10n.t("。本机授权已生效，不影响免弹。")
                                 }
                             }
                         },
-                    ) { Text("重新同步") }
+                    ) { Text(L10n.t("重新同步")) }
                 }
             },
         )

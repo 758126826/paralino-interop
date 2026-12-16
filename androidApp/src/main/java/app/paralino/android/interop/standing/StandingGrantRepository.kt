@@ -1,5 +1,7 @@
 package app.paralino.android.interop.standing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.billing.BillingApiException
@@ -99,14 +101,14 @@ class StandingGrantRepository(context: Context) {
         now: Long,
         forceRenew: Boolean,
     ): StandingGrant {
-        require(scopes.isNotEmpty()) { "至少打开一项功能，或点「暂不设置，跳过」" }
-        require(ConsentScope.VAULT_SAVE !in scopes) { "保存是独立开关，不是功能项" }
+        require(scopes.isNotEmpty()) { L10n.t("至少打开一项功能，或点「暂不设置，跳过」") }
+        require(ConsentScope.VAULT_SAVE !in scopes) { L10n.t("保存是独立开关，不是功能项") }
         val myId = deviceIdentity.deviceId()
         require(peerDeviceId.isNotBlank() && peerDeviceId != myId) {
-            "对方设备不正确，不能给自己设置长期授权"
+            L10n.t("对方设备不正确，不能给自己设置长期授权")
         }
         val window = timeWindow?.also {
-            require(it.validate().isEmpty()) { "时间段不正确：开始和结束不能相同" }
+            require(it.validate().isEmpty()) { L10n.t("时间段不正确：开始和结束不能相同") }
         }
         // 自愈重试（根治「未保存成功」死循环）：版本冲突/授权编号
         // 对不上时重读现行记录改版重签再落盘，不再把「退出重进
@@ -161,7 +163,7 @@ class StandingGrantRepository(context: Context) {
                 store().putLocalAuthoritative(signed)
             } catch (error: Exception) {
                 throw IllegalStateException(
-                    "落盘这一步失败，授权没有保存："
+                    L10n.t("落盘这一步失败，授权没有保存：")
                         + (error.message ?: error.javaClass.simpleName),
                     error,
                 )
@@ -175,7 +177,7 @@ class StandingGrantRepository(context: Context) {
                     check(
                         readBack != null && readBack.grantId == accepted.grantId
                             && readBack.version == accepted.version,
-                    ) { "授权已写入但读回不一致，请点重试；若反复出现请重启应用再试" }
+                    ) { L10n.t("授权已写入但读回不一致，请点重试；若反复出现请重启应用再试") }
                     if (standingIdentity.verify(readBack)) return accepted
                     // 验签不过且还没重置过身份：多半公私钥对不一致
                     // （旧版并发建身份残留），重置后下一轮以新身份
@@ -185,8 +187,8 @@ class StandingGrantRepository(context: Context) {
                         standingIdentity.resetIdentity()
                     } else {
                         throw IllegalStateException(
-                            "授权已保存但签名校验不过，请点重试重新开通；" +
-                                "若反复出现请重启应用再试",
+                            L10n.t("授权已保存但签名校验不过，请点重试重新开通；") +
+                                L10n.t("若反复出现请重启应用再试"),
                         )
                     }
                 }
@@ -197,14 +199,14 @@ class StandingGrantRepository(context: Context) {
                     lastRejection = result
                 }
                 else -> throw IllegalStateException(
-                    "长期授权保存被拒绝：" + describePutRejection(result),
+                    L10n.t("长期授权保存被拒绝：") + describePutRejection(result),
                 )
             }
         }
         throw IllegalStateException(
-            "长期授权保存被拒绝：" +
+            L10n.t("长期授权保存被拒绝：") +
                 (lastRejection?.let { describePutRejection(it) }
-                    ?: "重试多次仍未保存成功，请点重试"),
+                    ?: L10n.t("重试多次仍未保存成功，请点重试")),
         )
     }
 
@@ -257,14 +259,14 @@ class StandingGrantRepository(context: Context) {
                 signOnce()
             } catch (retryError: Exception) {
                 throw IllegalStateException(
-                    "签名这一步失败，授权没有保存：" +
+                    L10n.t("签名这一步失败，授权没有保存：") +
                         (retryError.message ?: retryError.javaClass.simpleName),
                     retryError,
                 )
             }
         } catch (error: Exception) {
             throw IllegalStateException(
-                "签名这一步失败，授权没有保存：" +
+                L10n.t("签名这一步失败，授权没有保存：") +
                     (error.message ?: error.javaClass.simpleName),
                 error,
             )
@@ -279,13 +281,13 @@ class StandingGrantRepository(context: Context) {
             signOnce()
         } catch (error: Exception) {
             throw IllegalStateException(
-                "签名这一步失败，授权没有保存：" +
+                L10n.t("签名这一步失败，授权没有保存：") +
                     (error.message ?: error.javaClass.simpleName),
                 error,
             )
         }
         check(verifies(second)) {
-            "签名校验不过，授权没有保存，请点重试；若反复出现请重启应用再试"
+            L10n.t("签名校验不过，授权没有保存，请点重试；若反复出现请重启应用再试")
         }
         return second
     }
@@ -302,8 +304,8 @@ class StandingGrantRepository(context: Context) {
             return recordSync(
                 grant,
                 StandingSyncResult.Failed(
-                    "本机签名校验不过，还没同步到服务器；" +
-                        "请重新开通一次长期授权重签后再同步",
+                    L10n.t("本机签名校验不过，还没同步到服务器；") +
+                        L10n.t("请重新开通一次长期授权重签后再同步"),
                 ),
             )
         }
@@ -311,8 +313,8 @@ class StandingGrantRepository(context: Context) {
             return recordSync(
                 grant,
                 StandingSyncResult.Failed(
-                    "服务器地址还没配置好，长期授权已保存在本机并已生效，" +
-                        "只是还没同步到服务器",
+                    L10n.t("服务器地址还没配置好，长期授权已保存在本机并已生效，") +
+                        L10n.t("只是还没同步到服务器"),
                 ),
             )
         }
@@ -326,8 +328,8 @@ class StandingGrantRepository(context: Context) {
         } ?: return recordSync(
             grant,
             StandingSyncResult.Failed(
-                "本机设备登录状态还没就绪，长期授权已保存在本机" +
-                    "并已生效，只是还没同步到服务器，稍后点重新同步",
+                L10n.t("本机设备登录状态还没就绪，长期授权已保存在本机") +
+                    L10n.t("并已生效，只是还没同步到服务器，稍后点重新同步"),
             ),
         )
         val body = buildJsonObject {
@@ -346,8 +348,8 @@ class StandingGrantRepository(context: Context) {
             } ?: return recordSync(
                 grant,
                 StandingSyncResult.Failed(
-                    "同步到服务器超时（等了 ${SYNC_TIMEOUT_MS / 1000} 秒没回应），" +
-                        "长期授权已保存在本机并已生效，可稍后点「重新同步」",
+                    L10n.tp(L10n.t("同步到服务器超时（等了 "), (SYNC_TIMEOUT_MS / 1000), L10n.t(" 秒没回应），")) +
+                        L10n.t("长期授权已保存在本机并已生效，可稍后点「重新同步」"),
                 ),
             )
         } catch (error: BillingApiException) {
@@ -356,17 +358,17 @@ class StandingGrantRepository(context: Context) {
             return recordSync(
                 grant,
                 StandingSyncResult.Failed(
-                    "同步到服务器失败（" +
+                    L10n.t("同步到服务器失败（") +
                         describeSyncCode(error.serverCode) +
-                        "），长期授权已保存在本机并已生效",
+                        L10n.t("），长期授权已保存在本机并已生效"),
                 ),
             )
         } catch (error: Exception) {
             return recordSync(
                 grant,
                 StandingSyncResult.Failed(
-                    "同步到服务器失败（${error.message ?: error.javaClass.simpleName}），" +
-                        "长期授权已保存在本机并已生效",
+                    L10n.tp(L10n.t("同步到服务器失败（"), (error.message ?: error.javaClass.simpleName), "），") +
+                        L10n.t("长期授权已保存在本机并已生效"),
                 ),
             )
         }
@@ -380,8 +382,8 @@ class StandingGrantRepository(context: Context) {
         return recordSync(
             grant,
             StandingSyncResult.Failed(
-                "服务器没接受这次同步（${describeSyncCode(code)}），" +
-                    "长期授权已保存在本机并已生效",
+                L10n.tp(L10n.t("服务器没接受这次同步（"), (describeSyncCode(code)), "），") +
+                    L10n.t("长期授权已保存在本机并已生效"),
             ),
         )
     }
@@ -428,9 +430,9 @@ class StandingGrantRepository(context: Context) {
         val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
             .format(java.util.Date(parts[1].toLongOrNull() ?: return null))
         return if (parts[0] == "ok") {
-            "已同步到服务器 · $time"
+            L10n.tp(L10n.t("已同步到服务器 · "), (time))
         } else {
-            "还没同步成功 · $time" + (parts.getOrNull(2)?.let { "：$it" } ?: "")
+            L10n.tp(L10n.t("还没同步成功 · "), (time)) + (parts.getOrNull(2)?.let { "：$it" } ?: "")
         }
     }
 
@@ -464,48 +466,48 @@ class StandingGrantRepository(context: Context) {
 
         val probeError = withContextIo { standingIdentity.probeSignVerify() }
         items += StandingSelfCheckItem(
-            name = "签名/验签",
+            name = L10n.t("签名/验签"),
             ok = probeError == null,
-            detail = probeError ?: "本机长期授权身份签名、验签正常",
+            detail = probeError ?: L10n.t("本机长期授权身份签名、验签正常"),
         )
 
         val grant = peerDeviceId?.let { runCatching { load(it) }.getOrNull() }
         if (peerDeviceId == null) {
             items += StandingSelfCheckItem(
-                name = "本机授权", ok = true,
-                detail = "未指定设备，只查身份与服务器",
+                name = L10n.t("本机授权"), ok = true,
+                detail = L10n.t("未指定设备，只查身份与服务器"),
             )
         } else if (grant == null) {
             items += StandingSelfCheckItem(
-                name = "本机授权", ok = false,
-                detail = "本机没有这台设备的长期授权记录，请先点「开通常设授权」",
+                name = L10n.t("本机授权"), ok = false,
+                detail = L10n.t("本机没有这台设备的长期授权记录，请先点「开通常设授权」"),
             )
         } else {
             val problems = grant.validate(requireSignature = true)
             items += StandingSelfCheckItem(
-                name = "落盘读回",
+                name = L10n.t("落盘读回"),
                 ok = problems.isEmpty(),
                 detail = if (problems.isEmpty()) {
-                    "已开 ${grant.scopes.size} 项 · 版本 v${grant.version}" +
-                        (if (grant.revoked) " · 已撤销" else "") +
+                    L10n.tp(L10n.t("已开 "), (grant.scopes.size), L10n.t(" 项 · 版本 v"), (grant.version)) +
+                        (if (grant.revoked) L10n.t(" · 已撤销") else "") +
                         (if (grant.allowedTimeWindow == null) {
-                            " · 全天"
+                            L10n.t(" · 全天")
                         } else {
-                            " · 限定时间段"
+                            L10n.t(" · 限定时间段")
                         })
                 } else {
-                    "记录不完整：" + problems.joinToString("、")
+                    L10n.t("记录不完整：") + problems.joinToString("、")
                 },
             )
             val verified = runCatching { standingIdentity.verify(grant) }
                 .getOrDefault(false)
             items += StandingSelfCheckItem(
-                name = "授权验签",
+                name = L10n.t("授权验签"),
                 ok = verified,
                 detail = if (verified) {
-                    "授权签名有效，对方请求命中时可免弹"
+                    L10n.t("授权签名有效，对方请求命中时可免弹")
                 } else {
-                    "授权签名验不过，会回到逐次确认窗，请重新开通"
+                    L10n.t("授权签名验不过，会回到逐次确认窗，请重新开通")
                 },
             )
             items += dryRunItem(grant, now)
@@ -526,7 +528,7 @@ class StandingGrantRepository(context: Context) {
     private fun dryRunItem(grant: StandingGrant, now: Long): StandingSelfCheckItem {
         val scope = grant.scopes.minByOrNull { it.ordinal }
             ?: return StandingSelfCheckItem(
-                "免弹判定", false, "没有已开的功能项，判定必然弹确认窗",
+                L10n.t("免弹判定"), false, L10n.t("没有已开的功能项，判定必然弹确认窗"),
             )
         val decision = runCatching {
             StandingAuthorizer(
@@ -537,32 +539,32 @@ class StandingGrantRepository(context: Context) {
             ).evaluate(grant.granteeDeviceId, scope, saveRequested = false, now = now)
         }.getOrElse { error ->
             return StandingSelfCheckItem(
-                "免弹判定", false,
-                "判定出错：${error.message ?: error.javaClass.simpleName}",
+                L10n.t("免弹判定"), false,
+                L10n.tp(L10n.t("判定出错："), (error.message ?: error.javaClass.simpleName)),
             )
         }
         return when (decision) {
             is StandingAuthorizer.Decision.AutoExecute -> StandingSelfCheckItem(
-                "免弹判定", true,
-                "模拟对方请求「${scope.wireName}」命中授权，会免弹直接执行" +
-                    "（屏幕/截屏仍弹系统弹窗）",
+                L10n.t("免弹判定"), true,
+                L10n.tp(L10n.t("模拟对方请求「"), (scope.wireName), L10n.t("」命中授权，会免弹直接执行")) +
+                    L10n.t("（屏幕/截屏仍弹系统弹窗）"),
             )
             is StandingAuthorizer.Decision.NeedConfirmation ->
                 StandingSelfCheckItem(
-                    "免弹判定", false,
-                    "模拟请求会弹确认窗，原因：" + when (decision.reason) {
+                    L10n.t("免弹判定"), false,
+                    L10n.t("模拟请求会弹确认窗，原因：") + when (decision.reason) {
                         StandingAuthorizer.Reason.NO_GRANT ->
-                            "本机查不到有效授权或验签不过"
+                            L10n.t("本机查不到有效授权或验签不过")
                         StandingAuthorizer.Reason.NOT_GRANTED ->
-                            "该功能开关没开"
+                            L10n.t("该功能开关没开")
                         StandingAuthorizer.Reason.SAVE_NOT_ALLOWED ->
-                            "未允许保存"
+                            L10n.t("未允许保存")
                         StandingAuthorizer.Reason.EXPIRED ->
-                            "授权已过期或还没生效（检查手机时间）"
+                            L10n.t("授权已过期或还没生效（检查手机时间）")
                         StandingAuthorizer.Reason.OUTSIDE_TIME_WINDOW ->
-                            "当前不在设置的时间段内，段外弹确认窗属正常"
+                            L10n.t("当前不在设置的时间段内，段外弹确认窗属正常")
                         StandingAuthorizer.Reason.REVOKED ->
-                            "授权已撤销"
+                            L10n.t("授权已撤销")
                     },
                 )
         }
@@ -572,7 +574,7 @@ class StandingGrantRepository(context: Context) {
     private suspend fun relayItem(grant: StandingGrant?): StandingSelfCheckItem {
         if (!ServerConfig.isConfigured) {
             return StandingSelfCheckItem(
-                "服务器同步", false, "服务器地址还没配置好",
+                L10n.t("服务器同步"), false, L10n.t("服务器地址还没配置好"),
             )
         }
         if (grant != null && !grant.revoked
@@ -580,11 +582,11 @@ class StandingGrantRepository(context: Context) {
         ) {
             return when (val result = sync(grant)) {
                 StandingSyncResult.Synced -> StandingSelfCheckItem(
-                    "服务器同步", true,
-                    "已同步登记到服务器（版本 v${grant.version}）",
+                    L10n.t("服务器同步"), true,
+                    L10n.tp(L10n.t("已同步登记到服务器（版本 v"), (grant.version), "）"),
                 )
                 is StandingSyncResult.Failed -> StandingSelfCheckItem(
-                    "服务器同步", false, result.message,
+                    L10n.t("服务器同步"), false, result.message,
                 )
             }
         }
@@ -613,13 +615,13 @@ class StandingGrantRepository(context: Context) {
         }
         return if (response != null) {
             StandingSelfCheckItem(
-                "服务器同步", true,
-                "服务器连通正常（当前无生效授权，未做登记）",
+                L10n.t("服务器同步"), true,
+                L10n.t("服务器连通正常（当前无生效授权，未做登记）"),
             )
         } else {
             StandingSelfCheckItem(
-                "服务器同步", false,
-                "连不上服务器或超时，本机授权不受影响，可稍后再自检",
+                L10n.t("服务器同步"), false,
+                L10n.t("连不上服务器或超时，本机授权不受影响，可稍后再自检"),
             )
         }
     }
@@ -650,32 +652,32 @@ class StandingGrantRepository(context: Context) {
 /** 落盘拒绝原因中文说明（不把内部对象原样甩给主人）。 */
 private fun describePutRejection(result: StandingPutResult): String =
     when (result) {
-        is StandingPutResult.Accepted -> "已保存"
+        is StandingPutResult.Accepted -> L10n.t("已保存")
         is StandingPutResult.RejectedInvalid ->
-            "授权内容不完整（" + result.problems.joinToString("、") + "）"
+            L10n.t("授权内容不完整（") + result.problems.joinToString("、") + "）"
         is StandingPutResult.RejectedStaleVersion ->
-            "版本冲突（本机已有 v${result.currentVersion}，" +
-                "这次是 v${result.attemptedVersion}），请退出重进再保存"
+            L10n.tp(L10n.t("版本冲突（本机已有 v"), (result.currentVersion), "，") +
+                L10n.tp(L10n.t("这次是 v"), (result.attemptedVersion), L10n.t("），请退出重进再保存"))
         is StandingPutResult.RejectedGrantIdMismatch ->
-            "本机已有另一份授权记录，请退出重进再保存"
+            L10n.t("本机已有另一份授权记录，请退出重进再保存")
         is StandingPutResult.RejectedNotOwner ->
-            "只能在主人本机设置长期授权"
+            L10n.t("只能在主人本机设置长期授权")
     }
 
 /** relay 同步拒绝码中文说明，保留原码便于排查。 */
 private fun describeSyncCode(code: String?): String = when (code) {
-    null -> "未知原因"
-    "SIGNATURE_INVALID" -> "服务器验签不过（SIGNATURE_INVALID），请重新开通"
-    "EXPIRED" -> "授权已过期（EXPIRED）"
-    "REVOKED" -> "服务器登记为已撤销（REVOKED），请重新开通"
-    "STALE_VERSION" -> "服务器已有更新版本（STALE_VERSION）"
-    "RATE_LIMITED" -> "操作太频繁（RATE_LIMITED），稍后再同步"
-    "INVALID_SCOPE" -> "服务器不认这份授权的功能项（INVALID_SCOPE），请更新应用后重新开通"
+    null -> L10n.t("未知原因")
+    "SIGNATURE_INVALID" -> L10n.t("服务器验签不过（SIGNATURE_INVALID），请重新开通")
+    "EXPIRED" -> L10n.t("授权已过期（EXPIRED）")
+    "REVOKED" -> L10n.t("服务器登记为已撤销（REVOKED），请重新开通")
+    "STALE_VERSION" -> L10n.t("服务器已有更新版本（STALE_VERSION）")
+    "RATE_LIMITED" -> L10n.t("操作太频繁（RATE_LIMITED），稍后再同步")
+    "INVALID_SCOPE" -> L10n.t("服务器不认这份授权的功能项（INVALID_SCOPE），请更新应用后重新开通")
     "INVALID_GRANT_ID", "GRANT_ID_CONFLICT" ->
-        "服务器登记的授权编号对不上（$code），请重新开通"
-    "NOT_YET_VALID" -> "授权时间还没到（NOT_YET_VALID），检查手机时间后重新同步"
+        L10n.tp(L10n.t("服务器登记的授权编号对不上（"), (code), L10n.t("），请重新开通"))
+    "NOT_YET_VALID" -> L10n.t("授权时间还没到（NOT_YET_VALID），检查手机时间后重新同步")
     "MISSING_SIGNATURE", "MISSING_OWNER_PUBLIC_KEY" ->
-        "同步缺少签名信息（$code），请重新开通"
+        L10n.tp(L10n.t("同步缺少签名信息（"), (code), L10n.t("），请重新开通"))
     else -> code
 }
 

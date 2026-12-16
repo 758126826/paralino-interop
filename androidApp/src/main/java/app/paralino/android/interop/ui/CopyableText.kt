@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -61,9 +63,9 @@ fun CopyableText(
                     copyPlainText(context, copyLabel, copyText, toast = true)
                 },
                 onLongClickLabel = if (copyLabel.isBlank()) {
-                    "复制"
+                    L10n.t("复制")
                 } else {
-                    "复制$copyLabel"
+                    L10n.tp(L10n.t("复制"), (copyLabel))
                 },
             )
         } else {
@@ -97,7 +99,7 @@ fun CopyTextButton(
         },
         modifier = modifier,
     ) {
-        Text(text = if (copied) "已复制" else text)
+        Text(text = if (copied) L10n.t("已复制") else text)
     }
 }
 
@@ -114,7 +116,7 @@ internal fun copyPlainText(
     if (clipboard == null || value.isBlank()) {
         Toast.makeText(
             context,
-            "复制失败，请再试一次",
+            L10n.t("复制失败，请再试一次"),
             Toast.LENGTH_SHORT,
         ).show()
         return false
@@ -128,7 +130,7 @@ internal fun copyPlainText(
     if (toast) {
         Toast.makeText(
             context,
-            if (label.isBlank()) "已复制" else "已复制$label",
+            if (label.isBlank()) L10n.t("已复制") else L10n.tp(L10n.t("已复制"), (label)),
             Toast.LENGTH_SHORT,
         ).show()
     }

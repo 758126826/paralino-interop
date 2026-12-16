@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -62,8 +64,8 @@ class OneShotMyLocationLocator(context: Context) {
         if (!hasMyLocationPermission(appContext)) {
             onResult(
                 MyLocationResult.Failure(
-                    "还没有定位权限，点「我的位置」允许后才能显示本机位置；" +
-                        "不允许也可以继续浏览地图。",
+                    L10n.t("还没有定位权限，点「我的位置」允许后才能显示本机位置；") +
+                        L10n.t("不允许也可以继续浏览地图。"),
                 ),
             )
             return
@@ -71,7 +73,7 @@ class OneShotMyLocationLocator(context: Context) {
         val manager = appContext.getSystemService(Context.LOCATION_SERVICE)
             as? LocationManager
         if (manager == null) {
-            onResult(MyLocationResult.Failure("这台手机暂时取不到定位服务，地图仍可浏览。"))
+            onResult(MyLocationResult.Failure(L10n.t("这台手机暂时取不到定位服务，地图仍可浏览。")))
             return
         }
 
@@ -96,7 +98,7 @@ class OneShotMyLocationLocator(context: Context) {
                     lastKnown.toSuccess(staleNote = staleNote(lastKnown))
                 } else {
                     MyLocationResult.Failure(
-                        "手机定位开关没打开，打开后再点「我的位置」。地图仍可浏览。",
+                        L10n.t("手机定位开关没打开，打开后再点「我的位置」。地图仍可浏览。"),
                     )
                 },
             )
@@ -129,8 +131,8 @@ class OneShotMyLocationLocator(context: Context) {
                             lastKnown.toSuccess(staleNote = staleNote(lastKnown))
                         } else {
                             MyLocationResult.Failure(
-                                "暂时定不到位：请确认手机定位开关已打开，到窗边再试。" +
-                                    "地图仍可浏览。",
+                                L10n.t("暂时定不到位：请确认手机定位开关已打开，到窗边再试。") +
+                                    L10n.t("地图仍可浏览。"),
                             )
                         },
                     )
@@ -145,8 +147,8 @@ class OneShotMyLocationLocator(context: Context) {
                     lastKnown.toSuccess(staleNote = staleNote(lastKnown))
                 } else {
                     MyLocationResult.Failure(
-                        "定位超时：请确认手机定位开关已打开，到窗边再点" +
-                            "「我的位置」重试。地图仍可浏览。",
+                        L10n.t("定位超时：请确认手机定位开关已打开，到窗边再点") +
+                            L10n.t("「我的位置」重试。地图仍可浏览。"),
                     )
                 },
             )
@@ -162,7 +164,7 @@ class OneShotMyLocationLocator(context: Context) {
             }
         }
         if (!started) {
-            finish(MyLocationResult.Failure("定位启动失败，请稍后再试。地图仍可浏览。"))
+            finish(MyLocationResult.Failure(L10n.t("定位启动失败，请稍后再试。地图仍可浏览。")))
         }
     }
 
@@ -201,8 +203,8 @@ class OneShotMyLocationLocator(context: Context) {
     private fun staleNote(location: Location): String {
         val ageMin = ((System.currentTimeMillis() - location.time) / 60_000)
             .coerceAtLeast(0)
-        return "这是约 $ageMin 分钟前的位置，暂时定不到新位置；" +
-            "到窗边或打开定位开关后再点「我的位置」刷新。"
+        return L10n.tp(L10n.t("这是约 "), (ageMin), L10n.t(" 分钟前的位置，暂时定不到新位置；")) +
+            L10n.t("到窗边或打开定位开关后再点「我的位置」刷新。")
     }
 
     private companion object {

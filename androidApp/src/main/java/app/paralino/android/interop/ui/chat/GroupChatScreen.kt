@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.chat
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -145,9 +147,9 @@ fun GroupChatEntryCard(
         .sortedByDescending { it.second }
     val unreadHint = when {
         unreadGroups.size == 1 ->
-            "「${unreadGroups[0].first.name}」新消息 ${unreadGroups[0].second} 条"
+            L10n.tp("「", (unreadGroups[0].first.name), L10n.t("」新消息 "), (unreadGroups[0].second), L10n.t(" 条"))
         unreadGroups.size > 1 ->
-            "${unreadGroups.size} 个群组有新消息，共 $unreadTotal 条"
+            L10n.tp((unreadGroups.size), L10n.t(" 个群组有新消息，共 "), (unreadTotal), L10n.t(" 条"))
         else -> null
     }
 
@@ -230,10 +232,10 @@ fun GroupChatEntryCard(
                     .clickable { toggleChat() }
                     .semantics {
                         contentDescription = if (unreadTotal > 0) {
-                            "群聊，$unreadTotal 条未读" +
+                            L10n.tp(L10n.t("群聊，"), (unreadTotal), L10n.t(" 条未读")) +
                                 (unreadHint?.let { "，$it" } ?: "")
                         } else {
-                            "群聊"
+                            L10n.t("群聊")
                         }
                     },
                 contentAlignment = Alignment.Center,
@@ -287,7 +289,7 @@ fun GroupChatEntryCard(
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "群聊",
+                    text = L10n.t("群聊"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -295,11 +297,11 @@ fun GroupChatEntryCard(
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = when {
-                        unreadHint != null -> "$unreadHint，点这里查看"
+                        unreadHint != null -> L10n.tp((unreadHint), L10n.t("，点这里查看"))
                         groups.isNotEmpty() ->
-                            "和 ${groups.size} 个群组的家人文字聊天"
-                        loadFailed -> "群组没拉到，点这里重试"
-                        else -> "加入群组后就能和家人文字聊天"
+                            L10n.tp(L10n.t("和 "), (groups.size), L10n.t(" 个群组的家人文字聊天"))
+                        loadFailed -> L10n.t("群组没拉到，点这里重试")
+                        else -> L10n.t("加入群组后就能和家人文字聊天")
                     },
                     style = MaterialTheme.typography.body2,
                     color = if (unreadTotal > 0) {
@@ -314,7 +316,7 @@ fun GroupChatEntryCard(
                 Spacer(Modifier.width(8.dp))
             }
             Text(
-                text = "点这里进入 ›",
+                text = L10n.t("点这里进入 ›"),
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                 ),
@@ -419,11 +421,11 @@ fun GroupChatHost(
                         onClick = onClose,
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text("← 返回", fontSize = 15.sp)
+                        Text(L10n.t("← 返回"), fontSize = 15.sp)
                     }
                     Spacer(Modifier.width(4.dp))
                     Text(
-                        text = "群聊",
+                        text = L10n.t("群聊"),
                         style = MaterialTheme.typography.h6.copy(
                             fontWeight = FontWeight.Bold,
                         ),
@@ -436,13 +438,13 @@ fun GroupChatHost(
                 }
                 when {
                     loadError != null -> Text(
-                        text = "群组加载失败：$loadError",
+                        text = L10n.tp(L10n.t("群组加载失败："), (loadError)),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.roseStrong,
                     )
                     groups.isEmpty() -> Text(
-                        text = "还没有加入群组。先到群组页创建或用邀请码" +
-                            "加入，之后就能在这里和家人聊天。",
+                        text = L10n.t("还没有加入群组。先到群组页创建或用邀请码") +
+                            L10n.t("加入，之后就能在这里和家人聊天。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.75f),
@@ -478,14 +480,14 @@ fun GroupChatHost(
                                             ),
                                     )
                                     Text(
-                                        text = "${group.memberCount} 位成员" +
+                                        text = L10n.tp((group.memberCount), L10n.t(" 位成员")) +
                                             (if (group.groupId in pinnedGroups) {
-                                                " · 已置顶"
+                                                L10n.t(" · 已置顶")
                                             } else {
                                                 ""
                                             }) +
                                             if (unread > 0) {
-                                                " · 新消息 $unread 条"
+                                                L10n.tp(L10n.t(" · 新消息 "), (unread), L10n.t(" 条"))
                                             } else {
                                                 ""
                                             },
@@ -512,14 +514,14 @@ fun GroupChatHost(
                                 ) {
                                     Text(
                                         if (group.groupId in pinnedGroups) {
-                                            "取消置顶"
+                                            L10n.t("取消置顶")
                                         } else {
-                                            "置顶"
+                                            L10n.t("置顶")
                                         },
                                     )
                                 }
                                 Text(
-                                    text = "进入 ›",
+                                    text = L10n.t("进入 ›"),
                                     style = MaterialTheme.typography.body2
                                         .copy(fontWeight = FontWeight.SemiBold),
                                     color = AppColors.accentDark,
@@ -591,7 +593,7 @@ private fun GroupChatConversation(
             is GroupChatResult.Success -> {
                 memberNames = result.data.flatMap { member ->
                     val name = member.displayName
-                        ?.takeIf { it.isNotBlank() } ?: "家人"
+                        ?.takeIf { it.isNotBlank() } ?: L10n.t("家人")
                     (listOf(member.deviceId) + member.deviceIds)
                         .map { it to name }
                 }.toMap()
@@ -711,7 +713,7 @@ private fun GroupChatConversation(
             false -> wasOffline = true
             true -> if (wasOffline) {
                 wasOffline = false
-                status = "网络已恢复，正在同步…"
+                status = L10n.t("网络已恢复，正在同步…")
                 val failed = store.loadMessages(group.groupId)
                     .filter { it.state == ChatSendState.FAILED }
                 failed.forEach { sendMessage(it.text, it) }
@@ -722,11 +724,11 @@ private fun GroupChatConversation(
                     )
                 ) {
                     is GroupChatResult.Success -> {
-                        status = "网络已恢复，已同步"
+                        status = L10n.t("网络已恢复，已同步")
                         refreshFromStore()
                     }
                     is GroupChatResult.Failed -> {
-                        status = "网络已恢复但同步没成：" + result.message
+                        status = L10n.t("网络已恢复但同步没成：") + result.message
                         refreshFromStore()
                     }
                 }
@@ -740,7 +742,7 @@ private fun GroupChatConversation(
             TextButton(
                 onClick = onBack,
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text("← 返回", fontSize = 15.sp) }
+            ) { Text(L10n.t("← 返回"), fontSize = 15.sp) }
             Spacer(Modifier.width(4.dp))
             Column {
                 Text(
@@ -750,7 +752,7 @@ private fun GroupChatConversation(
                     ),
                 )
                 Text(
-                    text = "${group.memberCount} 位成员 · 群聊",
+                    text = L10n.tp((group.memberCount), L10n.t(" 位成员 · 群聊")),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -761,7 +763,7 @@ private fun GroupChatConversation(
                     searchOpen = !searchOpen
                     if (!searchOpen) searchQuery = ""
                 },
-            ) { Text(if (searchOpen) "关搜索" else "搜索") }
+            ) { Text(if (searchOpen) L10n.t("关搜索") else L10n.t("搜索")) }
         }
         if (online == false) {
             Spacer(Modifier.height(6.dp))
@@ -772,7 +774,7 @@ private fun GroupChatConversation(
             OutlinedTextField(
                 value = searchQuery,
                 onValueChange = { searchQuery = it.take(60) },
-                placeholder = { Text("搜本群消息或发送人…") },
+                placeholder = { Text(L10n.t("搜本群消息或发送人…")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
                 shape = RoundedCornerShape(12.dp),
@@ -780,9 +782,9 @@ private fun GroupChatConversation(
             val hitCount = ChatSearch.filter(messages, searchQuery).size
             Text(
                 text = if (searchQuery.isBlank()) {
-                    "输入关键词，只搜这台手机上存着的本群消息"
+                    L10n.t("输入关键词，只搜这台手机上存着的本群消息")
                 } else {
-                    "找到 $hitCount 条（只搜本机已存消息）"
+                    L10n.tp(L10n.t("找到 "), (hitCount), L10n.t(" 条（只搜本机已存消息）"))
                 },
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
@@ -808,10 +810,10 @@ private fun GroupChatConversation(
             ) {
                 Text(
                     text = if (messages.isEmpty()) {
-                        "还没有消息，在下方输入第一句和家人打招呼吧。"
+                        L10n.t("还没有消息，在下方输入第一句和家人打招呼吧。")
                     } else {
-                        "本机存着的消息里没搜到「$searchQuery」，" +
-                            "换个词试试（更早的消息可能已不在本机）。"
+                        L10n.tp(L10n.t("本机存着的消息里没搜到「"), (searchQuery), "」，") +
+                            L10n.t("换个词试试（更早的消息可能已不在本机）。")
                     },
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
@@ -868,7 +870,7 @@ private fun GroupChatConversation(
                 Spacer(Modifier.width(8.dp))
             }
             TextButton(onClick = { quickManageOpen = true }) {
-                Text("管理快捷语")
+                Text(L10n.t("管理快捷语"))
             }
         }
         Spacer(Modifier.height(6.dp))
@@ -879,7 +881,7 @@ private fun GroupChatConversation(
             OutlinedTextField(
                 value = input,
                 onValueChange = { input = it.take(2000) },
-                placeholder = { Text("输入消息…") },
+                placeholder = { Text(L10n.t("输入消息…")) },
                 modifier = Modifier.weight(1f),
                 shape = RoundedCornerShape(12.dp),
                 maxLines = 4,
@@ -898,7 +900,7 @@ private fun GroupChatConversation(
                     backgroundColor = AppColors.accentDark,
                     contentColor = Color.White,
                 ),
-            ) { Text("发送", fontSize = 15.sp) }
+            ) { Text(L10n.t("发送"), fontSize = 15.sp) }
         }
     }
 
@@ -912,7 +914,7 @@ private fun GroupChatConversation(
             ) {
                 Column(modifier = Modifier.padding(20.dp)) {
                     Text(
-                        text = "已读回执",
+                        text = L10n.t("已读回执"),
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                         ),
@@ -929,8 +931,8 @@ private fun GroupChatConversation(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "对方打开群聊看到这条才算已读；" +
-                            "人数以服务器记录为准。",
+                        text = L10n.t("对方打开群聊看到这条才算已读；") +
+                            L10n.t("人数以服务器记录为准。"),
                         style = MaterialTheme.typography.caption,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.6f),
@@ -946,7 +948,7 @@ private fun GroupChatConversation(
                             backgroundColor = AppColors.accentDark,
                             contentColor = Color.White,
                         ),
-                    ) { Text("知道了") }
+                    ) { Text(L10n.t("知道了")) }
                 }
             }
         }
@@ -981,8 +983,8 @@ private fun OfflineBanner() {
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
         Text(
-            text = "网络已断开：新消息暂时收不到，发送会留在本机；" +
-                "网络恢复后自动同步，失败的消息自动重发。",
+            text = L10n.t("网络已断开：新消息暂时收不到，发送会留在本机；") +
+                L10n.t("网络恢复后自动同步，失败的消息自动重发。"),
             style = MaterialTheme.typography.body2,
             color = AppColors.roseStrong,
         )
@@ -1011,16 +1013,16 @@ private fun QuickReplyManageDialog(
                     .heightIn(max = 560.dp),
             ) {
                 Text(
-                    text = "快捷回复短语",
+                    text = L10n.t("快捷回复短语"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "在群聊里点一条短语就直接发送。" +
-                        "最多 ${QuickReplies.MAX_PHRASES} 条，每条最多 " +
-                        "${QuickReplies.MAX_PHRASE_LENGTH} 字，只存在这台手机。",
+                    text = L10n.t("在群聊里点一条短语就直接发送。") +
+                        L10n.tp(L10n.t("最多 "), (QuickReplies.MAX_PHRASES), L10n.t(" 条，每条最多 ")) +
+                        L10n.tp((QuickReplies.MAX_PHRASE_LENGTH), L10n.t(" 字，只存在这台手机。")),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
@@ -1037,7 +1039,7 @@ private fun QuickReplyManageDialog(
                                 modifier = Modifier.weight(1f),
                             )
                             TextButton(onClick = { onRemove(phrase) }) {
-                                Text("删除")
+                                Text(L10n.t("删除"))
                             }
                         }
                     }
@@ -1049,7 +1051,7 @@ private fun QuickReplyManageDialog(
                         onValueChange = {
                             draft = it.take(QuickReplies.MAX_PHRASE_LENGTH)
                         },
-                        placeholder = { Text("写一条自己的短语…") },
+                        placeholder = { Text(L10n.t("写一条自己的短语…")) },
                         singleLine = true,
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
@@ -1061,8 +1063,8 @@ private fun QuickReplyManageDialog(
                                 draft = ""
                                 null
                             } else {
-                                "没加上：短语重复、为空或已满 " +
-                                    "${QuickReplies.MAX_PHRASES} 条"
+                                L10n.t("没加上：短语重复、为空或已满 ") +
+                                    L10n.tp((QuickReplies.MAX_PHRASES), L10n.t(" 条"))
                             }
                         },
                         enabled = draft.isNotBlank(),
@@ -1071,7 +1073,7 @@ private fun QuickReplyManageDialog(
                             backgroundColor = AppColors.accentDark,
                             contentColor = Color.White,
                         ),
-                    ) { Text("添加") }
+                    ) { Text(L10n.t("添加")) }
                 }
                 note?.let {
                     Spacer(Modifier.height(6.dp))
@@ -1086,7 +1088,7 @@ private fun QuickReplyManageDialog(
                     OutlinedButton(
                         onClick = onReset,
                         shape = RoundedCornerShape(12.dp),
-                    ) { Text("恢复默认短语") }
+                    ) { Text(L10n.t("恢复默认短语")) }
                     Spacer(Modifier.weight(1f))
                     Button(
                         onClick = onClose,
@@ -1095,7 +1097,7 @@ private fun QuickReplyManageDialog(
                             backgroundColor = AppColors.accentDark,
                             contentColor = Color.White,
                         ),
-                    ) { Text("完成") }
+                    ) { Text(L10n.t("完成")) }
                 }
             }
         }
@@ -1162,7 +1164,7 @@ private fun ChatBubble(
                 // （失败重试 / 自己已发送看已读回执）。
                 CopyableText(
                     text = message.text,
-                    copyLabel = "消息",
+                    copyLabel = L10n.t("消息"),
                     style = MaterialTheme.typography.body1,
                     onClick = onTap,
                 )
@@ -1170,15 +1172,15 @@ private fun ChatBubble(
             Spacer(Modifier.height(2.dp))
             Text(
                 text = formatChatTime(message.createdAtMs) + when {
-                    message.state == ChatSendState.PENDING -> " · 发送中…"
+                    message.state == ChatSendState.PENDING -> L10n.t(" · 发送中…")
                     message.state == ChatSendState.FAILED ->
-                        " · 发送失败，点消息重试"
+                        L10n.t(" · 发送失败，点消息重试")
                     // 已读回执（任务 F）：全部已读、x/y 人已读、
                     // 还没人看分开明示，点消息看名单。
                     mine -> " · " + (
                         ReadReceiptText.summary(
                             message.recipientCount, message.readCount,
-                        ) ?: "已发送"
+                        ) ?: L10n.t("已发送")
                         )
                     else -> ""
                 },

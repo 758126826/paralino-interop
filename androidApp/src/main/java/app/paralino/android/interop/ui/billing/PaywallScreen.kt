@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.billing
 
+import app.paralino.android.utils.L10n
+
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.ContentValues
@@ -111,11 +113,11 @@ import kotlinx.coroutines.withContext
 /**
 * 退款政策正式文案（Young 2026-12-14 确认采用通用规则）。
 */
-internal const val REFUND_POLICY_PLACEHOLDER: String =
-"退款说明：付款后功能未能开通、重复付款或因系统故障无法使用的，可全额退款；" +
-"已开通使用的虚拟商品不支持无理由退款；" +
-"提交虚假交易单号被封禁的，不予退款。退款原路返回微信/支付宝，一般 3-7 个工作日到账。" +
-"申请退款请联系 JL39023 并提供交易单号。"
+internal val REFUND_POLICY_PLACEHOLDER: String get() =
+L10n.t("退款说明：付款后功能未能开通、重复付款或因系统故障无法使用的，可全额退款；") +
+L10n.t("已开通使用的虚拟商品不支持无理由退款；") +
+L10n.t("提交虚假交易单号被封禁的，不予退款。退款原路返回微信/支付宝，一般 3-7 个工作日到账。") +
+L10n.t("申请退款请联系 JL39023 并提供交易单号。")
 
 @Composable
 fun PaywallScreen(
@@ -143,7 +145,7 @@ contentAlignment = Alignment.Center,
 ) {
 Icon(
 painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-contentDescription = "返回",
+contentDescription = L10n.t("返回"),
 modifier = Modifier.size(22.dp),
 tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
 )
@@ -151,13 +153,13 @@ tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
 Spacer(Modifier.width(12.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
-text = "完整功能",
+text = L10n.t("完整功能"),
 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
 maxLines = 1,
 overflow = TextOverflow.Ellipsis,
 )
 Text(
-text = "付费解锁 · 一次购买，长期使用",
+text = L10n.t("付费解锁 · 一次购买，长期使用"),
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
@@ -170,7 +172,7 @@ Spacer(Modifier.height(20.dp))
 when (val entitlement = state.entitlement) {
 is PaywallEntitlement.Unknown -> {
 // 权益查询中：不先展示付费墙，避免已购用户被误导重复付款
-PaywallLoadingCard(text = "正在查询解锁状态…")
+PaywallLoadingCard(text = L10n.t("正在查询解锁状态…"))
 }
 is PaywallEntitlement.Owned -> {
 OwnedContent(order = entitlement.order, actions = actions)
@@ -211,7 +213,7 @@ shape = RoundedCornerShape(20.dp),
 horizontalAlignment = Alignment.CenterHorizontally,
 ) {
 Text(
-text = PAYWALL_PRODUCT_NAME,
+text = L10n.t(PAYWALL_PRODUCT_NAME),
 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(10.dp))
@@ -234,7 +236,7 @@ color = interopAccentContent(),
 )
 Spacer(Modifier.width(8.dp))
 Text(
-text = "一次性",
+text = L10n.t("一次性"),
 style = MaterialTheme.typography.body2.copy(
 fontWeight = FontWeight.SemiBold,
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -245,9 +247,9 @@ modifier = Modifier.padding(bottom = 8.dp),
 Spacer(Modifier.height(6.dp))
 Text(
 text = if (state.inviteDiscount.isFreeActivate) {
-"已邀满 25 人，免费开通，长期有效（默认永久解锁），没有自动续费。"
+L10n.t("已邀满 25 人，免费开通，长期有效（默认永久解锁），没有自动续费。")
 } else {
-"一次付款，长期有效（默认永久解锁），没有自动续费。"
+L10n.t("一次付款，长期有效（默认永久解锁），没有自动续费。")
 },
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -258,7 +260,7 @@ color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 if (state.inviteDiscount.loadFailed) {
 Spacer(Modifier.height(10.dp))
 Text(
-text = "邀请减免加载失败，暂按原价 $PAYWALL_PRICE_TEXT 显示；如已有减免，请稍后刷新或去邀请页查看后再付款。",
+text = L10n.tp(L10n.t("邀请减免加载失败，暂按原价 "), (PAYWALL_PRICE_TEXT), L10n.t(" 显示；如已有减免，请稍后刷新或去邀请页查看后再付款。")),
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 lineHeight = 18.sp,
@@ -290,17 +292,17 @@ tint = interopAccentContent(),
 Spacer(Modifier.width(10.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
-text = "邀请好友减免（邀请码 ML 开头）",
+text = L10n.t("邀请好友减免（邀请码 ML 开头）"),
 style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
 )
 Text(
 text = if (state.inviteDiscount.isFreeActivate) {
-"已邀 ${state.inviteDiscount.progressCount}/25 人，已减满 ¥50，可免费开通"
+L10n.tp(L10n.t("已邀 "), (state.inviteDiscount.progressCount), L10n.t("/25 人，已减满 ¥50，可免费开通"))
 } else if (state.inviteDiscount.hasDiscount) {
-"已邀 ${state.inviteDiscount.progressCount}/25 人，已减 " +
-"${state.inviteDiscount.discountText}，还差 ${state.inviteDiscount.invitesToFree} 人免费开通"
+L10n.tp(L10n.t("已邀 "), (state.inviteDiscount.progressCount), L10n.t("/25 人，已减 ")) +
+L10n.tp((state.inviteDiscount.discountText), L10n.t("，还差 "), (state.inviteDiscount.invitesToFree), L10n.t(" 人免费开通"))
 } else {
-"邀请一人减 ¥2，邀满 25 人免费开通"
+L10n.t("邀请一人减 ¥2，邀满 25 人免费开通")
 },
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
@@ -321,12 +323,12 @@ tint = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
 Spacer(Modifier.height(20.dp))
 
 Text(
-text = "解锁后可用的功能",
+text = L10n.t("解锁后可用的功能"),
 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(4.dp))
 Text(
-text = "未付费：相册只显示前6张、解锁后显示全部照片，摄像头/屏幕流畅档、麦克风锁定；截屏完整显示，位置、应用情况免费。付费后全部放开。",
+text = L10n.t("未付费：相册只显示前6张、解锁后显示全部照片，摄像头/屏幕流畅档、麦克风锁定；截屏完整显示，位置、应用情况免费。付费后全部放开。"),
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 ),
@@ -366,7 +368,7 @@ Spacer(Modifier.width(12.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
 text = when (feature) {
-app.paralino.android.interop.ui.InteropFeature.SCREEN_LIVE -> "实时屏幕"
+app.paralino.android.interop.ui.InteropFeature.SCREEN_LIVE -> L10n.t("实时屏幕")
 else -> feature.title
 },
 style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
@@ -400,13 +402,13 @@ Spacer(Modifier.height(20.dp))
 // 订单状态区：进行中 / 成功 / 失败 / 取消，成功与进行中时隐藏渠道与支付区
 when (orderState) {
 is PaywallOrderState.CreatingOrder ->
-PaywallLoadingCard(text = "正在创建订单…请勿重复点击")
+PaywallLoadingCard(text = L10n.t("正在创建订单…请勿重复点击"))
 is PaywallOrderState.Paying ->
 PaywallLoadingCard(
-text = "正在打开${orderState.provider.label}…\n请在${orderState.provider.label}内完成付款，完成后回到本页。",
+text = L10n.tp(L10n.t("正在打开"), (orderState.provider.label), L10n.t("…\n请在"), (orderState.provider.label), L10n.t("内完成付款，完成后回到本页。")),
 )
 is PaywallOrderState.Verifying ->
-PaywallLoadingCard(text = "正在确认支付结果…\n如已扣款请勿重复付款，确认成功后自动解锁。")
+PaywallLoadingCard(text = L10n.t("正在确认支付结果…\n如已扣款请勿重复付款，确认成功后自动解锁。"))
 is PaywallOrderState.Success -> {
 SuccessContent(order = orderState.order, actions = actions)
 return
@@ -435,7 +437,7 @@ tint = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
 )
 Spacer(Modifier.width(10.dp))
 Text(
-text = "已取消付款，没有产生扣款。需要时再购买即可。",
+text = L10n.t("已取消付款，没有产生扣款。需要时再购买即可。"),
 style = MaterialTheme.typography.body2.copy(
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
 lineHeight = 20.sp,
@@ -450,7 +452,7 @@ is PaywallOrderState.Idle -> Unit
 if (orderState.isInProgress) {
 Spacer(Modifier.height(12.dp))
 Text(
-text = "如长时间无结果，可返回后点「恢复权益」查询，不会重复扣款。",
+text = L10n.t("如长时间无结果，可返回后点「恢复权益」查询，不会重复扣款。"),
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -508,7 +510,7 @@ return
 
 // 支付方式选择：微信支付 / 支付宝，整行可点（≥56dp）
 Text(
-text = "选择支付方式",
+text = L10n.t("选择支付方式"),
 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
 )
 Spacer(Modifier.height(12.dp))
@@ -555,7 +557,7 @@ checkmarkColor = Color.White,
 Spacer(Modifier.width(2.dp))
 Column(modifier = Modifier.weight(1f)) {
 Text(
-text = "我已阅读并同意以下协议，知晓付费解锁的是功能使用权，不等于对方同意查看；对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗：",
+text = L10n.t("我已阅读并同意以下协议，知晓付费解锁的是功能使用权，不等于对方同意查看；对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗："),
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 lineHeight = 18.sp,
@@ -564,8 +566,8 @@ color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
 modifier = Modifier.padding(top = 4.dp),
 )
 Row {
-AgreementLink(text = "《用户协议》", onClick = actions::onOpenTerms)
-AgreementLink(text = "《隐私政策》", onClick = actions::onOpenPrivacy)
+AgreementLink(text = L10n.t("《用户协议》"), onClick = actions::onOpenTerms)
+AgreementLink(text = L10n.t("《隐私政策》"), onClick = actions::onOpenPrivacy)
 }
 }
 }
@@ -573,7 +575,7 @@ AgreementLink(text = "《隐私政策》", onClick = actions::onOpenPrivacy)
 Spacer(Modifier.height(10.dp))
 
 InteropPrimaryButton(
-text = "用${state.selectedProvider.label}支付 ${state.inviteDiscount.payableText}",
+text = L10n.tp(L10n.t("用"), (state.selectedProvider.label), L10n.t("支付 "), (state.inviteDiscount.payableText)),
 onClick = { actions.onPay(state.selectedProvider)},
 enabled = state.canPay,
 modifier = Modifier.fillMaxWidth(),
@@ -581,7 +583,7 @@ modifier = Modifier.fillMaxWidth(),
 if (!state.agreementChecked) {
 Spacer(Modifier.height(8.dp))
 Text(
-text = "请先勾选同意用户协议与隐私政策，再进行支付。",
+text = L10n.t("请先勾选同意用户协议与隐私政策，再进行支付。"),
 style = MaterialTheme.typography.body2.copy(
 fontSize = 12.5.sp,
 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -624,7 +626,7 @@ private fun OwnedContent(order: PaywallOrderInfo?, actions: PaywallActions) {
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "已解锁",
+                text = L10n.t("已解锁"),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.weight(1f),
             )
@@ -632,8 +634,8 @@ private fun OwnedContent(order: PaywallOrderInfo?, actions: PaywallActions) {
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "麦克风已解锁，相册可看全部，摄像头/屏幕可自由选" +
-                "清晰度，截屏完整显示；一次购买长期有效，没有自动续费。",
+            text = L10n.t("麦克风已解锁，相册可看全部，摄像头/屏幕可自由选") +
+                L10n.t("清晰度，截屏完整显示；一次购买长期有效，没有自动续费。"),
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 20.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -647,13 +649,13 @@ private fun OwnedContent(order: PaywallOrderInfo?, actions: PaywallActions) {
         }
         Spacer(Modifier.height(18.dp))
         InteropPrimaryButton(
-            text = "开始使用",
+            text = L10n.t("开始使用"),
             onClick = actions::onStartUsing,
             modifier = Modifier.fillMaxWidth(),
         )
         Spacer(Modifier.height(12.dp))
         InteropSecondaryButton(
-            text = "刷新权益状态",
+            text = L10n.t("刷新权益状态"),
             onClick = actions::onRestorePurchase,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -684,12 +686,12 @@ private fun SuccessContent(order: PaywallOrderInfo, actions: PaywallActions) {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "支付成功，已解锁",
+            text = L10n.t("支付成功，已解锁"),
             style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "付费功能现在可以使用，截屏完整显示。付费不等于对方同意：对方首次申请时弹窗点「同意」一次开通全部 12 项功能和保存，之后申请直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
+            text = L10n.t("付费功能现在可以使用，截屏完整显示。付费不等于对方同意：对方首次申请时弹窗点「同意」一次开通全部 12 项功能和保存，之后申请直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             ),
@@ -698,7 +700,7 @@ private fun SuccessContent(order: PaywallOrderInfo, actions: PaywallActions) {
         OrderInfoCard(order = order)
         Spacer(Modifier.height(18.dp))
         InteropPrimaryButton(
-            text = "开始使用",
+            text = L10n.t("开始使用"),
             onClick = actions::onStartUsing,
             modifier = Modifier.fillMaxWidth(),
         )
@@ -716,13 +718,13 @@ private fun OrderInfoCard(order: PaywallOrderInfo) {
             .padding(16.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp),
     ) {
-        OrderInfoRow(label = "商品", value = order.productName)
-        OrderInfoRow(label = "实付金额", value = order.amountText)
-        OrderInfoRow(label = "支付方式", value = order.provider.label)
+        OrderInfoRow(label = L10n.t("商品"), value = order.productName)
+        OrderInfoRow(label = L10n.t("实付金额"), value = order.amountText)
+        OrderInfoRow(label = L10n.t("支付方式"), value = order.provider.label)
         if (order.paidAtText != null) {
-            OrderInfoRow(label = "支付时间", value = order.paidAtText)
+            OrderInfoRow(label = L10n.t("支付时间"), value = order.paidAtText)
         }
-        OrderInfoRow(label = "订单号", value = order.orderId)
+        OrderInfoRow(label = L10n.t("订单号"), value = order.orderId)
     }
 }
 
@@ -769,12 +771,12 @@ private fun ConsentHonestyCard() {
         )
         Spacer(Modifier.width(12.dp))
         Text(
-            text = "请注意：付费解锁的是你使用这些功能的权利，不等于对方同意被查看。" +
-                "第一次使用、首次申请时对方手机弹窗授权，点「同意」一次开通" +
-                "全部 12 项功能和保存；之后申请直接进入功能、不再逐项弹应用" +
-                "同意窗。对方逐项关闭或撤销后，该项需重新授权；截屏/实时屏幕" +
-                "仍每次弹安卓系统确认，通话仍每次亲手接听。对方可随时停止，" +
-                "验证码等敏感内容屏蔽规则不变。",
+            text = L10n.t("请注意：付费解锁的是你使用这些功能的权利，不等于对方同意被查看。") +
+                L10n.t("第一次使用、首次申请时对方手机弹窗授权，点「同意」一次开通") +
+                L10n.t("全部 12 项功能和保存；之后申请直接进入功能、不再逐项弹应用") +
+                L10n.t("同意窗。对方逐项关闭或撤销后，该项需重新授权；截屏/实时屏幕") +
+                L10n.t("仍每次弹安卓系统确认，通话仍每次亲手接听。对方可随时停止，") +
+                L10n.t("验证码等敏感内容屏蔽规则不变。"),
             style = MaterialTheme.typography.body2.copy(
                 lineHeight = 20.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -843,8 +845,8 @@ private fun ProviderOptionRow(
             )
             Text(
                 text = when (provider) {
-                    PayProvider.WECHAT -> "跳转微信完成付款"
-                    PayProvider.ALIPAY -> "跳转支付宝完成付款"
+                    PayProvider.WECHAT -> L10n.t("跳转微信完成付款")
+                    PayProvider.ALIPAY -> L10n.t("跳转支付宝完成付款")
                 },
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
@@ -879,7 +881,7 @@ private fun ProviderOptionRow(
             if (selected) {
                 Icon(
                     painter = CoreAppIcons.Check.asPainterResource(),
-                    contentDescription = "已选择",
+                    contentDescription = L10n.t("已选择"),
                     modifier = Modifier.size(15.dp),
                     tint = Color.White,
                 )
@@ -921,12 +923,12 @@ private fun RestorePurchaseSection(state: PaywallUiState, actions: PaywallAction
             .padding(16.dp),
     ) {
         Text(
-            text = "已经买过？",
+            text = L10n.t("已经买过？"),
             style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "同一台手机重新输入同一个激活码不会重复消耗。换手机或重装后未解锁时，点这里恢复权益；恢复不了请联系作者核对付款记录，不会再次收费。",
+            text = L10n.t("同一台手机重新输入同一个激活码不会重复消耗。换手机或重装后未解锁时，点这里恢复权益；恢复不了请联系作者核对付款记录，不会再次收费。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -946,7 +948,7 @@ private fun RestorePurchaseSection(state: PaywallUiState, actions: PaywallAction
         }
         Spacer(Modifier.height(12.dp))
         InteropSecondaryButton(
-            text = if (state.isRestoring) "正在查询…" else "恢复权益",
+            text = if (state.isRestoring) L10n.t("正在查询…") else L10n.t("恢复权益"),
             onClick = actions::onRestorePurchase,
             enabled = !state.isRestoring && !state.orderState.isInProgress,
             modifier = Modifier.fillMaxWidth(),
@@ -1008,7 +1010,7 @@ private fun previewOrder() = PaywallOrderInfo(
     paidAtText = "2026-12-14 10:30",
 )
 
-@Preview(name = "付费墙 · 未购浅色", showBackground = true, heightDp = 1100)
+@Preview(name = L10n.t("付费墙 · 未购浅色"), showBackground = true, heightDp = 1100)
 @Composable
 private fun PaywallPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1025,7 +1027,7 @@ private fun PaywallPreviewLight() {
 }
 
 @Preview(
-    name = "付费墙 · 未购深色",
+    name = L10n.t("付费墙 · 未购深色"),
     showBackground = true,
     heightDp = 1100,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -1042,7 +1044,7 @@ private fun PaywallPreviewDark() {
     }
 }
 
-@Preview(name = "付费墙 · 支付中", showBackground = true, heightDp = 900)
+@Preview(name = L10n.t("付费墙 · 支付中"), showBackground = true, heightDp = 900)
 @Composable
 private fun PaywallPreviewPaying() {
     AppTheme(useDarkTheme = false) {
@@ -1059,7 +1061,7 @@ private fun PaywallPreviewPaying() {
     }
 }
 
-@Preview(name = "付费墙 · 失败可重试", showBackground = true, heightDp = 1100)
+@Preview(name = L10n.t("付费墙 · 失败可重试"), showBackground = true, heightDp = 1100)
 @Composable
 private fun PaywallPreviewFailed() {
     AppTheme(useDarkTheme = false) {
@@ -1068,7 +1070,7 @@ private fun PaywallPreviewFailed() {
                 state = PaywallUiState(
                     entitlement = PaywallEntitlement.NotOwned,
                     orderState = PaywallOrderState.Failed(
-                        reason = "支付未完成：网络连接中断。如已扣款，点「恢复权益」即可解锁，不会重复收费。",
+                        reason = L10n.t("支付未完成：网络连接中断。如已扣款，点「恢复权益」即可解锁，不会重复收费。"),
                     ),
                     agreementChecked = true,
                 ),
@@ -1078,7 +1080,7 @@ private fun PaywallPreviewFailed() {
     }
 }
 
-@Preview(name = "付费墙 · 已购", showBackground = true, heightDp = 800)
+@Preview(name = L10n.t("付费墙 · 已购"), showBackground = true, heightDp = 800)
 @Composable
 private fun PaywallPreviewOwned() {
     AppTheme(useDarkTheme = false) {
@@ -1094,7 +1096,7 @@ private fun PaywallPreviewOwned() {
 }
 
 @Preview(
-    name = "付费墙 · 成功深色",
+    name = L10n.t("付费墙 · 成功深色"),
     showBackground = true,
     heightDp = 900,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -1136,12 +1138,12 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
             .padding(20.dp),
     ) {
         Text(
-            text = "已有激活码？在此兑换",
+            text = L10n.t("已有激活码？在此兑换"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "如作者另外发了你激活码，输入后点「兑换解锁」即可开通（与提交交易单号二选一，勿重复付款）。",
+            text = L10n.t("如作者另外发了你激活码，输入后点「兑换解锁」即可开通（与提交交易单号二选一，勿重复付款）。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -1158,7 +1160,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
             enabled = codeState !is ActivationCodeState.Redeeming &&
                 codeState !is ActivationCodeState.RateLimited,
             singleLine = true,
-            label = { Text("激活码") },
+            label = { Text(L10n.t("激活码")) },
             placeholder = { Text("XXXX-XXXX-XXXX-XXXX") },
             keyboardOptions = KeyboardOptions(
                 capitalization = KeyboardCapitalization.Characters,
@@ -1188,7 +1190,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "正在校验激活码…",
+                        text = L10n.t("正在校验激活码…"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -1198,7 +1200,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
             }
             is ActivationCodeState.Success -> {
                 CodeStateBanner(
-                    text = "兑换成功，已解锁付费功能，截屏完整显示。对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
+                    text = L10n.t("兑换成功，已解锁付费功能，截屏完整显示。对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。"),
                     isError = false,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1209,14 +1211,14 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
             }
             is ActivationCodeState.AlreadyRedeemed -> {
                 CodeStateBanner(
-                    text = "这个激活码已被兑换，不能重复使用。如是你本人买的，请点下方「恢复权益」或联系作者核对。",
+                    text = L10n.t("这个激活码已被兑换，不能重复使用。如是你本人买的，请点下方「恢复权益」或联系作者核对。"),
                     isError = true,
                 )
                 Spacer(Modifier.height(12.dp))
             }
             is ActivationCodeState.RateLimited -> {
                 CodeStateBanner(
-                    text = "输错次数过多，请${codeState.retryAfterText}再试。激活码请直接复制粘贴，避免手输出错。",
+                    text = L10n.tp(L10n.t("输错次数过多，请"), (codeState.retryAfterText), L10n.t("再试。激活码请直接复制粘贴，避免手输出错。")),
                     isError = true,
                 )
                 Spacer(Modifier.height(12.dp))
@@ -1225,7 +1227,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
         }
 
         InteropPrimaryButton(
-            text = if (codeState is ActivationCodeState.Redeeming) "正在兑换…" else "兑换解锁",
+            text = if (codeState is ActivationCodeState.Redeeming) L10n.t("正在兑换…") else L10n.t("兑换解锁"),
             onClick = actions::onRedeemCode,
             enabled = state.canRedeem,
             modifier = Modifier.fillMaxWidth(),
@@ -1235,7 +1237,7 @@ private fun ActivationCodeSection(state: PaywallUiState, actions: PaywallActions
         ) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "激活码还没输完整（共 $ACTIVATION_CODE_LENGTH 位），可直接粘贴整串激活码。",
+                text = L10n.tp(L10n.t("激活码还没输完整（共 "), (ACTIVATION_CODE_LENGTH), L10n.t(" 位），可直接粘贴整串激活码。")),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -1316,7 +1318,7 @@ private fun PurchaseStepRow(step: String, text: String) {
     }
 }
 
-@Preview(name = "付费墙 · 激活码兑换失败", showBackground = true, heightDp = 1200)
+@Preview(name = L10n.t("付费墙 · 激活码兑换失败"), showBackground = true, heightDp = 1200)
 @Composable
 private fun PaywallPreviewCodeFailed() {
     AppTheme(useDarkTheme = false) {
@@ -1355,7 +1357,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
             .padding(20.dp),
     ) {
         Text(
-            text = "扫码付款购买（应付 ${state.inviteDiscount.payableText}）",
+            text = L10n.tp(L10n.t("扫码付款购买（应付 "), (state.inviteDiscount.payableText), "）"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(12.dp))
@@ -1364,16 +1366,16 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         PurchaseStepRow(
             step = "1",
             text = if (state.inviteDiscount.hasDiscount) {
-                "扫下方收款码，付款金额改为应付 ${state.inviteDiscount.payableText}" +
-                    "（原价 $PAYWALL_PRICE_TEXT，邀请减免 ${state.inviteDiscount.discountText}；" +
-                    "付款前核对金额与收款人）。"
+                L10n.tp(L10n.t("扫下方收款码，付款金额改为应付 "), (state.inviteDiscount.payableText)) +
+                    L10n.tp(L10n.t("（原价 "), (PAYWALL_PRICE_TEXT), L10n.t("，邀请减免 "), (state.inviteDiscount.discountText), "；") +
+                    L10n.t("付款前核对金额与收款人）。")
             } else {
-                "扫下方收款码，付款 $PAYWALL_PRICE_TEXT（付款前核对金额与收款人）。"
+                L10n.tp(L10n.t("扫下方收款码，付款 "), (PAYWALL_PRICE_TEXT), L10n.t("（付款前核对金额与收款人）。"))
             },
         )
-        PurchaseStepRow(step = "2", text = "在微信 / 支付宝账单里找到这笔付款，复制交易单号。")
-        PurchaseStepRow(step = "3", text = "在下方「提交交易单号」处粘贴单号并提交。")
-        PurchaseStepRow(step = "4", text = "提交后自动开通。")
+        PurchaseStepRow(step = "2", text = L10n.t("在微信 / 支付宝账单里找到这笔付款，复制交易单号。"))
+        PurchaseStepRow(step = "3", text = L10n.t("在下方「提交交易单号」处粘贴单号并提交。"))
+        PurchaseStepRow(step = "4", text = L10n.t("提交后自动开通。"))
         Spacer(Modifier.height(16.dp))
 
         // 微信 / 支付宝切换（复用 selectedProvider 状态，整行 ≥48dp 可点）
@@ -1412,8 +1414,8 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
                 ) {
                     Text(
                         text = when (provider) {
-                            PayProvider.WECHAT -> "微信收款码"
-                            PayProvider.ALIPAY -> "支付宝收款码"
+                            PayProvider.WECHAT -> L10n.t("微信收款码")
+                            PayProvider.ALIPAY -> L10n.t("支付宝收款码")
                         },
                         style = MaterialTheme.typography.button.copy(
                             fontWeight = FontWeight.Bold,
@@ -1434,7 +1436,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         Spacer(Modifier.height(14.dp))
 
         Text(
-            text = "扫码付款 ${state.inviteDiscount.payableText} 后，在下方提交交易单号",
+            text = L10n.tp(L10n.t("扫码付款 "), (state.inviteDiscount.payableText), L10n.t(" 后，在下方提交交易单号")),
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
                 color = interopAccentContent(),
@@ -1443,8 +1445,8 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "一次性解锁完整功能：麦克风、相册全部照片、摄像头/屏幕自由选清晰度，长期有效，没有自动续费。" +
-                "付款前请核对金额为应付 ${state.inviteDiscount.payableText}。",
+            text = L10n.t("一次性解锁完整功能：麦克风、相册全部照片、摄像头/屏幕自由选清晰度，长期有效，没有自动续费。") +
+                L10n.tp(L10n.t("付款前请核对金额为应付 "), (state.inviteDiscount.payableText), "。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -1457,7 +1459,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
 
         // TODO(Young)：提供微信号 / QQ 后经 PaywallConfig 注入，配置后展示一键复制
         Text(
-            text = "遇到问题联系作者",
+            text = L10n.t("遇到问题联系作者"),
             style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(8.dp))
@@ -1468,9 +1470,9 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
         if (contacts.isEmpty()) {
             // 长按整句只复制微信号本身，不带说明文字。
             CopyableText(
-                text = "作者联系方式：JL39023（微信）。付款或退款问题请通过此方式联系，请勿向其他自称作者的人付款。",
+                text = L10n.t("作者联系方式：JL39023（微信）。付款或退款问题请通过此方式联系，请勿向其他自称作者的人付款。"),
                 copyText = "JL39023",
-                copyLabel = "微信号",
+                copyLabel = L10n.t("微信号"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -1520,7 +1522,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
                             )
                             Spacer(Modifier.width(6.dp))
                             Text(
-                                text = "复制",
+                                text = L10n.t("复制"),
                                 style = MaterialTheme.typography.button.copy(
                                     fontSize = 13.sp,
                                     fontWeight = FontWeight.Bold,
@@ -1552,7 +1554,7 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
             Spacer(Modifier.height(14.dp))
             configuredLinks.forEach { link ->
                 InteropSecondaryButton(
-                    text = "也可以去${link.label}购买（$PAYWALL_PRICE_TEXT）",
+                    text = L10n.tp(L10n.t("也可以去"), (link.label), L10n.t("购买（"), (PAYWALL_PRICE_TEXT), "）"),
                     onClick = { actions.onOpenPurchaseLink(link) },
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1577,8 +1579,8 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val label = when (provider) {
-        PayProvider.WECHAT -> "微信收款码"
-        PayProvider.ALIPAY -> "支付宝收款码"
+        PayProvider.WECHAT -> L10n.t("微信收款码")
+        PayProvider.ALIPAY -> L10n.t("支付宝收款码")
     }
     Column(
         modifier = Modifier
@@ -1606,7 +1608,7 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
                     PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
                 },
             ),
-            contentDescription = "$label，应付金额 $payableText，点击放大，长按保存到相册",
+            contentDescription = L10n.tp((label), L10n.t("，应付金额 "), (payableText), L10n.t("，点击放大，长按保存到相册")),
             modifier = Modifier
                 .fillMaxWidth(0.78f)
                 .aspectRatio(1f),
@@ -1622,7 +1624,7 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "应付金额 $payableText · 点击放大 · 长按保存到相册",
+            text = L10n.tp(L10n.t("应付金额 "), (payableText), L10n.t(" · 点击放大 · 长按保存到相册")),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = AppColors.qrCardSubText,
@@ -1640,8 +1642,8 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val label = when (provider) {
-        PayProvider.WECHAT -> "微信收款码"
-        PayProvider.ALIPAY -> "支付宝收款码"
+        PayProvider.WECHAT -> L10n.t("微信收款码")
+        PayProvider.ALIPAY -> L10n.t("支付宝收款码")
     }
     Dialog(onDismissRequest = onDismiss) {
         Column(
@@ -1653,7 +1655,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Text(
-                text = "$label · 应付 $payableText",
+                text = L10n.tp((label), L10n.t(" · 应付 "), (payableText)),
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                     color = AppColors.qrCardText,
@@ -1667,7 +1669,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
                         PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
                     },
                 ),
-                contentDescription = "${label}大图，应付金额 $payableText",
+                contentDescription = L10n.tp((label), L10n.t("大图，应付金额 "), (payableText)),
                 modifier = Modifier
                     .fillMaxWidth()
                     .aspectRatio(1f),
@@ -1675,7 +1677,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
             )
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "用另一台手机扫码，或保存到相册后用微信 / 支付宝扫一扫识别。付款金额请改为应付 $payableText，付款前核对金额与收款人。",
+                text = L10n.tp(L10n.t("用另一台手机扫码，或保存到相册后用微信 / 支付宝扫一扫识别。付款金额请改为应付 "), (payableText), L10n.t("，付款前核对金额与收款人。")),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     lineHeight = 18.sp,
@@ -1684,13 +1686,13 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
             )
             Spacer(Modifier.height(16.dp))
             InteropPrimaryButton(
-                text = "保存到相册",
+                text = L10n.t("保存到相册"),
                 onClick = { scope.launch { saveQrImageToGallery(context, provider) } },
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(10.dp))
             InteropSecondaryButton(
-                text = "关闭",
+                text = L10n.t("关闭"),
                 onClick = onDismiss,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1739,7 +1741,7 @@ private suspend fun saveQrImageToGallery(context: Context, provider: PayProvider
     }
     Toast.makeText(
         context,
-        if (saved) "收款码已保存到相册" else "保存失败，请截图保存收款码",
+        if (saved) L10n.t("收款码已保存到相册") else L10n.t("保存失败，请截图保存收款码"),
         Toast.LENGTH_SHORT,
     ).show()
 }
@@ -1768,7 +1770,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
             .padding(20.dp),
     ) {
         Text(
-            text = "已付款？提交交易单号开通",
+            text = L10n.t("已付款？提交交易单号开通"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(4.dp))
@@ -1796,9 +1798,9 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (claimState is ClaimUiState.Checking) {
-                                "正在查询开通状态…"
+                                L10n.t("正在查询开通状态…")
                             } else {
-                                "已提交，处理中"
+                                L10n.t("已提交，处理中")
                             },
                             style = MaterialTheme.typography.subtitle2.copy(
                                 fontWeight = FontWeight.Bold,
@@ -1806,8 +1808,8 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                         )
                         if (pending != null) {
                             Text(
-                                text = "受理编号 ${pending.claimId} · 单号 ${pending.tradeNoMasked}" +
-                                    (pending.submittedAtText?.let { " · $it 提交" } ?: ""),
+                                text = L10n.tp(L10n.t("受理编号 "), (pending.claimId), L10n.t(" · 单号 "), (pending.tradeNoMasked)) +
+                                    (pending.submittedAtText?.let { L10n.tp(" · ", (it), L10n.t(" 提交")) } ?: ""),
                                 style = MaterialTheme.typography.body2.copy(
                                     fontSize = 12.5.sp,
                                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -1818,8 +1820,8 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                 }
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "处理完成后会自动开通，请勿重复付款或重复提交。" +
-                        "可以先离开本页，之后打开付费墙会自动查询状态。",
+                    text = L10n.t("处理完成后会自动开通，请勿重复付款或重复提交。") +
+                        L10n.t("可以先离开本页，之后打开付费墙会自动查询状态。"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         lineHeight = 18.sp,
@@ -1828,7 +1830,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                 )
                 Spacer(Modifier.height(12.dp))
                 InteropSecondaryButton(
-                    text = if (claimState is ClaimUiState.Checking) "正在查询…" else "刷新状态",
+                    text = if (claimState is ClaimUiState.Checking) L10n.t("正在查询…") else L10n.t("刷新状态"),
                     onClick = actions::onRefreshClaimStatus,
                     enabled = claimState !is ClaimUiState.Checking,
                     modifier = Modifier.fillMaxWidth(),
@@ -1837,14 +1839,14 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
             }
             is ClaimUiState.Confirmed -> {
                 CodeStateBanner(
-                    text = "已自动开通付费功能，截屏完整显示。对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。虚假单号查实将封禁权益。",
+                    text = L10n.t("已自动开通付费功能，截屏完整显示。对方首次申请弹窗点「同意」一次开通全部 12 项功能和保存，之后直接进入、不再逐项弹应用同意窗；逐项关闭或撤销后该项需重新授权，截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。虚假单号查实将封禁权益。"),
                     isError = false,
                 )
                 return@Column
             }
             is ClaimUiState.Rejected -> {
                 CodeStateBanner(
-                    text = "提交未通过：${claimState.reason}。请核对单号、金额与付款时间，改对后可重新提交；确已付款请联系作者。",
+                    text = L10n.tp(L10n.t("提交未通过："), (claimState.reason), L10n.t("。请核对单号、金额与付款时间，改对后可重新提交；确已付款请联系作者。")),
                     isError = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -1858,7 +1860,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
 
         // 渠道选择：微信 / 支付宝（与收款码切换独立，按实际付款渠道选）
         Text(
-            text = "付款渠道",
+            text = L10n.t("付款渠道"),
             style = MaterialTheme.typography.subtitle2.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(8.dp))
@@ -1890,8 +1892,8 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                 ) {
                     Text(
                         text = when (provider) {
-                            PayProvider.WECHAT -> "微信"
-                            PayProvider.ALIPAY -> "支付宝"
+                            PayProvider.WECHAT -> L10n.t("微信")
+                            PayProvider.ALIPAY -> L10n.t("支付宝")
                         },
                         style = MaterialTheme.typography.button.copy(
                             fontWeight = FontWeight.Bold,
@@ -1915,15 +1917,15 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "应付金额",
+                    text = L10n.t("应付金额"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
                 )
                 if (state.inviteDiscount.hasDiscount) {
                     Text(
-                        text = "原价 ${state.inviteDiscount.baseText} · " +
-                            "邀请减免 -${state.inviteDiscount.discountText}",
+                        text = L10n.tp(L10n.t("原价 "), (state.inviteDiscount.baseText), " · ") +
+                            L10n.tp(L10n.t("邀请减免 -"), (state.inviteDiscount.discountText)),
                         style = MaterialTheme.typography.body2.copy(
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -1941,8 +1943,8 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "请确认这笔付款的金额为应付 ${state.inviteDiscount.payableText}；" +
-                "金额对不上时提交不会开通，请勿重复付款，联系作者 JL39023 核对。",
+            text = L10n.tp(L10n.t("请确认这笔付款的金额为应付 "), (state.inviteDiscount.payableText), "；") +
+                L10n.t("金额对不上时提交不会开通，请勿重复付款，联系作者 JL39023 核对。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -1959,8 +1961,8 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                 .heightIn(min = 56.dp),
             enabled = claimState !is ClaimUiState.Submitting,
             singleLine = true,
-            label = { Text("交易单号") },
-            placeholder = { Text("粘贴账单里的交易单号") },
+            label = { Text(L10n.t("交易单号")) },
+            placeholder = { Text(L10n.t("粘贴账单里的交易单号")) },
             keyboardOptions = KeyboardOptions(
                 keyboardType = KeyboardType.Ascii,
                 autoCorrect = false,
@@ -1976,9 +1978,9 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
         Text(
             text = when (state.claimChannel) {
                 PayProvider.WECHAT ->
-                    "单号位置：微信「我 → 服务 → 钱包 → 账单」点开这笔付款，复制「交易单号」整串粘贴到这里。"
+                    L10n.t("单号位置：微信「我 → 服务 → 钱包 → 账单」点开这笔付款，复制「交易单号」整串粘贴到这里。")
                 PayProvider.ALIPAY ->
-                    "单号位置：支付宝「我的 → 账单」点开这笔付款，复制订单号 / 交易号整串粘贴到这里。"
+                    L10n.t("单号位置：支付宝「我的 → 账单」点开这笔付款，复制订单号 / 交易号整串粘贴到这里。")
             },
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
@@ -1995,13 +1997,13 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "付款时间",
+                    text = L10n.t("付款时间"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
                 )
                 Text(
-                    text = state.claimPaidAtMs?.let { formatClaimPaidAt(it) } ?: "现在",
+                    text = state.claimPaidAtMs?.let { formatClaimPaidAt(it) } ?: L10n.t("现在"),
                     style = MaterialTheme.typography.subtitle2.copy(
                         fontWeight = FontWeight.Bold,
                     ),
@@ -2023,7 +2025,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "修改",
+                    text = L10n.t("修改"),
                     style = MaterialTheme.typography.button.copy(
                         fontSize = 13.sp,
                         fontWeight = FontWeight.Bold,
@@ -2043,7 +2045,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
                 )
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "正在提交…",
+                    text = L10n.t("正在提交…"),
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -2054,11 +2056,11 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
 
         InteropPrimaryButton(
             text = if (claimState is ClaimUiState.Submitting) {
-                "正在提交…"
+                L10n.t("正在提交…")
             } else if (claimState is ClaimUiState.Rejected) {
-                "重新提交"
+                L10n.t("重新提交")
             } else {
-                "提交交易单号"
+                L10n.t("提交交易单号")
             },
             onClick = actions::onSubmitClaim,
             enabled = state.canSubmitClaim,
@@ -2068,10 +2070,10 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (state.inviteDiscount.isLoading) {
-                    "正在刷新邀请减免，确认最新应付后才能提交交易单号。"
+                    L10n.t("正在刷新邀请减免，确认最新应付后才能提交交易单号。")
                 } else {
-                    "邀请减免加载失败，应付金额未确认，暂不能提交交易单号；" +
-                        "请点上方「刷新邀请减免」重试，勿按猜测金额付款。"
+                    L10n.t("邀请减免加载失败，应付金额未确认，暂不能提交交易单号；") +
+                        L10n.t("请点上方「刷新邀请减免」重试，勿按猜测金额付款。")
                 },
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
@@ -2085,7 +2087,7 @@ private fun ClaimSubmitSection(state: PaywallUiState, actions: PaywallActions) {
         ) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "交易单号还没粘贴完整，请复制账单里的整串单号再粘贴。",
+                text = L10n.t("交易单号还没粘贴完整，请复制账单里的整串单号再粘贴。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -2144,13 +2146,13 @@ private fun FreeActivateSection(state: PaywallUiState, actions: PaywallActions) 
             .padding(20.dp),
     ) {
         Text(
-            text = "已邀满 25 人，免费开通",
+            text = L10n.t("已邀满 25 人，免费开通"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "邀请减免已减满 $PAYWALL_PRICE_TEXT，应付 ¥0，不用付款、" +
-                "不用提交交易单号。点下方按钮即可开通，长期有效。",
+            text = L10n.tp(L10n.t("邀请减免已减满 "), (PAYWALL_PRICE_TEXT), L10n.t("，应付 ¥0，不用付款、")) +
+                L10n.t("不用提交交易单号。点下方按钮即可开通，长期有效。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -2165,7 +2167,7 @@ private fun FreeActivateSection(state: PaywallUiState, actions: PaywallActions) 
             }
             is FreeActivateUiState.Success -> {
                 Text(
-                    text = "已免费开通，正在刷新解锁状态…",
+                    text = L10n.t("已免费开通，正在刷新解锁状态…"),
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
                         color = interopAccentContent(),
@@ -2177,9 +2179,9 @@ private fun FreeActivateSection(state: PaywallUiState, actions: PaywallActions) 
         }
         InteropPrimaryButton(
             text = when (state.freeActivateState) {
-                is FreeActivateUiState.Activating -> "正在免费开通…"
-                is FreeActivateUiState.Success -> "已免费开通"
-                else -> "免费开通"
+                is FreeActivateUiState.Activating -> L10n.t("正在免费开通…")
+                is FreeActivateUiState.Success -> L10n.t("已免费开通")
+                else -> L10n.t("免费开通")
             },
             onClick = actions::onFreeActivate,
             enabled = state.canFreeActivate,
@@ -2203,13 +2205,13 @@ private fun InvitePriceBreakdown(
     }
     Column(modifier = Modifier.fillMaxWidth()) {
         Text(
-            text = "原价 ${discount.baseText} - 邀请减免 ${discount.discountText}" +
-                " = 应付 ${discount.payableText}" +
+            text = L10n.tp(L10n.t("原价 "), (discount.baseText), L10n.t(" - 邀请减免 "), (discount.discountText)) +
+                L10n.tp(L10n.t(" = 应付 "), (discount.payableText)) +
                 if (discount.isFreeActivate) {
-                    "（已邀满 25 人，免费开通）"
+                    L10n.t("（已邀满 25 人，免费开通）")
                 } else {
-                    "（已邀 ${discount.progressCount}/25 人，" +
-                        "还差 ${discount.invitesToFree} 人免费）"
+                    L10n.tp(L10n.t("（已邀 "), (discount.progressCount), L10n.t("/25 人，")) +
+                        L10n.tp(L10n.t("还差 "), (discount.invitesToFree), L10n.t(" 人免费）"))
                 },
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.SemiBold,
@@ -2218,40 +2220,40 @@ private fun InvitePriceBreakdown(
             ),
         )
         Spacer(Modifier.height(6.dp))
-        InvitePriceRow(label = "原价", value = discount.baseText)
+        InvitePriceRow(label = L10n.t("原价"), value = discount.baseText)
         InvitePriceRow(
-            label = "已邀达标好友（每人减 ¥2）",
-            value = "${discount.invitedCount} 人",
+            label = L10n.t("已邀达标好友（每人减 ¥2）"),
+            value = L10n.tp((discount.invitedCount), L10n.t(" 人")),
         )
         if (discount.pendingCount > 0) {
             InvitePriceRow(
-                label = "已注册待完成配对（达标后每人再减 ¥2）",
-                value = "${discount.pendingCount} 人",
+                label = L10n.t("已注册待完成配对（达标后每人再减 ¥2）"),
+                value = L10n.tp((discount.pendingCount), L10n.t(" 人")),
             )
         }
         if (discount.disqualifiedCount > 0) {
             InvitePriceRow(
-                label = "不计入减免",
-                value = "${discount.disqualifiedCount} 人",
+                label = L10n.t("不计入减免"),
+                value = L10n.tp((discount.disqualifiedCount), L10n.t(" 人")),
             )
         }
-        InvitePriceRow(label = "已减金额", value = "-${discount.discountText}")
-        InvitePriceRow(label = "应付金额", value = discount.payableText, bold = true)
+        InvitePriceRow(label = L10n.t("已减金额"), value = "-${discount.discountText}")
+        InvitePriceRow(label = L10n.t("应付金额"), value = discount.payableText, bold = true)
         InvitePriceRow(
-            label = "还差几人免费开通",
+            label = L10n.t("还差几人免费开通"),
             value = if (discount.isFreeActivate) {
-                "已可免费开通"
+                L10n.t("已可免费开通")
             } else {
-                "还差 ${discount.invitesToFree} 人"
+                L10n.tp(L10n.t("还差 "), (discount.invitesToFree), L10n.t(" 人"))
             },
         )
         Spacer(Modifier.height(8.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
                 text = if (discount.details.isEmpty()) {
-                    "邀请明细：暂无好友通过你的邀请码注册"
+                    L10n.t("邀请明细：暂无好友通过你的邀请码注册")
                 } else {
-                    "邀请明细（脱敏，共 ${discount.totalInvitedCount} 人）"
+                    L10n.tp(L10n.t("邀请明细（脱敏，共 "), (discount.totalInvitedCount), L10n.t(" 人）"))
                 },
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
@@ -2262,7 +2264,7 @@ private fun InvitePriceBreakdown(
             )
             if (discount.details.isNotEmpty()) {
                 Text(
-                    text = if (detailsExpanded) "收起" else "查看",
+                    text = if (detailsExpanded) L10n.t("收起") else L10n.t("查看"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
                         fontWeight = FontWeight.Bold,
@@ -2276,7 +2278,7 @@ private fun InvitePriceBreakdown(
                 )
             }
             Text(
-                text = if (discount.isLoading) "刷新中…" else "刷新邀请减免",
+                text = if (discount.isLoading) L10n.t("刷新中…") else L10n.t("刷新邀请减免"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 12.5.sp,
                     fontWeight = FontWeight.Bold,
@@ -2297,8 +2299,8 @@ private fun InvitePriceBreakdown(
             }
             if (discount.totalInvitedCount > discount.details.size) {
                 Text(
-                    text = "明细只显示最近 ${discount.details.size} 条，" +
-                        "共 ${discount.totalInvitedCount} 人，人数与减免以服务器统计为准。",
+                    text = L10n.tp(L10n.t("明细只显示最近 "), (discount.details.size), L10n.t(" 条，")) +
+                        L10n.tp(L10n.t("共 "), (discount.totalInvitedCount), L10n.t(" 人，人数与减免以服务器统计为准。")),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -2307,8 +2309,8 @@ private fun InvitePriceBreakdown(
             }
         }
         Text(
-            text = "好友填你的邀请码注册并完成配对后计入达标，每增加一位应付同步减少 ¥2；" +
-                "提交交易单号前会再刷新一次，付款金额须等于最新应付才能开通。",
+            text = L10n.t("好友填你的邀请码注册并完成配对后计入达标，每增加一位应付同步减少 ¥2；") +
+                L10n.t("提交交易单号前会再刷新一次，付款金额须等于最新应付才能开通。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.sp,
                 lineHeight = 17.sp,
@@ -2387,7 +2389,7 @@ private fun InvitePriceRow(label: String, value: String, bold: Boolean = false) 
     }
 }
 
-@Preview(name = "付费墙 · 邀请减免", showBackground = true, heightDp = 1500)
+@Preview(name = L10n.t("付费墙 · 邀请减免"), showBackground = true, heightDp = 1500)
 @Composable
 private fun PaywallPreviewInviteDiscount() {
     AppTheme(useDarkTheme = false) {
@@ -2401,12 +2403,12 @@ private fun PaywallPreviewInviteDiscount() {
                         pendingCount = 1,
                         details = listOf(
                             InviteDetailUiItem(
-                                maskedLabel = "好友 A1B2",
+                                maskedLabel = L10n.t("好友 A1B2"),
                                 status = "bound",
                                 boundAtMs = 1765670400000L,
                             ),
                             InviteDetailUiItem(
-                                maskedLabel = "好友 C3D4",
+                                maskedLabel = L10n.t("好友 C3D4"),
                                 status = "qualified",
                                 boundAtMs = 1765584000000L,
                                 qualifiedAtMs = 1765670400000L,
@@ -2424,7 +2426,7 @@ private fun PaywallPreviewInviteDiscount() {
     }
 }
 
-@Preview(name = "付费墙 · 邀满25人免费开通", showBackground = true, heightDp = 1500)
+@Preview(name = L10n.t("付费墙 · 邀满25人免费开通"), showBackground = true, heightDp = 1500)
 @Composable
 private fun PaywallPreviewFreeActivate() {
     AppTheme(useDarkTheme = false) {
@@ -2463,9 +2465,9 @@ private fun AntiFraudCard() {
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "防诈骗提醒：只认本软件内展示的收款码和联系方式，" +
-                "不要向软件外自称作者的人付款；交易单号与激活码相当于钥匙，不要发给任何人，" +
-                "作者不会向你索要验证码。",
+            text = L10n.t("防诈骗提醒：只认本软件内展示的收款码和联系方式，") +
+                L10n.t("不要向软件外自称作者的人付款；交易单号与激活码相当于钥匙，不要发给任何人，") +
+                L10n.t("作者不会向你索要验证码。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 19.sp,
@@ -2475,7 +2477,7 @@ private fun AntiFraudCard() {
     }
 }
 
-@Preview(name = "付费墙 · 单号处理中兜底", showBackground = true, heightDp = 1400)
+@Preview(name = L10n.t("付费墙 · 单号处理中兜底"), showBackground = true, heightDp = 1400)
 @Composable
 private fun PaywallPreviewClaimProcessing() {
     AppTheme(useDarkTheme = false) {
@@ -2495,7 +2497,7 @@ private fun PaywallPreviewClaimProcessing() {
     }
 }
 
-@Preview(name = "付费墙 · 单号已拒绝深色", showBackground = true, heightDp = 1400,
+@Preview(name = L10n.t("付费墙 · 单号已拒绝深色"), showBackground = true, heightDp = 1400,
     uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun PaywallPreviewClaimRejectedDark() {
@@ -2506,7 +2508,7 @@ private fun PaywallPreviewClaimRejectedDark() {
                     entitlement = PaywallEntitlement.NotOwned,
                     claimChannel = PayProvider.ALIPAY,
                     claimTradeNoInput = "202612142200123456",
-                    claimState = ClaimUiState.Rejected(reason = "账单里查不到这笔 ¥50 付款"),
+                    claimState = ClaimUiState.Rejected(reason = L10n.t("账单里查不到这笔 ¥50 付款")),
                 ),
                 actions = previewActions,
             )

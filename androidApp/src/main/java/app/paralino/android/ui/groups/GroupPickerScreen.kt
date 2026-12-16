@@ -1,5 +1,7 @@
 package app.paralino.android.ui.groups
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -565,7 +567,7 @@ private fun LazyListScope.ownGroupsSection(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "已加入群组",
+                text = L10n.t("已加入群组"),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.weight(1f),
             )
@@ -573,13 +575,13 @@ private fun LazyListScope.ownGroupsSection(
                 TextButton(
                     onClick = onRefresh,
                     enabled = !loading,
-                ) { Text(if (loading) "刷新中…" else "刷新") }
+                ) { Text(if (loading) L10n.t("刷新中…") else L10n.t("刷新")) }
             }
         }
     }
     when {
         isGuest -> item(key = "own_groups_guest") {
-            OwnGroupsHint("登录后可以创建和加入群组，已加入的群组会显示在这里")
+            OwnGroupsHint(L10n.t("登录后可以创建和加入群组，已加入的群组会显示在这里"))
         }
         groups == null && error == null -> item(key = "own_groups_loading") {
             Row(
@@ -594,7 +596,7 @@ private fun LazyListScope.ownGroupsSection(
                 )
                 Spacer(Modifier.size(10.dp))
                 Text(
-                    text = "正在加载已加入群组…",
+                    text = L10n.t("正在加载已加入群组…"),
                     fontSize = 13.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                 )
@@ -602,15 +604,15 @@ private fun LazyListScope.ownGroupsSection(
         }
         groups.isNullOrEmpty() && error != null -> item(key = "own_groups_error") {
             Column(modifier = Modifier.fillMaxWidth()) {
-                OwnGroupsHint("已加入群组加载失败：$error")
+                OwnGroupsHint(L10n.tp(L10n.t("已加入群组加载失败："), (error)))
                 TextButton(
                     onClick = onRefresh,
                     modifier = Modifier.padding(horizontal = 12.dp),
-                ) { Text("重新加载") }
+                ) { Text(L10n.t("重新加载")) }
             }
         }
         groups.isNullOrEmpty() -> item(key = "own_groups_empty") {
-            OwnGroupsHint("还没有加入群组，点下方「创建新群组」，或用邀请码加入")
+            OwnGroupsHint(L10n.t("还没有加入群组，点下方「创建新群组」，或用邀请码加入"))
         }
         else -> {
             if (error != null) {
@@ -621,12 +623,12 @@ private fun LazyListScope.ownGroupsSection(
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "刷新失败，显示的是上次的列表：$error",
+                            text = L10n.tp(L10n.t("刷新失败，显示的是上次的列表："), (error)),
                             fontSize = 13.sp,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                             modifier = Modifier.weight(1f),
                         )
-                        TextButton(onClick = onRefresh) { Text("重试") }
+                        TextButton(onClick = onRefresh) { Text(L10n.t("重试")) }
                     }
                 }
             }
@@ -682,7 +684,7 @@ private fun OwnGroupCard(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = group.name.trim().take(1).ifEmpty { "群" },
+                    text = group.name.trim().take(1).ifEmpty { L10n.t("群") },
                     fontWeight = FontWeight.Bold,
                     color = AppColors.accentDark,
                 )
@@ -697,7 +699,7 @@ private fun OwnGroupCard(
                     if (isOwner) {
                         Spacer(Modifier.size(6.dp))
                         Text(
-                            text = "群主",
+                            text = L10n.t("群主"),
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = AppColors.accentDark,
@@ -709,14 +711,14 @@ private fun OwnGroupCard(
                     }
                 }
                 Text(
-                    text = "${group.memberCount} 位成员 · " +
-                        "${if (isOwner) "我是群主" else "成员"} · 点看成员",
+                    text = L10n.tp((group.memberCount), L10n.t(" 位成员 · ")) +
+                        L10n.tp((if (isOwner) L10n.t("我是群主") else L10n.t("成员")), L10n.t(" · 点看成员")),
                     fontSize = 12.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
             }
             Text(
-                text = if (expanded) "收起" else "成员",
+                text = if (expanded) L10n.t("收起") else L10n.t("成员"),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = AppColors.accentDark,
@@ -735,25 +737,25 @@ private fun OwnGroupCard(
                         strokeWidth = 2.dp,
                     )
                     Spacer(Modifier.size(10.dp))
-                    Text("正在加载成员…", fontSize = 13.sp)
+                    Text(L10n.t("正在加载成员…"), fontSize = 13.sp)
                 }
                 membersError != null && members.isNullOrEmpty() -> Column {
                     Text(
-                        text = "成员列表加载失败：$membersError",
+                        text = L10n.tp(L10n.t("成员列表加载失败："), (membersError)),
                         fontSize = 13.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                     )
-                    TextButton(onClick = onRetryMembers) { Text("重新加载成员") }
+                    TextButton(onClick = onRetryMembers) { Text(L10n.t("重新加载成员")) }
                 }
                 members.isNullOrEmpty() -> Text(
-                    text = "成员列表暂时为空，点上方「刷新」后重试。",
+                    text = L10n.t("成员列表暂时为空，点上方「刷新」后重试。"),
                     fontSize = 13.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                 )
                 else -> {
                     if (membersError != null) {
                         Text(
-                            text = "成员刷新失败，显示的是上次的列表：$membersError",
+                            text = L10n.tp(L10n.t("成员刷新失败，显示的是上次的列表："), (membersError)),
                             fontSize = 12.sp,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                         )
@@ -767,14 +769,14 @@ private fun OwnGroupCard(
                                     GroupPickerAction.OwnMemberPicked(
                                         deviceId = member.deviceId,
                                         memberName = member.displayName
-                                            ?: "未命名设备",
+                                            ?: L10n.t("未命名设备"),
                                     )
                                 )
                             },
                         )
                     }
                     Text(
-                        text = "点一位成员进互通面板。第一次使用、首次申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后申请直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。",
+                        text = L10n.t("点一位成员进互通面板。第一次使用、首次申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；之后申请直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。"),
                         fontSize = 12.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                         modifier = Modifier.padding(top = 6.dp),
@@ -785,7 +787,7 @@ private fun OwnGroupCard(
                 onClick = {
                     onClick(GroupPickerAction.OwnGroupPicked(group.groupId))
                 },
-            ) { Text("管理群组（邀请码 / 退出）") }
+            ) { Text(L10n.t("管理群组（邀请码 / 退出）")) }
         }
     }
 }
@@ -795,7 +797,7 @@ private fun OwnMemberRow(
     member: OwnGroupMember,
     onClick: () -> Unit,
 ) {
-    val name = member.displayName ?: "未命名设备"
+    val name = member.displayName ?: L10n.t("未命名设备")
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -814,7 +816,7 @@ private fun OwnMemberRow(
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = name.trim().take(1).ifEmpty { "家" },
+                text = name.trim().take(1).ifEmpty { L10n.t("家") },
                 fontWeight = FontWeight.Bold,
                 color = AppColors.accentDark,
             )
@@ -822,18 +824,18 @@ private fun OwnMemberRow(
         Spacer(Modifier.size(10.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = name + if (member.isMe) "（我）" else "",
+                text = name + if (member.isMe) L10n.t("（我）") else "",
                 fontSize = 14.sp,
             )
             Text(
-                text = if (member.role == "owner") "群主" else "成员",
+                text = if (member.role == "owner") L10n.t("群主") else L10n.t("成员"),
                 fontSize = 12.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
             )
         }
         if (!member.isMe) {
             Text(
-                text = "互通 ›",
+                text = L10n.t("互通 ›"),
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
                 color = AppColors.accentDark,

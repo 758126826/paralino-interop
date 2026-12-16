@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.call
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -90,9 +92,9 @@ fun CallOverlay() {
             scope = outgoing.scope,
             statusText = when {
                 outgoing.phase == OutgoingPhase.WAITING ->
-                    outgoing.detail.ifBlank { "正在呼叫对方…" }
-                state.callConnectedAtMs > 0L -> "通话中"
-                else -> outgoing.detail.ifBlank { "正在建立通话连接…" }
+                    outgoing.detail.ifBlank { L10n.t("正在呼叫对方…") }
+                state.callConnectedAtMs > 0L -> L10n.t("通话中")
+                else -> outgoing.detail.ifBlank { L10n.t("正在建立通话连接…") }
             },
             ringing = outgoing.phase == OutgoingPhase.WAITING,
         )
@@ -102,9 +104,9 @@ fun CallOverlay() {
             peerName = sharing.peerName,
             scope = sharing.scope,
             statusText = if (state.callConnectedAtMs > 0L) {
-                "通话中"
+                L10n.t("通话中")
             } else {
-                "已接听，正在建立通话连接…"
+                L10n.t("已接听，正在建立通话连接…")
             },
             ringing = false,
         )
@@ -155,9 +157,9 @@ private fun IncomingCallScreen(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (video) {
-                    "邀请你视频通话（接听后双方麦克风和摄像头打开）"
+                    L10n.t("邀请你视频通话（接听后双方麦克风和摄像头打开）")
                 } else {
-                    "邀请你语音通话（接听后双方麦克风打开）"
+                    L10n.t("邀请你语音通话（接听后双方麦克风打开）")
                 },
                 color = Color.White.copy(alpha = 0.85f),
                 fontSize = 15.sp,
@@ -165,8 +167,8 @@ private fun IncomingCallScreen(
             )
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "不接听将在 $remainSeconds 秒后按未接听结束 · " +
-                    "通话不保存",
+                text = L10n.tp(L10n.t("不接听将在 "), (remainSeconds), L10n.t(" 秒后按未接听结束 · ")) +
+                    L10n.t("通话不保存"),
                 color = Color.White.copy(alpha = 0.65f),
                 fontSize = 13.sp,
                 textAlign = TextAlign.Center,
@@ -185,10 +187,10 @@ private fun IncomingCallScreen(
                             backgroundColor = Color(0xFFD93A3A),
                             contentColor = Color.White,
                         ),
-                    ) { Text("拒绝", fontSize = 15.sp) }
+                    ) { Text(L10n.t("拒绝"), fontSize = 15.sp) }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "拒绝",
+                        L10n.t("拒绝"),
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 13.sp,
                     )
@@ -202,10 +204,10 @@ private fun IncomingCallScreen(
                             backgroundColor = Color(0xFF2FA84F),
                             contentColor = Color.White,
                         ),
-                    ) { Text("接听", fontSize = 15.sp) }
+                    ) { Text(L10n.t("接听"), fontSize = 15.sp) }
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        "接听",
+                        L10n.t("接听"),
                         color = Color.White.copy(alpha = 0.8f),
                         fontSize = 13.sp,
                     )
@@ -255,7 +257,7 @@ private fun ActiveCallScreen(
             )
             if (state.callPeerCameraOff) {
                 Text(
-                    text = "对方已关闭摄像头",
+                    text = L10n.t("对方已关闭摄像头"),
                     color = Color.White,
                     fontSize = 16.sp,
                     modifier = Modifier.align(Alignment.Center),
@@ -273,7 +275,7 @@ private fun ActiveCallScreen(
             ) {
                 if (state.callCameraOff) {
                     Text(
-                        text = "摄像头已关",
+                        text = L10n.t("摄像头已关"),
                         color = Color.White.copy(alpha = 0.85f),
                         fontSize = 12.sp,
                         textAlign = TextAlign.Center,
@@ -323,7 +325,7 @@ private fun ActiveCallScreen(
             if (state.callPeerMuted) {
                 Spacer(Modifier.height(4.dp))
                 Text(
-                    text = "对方已静音",
+                    text = L10n.t("对方已静音"),
                     color = Color.White.copy(alpha = 0.7f),
                     fontSize = 13.sp,
                 )
@@ -335,7 +337,7 @@ private fun ActiveCallScreen(
                     horizontalArrangement = Arrangement.SpaceEvenly,
                 ) {
                     CallControlButton(
-                        label = if (state.callMuted) "取消静音" else "静音",
+                        label = if (state.callMuted) L10n.t("取消静音") else L10n.t("静音"),
                         active = state.callMuted,
                         onClick = {
                             InteropSessionManager.toggleCallMute()
@@ -344,9 +346,9 @@ private fun ActiveCallScreen(
                     if (video) {
                         CallControlButton(
                             label = if (state.callCameraOff) {
-                                "开摄像头"
+                                L10n.t("开摄像头")
                             } else {
-                                "关摄像头"
+                                L10n.t("关摄像头")
                             },
                             active = state.callCameraOff,
                             onClick = {
@@ -354,7 +356,7 @@ private fun ActiveCallScreen(
                             },
                         )
                         CallControlButton(
-                            label = "切换摄像头",
+                            label = L10n.t("切换摄像头"),
                             active = false,
                             onClick = {
                                 InteropSessionManager.switchCallCamera()
@@ -374,13 +376,13 @@ private fun ActiveCallScreen(
                 ),
             ) {
                 Text(
-                    if (ringing) "取消" else "挂断",
+                    if (ringing) L10n.t("取消") else L10n.t("挂断"),
                     fontSize = 15.sp,
                 )
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                if (ringing) "取消呼叫" else "挂断",
+                if (ringing) L10n.t("取消呼叫") else L10n.t("挂断"),
                 color = Color.White.copy(alpha = 0.8f),
                 fontSize = 13.sp,
             )
@@ -398,7 +400,7 @@ private fun CallAvatar(peerName: String) {
         contentAlignment = Alignment.Center,
     ) {
         Text(
-            text = peerName.trim().firstOrNull()?.toString() ?: "友",
+            text = peerName.trim().firstOrNull()?.toString() ?: L10n.t("友"),
             color = Color.White,
             fontSize = 40.sp,
             fontWeight = FontWeight.Bold,
@@ -447,7 +449,7 @@ private fun CallVideoView(
     val context = LocalContext.current
     val renderer = remember(peerDeviceId, scope, local) {
         CrashLog.breadcrumb(
-            if (local) "通话本地预览渲染器初始化" else "通话远端渲染器初始化",
+            if (local) L10n.t("通话本地预览渲染器初始化") else L10n.t("通话远端渲染器初始化"),
         )
         runCatching {
             val eglContext = InteropSessionManager.remoteVideoEglContext()
@@ -458,14 +460,14 @@ private fun CallVideoView(
             }
         }.onFailure { error ->
             CrashLog.note(
-                "通话渲染器初始化失败：${error.message ?: error.javaClass.simpleName}",
+                L10n.tp(L10n.t("通话渲染器初始化失败："), (error.message ?: error.javaClass.simpleName)),
             )
         }.getOrNull()
     }
     if (renderer == null) {
         Box(modifier = modifier, contentAlignment = Alignment.Center) {
             Text(
-                text = "画面显示初始化失败（设备可能不支持）",
+                text = L10n.t("画面显示初始化失败（设备可能不支持）"),
                 color = Color.White,
                 style = MaterialTheme.typography.body2,
                 modifier = Modifier.padding(horizontal = 24.dp),

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.masking
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 
 /**
@@ -32,7 +34,7 @@ interface OcrEngine {
  * 这是安全的退化，但接入真实 OCR 前不要把屏蔽功能宣称为可用。
  */
 class UnavailableOcrEngine(
-    private val reason: String = "OCR 引擎未接入",
+    private val reason: String = L10n.t("OCR 引擎未接入"),
 ) : OcrEngine {
     override suspend fun recognize(bitmap: Bitmap): List<OcrTextBlock> {
         throw OcrUnavailableException(reason)
@@ -85,8 +87,8 @@ class UnavailableOcrEngine(
 class MlKitOcrEnginePlaceholder : OcrEngine {
     override suspend fun recognize(bitmap: Bitmap): List<OcrTextBlock> {
         throw OcrUnavailableException(
-            "ML Kit OCR 尚未接入（待引入 com.google.mlkit:text-recognition-chinese 捆绑模型），" +
-                "按 fail-closed 整帧屏蔽",
+            L10n.t("ML Kit OCR 尚未接入（待引入 com.google.mlkit:text-recognition-chinese 捆绑模型），") +
+                L10n.t("按 fail-closed 整帧屏蔽"),
         )
     }
 }

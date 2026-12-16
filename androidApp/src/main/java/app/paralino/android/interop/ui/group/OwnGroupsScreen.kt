@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.group
 
+import app.paralino.android.utils.L10n
+
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -181,7 +183,7 @@ fun OwnGroupsScreen(
                     loadError = result.message
                     if (groups.isNotEmpty()) {
                         showMessage(
-                            "刷新失败，显示的是上次的列表：${result.message}",
+                            L10n.tp(L10n.t("刷新失败，显示的是上次的列表："), (result.message)),
                             isError = true,
                         )
                     }
@@ -237,17 +239,17 @@ fun OwnGroupsScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
+            TextButton(onClick = onBack) { Text(L10n.t("← 返回"), fontSize = 15.sp) }
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "群组",
+                text = L10n.t("群组"),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             )
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "创建群组后把邀请码发给家人，对方输入邀请码即可加入。" +
-                "群组数据只存在自己的服务器上。",
+            text = L10n.t("创建群组后把邀请码发给家人，对方输入邀请码即可加入。") +
+                L10n.t("群组数据只存在自己的服务器上。"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )
@@ -266,10 +268,10 @@ fun OwnGroupsScreen(
         // 好友入口：不用先建群组，搜对方手机号/邮箱添加好友，
         // 对方同意后点好友直接申请共享（仍须对方同意/常设授权）。
         if (onFriendsClick != null) {
-            SectionCard(title = "好友") {
+            SectionCard(title = L10n.t("好友")) {
                 Text(
-                    text = "搜索对方注册手机号/邮箱添加好友，对方同意后" +
-                        "点好友就能直接申请共享，不用先建群组。",
+                    text = L10n.t("搜索对方注册手机号/邮箱添加好友，对方同意后") +
+                        L10n.t("点好友就能直接申请共享，不用先建群组。"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -283,7 +285,7 @@ fun OwnGroupsScreen(
                         contentColor = Color.White,
                     ),
                 ) {
-                    Text("搜索添加好友 / 好友列表", fontSize = 15.sp)
+                    Text(L10n.t("搜索添加好友 / 好友列表"), fontSize = 15.sp)
                 }
             }
             Spacer(Modifier.height(14.dp))
@@ -314,12 +316,12 @@ fun OwnGroupsScreen(
         }
 
         // ---- 创建群组 ----
-        SectionCard(title = "创建群组") {
+        SectionCard(title = L10n.t("创建群组")) {
             OutlinedTextField(
                 value = newGroupName,
                 onValueChange = { newGroupName = it },
-                label = { Text("群组名称") },
-                placeholder = { Text("例如：一家人") },
+                label = { Text(L10n.t("群组名称")) },
+                placeholder = { Text(L10n.t("例如：一家人")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -327,7 +329,7 @@ fun OwnGroupsScreen(
             Button(
                 onClick = {
                     if (newGroupName.isBlank()) {
-                        showMessage("先填群组名称，再点创建", isError = true)
+                        showMessage(L10n.t("先填群组名称，再点创建"), isError = true)
                     } else {
                         scope.launch {
                             busy = true
@@ -336,7 +338,7 @@ fun OwnGroupsScreen(
                                     created = result.data
                                     newGroupName = ""
                                     showMessage(
-                                        "群组「${result.data.group.name}」创建成功",
+                                        L10n.tp(L10n.t("群组「"), (result.data.group.name), L10n.t("」创建成功")),
                                         isError = false,
                                     )
                                     refreshGroups(showLoading = false)
@@ -356,7 +358,7 @@ fun OwnGroupsScreen(
                     contentColor = Color.White,
                 ),
             ) {
-                Text(if (busy) "处理中…" else "创建群组", fontSize = 15.sp)
+                Text(if (busy) L10n.t("处理中…") else L10n.t("创建群组"), fontSize = 15.sp)
             }
             created?.let { createdGroup ->
                 Spacer(Modifier.height(14.dp))
@@ -370,7 +372,7 @@ fun OwnGroupsScreen(
                 ) {
                     Column {
                         Text(
-                            text = "「${createdGroup.group.name}」的邀请码（只显示这一次）",
+                            text = L10n.tp("「", (createdGroup.group.name), L10n.t("」的邀请码（只显示这一次）")),
                             style = MaterialTheme.typography.body2.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -379,9 +381,9 @@ fun OwnGroupsScreen(
                         // 只显示一次的邀请码：长按直接复制，
                         // 与下方按钮同值；未返回时不复制占位文案。
                         CopyableText(
-                            text = createdGroup.inviteCode ?: "邀请码未返回，请重新创建群组",
+                            text = createdGroup.inviteCode ?: L10n.t("邀请码未返回，请重新创建群组"),
                             copyText = createdGroup.inviteCode.orEmpty(),
-                            copyLabel = "邀请码",
+                            copyLabel = L10n.t("邀请码"),
                             style = MaterialTheme.typography.h5.copy(
                                 fontWeight = FontWeight.Bold,
                                 letterSpacing = 3.sp,
@@ -390,8 +392,8 @@ fun OwnGroupsScreen(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "把邀请码发给家人，对方在下方「用邀请码加入」输入即可。" +
-                                "邀请码只显示这一次，先复制保存再离开本页。",
+                            text = L10n.t("把邀请码发给家人，对方在下方「用邀请码加入」输入即可。") +
+                                L10n.t("邀请码只显示这一次，先复制保存再离开本页。"),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                         )
@@ -404,13 +406,13 @@ fun OwnGroupsScreen(
                                         Context.CLIPBOARD_SERVICE,
                                     ) as? ClipboardManager
                                     clipboard?.setPrimaryClip(
-                                        ClipData.newPlainText("群组邀请码", code),
+                                        ClipData.newPlainText(L10n.t("群组邀请码"), code),
                                     )
-                                    showMessage("邀请码已复制：$code", isError = false)
+                                    showMessage(L10n.tp(L10n.t("邀请码已复制："), (code)), isError = false)
                                 },
                                 modifier = Modifier.heightIn(min = 44.dp),
                                 shape = RoundedCornerShape(10.dp),
-                            ) { Text("复制邀请码") }
+                            ) { Text(L10n.t("复制邀请码")) }
                         }
                     }
                 }
@@ -419,12 +421,12 @@ fun OwnGroupsScreen(
         Spacer(Modifier.height(14.dp))
 
         // ---- 邀请码加入 ----
-        SectionCard(title = "用邀请码加入") {
+        SectionCard(title = L10n.t("用邀请码加入")) {
             OutlinedTextField(
                 value = joinCode,
                 onValueChange = { joinCode = it.uppercase() },
-                label = { Text("8 位邀请码") },
-                placeholder = { Text("例如：ABCD2345") },
+                label = { Text(L10n.t("8 位邀请码")) },
+                placeholder = { Text(L10n.t("例如：ABCD2345")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -432,7 +434,7 @@ fun OwnGroupsScreen(
             Button(
                 onClick = {
                     if (joinCode.isBlank()) {
-                        showMessage("先输入家人给你的 8 位邀请码", isError = true)
+                        showMessage(L10n.t("先输入家人给你的 8 位邀请码"), isError = true)
                     } else {
                         scope.launch {
                             busy = true
@@ -440,7 +442,7 @@ fun OwnGroupsScreen(
                                 is GroupResult.Success -> {
                                     joinCode = ""
                                     showMessage(
-                                        "已加入群组「${result.data.name}」",
+                                        L10n.tp(L10n.t("已加入群组「"), (result.data.name), "」"),
                                         isError = false,
                                     )
                                     refreshGroups(showLoading = false)
@@ -460,7 +462,7 @@ fun OwnGroupsScreen(
                     contentColor = Color.White,
                 ),
             ) {
-                Text(if (busy) "处理中…" else "加入群组", fontSize = 15.sp)
+                Text(if (busy) L10n.t("处理中…") else L10n.t("加入群组"), fontSize = 15.sp)
             }
         }
         Spacer(Modifier.height(14.dp))
@@ -471,7 +473,7 @@ fun OwnGroupsScreen(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "已加入群组",
+                text = L10n.t("已加入群组"),
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.SemiBold,
                 ),
@@ -480,7 +482,7 @@ fun OwnGroupsScreen(
             TextButton(
                 onClick = { refreshGroups() },
                 enabled = !loading,
-            ) { Text(if (loading) "刷新中…" else "刷新") }
+            ) { Text(if (loading) L10n.t("刷新中…") else L10n.t("刷新")) }
         }
         Spacer(Modifier.height(8.dp))
 
@@ -495,12 +497,12 @@ fun OwnGroupsScreen(
                     strokeWidth = 2.dp,
                 )
                 Spacer(Modifier.width(12.dp))
-                Text("正在加载群组…", style = MaterialTheme.typography.body2)
+                Text(L10n.t("正在加载群组…"), style = MaterialTheme.typography.body2)
             }
             groups.isEmpty() && loadError != null ->
-                SectionCard(title = "已加入群组加载失败") {
+                SectionCard(title = L10n.t("已加入群组加载失败")) {
                     Text(
-                        text = loadError ?: "加载失败，请重试。",
+                        text = loadError ?: L10n.t("加载失败，请重试。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
@@ -509,12 +511,12 @@ fun OwnGroupsScreen(
                         onClick = { refreshGroups() },
                         modifier = Modifier.heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp),
-                    ) { Text("重新加载") }
+                    ) { Text(L10n.t("重新加载")) }
                 }
-            groups.isEmpty() -> SectionCard(title = "还没有群组") {
+            groups.isEmpty() -> SectionCard(title = L10n.t("还没有群组")) {
                 Text(
-                    text = "在上方创建第一个群组，或输入家人的邀请码加入。" +
-                        "加入后群组会显示在这里。",
+                    text = L10n.t("在上方创建第一个群组，或输入家人的邀请码加入。") +
+                        L10n.t("加入后群组会显示在这里。"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -585,7 +587,7 @@ fun OwnGroupsScreen(
                                     ),
                                 ),
                                 member.displayName,
-                                fallback = "未命名设备",
+                                fallback = L10n.t("未命名设备"),
                             )
                     },
                     onProfileSaved = { message ->
@@ -598,22 +600,22 @@ fun OwnGroupsScreen(
         Spacer(Modifier.height(14.dp))
 
         // ---- 我的设备（旧设备清理，任务 B） ----
-        SectionCard(title = "我的设备") {
+        SectionCard(title = L10n.t("我的设备")) {
             Text(
-                text = "只有当前登录的这一台算登录中；被顶掉、长期不用" +
-                    "或未证明归属的都是历史设备，不计登录，可在这里" +
-                    "清理。移除的设备会被移出所有群组并吊销登录，" +
-                    "群组里的重复成员随之消失。",
+                text = L10n.t("只有当前登录的这一台算登录中；被顶掉、长期不用") +
+                    L10n.t("或未证明归属的都是历史设备，不计登录，可在这里") +
+                    L10n.t("清理。移除的设备会被移出所有群组并吊销登录，") +
+                    L10n.t("群组里的重复成员随之消失。"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
             )
             Spacer(Modifier.height(10.dp))
             when {
                 devicesLoading && accountDevices.isEmpty() ->
-                    Text("正在加载设备…", style = MaterialTheme.typography.body2)
+                    Text(L10n.t("正在加载设备…"), style = MaterialTheme.typography.body2)
                 devicesError != null && accountDevices.isEmpty() -> Column {
                     Text(
-                        text = devicesError ?: "设备列表加载失败",
+                        text = devicesError ?: L10n.t("设备列表加载失败"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
@@ -622,10 +624,10 @@ fun OwnGroupsScreen(
                         onClick = { refreshDevices() },
                         modifier = Modifier.heightIn(min = 44.dp),
                         shape = RoundedCornerShape(10.dp),
-                    ) { Text("重新加载设备") }
+                    ) { Text(L10n.t("重新加载设备")) }
                 }
                 accountDevices.isEmpty() -> Text(
-                    text = "暂无设备记录，刷新群组后重试。",
+                    text = L10n.t("暂无设备记录，刷新群组后重试。"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -638,25 +640,25 @@ fun OwnGroupsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = (device.displayName ?: "未命名设备") +
-                                    if (device.isCurrent) "（本机）" else "",
+                                text = (device.displayName ?: L10n.t("未命名设备")) +
+                                    if (device.isCurrent) L10n.t("（本机）") else "",
                                 style = MaterialTheme.typography.body1,
                             )
                             Text(
                                 text = when {
                                     device.isCurrent ||
                                         device.status == "current" ->
-                                        "本机 · 当前登录设备"
+                                        L10n.t("本机 · 当前登录设备")
                                     device.status == "unproven" || !device.proven ->
-                                        "未证明归属 · 历史残留，可清理"
+                                        L10n.t("未证明归属 · 历史残留，可清理")
                                     device.status == "stale" || device.stale ->
-                                        "长期未使用 · 已失效，可清理 · " +
+                                        L10n.t("长期未使用 · 已失效，可清理 · ") +
                                             lastSeenText(device.lastSeenAtMs)
                                     device.status == "signed_out" ->
-                                        "已被顶掉或未登录 · 历史设备，可清理 · " +
+                                        L10n.t("已被顶掉或未登录 · 历史设备，可清理 · ") +
                                             lastSeenText(device.lastSeenAtMs)
-                                    device.online -> "在线"
-                                    else -> "离线 · " +
+                                    device.online -> L10n.t("在线")
+                                    else -> L10n.t("离线 · ") +
                                         lastSeenText(device.lastSeenAtMs)
                                 },
                                 style = MaterialTheme.typography.body2,
@@ -668,7 +670,7 @@ fun OwnGroupsScreen(
                             TextButton(
                                 onClick = { removeDeviceTarget = device },
                                 enabled = !busy,
-                            ) { Text("移除旧设备") }
+                            ) { Text(L10n.t("移除旧设备")) }
                         }
                     }
                 }
@@ -677,7 +679,7 @@ fun OwnGroupsScreen(
             TextButton(
                 onClick = { refreshDevices() },
                 enabled = !devicesLoading,
-            ) { Text(if (devicesLoading) "刷新中…" else "刷新设备列表") }
+            ) { Text(if (devicesLoading) L10n.t("刷新中…") else L10n.t("刷新设备列表")) }
         }
         Spacer(Modifier.height(24.dp))
     }
@@ -685,13 +687,13 @@ fun OwnGroupsScreen(
     removeDeviceTarget?.let { device ->
         AlertDialog(
             onDismissRequest = { removeDeviceTarget = null },
-            title = { Text("移除旧设备") },
+            title = { Text(L10n.t("移除旧设备")) },
             text = {
                 Text(
-                    "确定移除「${device.displayName ?: "未命名设备"}」吗？" +
-                        "它会被移出所有群组并吊销登录，群组里的重复成员" +
-                        "随之消失。如果那台手机还在用，之后需要重新登录" +
-                        "账号才会恢复。",
+                    L10n.tp(L10n.t("确定移除「"), (device.displayName ?: L10n.t("未命名设备")), L10n.t("」吗？")) +
+                        L10n.t("它会被移出所有群组并吊销登录，群组里的重复成员") +
+                        L10n.t("随之消失。如果那台手机还在用，之后需要重新登录") +
+                        L10n.t("账号才会恢复。"),
                 )
             },
             confirmButton = {
@@ -706,8 +708,8 @@ fun OwnGroupsScreen(
                             ) {
                                 is GroupResult.Success -> {
                                     showMessage(
-                                        "旧设备已移除（移出 ${result.data} 个群组），" +
-                                            "重复成员已清理",
+                                        L10n.tp(L10n.t("旧设备已移除（移出 "), (result.data), L10n.t(" 个群组），")) +
+                                            L10n.t("重复成员已清理"),
                                         isError = false,
                                     )
                                     membersByGroup = emptyMap()
@@ -721,11 +723,11 @@ fun OwnGroupsScreen(
                             busy = false
                         }
                     },
-                ) { Text("确定移除") }
+                ) { Text(L10n.t("确定移除")) }
             },
             dismissButton = {
                 TextButton(onClick = { removeDeviceTarget = null }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -734,15 +736,15 @@ fun OwnGroupsScreen(
     leaveTarget?.let { group ->
         AlertDialog(
             onDismissRequest = { leaveTarget = null },
-            title = { Text("退出群组") },
+            title = { Text(L10n.t("退出群组")) },
             text = {
                 Text(
-                    "确定退出「${group.name}」吗？" +
+                    L10n.tp(L10n.t("确定退出「"), (group.name), L10n.t("」吗？")) +
                         if (group.role == "owner") {
-                            "你是群主，退出后群主会自动转给最早加入的成员；" +
-                                "如果群里只剩你一人，群组会解散。"
+                            L10n.t("你是群主，退出后群主会自动转给最早加入的成员；") +
+                                L10n.t("如果群里只剩你一人，群组会解散。")
                         } else {
-                            "退出后不再能看到这个群组，需要邀请码才能重新加入。"
+                            L10n.t("退出后不再能看到这个群组，需要邀请码才能重新加入。")
                         },
                 )
             },
@@ -759,9 +761,9 @@ fun OwnGroupsScreen(
                                     }
                                     showMessage(
                                         if (result.data) {
-                                            "已退出，群组「${group.name}」已解散"
+                                            L10n.tp(L10n.t("已退出，群组「"), (group.name), L10n.t("」已解散"))
                                         } else {
-                                            "已退出群组「${group.name}」"
+                                            L10n.tp(L10n.t("已退出群组「"), (group.name), "」")
                                         },
                                         isError = false,
                                     )
@@ -773,10 +775,10 @@ fun OwnGroupsScreen(
                             busy = false
                         }
                     },
-                ) { Text("确定退出") }
+                ) { Text(L10n.t("确定退出")) }
             },
             dismissButton = {
-                TextButton(onClick = { leaveTarget = null }) { Text("取消") }
+                TextButton(onClick = { leaveTarget = null }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -837,7 +839,7 @@ private fun GroupCard(
         return ContactDisplay.resolveName(
             contactStore.remark(memberKeys(member)),
             member.displayName,
-            fallback = "未命名设备",
+            fallback = L10n.t("未命名设备"),
         )
     }
     Card(
@@ -862,7 +864,7 @@ private fun GroupCard(
                     contentAlignment = Alignment.Center,
                 ) {
                     Text(
-                        text = group.name.trim().take(1).ifEmpty { "群" },
+                        text = group.name.trim().take(1).ifEmpty { L10n.t("群") },
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                             color = AppColors.accentDark,
@@ -878,19 +880,19 @@ private fun GroupCard(
                         ),
                     )
                     Text(
-                        text = "${group.memberCount} 位成员 · " +
-                            "${if (group.role == "owner") "我是群主" else "成员"}" +
-                            (if (pinned) " · 已置顶" else "") +
-                            " · 点这里看成员",
+                        text = L10n.tp((group.memberCount), L10n.t(" 位成员 · ")) +
+                            (if (group.role == "owner") L10n.t("我是群主") else L10n.t("成员")) +
+                            (if (pinned) L10n.t(" · 已置顶") else "") +
+                            L10n.t(" · 点这里看成员"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
                 }
                 TextButton(onClick = onTogglePin) {
-                    Text(if (pinned) "取消置顶" else "置顶")
+                    Text(if (pinned) L10n.t("取消置顶") else L10n.t("置顶"))
                 }
                 Text(
-                    text = if (expanded) "收起" else "成员",
+                    text = if (expanded) L10n.t("收起") else L10n.t("成员"),
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -907,8 +909,8 @@ private fun GroupCard(
                     GroupChatUnreadBadge(chatUnread)
                     Spacer(Modifier.width(8.dp))
                     Text(
-                        text = "本群新消息 $chatUnread 条，" +
-                            "回地图主页点「群聊」查看",
+                        text = L10n.tp(L10n.t("本群新消息 "), (chatUnread), L10n.t(" 条，")) +
+                            L10n.t("回地图主页点「群聊」查看"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -927,11 +929,11 @@ private fun GroupCard(
                             strokeWidth = 2.dp,
                         )
                         Spacer(Modifier.width(10.dp))
-                        Text("正在加载成员…", style = MaterialTheme.typography.body2)
+                        Text(L10n.t("正在加载成员…"), style = MaterialTheme.typography.body2)
                     }
                     membersError != null && members.isNullOrEmpty() -> Column {
                         Text(
-                            text = "成员列表加载失败：$membersError",
+                            text = L10n.tp(L10n.t("成员列表加载失败："), (membersError)),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                         )
@@ -940,10 +942,10 @@ private fun GroupCard(
                             onClick = onRetryMembers,
                             modifier = Modifier.heightIn(min = 44.dp),
                             shape = RoundedCornerShape(10.dp),
-                        ) { Text("重新加载成员") }
+                        ) { Text(L10n.t("重新加载成员")) }
                     }
                     members.isNullOrEmpty() -> Text(
-                        text = "成员列表暂时为空，点上方「刷新」后重试。",
+                        text = L10n.t("成员列表暂时为空，点上方「刷新」后重试。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
@@ -978,7 +980,7 @@ private fun GroupCard(
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
                                     text = memberDisplayName(member) +
-                                        if (member.isMe) "（我）" else "",
+                                        if (member.isMe) L10n.t("（我）") else "",
                                     style = MaterialTheme.typography.body1,
                                 )
                                 Text(
@@ -990,26 +992,26 @@ private fun GroupCard(
                                             originalName !=
                                             memberDisplayName(member)
                                         ) {
-                                            append("原名 $originalName · ")
+                                            append(L10n.tp(L10n.t("原名 "), (originalName), " · "))
                                         }
                                         append(
                                             if (member.role == "owner") {
-                                                "群主"
+                                                L10n.t("群主")
                                             } else {
-                                                "成员"
+                                                L10n.t("成员")
                                             },
                                         )
                                         if (member.deviceCount > 1) {
                                             append(
-                                                " · 同一账号 ${member.deviceCount} " +
-                                                    "台设备已合并",
+                                                L10n.tp(L10n.t(" · 同一账号 "), (member.deviceCount), " ") +
+                                                    L10n.t("台设备已合并"),
                                             )
                                         }
                                         append(
                                             if (member.online) {
-                                                " · 在线"
+                                                L10n.t(" · 在线")
                                             } else {
-                                                " · 离线（" +
+                                                L10n.t(" · 离线（") +
                                                     lastSeenText(
                                                         member.lastSeenAtMs,
                                                     ) + "）"
@@ -1024,7 +1026,7 @@ private fun GroupCard(
                             if (!member.isMe) {
                                 if (onMemberClick != null) {
                                     Text(
-                                        text = "互通 ›",
+                                        text = L10n.t("互通 ›"),
                                         style = MaterialTheme.typography.body2.copy(
                                             fontWeight = FontWeight.SemiBold,
                                         ),
@@ -1033,10 +1035,10 @@ private fun GroupCard(
                                 }
                                 TextButton(
                                     onClick = { editTarget = member },
-                                ) { Text("备注/头像") }
+                                ) { Text(L10n.t("备注/头像")) }
                                 TextButton(
                                     onClick = { onStandingClick(member) },
-                                ) { Text("长期授权") }
+                                ) { Text(L10n.t("长期授权")) }
                             }
                         }
                     }
@@ -1046,14 +1048,14 @@ private fun GroupCard(
                     onClick = onLeaveClick,
                     modifier = Modifier.heightIn(min = 44.dp),
                     shape = RoundedCornerShape(10.dp),
-                ) { Text("退出这个群组") }
+                ) { Text(L10n.t("退出这个群组")) }
             }
         }
     }
     editTarget?.let { member ->
         ContactProfileEditDialog(
             originalName = member.displayName
-                ?.takeIf { it.isNotBlank() } ?: "未命名设备",
+                ?.takeIf { it.isNotBlank() } ?: L10n.t("未命名设备"),
             keys = memberKeys(member),
             onDismiss = { editTarget = null },
             onSaved = { message ->
@@ -1067,12 +1069,12 @@ private fun GroupCard(
 
 /** 最后活跃时间的人话说法（成员/设备离线诊断用）。 */
 private fun lastSeenText(lastSeenMs: Long?): String {
-    if (lastSeenMs == null || lastSeenMs <= 0) return "最后活跃时间未知"
+    if (lastSeenMs == null || lastSeenMs <= 0) return L10n.t("最后活跃时间未知")
     val diffMs = System.currentTimeMillis() - lastSeenMs
     return when {
-        diffMs < 2 * 60 * 1000 -> "刚刚还活跃过"
-        diffMs < 60 * 60 * 1000 -> "最后活跃约 ${diffMs / 60_000} 分钟前"
-        diffMs < 24 * 60 * 60 * 1000 -> "最后活跃约 ${diffMs / 3_600_000} 小时前"
-        else -> "最后活跃约 ${diffMs / 86_400_000} 天前"
+        diffMs < 2 * 60 * 1000 -> L10n.t("刚刚还活跃过")
+        diffMs < 60 * 60 * 1000 -> L10n.tp(L10n.t("最后活跃约 "), (diffMs / 60_000), L10n.t(" 分钟前"))
+        diffMs < 24 * 60 * 60 * 1000 -> L10n.tp(L10n.t("最后活跃约 "), (diffMs / 3_600_000), L10n.t(" 小时前"))
+        else -> L10n.tp(L10n.t("最后活跃约 "), (diffMs / 86_400_000), L10n.t(" 天前"))
     }
 }

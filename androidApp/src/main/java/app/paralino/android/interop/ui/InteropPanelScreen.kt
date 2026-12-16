@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -83,75 +85,75 @@ enum class InteropFeature(
     val scopeWireName: String,
 ) {
     LOCATION(
-        title = "位置",
-        description = "实时位置与轨迹",
-        consentDetail = "对方同意后，你可以看到对方的实时位置。对方手机上会常驻提示，可随时停止。",
+        title = L10n.t("位置"),
+        description = L10n.t("实时位置与轨迹"),
+        consentDetail = L10n.t("对方同意后，你可以看到对方的实时位置。对方手机上会常驻提示，可随时停止。"),
         scopeWireName = "location.share",
     ),
     ALBUM(
-        title = "相册",
-        description = "查看对方照片",
-        consentDetail = "对方同意后，你只能看到对方授权范围内的照片。对方可随时收回授权。",
+        title = L10n.t("相册"),
+        description = L10n.t("查看对方照片"),
+        consentDetail = L10n.t("对方同意后，你只能看到对方授权范围内的照片。对方可随时收回授权。"),
         scopeWireName = "album.read",
     ),
     SCREEN_LIVE(
-        title = "屏幕",
-        description = "实时查看对方屏幕",
-        consentDetail = "对方同意后还要再点系统弹窗确认，你才能看到对方的实时屏幕。对方可随时停止。",
+        title = L10n.t("屏幕"),
+        description = L10n.t("实时查看对方屏幕"),
+        consentDetail = L10n.t("对方同意后还要再点系统弹窗确认，你才能看到对方的实时屏幕。对方可随时停止。"),
         scopeWireName = "screen.live",
     ),
     SCREEN_CAPTURE(
-        title = "截屏",
-        description = "完整显示 · 敏感内容自动打码",
-        consentDetail = "对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。截屏完整显示，验证码等敏感内容自动打码。",
+        title = L10n.t("截屏"),
+        description = L10n.t("完整显示 · 敏感内容自动打码"),
+        consentDetail = L10n.t("对方同意后还要再点系统弹窗确认，只截取一帧画面，截完立即停止。截屏完整显示，验证码等敏感内容自动打码。"),
         scopeWireName = "screen.capture",
     ),
     CAMERA_FRONT(
-        title = "前置摄像头",
-        description = "实时前置画面",
-        consentDetail = "对方同意后，你可以看到对方前置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
+        title = L10n.t("前置摄像头"),
+        description = L10n.t("实时前置画面"),
+        consentDetail = L10n.t("对方同意后，你可以看到对方前置摄像头的实时画面。对方手机上会常驻提示，可随时停止。"),
         scopeWireName = "camera.front",
     ),
     CAMERA_BACK(
-        title = "后置摄像头",
-        description = "实时后置画面",
-        consentDetail = "对方同意后，你可以看到对方后置摄像头的实时画面。对方手机上会常驻提示，可随时停止。",
+        title = L10n.t("后置摄像头"),
+        description = L10n.t("实时后置画面"),
+        consentDetail = L10n.t("对方同意后，你可以看到对方后置摄像头的实时画面。对方手机上会常驻提示，可随时停止。"),
         scopeWireName = "camera.back",
     ),
     MIC(
-        title = "麦克风",
-        description = "实时声音",
-        consentDetail = "对方同意后，你可以听到对方麦克风的实时声音。对方手机上会常驻提示，可随时停止。",
+        title = L10n.t("麦克风"),
+        description = L10n.t("实时声音"),
+        consentDetail = L10n.t("对方同意后，你可以听到对方麦克风的实时声音。对方手机上会常驻提示，可随时停止。"),
         scopeWireName = "mic.live",
     ),
     APPS_USAGE(
-        title = "应用情况",
-        description = "正在用与常用应用",
-        consentDetail = "对方同意后，你可以看到对方当前正在用的应用和最近使用情况。对方可随时停止。",
+        title = L10n.t("应用情况"),
+        description = L10n.t("正在用与常用应用"),
+        consentDetail = L10n.t("对方同意后，你可以看到对方当前正在用的应用和最近使用情况。对方可随时停止。"),
         scopeWireName = "apps.usage",
     ),
     DEVICE_STATUS(
-        title = "设备状态",
-        description = "型号 · 电量 · Wi-Fi · 存储",
-        consentDetail = "对方同意后，你可以看到对方手机的型号、系统版本、电量与充电、Wi-Fi 与网络、存储与内存等详细信息，每 15 秒更新。其中前台应用只回类别（如视频/社交/游戏），不回应用名和包名。对方可随时停止，也可在共享设置里逐项关闭。",
+        title = L10n.t("设备状态"),
+        description = L10n.t("型号 · 电量 · Wi-Fi · 存储"),
+        consentDetail = L10n.t("对方同意后，你可以看到对方手机的型号、系统版本、电量与充电、Wi-Fi 与网络、存储与内存等详细信息，每 15 秒更新。其中前台应用只回类别（如视频/社交/游戏），不回应用名和包名。对方可随时停止，也可在共享设置里逐项关闭。"),
         scopeWireName = "device.status",
     ),
     CLIPBOARD(
-        title = "剪贴板同步",
-        description = "互发复制的文字",
-        consentDetail = "对方同意后，双方可以互发剪贴板文字。含验证码/卡号等敏感内容会先打码提示、确认后才发，收到后默认打码显示、手动复制。",
+        title = L10n.t("剪贴板同步"),
+        description = L10n.t("互发复制的文字"),
+        consentDetail = L10n.t("对方同意后，双方可以互发剪贴板文字。含验证码/卡号等敏感内容会先打码提示、确认后才发，收到后默认打码显示、手动复制。"),
         scopeWireName = "clipboard.share",
     ),
     FILE_SEND(
-        title = "文件发送",
-        description = "发文件给对方 · ≤10MB",
-        consentDetail = "对方同意接收后，你可以选一个不超过 10MB 的文件发给对方，文件保存在对方应用内。",
+        title = L10n.t("文件发送"),
+        description = L10n.t("发文件给对方 · ≤10MB"),
+        consentDetail = L10n.t("对方同意接收后，你可以选一个不超过 10MB 的文件发给对方，文件保存在对方应用内。"),
         scopeWireName = "file.send",
     ),
     VOICE_MESSAGE(
-        title = "语音消息",
-        description = "录语音发给对方 · ≤60秒",
-        consentDetail = "对方同意接收后，你可以录最长 60 秒语音发给对方，录制需要系统录音权限。",
+        title = L10n.t("语音消息"),
+        description = L10n.t("录语音发给对方 · ≤60秒"),
+        consentDetail = L10n.t("对方同意接收后，你可以录最长 60 秒语音发给对方，录制需要系统录音权限。"),
         scopeWireName = "voice.message",
     );
 
@@ -164,22 +166,22 @@ enum class InteropFeature(
 /** 单个入口的确认状态。拒绝 / 过期是终态，必须明确展示，不许悄悄回到「未授权」。 */
 enum class InteropConsentState(val label: String) {
     /** 还没发起，或已停止。点击卡片发起请求。 */
-    IDLE("未授权"),
+    IDLE(L10n.t("未授权")),
 
     /** 请求已发出，等对方在弹窗中同意或拒绝。 */
-    WAITING("暂未同意，请等待"),
+    WAITING(L10n.t("暂未同意，请等待")),
 
     /** 对方已同意，正在共享 / 查看中。必须同时显示常驻状态条。 */
-    ACTIVE("共享中"),
+    ACTIVE(L10n.t("共享中")),
 
     /** 对方明确拒绝。 */
-    REJECTED("对方已拒绝"),
+    REJECTED(L10n.t("对方已拒绝")),
 
     /** 请求或授权已过期，需要重新发起。 */
-    EXPIRED("已过期"),
+    EXPIRED(L10n.t("已过期")),
 
     /** 未接通（授权/数据没送达等），不是对方拒绝，须分开显示。 */
-    FAILED("未接通"),
+    FAILED(L10n.t("未接通")),
 }
 
 /**
@@ -413,7 +415,7 @@ internal fun InteropErrorBanner(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "重试",
+                    text = L10n.t("重试"),
                     style = MaterialTheme.typography.button.copy(
                         color = Color.White,
                         fontWeight = FontWeight.Bold,
@@ -517,7 +519,7 @@ fun InteropPanelScreen(
                 ) {
                     Icon(
                         painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                        contentDescription = "返回",
+                        contentDescription = L10n.t("返回"),
                         modifier = Modifier.size(22.dp),
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
@@ -539,9 +541,9 @@ fun InteropPanelScreen(
                 )
                 Text(
                     text = if (allAuthorized) {
-                        "已互通授权 · 点图标查看"
+                        L10n.t("已互通授权 · 点图标查看")
                     } else {
-                        memberSubtitle ?: "对方同意一次，全部功能开通"
+                        memberSubtitle ?: L10n.t("对方同意一次，全部功能开通")
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -552,7 +554,7 @@ fun InteropPanelScreen(
             }
             if (onProfileEditClick != null) {
                 TextButton(onClick = onProfileEditClick) {
-                    Text("备注/头像")
+                    Text(L10n.t("备注/头像"))
                 }
             }
         }
@@ -561,16 +563,16 @@ fun InteropPanelScreen(
 
         if (!allAuthorized) {
             Text(
-                text = "选择要查看的内容",
+                text = L10n.t("选择要查看的内容"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "互惠共享：对方点一次「同意」即开通全部功能并允许保存，" +
-                    "同时也有权查看你的全部已授权功能，之后双方不再逐项弹窗；" +
-                    "粉红图标 = 已授权。不想被对方查看某些内容，可在「设置 → " +
-                    "长期授权管理」或共享设置里的「互通开关」逐项关闭" +
-                    "对应功能，关后对方立即不能再看该项。",
+                text = L10n.t("互惠共享：对方点一次「同意」即开通全部功能并允许保存，") +
+                    L10n.t("同时也有权查看你的全部已授权功能，之后双方不再逐项弹窗；") +
+                    L10n.t("粉红图标 = 已授权。不想被对方查看某些内容，可在「设置 → ") +
+                    L10n.t("长期授权管理」或共享设置里的「互通开关」逐项关闭") +
+                    L10n.t("对应功能，关后对方立即不能再看该项。"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -621,8 +623,8 @@ fun InteropPanelScreen(
         if (onStandingClick != null) {
             InteropEntryActionCard(
                 icon = CoreAppIcons.ShieldLock.asPainterResource(),
-                title = "授权设置（逐项开关）",
-                subtitle = standingText ?: "逐项关闭或撤销授权",
+                title = L10n.t("授权设置（逐项开关）"),
+                subtitle = standingText ?: L10n.t("逐项关闭或撤销授权"),
                 onClick = onStandingClick,
             )
             Spacer(Modifier.height(12.dp))
@@ -633,9 +635,9 @@ fun InteropPanelScreen(
         if (onInviteClick != null) {
             InteropEntryActionCard(
                 icon = CoreAppIcons.PersonAdd.asPainterResource(),
-                title = "邀请好友减免（邀请码 ML 开头）",
+                title = L10n.t("邀请好友减免（邀请码 ML 开头）"),
                 subtitle = inviteDiscountText
-                    ?: "邀请好友可减免开通费用，点开查看详情",
+                    ?: L10n.t("邀请好友可减免开通费用，点开查看详情"),
                 onClick = onInviteClick,
             )
             Spacer(Modifier.height(12.dp))
@@ -643,9 +645,9 @@ fun InteropPanelScreen(
         if (onBindDeviceClick != null) {
             InteropEntryActionCard(
                 icon = CoreAppIcons.AddLink.asPainterResource(),
-                title = "绑定对方设备（输入手机号）",
+                title = L10n.t("绑定对方设备（输入手机号）"),
                 subtitle = bindDeviceText
-                    ?: "不用邀请码：输入对方手机号查找 · 对方确认后绑定",
+                    ?: L10n.t("不用邀请码：输入对方手机号查找 · 对方确认后绑定"),
                 onClick = onBindDeviceClick,
             )
             Spacer(Modifier.height(12.dp))
@@ -668,7 +670,7 @@ fun InteropPanelScreen(
                 )
                 Spacer(Modifier.width(12.dp))
                 Text(
-                    text = "没有静默查看：共享中常驻提示，可随时停止或撤销，每次都有记录。",
+                    text = L10n.t("没有静默查看：共享中常驻提示，可随时停止或撤销，每次都有记录。"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                         lineHeight = 20.sp,
@@ -817,7 +819,7 @@ private fun InteropFeatureCard(
         )
         // 使用中必有小字：共享说明优先，其次查看中兜底。
         val activeCaption = status.sharingCaption
-            ?: if (iconState == FeatureIconState.ACTIVE) "使用中" else null
+            ?: if (iconState == FeatureIconState.ACTIVE) L10n.t("使用中") else null
         if (activeCaption != null) {
             Spacer(Modifier.height(4.dp))
             Text(
@@ -863,21 +865,21 @@ private fun previewStatuses(): List<InteropFeatureStatus> = listOf(
     InteropFeatureStatus(InteropFeature.LOCATION, InteropConsentState.ACTIVE, elapsedSeconds = 754, authorized = true),
     InteropFeatureStatus(InteropFeature.ALBUM, InteropConsentState.IDLE, authorized = true),
     InteropFeatureStatus(InteropFeature.SCREEN_LIVE, InteropConsentState.WAITING),
-    InteropFeatureStatus(InteropFeature.SCREEN_CAPTURE, InteropConsentState.REJECTED, detailText = "今天 14:32 对方拒绝"),
+    InteropFeatureStatus(InteropFeature.SCREEN_CAPTURE, InteropConsentState.REJECTED, detailText = L10n.t("今天 14:32 对方拒绝")),
     InteropFeatureStatus(InteropFeature.CAMERA_FRONT, InteropConsentState.IDLE),
-    InteropFeatureStatus(InteropFeature.CAMERA_BACK, InteropConsentState.EXPIRED, detailText = "授权已过期，可重新请求"),
+    InteropFeatureStatus(InteropFeature.CAMERA_BACK, InteropConsentState.EXPIRED, detailText = L10n.t("授权已过期，可重新请求")),
     InteropFeatureStatus(InteropFeature.MIC, InteropConsentState.IDLE),
     InteropFeatureStatus(InteropFeature.APPS_USAGE, InteropConsentState.IDLE),
 )
 
-@Preview(name = "互通面板 · 浅色", showBackground = true, heightDp = 900)
+@Preview(name = L10n.t("互通面板 · 浅色"), showBackground = true, heightDp = 900)
 @Composable
 private fun InteropPanelPreviewLight() {
     AppTheme(useDarkTheme = false) {
         Surface(color = MaterialTheme.colors.background) {
             InteropPanelScreen(
-                memberName = "妈妈",
-                memberSubtitle = "家人组 · 在线",
+                memberName = L10n.t("妈妈"),
+                memberSubtitle = L10n.t("家人组 · 在线"),
                 statuses = previewStatuses(),
                 onFeatureClick = {},
                 onStopFeature = {},
@@ -888,7 +890,7 @@ private fun InteropPanelPreviewLight() {
 }
 
 @Preview(
-    name = "互通面板 · 深色",
+    name = L10n.t("互通面板 · 深色"),
     showBackground = true,
     heightDp = 900,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -898,8 +900,8 @@ private fun InteropPanelPreviewDark() {
     AppTheme(useDarkTheme = true) {
         Surface(color = MaterialTheme.colors.background) {
             InteropPanelScreen(
-                memberName = "妈妈",
-                memberSubtitle = "家人组 · 在线",
+                memberName = L10n.t("妈妈"),
+                memberSubtitle = L10n.t("家人组 · 在线"),
                 statuses = previewStatuses(),
                 onFeatureClick = {},
                 onStopFeature = {},
@@ -909,14 +911,14 @@ private fun InteropPanelPreviewDark() {
     }
 }
 
-@Preview(name = "互通面板 · 付费未购", showBackground = true, heightDp = 900)
+@Preview(name = L10n.t("互通面板 · 付费未购"), showBackground = true, heightDp = 900)
 @Composable
 private fun InteropPanelPreviewLocked() {
     AppTheme(useDarkTheme = false) {
         Surface(color = MaterialTheme.colors.background) {
             InteropPanelScreen(
-                memberName = "妈妈",
-                memberSubtitle = "家人组 · 在线",
+                memberName = L10n.t("妈妈"),
+                memberSubtitle = L10n.t("家人组 · 在线"),
                 statuses = previewStatuses(),
                 onFeatureClick = {},
                 onStopFeature = {},
@@ -926,7 +928,7 @@ private fun InteropPanelPreviewLocked() {
                 onPaywallClick = {},
                 onInviteClick = {},
                 onBindDeviceClick = {},
-                inviteDiscountText = "已邀请 5 人 · 已减 ¥10 · 应付 ¥40",
+                inviteDiscountText = L10n.t("已邀请 5 人 · 已减 ¥10 · 应付 ¥40"),
             )
         }
     }

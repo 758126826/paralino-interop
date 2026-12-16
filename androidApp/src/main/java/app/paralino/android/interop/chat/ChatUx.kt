@@ -1,5 +1,7 @@
 package app.paralino.android.interop.chat
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 
 /**
@@ -100,13 +102,13 @@ object ReadReceiptText {
 
     /** 气泡下方一行小字；返回 null 表示不显示回执部分。 */
     fun summary(recipientCount: Int?, readCount: Int?): String? = when {
-        recipientCount == null -> "已发送"
-        recipientCount <= 0 -> "已存入信箱，群里只有你，没人能收到"
+        recipientCount == null -> L10n.t("已发送")
+        recipientCount <= 0 -> L10n.t("已存入信箱，群里只有你，没人能收到")
         (readCount ?: 0) >= recipientCount ->
-            "全部已读（$recipientCount 人）"
+            L10n.tp(L10n.t("全部已读（"), (recipientCount), L10n.t(" 人）"))
         (readCount ?: 0) <= 0 ->
-            "已发送 · 还没人看（共 $recipientCount 人）"
-        else -> "已发送 · $readCount/$recipientCount 人已读"
+            L10n.tp(L10n.t("已发送 · 还没人看（共 "), (recipientCount), L10n.t(" 人）"))
+        else -> L10n.tp(L10n.t("已发送 · "), (readCount), "/", (recipientCount), L10n.t(" 人已读"))
     }
 
     /**
@@ -118,11 +120,11 @@ object ReadReceiptText {
         readCount: Int?,
         readByNames: List<String>,
     ): String {
-        val head = summary(recipientCount, readCount) ?: "已发送"
+        val head = summary(recipientCount, readCount) ?: L10n.t("已发送")
         val names = readByNames.filter { it.isNotBlank() }.distinct()
         return when {
             names.isEmpty() -> head
-            else -> head + "\n已读：" + names.joinToString("、")
+            else -> head + L10n.t("\n已读：") + names.joinToString("、")
         }
     }
 }
@@ -131,12 +133,12 @@ object ReadReceiptText {
 object QuickReplies {
 
     val DEFAULTS: List<String> = listOf(
-        "好的，知道了",
-        "我到家了",
-        "路上注意安全",
-        "等我一下，马上回",
-        "收到，谢谢",
-        "今天有点忙，晚点聊",
+        L10n.t("好的，知道了"),
+        L10n.t("我到家了"),
+        L10n.t("路上注意安全"),
+        L10n.t("等我一下，马上回"),
+        L10n.t("收到，谢谢"),
+        L10n.t("今天有点忙，晚点聊"),
     )
 
     const val MAX_PHRASES = 16

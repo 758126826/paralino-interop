@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.account
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.account.AccountClient
 import app.paralino.android.interop.account.AccountIdentifierType
 import app.paralino.android.interop.account.AccountSession
@@ -39,8 +41,8 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
 
 /** 登录 / 注册模式。 */
 enum class AccountAuthMode(val label: String) {
-    LOGIN("登录"),
-    REGISTER("注册"),
+    LOGIN(L10n.t("登录")),
+    REGISTER(L10n.t("注册")),
 }
 
 /** 提交状态。Success 后上层负责跳转 / 关页，本页只展示结果提示。 */

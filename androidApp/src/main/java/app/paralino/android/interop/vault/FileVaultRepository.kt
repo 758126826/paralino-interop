@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.audit.AuditLog
 import app.paralino.android.interop.model.AuditAction
@@ -88,13 +90,13 @@ class FileVaultRepository(
                     )
                 }
                 throw IllegalStateException(
-                    "对方暂未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
+                    L10n.tp(L10n.t("对方暂未同意保存（saveAllowed=false），禁止保存条目 "), (item.id)),
                 )
             }
             validateNewItem(item)
             mutex.withLock {
                 val items = loadIndexLocked()
-                check(items.none { it.id == item.id }) { "条目 id 已存在：${item.id}" }
+                check(items.none { it.id == item.id }) { L10n.tp(L10n.t("条目 id 已存在："), (item.id)) }
 
                 val stored = if (plainBytes != null) {
                     val relativePath = typeFilePath(item.type, "${item.id}.bin")
@@ -142,10 +144,10 @@ class FileVaultRepository(
     ): VaultItem {
         if (fullImageCipher == null) return save(item, plainBytes)
         require(item.type == VaultItemType.SCREENSHOT) {
-            "完整图密文只适用于截屏条目"
+            L10n.t("完整图密文只适用于截屏条目")
         }
         require(!screenshotId.isNullOrBlank()) {
-            "保存完整图密文必须带 screenshotId（密钥托管的键）"
+            L10n.t("保存完整图密文必须带 screenshotId（密钥托管的键）")
         }
         // 门禁与 save 一致：未同意保存，半屏与密文都不落盘。
         if (!item.saveAllowed) {
@@ -156,14 +158,14 @@ class FileVaultRepository(
                 )
             }
             throw IllegalStateException(
-                "对方暂未同意保存（saveAllowed=false），禁止保存条目 ${item.id}",
+                L10n.tp(L10n.t("对方暂未同意保存（saveAllowed=false），禁止保存条目 "), (item.id)),
             )
         }
         validateNewItem(item)
         return withContext(Dispatchers.IO) {
             mutex.withLock {
                 val items = loadIndexLocked()
-                check(items.none { it.id == item.id }) { "条目 id 已存在：${item.id}" }
+                check(items.none { it.id == item.id }) { L10n.tp(L10n.t("条目 id 已存在："), (item.id)) }
                 val relativePath = typeFilePath(item.type, "${item.id}.bin")
                 writeEncryptedLocked(relativePath, plainBytes)
                 // 完整图密文存保险库加密区：托管密文外再套本机 VaultCrypto，
@@ -203,9 +205,9 @@ class FileVaultRepository(
                 val relativePath = item.fullImageCipherRelativePath
                     ?: return@withLock null
                 val file = resolveInsideVault(relativePath)
-                    ?: throw IllegalStateException("条目路径越界，拒绝读取：$id")
+                    ?: throw IllegalStateException(L10n.tp(L10n.t("条目路径越界，拒绝读取："), (id)))
                 if (!file.isFile) {
-                    throw IllegalStateException("完整图密文文件丢失：$id")
+                    throw IllegalStateException(L10n.tp(L10n.t("完整图密文文件丢失："), (id)))
                 }
                 crypto.decrypt(file.readBytes())
             }
@@ -315,13 +317,13 @@ class FileVaultRepository(
                 val relativePath = item.relativePath
                     ?: return@withLock null // 纯元数据条目，内容在 detailJson。
                 val file = resolveInsideVault(relativePath)
-                    ?: throw IllegalStateException("条目路径越界，拒绝读取：$id")
+                    ?: throw IllegalStateException(L10n.tp(L10n.t("条目路径越界，拒绝读取："), (id)))
                 if (!file.isFile) {
-                    throw IllegalStateException("条目文件丢失：$id")
+                    throw IllegalStateException(L10n.tp(L10n.t("条目文件丢失："), (id)))
                 }
                 val plain = crypto.decrypt(file.readBytes())
                 if (item.sha256.isNotEmpty() && sha256Hex(plain) != item.sha256) {
-                    throw IllegalStateException("条目完整性校验失败（sha256 不一致）：$id")
+                    throw IllegalStateException(L10n.tp(L10n.t("条目完整性校验失败（sha256 不一致）："), (id)))
                 }
                 auditLog.appendVaultAudit(AuditAction.VAULT_VIEWED, item, "vault.view")
                 plain
@@ -415,13 +417,13 @@ class FileVaultRepository(
     }
 
     private fun validateNewItem(item: VaultItem) {
-        require(item.id.isNotBlank()) { "id 不能为空" }
+        require(item.id.isNotBlank()) { L10n.t("id 不能为空") }
         require(ID_PATTERN.matches(item.id)) {
-            "id 只允许字母/数字/./-/_，且不得为 . 或 ..：${item.id}"
+            L10n.tp(L10n.t("id 只允许字母/数字/./-/_，且不得为 . 或 ..："), (item.id))
         }
-        require(item.peerDeviceId.isNotBlank()) { "peerDeviceId 不能为空" }
+        require(item.peerDeviceId.isNotBlank()) { L10n.t("peerDeviceId 不能为空") }
         require(item.grantNonce.isNotBlank()) {
-            "grantNonce 不能为空：保存必须绑定对方同意的那次授权票据"
+            L10n.t("grantNonce 不能为空：保存必须绑定对方同意的那次授权票据")
         }
     }
 
@@ -437,7 +439,7 @@ class FileVaultRepository(
                 } catch (e: Exception) {
                     // 不静默清空：保留损坏索引供人工恢复，向上报错。
                     throw IllegalStateException(
-                        "vault 索引损坏，已保留原文件待人工恢复：${indexFile.name}", e,
+                        L10n.tp(L10n.t("vault 索引损坏，已保留原文件待人工恢复："), (indexFile.name)), e,
                     )
                 }
             }
@@ -461,13 +463,13 @@ class FileVaultRepository(
         if (!tmpFile.renameTo(indexFile)) {
             // 极少数文件系统 rename 覆盖失败时兜底：删旧再改名。
             indexFile.delete()
-            check(tmpFile.renameTo(indexFile)) { "vault 索引写入失败" }
+            check(tmpFile.renameTo(indexFile)) { L10n.t("vault 索引写入失败") }
         }
     }
 
     private fun writeEncryptedLocked(relativePath: String, plainBytes: ByteArray) {
         val file = resolveInsideVault(relativePath)
-            ?: throw IllegalStateException("非法 vault 相对路径：$relativePath")
+            ?: throw IllegalStateException(L10n.tp(L10n.t("非法 vault 相对路径："), (relativePath)))
         file.parentFile?.mkdirs()
         val tmpFile = File(file.parentFile, file.name + ".tmp")
         FileOutputStream(tmpFile).use { out ->
@@ -477,7 +479,7 @@ class FileVaultRepository(
         }
         if (!tmpFile.renameTo(file)) {
             file.delete()
-            check(tmpFile.renameTo(file)) { "vault 文件写入失败：$relativePath" }
+            check(tmpFile.renameTo(file)) { L10n.tp(L10n.t("vault 文件写入失败："), (relativePath)) }
         }
     }
 

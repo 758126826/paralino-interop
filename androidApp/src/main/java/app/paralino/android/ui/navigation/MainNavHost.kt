@@ -1,5 +1,7 @@
 package app.paralino.android.ui.navigation
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.ContentTransform
 import androidx.compose.animation.togetherWith
@@ -754,16 +756,16 @@ fun BillingDisabledScreen(onBack: () -> Unit) {
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "该功能暂未开放",
+            text = L10n.t("该功能暂未开放"),
             style = MaterialTheme.typography.h6,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "原订阅入口暂未开放；完整功能开通在互通面板下方小卡。",
+            text = L10n.t("原订阅入口暂未开放；完整功能开通在互通面板下方小卡。"),
             style = MaterialTheme.typography.body2,
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onBack) { Text("返回") }
+        Button(onClick = onBack) { Text(L10n.t("返回")) }
     }
 }
 
@@ -784,18 +786,18 @@ fun GuestRegisterPromptScreen(
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Text(
-            text = "注册后就能使用",
+            text = L10n.t("注册后就能使用"),
             style = MaterialTheme.typography.h6,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "群组和互通需要先注册或登录，地图可以继续浏览。",
+            text = L10n.t("群组和互通需要先注册或登录，地图可以继续浏览。"),
             style = MaterialTheme.typography.body2,
         )
         Spacer(Modifier.height(24.dp))
-        Button(onClick = onRegisterLogin) { Text("去注册 / 登录") }
+        Button(onClick = onRegisterLogin) { Text(L10n.t("去注册 / 登录")) }
         Spacer(Modifier.height(8.dp))
-        TextButton(onClick = onBack) { Text("先看看地图") }
+        TextButton(onClick = onBack) { Text(L10n.t("先看看地图")) }
     }
 }
 

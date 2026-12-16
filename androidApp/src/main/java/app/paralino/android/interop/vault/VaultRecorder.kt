@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import app.paralino.android.interop.masking.MaskSource
 import app.paralino.android.interop.masking.MaskingGate
@@ -125,7 +127,7 @@ abstract class PlaceholderSessionRecorder(
 
     override fun start(output: File) {
         throw UnsupportedOperationException(
-            "$kindLabelZh 录制编码尚未接入（待 WebRTC/MediaCodec），不能开始录制",
+            L10n.tp((kindLabelZh), L10n.t(" 录制编码尚未接入（待 WebRTC/MediaCodec），不能开始录制")),
         )
     }
 
@@ -133,13 +135,13 @@ abstract class PlaceholderSessionRecorder(
 }
 
 /** 屏幕录制占位实现，见 [PlaceholderSessionRecorder]。 */
-class PlaceholderScreenRecorder : PlaceholderSessionRecorder("屏幕"), ScreenRecorder
+class PlaceholderScreenRecorder : PlaceholderSessionRecorder(L10n.t("屏幕")), ScreenRecorder
 
 /** 摄像头录制占位实现，见 [PlaceholderSessionRecorder]。 */
-class PlaceholderCameraRecorder : PlaceholderSessionRecorder("摄像头"), CameraRecorder
+class PlaceholderCameraRecorder : PlaceholderSessionRecorder(L10n.t("摄像头")), CameraRecorder
 
 /** 录音占位实现，见 [PlaceholderSessionRecorder]。 */
-class PlaceholderAudioRecorder : PlaceholderSessionRecorder("音频"), AudioRecorder
+class PlaceholderAudioRecorder : PlaceholderSessionRecorder(L10n.t("音频")), AudioRecorder
 
 /**
  * 录制状态（UI 状态条/录制指示用）。

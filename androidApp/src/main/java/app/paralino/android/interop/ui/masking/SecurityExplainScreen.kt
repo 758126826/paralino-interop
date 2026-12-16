@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.masking
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -78,7 +80,7 @@ fun SecurityExplainScreen(
                 ) {
                     Icon(
                         painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                        contentDescription = "返回",
+                        contentDescription = L10n.t("返回"),
                         modifier = Modifier.size(22.dp),
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
@@ -87,13 +89,13 @@ fun SecurityExplainScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "安全说明",
+                    text = L10n.t("安全说明"),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = "共享时，你的验证码和密码是怎么被保护的",
+                    text = L10n.t("共享时，你的验证码和密码是怎么被保护的"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -122,12 +124,12 @@ fun SecurityExplainScreen(
             )
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "一句话：第一次使用、首次申请时弹窗授权，点「同意」一次" +
-                    "开通全部 12 项功能和保存；之后对方申请直接进入功能、" +
-                    "不再逐项弹应用同意窗。逐项关闭或撤销后，该项需重新授权；" +
-                    "截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。" +
-                    "验证码等敏感内容在离开你的手机之前就被打码；你随时可以" +
-                    "一键停止、随时逐项关闭或撤销授权。",
+                text = L10n.t("一句话：第一次使用、首次申请时弹窗授权，点「同意」一次") +
+                    L10n.t("开通全部 12 项功能和保存；之后对方申请直接进入功能、") +
+                    L10n.t("不再逐项弹应用同意窗。逐项关闭或撤销后，该项需重新授权；") +
+                    L10n.t("截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。") +
+                    L10n.t("验证码等敏感内容在离开你的手机之前就被打码；你随时可以") +
+                    L10n.t("一键停止、随时逐项关闭或撤销授权。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = interopAccentContent(),
@@ -140,77 +142,77 @@ fun SecurityExplainScreen(
 
         SecuritySectionCard(
             icon = CoreAppIcons.NotificationsActive.asPainterResource(),
-            title = "一、授权怎么弹？截屏/实时屏幕为什么每次弹系统窗？",
+            title = L10n.t("一、授权怎么弹？截屏/实时屏幕为什么每次弹系统窗？"),
             bullets = listOf(
-                "应用同意窗只在第一次使用、首次申请时弹：点「同意」一次开通" +
-                    "全部 12 项功能和保存；之后对方申请直接进入功能，不再逐项" +
-                    "弹应用同意窗。逐项关闭或撤销后，该项需重新授权。通话不" +
-                    "自动接听，每次都要亲手接听。",
-                "截屏/实时屏幕例外：这是安卓系统自带的保护，防止恶意软件在" +
-                    "你不知道的时候偷看你的屏幕。",
-                "每次截屏或开始实时屏幕，系统都会弹窗让你确认，点「允许」" +
-                    "才开始；这次的允许只管这一次，下次还要重新点。",
-                "这个弹窗是系统弹的，任何软件都伪造不了、也绕不过去——" +
-                    "包括本软件自己。所以它才是保护验证码的第一道门：你不点" +
-                    "「允许」，截屏/实时屏幕就不会开始。",
-                "如果哪天你没在共享，却突然弹出这个窗，千万别点允许，点取消并检查手机。",
+                L10n.t("应用同意窗只在第一次使用、首次申请时弹：点「同意」一次开通") +
+                    L10n.t("全部 12 项功能和保存；之后对方申请直接进入功能，不再逐项") +
+                    L10n.t("弹应用同意窗。逐项关闭或撤销后，该项需重新授权。通话不") +
+                    L10n.t("自动接听，每次都要亲手接听。"),
+                L10n.t("截屏/实时屏幕例外：这是安卓系统自带的保护，防止恶意软件在") +
+                    L10n.t("你不知道的时候偷看你的屏幕。"),
+                L10n.t("每次截屏或开始实时屏幕，系统都会弹窗让你确认，点「允许」") +
+                    L10n.t("才开始；这次的允许只管这一次，下次还要重新点。"),
+                L10n.t("这个弹窗是系统弹的，任何软件都伪造不了、也绕不过去——") +
+                    L10n.t("包括本软件自己。所以它才是保护验证码的第一道门：你不点") +
+                    L10n.t("「允许」，截屏/实时屏幕就不会开始。"),
+                L10n.t("如果哪天你没在共享，却突然弹出这个窗，千万别点允许，点取消并检查手机。"),
             ),
         )
         Spacer(Modifier.height(14.dp))
 
         SecuritySectionCard(
             icon = CoreAppIcons.VisibilityOff.asPainterResource(),
-            title = "二、验证码是怎么被屏蔽的？",
+            title = L10n.t("二、验证码是怎么被屏蔽的？"),
             bullets = listOf(
-                "源头打码：画面在你的手机里先打码，再发出去。验证码的原文" +
-                    "不传输、也不保存，对方收到的从一开始就是打码版。",
-                "敏感应用整屏屏蔽：你打开银行、支付、密码管理这类应用时，" +
-                    "对方整屏只看到「敏感内容已屏蔽」的占位图。",
-                "普通画面局部打码：短信、通知里出现验证码、银行卡号、" +
-                    "身份证号、手机号码、存款/余额金额时，只把那一小块" +
-                    "打码，其余画面照常。相册照片保存进保存库前同样先打码。",
-                "摄像头不打码：摄像头拍的是真实世界，拍到纸面证件、" +
-                    "银行卡或另一块屏幕时不会自动打码。开摄像头前请把" +
-                    "敏感物品移出镜头，共享中随时可一键停止。",
-                "认不准就整屏打码：自动识别不是百分之百准确。拿不准这块" +
-                    "内容安不安全时，宁可整屏挡住，也不冒险漏放。",
-                "你这边会有小字提示「敏感内容已屏蔽」，让你知道屏蔽正在生效。",
+                L10n.t("源头打码：画面在你的手机里先打码，再发出去。验证码的原文") +
+                    L10n.t("不传输、也不保存，对方收到的从一开始就是打码版。"),
+                L10n.t("敏感应用整屏屏蔽：你打开银行、支付、密码管理这类应用时，") +
+                    L10n.t("对方整屏只看到「敏感内容已屏蔽」的占位图。"),
+                L10n.t("普通画面局部打码：短信、通知里出现验证码、银行卡号、") +
+                    L10n.t("身份证号、手机号码、存款/余额金额时，只把那一小块") +
+                    L10n.t("打码，其余画面照常。相册照片保存进保存库前同样先打码。"),
+                L10n.t("摄像头不打码：摄像头拍的是真实世界，拍到纸面证件、") +
+                    L10n.t("银行卡或另一块屏幕时不会自动打码。开摄像头前请把") +
+                    L10n.t("敏感物品移出镜头，共享中随时可一键停止。"),
+                L10n.t("认不准就整屏打码：自动识别不是百分之百准确。拿不准这块") +
+                    L10n.t("内容安不安全时，宁可整屏挡住，也不冒险漏放。"),
+                L10n.t("你这边会有小字提示「敏感内容已屏蔽」，让你知道屏蔽正在生效。"),
             ),
         )
         Spacer(Modifier.height(14.dp))
 
         SecuritySectionCard(
             icon = CoreAppIcons.Lock.asPainterResource(),
-            title = "三、谁能看到什么？",
+            title = L10n.t("三、谁能看到什么？"),
             bullets = listOf(
-                "对方：只能看到打码后的画面。首次点「同意」即一次开通全部" +
-                    "12 项功能并包含保存，不再另弹保存同意窗；你逐项关闭保存" +
-                    "或撤销后，保存需重新授权。保存的也是打码后的内容。",
-                "服务器：只负责转发加密后的数据，看不到画面内容，" +
-                    "也解不开。就像快递员只送密封的箱子，不知道里面是什么。",
-                "保存库：保存在对方手机里的内容是加密存放的，" +
-                    "打开前还要过应用锁（指纹 / 面容 / 密码）。",
-                "记录：每次请求、同意、拒绝、停止、保存都会留下记录，" +
-                    "事后能查是谁在什么时候看的。",
+                L10n.t("对方：只能看到打码后的画面。首次点「同意」即一次开通全部") +
+                    L10n.t("12 项功能并包含保存，不再另弹保存同意窗；你逐项关闭保存") +
+                    L10n.t("或撤销后，保存需重新授权。保存的也是打码后的内容。"),
+                L10n.t("服务器：只负责转发加密后的数据，看不到画面内容，") +
+                    L10n.t("也解不开。就像快递员只送密封的箱子，不知道里面是什么。"),
+                L10n.t("保存库：保存在对方手机里的内容是加密存放的，") +
+                    L10n.t("打开前还要过应用锁（指纹 / 面容 / 密码）。"),
+                L10n.t("记录：每次请求、同意、拒绝、停止、保存都会留下记录，") +
+                    L10n.t("事后能查是谁在什么时候看的。"),
             ),
         )
         Spacer(Modifier.height(14.dp))
 
         SecuritySectionCard(
             icon = CoreAppIcons.Block.asPainterResource(),
-            title = "四、怎么撤销授权？",
+            title = L10n.t("四、怎么撤销授权？"),
             bullets = listOf(
-                "共享中一键停止：共享期间两边都有常驻提示条，点红色「停止」" +
-                    "立刻结束，不用等对方同意。",
-                "逐项关闭/撤销随时可做：在共享设置或常设授权管理页逐项关闭、" +
-                    "或一键撤销全部授权，立即生效；被关闭/撤销的项之后需重新" +
-                    "授权，不会自动恢复。",
-                "点拒绝才算拒绝：首次申请或需重新授权时收到弹窗，亲手点" +
-                    "拒绝，对方什么都" +
-                    "看不到；不理会到过期只是请求过期（暂未同意），" +
-                    "同样不会偷偷开始。",
-                "关闭屏蔽要主人二次确认：屏蔽只能由手机主人在设置里调整，" +
-                    "关闭时还会弹窗提醒并留下记录，对方改不了你的屏蔽设置。",
+                L10n.t("共享中一键停止：共享期间两边都有常驻提示条，点红色「停止」") +
+                    L10n.t("立刻结束，不用等对方同意。"),
+                L10n.t("逐项关闭/撤销随时可做：在共享设置或常设授权管理页逐项关闭、") +
+                    L10n.t("或一键撤销全部授权，立即生效；被关闭/撤销的项之后需重新") +
+                    L10n.t("授权，不会自动恢复。"),
+                L10n.t("点拒绝才算拒绝：首次申请或需重新授权时收到弹窗，亲手点") +
+                    L10n.t("拒绝，对方什么都") +
+                    L10n.t("看不到；不理会到过期只是请求过期（暂未同意），") +
+                    L10n.t("同样不会偷偷开始。"),
+                L10n.t("关闭屏蔽要主人二次确认：屏蔽只能由手机主人在设置里调整，") +
+                    L10n.t("关闭时还会弹窗提醒并留下记录，对方改不了你的屏蔽设置。"),
             ),
         )
         Spacer(Modifier.height(16.dp))
@@ -231,11 +233,11 @@ fun SecurityExplainScreen(
             )
             Spacer(Modifier.width(9.dp))
             Text(
-                text = "实话实说：以上保护的前提是手机本身干净。如果手机已经" +
-                    "被植入木马、或被 root（拿到最高权限），对方能在系统层面" +
-                    "偷看一切，任何软件都防不住——这时要先清理手机、改密码，" +
-                    "而不是指望某个应用。平时不乱装来路不明的应用、不点陌生" +
-                    "链接，就是最好的保护。",
+                text = L10n.t("实话实说：以上保护的前提是手机本身干净。如果手机已经") +
+                    L10n.t("被植入木马、或被 root（拿到最高权限），对方能在系统层面") +
+                    L10n.t("偷看一切，任何软件都防不住——这时要先清理手机、改密码，") +
+                    L10n.t("而不是指望某个应用。平时不乱装来路不明的应用、不点陌生") +
+                    L10n.t("链接，就是最好的保护。"),
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 13.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -310,7 +312,7 @@ private fun SecuritySectionCard(
     }
 }
 
-@Preview(name = "安全说明 · 浅色", showBackground = true, heightDp = 1200)
+@Preview(name = L10n.t("安全说明 · 浅色"), showBackground = true, heightDp = 1200)
 @Composable
 private fun SecurityExplainPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -321,7 +323,7 @@ private fun SecurityExplainPreviewLight() {
 }
 
 @Preview(
-    name = "安全说明 · 深色",
+    name = L10n.t("安全说明 · 深色"),
     showBackground = true,
     heightDp = 1200,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

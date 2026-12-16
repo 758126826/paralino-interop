@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.applock
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -162,8 +164,8 @@ fun UnlockScreen(
             when {
                 lockedOut -> {
                     AppLockBanner(
-                        text = "尝试次数过多，请在 ${formatLockoutCountdown(displayRemaining)} 后再试。" +
-                            "等待期间所有解锁方式都不可用。",
+                        text = L10n.tp(L10n.t("尝试次数过多，请在 "), (formatLockoutCountdown(displayRemaining)), L10n.t(" 后再试。")) +
+                            L10n.t("等待期间所有解锁方式都不可用。"),
                         kind = AppLockBannerKind.WARNING,
                     )
                     Spacer(Modifier.height(16.dp))
@@ -180,7 +182,7 @@ fun UnlockScreen(
             if (usable.isEmpty()) {
                 // 兜底：总开关开着却没有可用方式（接入层应避免此状态，UI 如实说明不假装能解锁）
                 AppLockBanner(
-                    text = "还没有可用的解锁方式。请到设置里先设置密码或手势图案。",
+                    text = L10n.t("还没有可用的解锁方式。请到设置里先设置密码或手势图案。"),
                     kind = AppLockBannerKind.WARNING,
                 )
             } else {
@@ -198,7 +200,7 @@ fun UnlockScreen(
                             modifier = Modifier.weight(1f),
                         )
                         AppLockChip(
-                            label = "手势图案",
+                            label = L10n.t("手势图案"),
                             selected = selectedTab == UnlockMethod.PATTERN,
                             onClick = { selectedTab = UnlockMethod.PATTERN },
                             enabled = inputEnabled,
@@ -231,7 +233,7 @@ fun UnlockScreen(
                         )
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            text = "画出你设置的手势图案",
+                            text = L10n.t("画出你设置的手势图案"),
                             style = MaterialTheme.typography.body2.copy(
                                 fontSize = 13.sp,
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -247,7 +249,7 @@ fun UnlockScreen(
                     Spacer(Modifier.height(22.dp))
                     if (hasBiometric) {
                         InteropSecondaryButton(
-                            text = "用人脸 / 指纹解锁",
+                            text = L10n.t("用人脸 / 指纹解锁"),
                             onClick = callbacks::onBiometricClick,
                             enabled = inputEnabled,
                             modifier = Modifier.fillMaxWidth(),
@@ -285,7 +287,7 @@ fun UnlockScreen(
                         )
                         Spacer(Modifier.width(9.dp))
                         Text(
-                            text = "正在验证…",
+                            text = L10n.t("正在验证…"),
                             style = MaterialTheme.typography.body2.copy(
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                             ),
@@ -324,13 +326,13 @@ private fun UnlockPasswordInput(
             modifier = Modifier.fillMaxWidth(),
             enabled = enabled,
             singleLine = true,
-            label = { Text("输入${kind.label}") },
+            label = { Text(L10n.tp(L10n.t("输入"), (kind.label))) },
             placeholder = {
                 Text(
                     if (kind == PasswordKind.PIN) {
-                        "${kind.minLength}–${kind.maxLength} 位数字"
+                        L10n.tp((kind.minLength), "–", (kind.maxLength), L10n.t(" 位数字"))
                     } else {
-                        "至少 ${kind.minLength} 位"
+                        L10n.tp(L10n.t("至少 "), (kind.minLength), L10n.t(" 位"))
                     },
                 )
             },
@@ -358,7 +360,7 @@ private fun UnlockPasswordInput(
                         } else {
                             CoreAppIcons.Visibility.asPainterResource()
                         },
-                        contentDescription = if (visible) "隐藏输入" else "显示输入",
+                        contentDescription = if (visible) L10n.t("隐藏输入") else L10n.t("显示输入"),
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                     )
                 }
@@ -373,7 +375,7 @@ private fun UnlockPasswordInput(
         )
         Spacer(Modifier.height(16.dp))
         InteropPrimaryButton(
-            text = if (isVerifying) "正在验证…" else "解锁",
+            text = if (isVerifying) L10n.t("正在验证…") else L10n.t("解锁"),
             onClick = onSubmit,
             enabled = canSubmit,
             icon = CoreAppIcons.LockOpen.asPainterResource(),
@@ -388,7 +390,7 @@ private val previewUnlockCallbacks = object : AppLockUnlockCallbacks {
     override fun onBiometricClick() = Unit
 }
 
-@Preview(name = "解锁页 · 浅色（密码+生物识别）", showBackground = true, heightDp = 820)
+@Preview(name = L10n.t("解锁页 · 浅色（密码+生物识别）"), showBackground = true, heightDp = 820)
 @Composable
 private fun UnlockPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -405,7 +407,7 @@ private fun UnlockPreviewLight() {
                     passwordKind = PasswordKind.PIN,
                 ),
                 unlockState = AppLockUnlockUiState(
-                    errorMessage = "PIN 不正确，还可以再试 2 次。",
+                    errorMessage = L10n.t("PIN 不正确，还可以再试 2 次。"),
                     lockout = LockoutState(failedAttempts = 3),
                 ),
                 callbacks = previewUnlockCallbacks,
@@ -417,7 +419,7 @@ private fun UnlockPreviewLight() {
 }
 
 @Preview(
-    name = "解锁页 · 深色（锁定倒计时）",
+    name = L10n.t("解锁页 · 深色（锁定倒计时）"),
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

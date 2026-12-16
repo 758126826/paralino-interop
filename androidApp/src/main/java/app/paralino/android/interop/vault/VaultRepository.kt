@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.audit.AuditLog
 import app.paralino.android.interop.audit.AuditTrail
 import app.paralino.android.interop.audit.PeerAuditReporter
@@ -141,7 +143,7 @@ internal fun AuditLog.appendVaultAudit(
         // 保存内容标识：条目标题 + 编号尾号，只露文字标识。
         contentRef = AuditTrail.sanitizeText(
             item.title.ifBlank { item.type.labelZh } +
-                " · 编号尾号${item.id.takeLast(6)}",
+                L10n.tp(L10n.t(" · 编号尾号"), (item.id.takeLast(6))),
             maxLen = 120,
             stripPath = true,
         ),
@@ -172,7 +174,7 @@ internal fun AuditLog.appendVaultSummaryAudit(
         action = action,
         detail = "$detailPrefix $extra",
         result = AuditTrail.resultOf(action, detailPrefix),
-        contentRef = type?.labelZh ?: "保险库全部内容",
+        contentRef = type?.labelZh ?: L10n.t("保险库全部内容"),
         actor = AuditTrail.ACTOR_SELF,
     )
     append(entry)

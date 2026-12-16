@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.contact
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.net.Uri
@@ -89,7 +91,7 @@ fun ContactAvatar(
         when {
             bitmap != null -> Image(
                 bitmap = bitmap.asImageBitmap(),
-                contentDescription = "${displayName}的头像",
+                contentDescription = L10n.tp((displayName), L10n.t("的头像")),
                 modifier = Modifier.size(size),
                 contentScale = ContentScale.Crop,
             )
@@ -181,7 +183,7 @@ fun ContactProfileEditDialog(
     val previewName = ContactDisplay.resolveName(remark, originalName)
     AlertDialog(
         onDismissRequest = { if (!busy) onDismiss() },
-        title = { Text("备注与头像") },
+        title = { Text(L10n.t("备注与头像")) },
         text = {
             Column {
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -204,7 +206,7 @@ fun ContactProfileEditDialog(
                             ),
                         )
                         Text(
-                            text = "原名：$originalName",
+                            text = L10n.tp(L10n.t("原名："), (originalName)),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.65f),
@@ -217,8 +219,8 @@ fun ContactProfileEditDialog(
                     onValueChange = {
                         remark = it.take(ContactDisplay.MAX_REMARK_LENGTH)
                     },
-                    label = { Text("备注（最多 20 字，清空恢复原名）") },
-                    placeholder = { Text("例如：妈妈") },
+                    label = { Text(L10n.t("备注（最多 20 字，清空恢复原名）")) },
+                    placeholder = { Text(L10n.t("例如：妈妈")) },
                     singleLine = true,
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth(),
@@ -235,25 +237,25 @@ fun ContactProfileEditDialog(
                             )
                         },
                         enabled = !busy,
-                    ) { Text("选图片做头像") }
+                    ) { Text(L10n.t("选图片做头像")) }
                     TextButton(
                         onClick = {
                             pendingUri = null
                             clearAvatar = true
                         },
                         enabled = !busy,
-                    ) { Text("用首字头像") }
+                    ) { Text(L10n.t("用首字头像")) }
                 }
                 Text(
                     text = when {
                         pendingUri != null ->
-                            "已选图片，点保存后复制到本机做头像（原图不动）。"
+                            L10n.t("已选图片，点保存后复制到本机做头像（原图不动）。")
                         clearAvatar ->
-                            "保存后清除本地图片，显示备注/原名首字头像。"
+                            L10n.t("保存后清除本地图片，显示备注/原名首字头像。")
                         existing.avatarFile != null ->
-                            "当前是本地图片头像，可换图或改回首字头像。"
-                        else -> "当前是首字头像，可选一张图片换掉。"
-                    } + "备注和头像只存在这台手机，不上传、对方看不到。",
+                            L10n.t("当前是本地图片头像，可换图或改回首字头像。")
+                        else -> L10n.t("当前是首字头像，可选一张图片换掉。")
+                    } + L10n.t("备注和头像只存在这台手机，不上传、对方看不到。"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                     modifier = Modifier.padding(top = 4.dp),
@@ -284,8 +286,8 @@ fun ContactProfileEditDialog(
                         busy = false
                         if (error == null) {
                             onSaved(
-                                "已保存「$previewName」的备注与头像" +
-                                    "（只存本机）",
+                                L10n.tp(L10n.t("已保存「"), (previewName), L10n.t("」的备注与头像")) +
+                                    L10n.t("（只存本机）"),
                             )
                         } else {
                             errorText = error
@@ -293,11 +295,11 @@ fun ContactProfileEditDialog(
                     }
                 },
                 enabled = !busy,
-            ) { Text(if (busy) "保存中…" else "保存") }
+            ) { Text(if (busy) L10n.t("保存中…") else L10n.t("保存")) }
         },
         dismissButton = {
             TextButton(onClick = onDismiss, enabled = !busy) {
-                Text("取消")
+                Text(L10n.t("取消"))
             }
         },
     )

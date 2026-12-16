@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.billing
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Box
@@ -63,14 +65,14 @@ fun OwnChargeInfoScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                    contentDescription = "返回",
+                    contentDescription = L10n.t("返回"),
                     modifier = Modifier.size(22.dp),
                     tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                 )
             }
             Spacer(Modifier.width(12.dp))
             Text(
-                text = "收费说明",
+                text = L10n.t("收费说明"),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             )
         }
@@ -85,7 +87,7 @@ fun OwnChargeInfoScreen(
                 .padding(20.dp),
         ) {
             Text(
-                text = "¥50 一次性解锁",
+                text = L10n.t("¥50 一次性解锁"),
                 style = MaterialTheme.typography.h5.copy(
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colors.primary,
@@ -93,28 +95,28 @@ fun OwnChargeInfoScreen(
             )
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "只有这一项收费：麦克风、相册全部照片、摄像头/屏幕" +
-                    "自由选清晰度。付一次，长期使用，不是订阅、" +
-                    "没有年费、不会自动扣款。",
+                text = L10n.t("只有这一项收费：麦克风、相册全部照片、摄像头/屏幕") +
+                    L10n.t("自由选清晰度。付一次，长期使用，不是订阅、") +
+                    L10n.t("没有年费、不会自动扣款。"),
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "未付费可用：相册只显示前6张、解锁后显示全部照片，" +
-                    "摄像头/屏幕" +
-                    "流畅档、截屏完整显示；位置、群组、地点等其它功能免费。",
+                text = L10n.t("未付费可用：相册只显示前6张、解锁后显示全部照片，") +
+                    L10n.t("摄像头/屏幕") +
+                    L10n.t("流畅档、截屏完整显示；位置、群组、地点等其它功能免费。"),
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "邀请减免：邀请好友注册并完成配对，每人减 ¥2，" +
-                    "邀满 25 人免费解锁。邀请码只用于减免，与设备绑定无关。",
+                text = L10n.t("邀请减免：邀请好友注册并完成配对，每人减 ¥2，") +
+                    L10n.t("邀满 25 人免费解锁。邀请码只用于减免，与设备绑定无关。"),
                 style = MaterialTheme.typography.body1,
             )
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "开通入口：互通面板下方小卡「完整功能 ¥50」，或点带锁" +
-                    "的麦克风，按页面提示付款并提交交易单号即可自动开通。",
+                text = L10n.t("开通入口：互通面板下方小卡「完整功能 ¥50」，或点带锁") +
+                    L10n.t("的麦克风，按页面提示付款并提交交易单号即可自动开通。"),
                 style = MaterialTheme.typography.body1,
             )
         }

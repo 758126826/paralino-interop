@@ -1,5 +1,7 @@
 package app.paralino.android.interop.camera
 
+import app.paralino.android.utils.L10n
+
 /**
  * 摄像头视频源接口层（仅抽象，未接真实采集）。
  *
@@ -92,8 +94,8 @@ class PlaceholderVideoSource : VideoSource {
     override val currentFacing: CameraFacing? = null
 
     private fun notImplemented(): Nothing = throw NotImplementedError(
-        "摄像头采集未接入：需先引入 org.webrtc:google-webrtc（Camera2Capturer）" +
-            "或 CameraX 并实现 VideoSource，见本文件 TODO 与 INTEGRATION.md",
+        L10n.t("摄像头采集未接入：需先引入 org.webrtc:google-webrtc（Camera2Capturer）") +
+            L10n.t("或 CameraX 并实现 VideoSource，见本文件 TODO 与 INTEGRATION.md"),
     )
 
     override fun start(

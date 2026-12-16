@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -69,12 +71,12 @@ class InviteClient(
         val response = try {
             http.getJson("/invite/my-code" + identityQuery(deviceId, accountId))
         } catch (error: BillingApiException) {
-            return InviteMyCodeResult.Failed(mapError(error, "邀请码加载失败，请稍后重试"))
+            return InviteMyCodeResult.Failed(mapError(error, L10n.t("邀请码加载失败，请稍后重试")))
         }
         val code = response.stringOrNull("inviteCode")
             ?: response.stringOrNull("code")
             ?: response.stringOrNull("myCode")
-            ?: return InviteMyCodeResult.Failed("服务器未返回邀请码，请稍后重试或联系作者")
+            ?: return InviteMyCodeResult.Failed(L10n.t("服务器未返回邀请码，请稍后重试或联系作者"))
         return InviteMyCodeResult.Success(code.trim())
     }
 
@@ -91,7 +93,7 @@ class InviteClient(
         val response = try {
             http.getJson("/invite/status" + identityQuery(deviceId, accountId))
         } catch (error: BillingApiException) {
-            return InviteStatusResult.Failed(mapError(error, "邀请状态加载失败，请稍后重试"))
+            return InviteStatusResult.Failed(mapError(error, L10n.t("邀请状态加载失败，请稍后重试")))
         }
         return InviteStatusResult.Success(parseStatus(response))
     }
@@ -125,7 +127,7 @@ class InviteClient(
         val token = response.stringOrNull("entitlementToken")
             ?: response.stringOrNull("token")
             ?: return InviteFreeActivateResult.Failed(
-                "服务器未返回权益，请稍后重试或联系作者核对邀请人数",
+                L10n.t("服务器未返回权益，请稍后重试或联系作者核对邀请人数"),
             )
         return when (
             val restored = orderClient.saveTokenFromServer(
@@ -141,7 +143,7 @@ class InviteClient(
             is RestoreResult.Failed ->
                 InviteFreeActivateResult.Failed(restored.message)
             RestoreResult.NotPurchased, RestoreResult.Revoked ->
-                InviteFreeActivateResult.Failed("免费开通状态异常，请联系作者核对")
+                InviteFreeActivateResult.Failed(L10n.t("免费开通状态异常，请联系作者核对"))
         }
     }
 
@@ -158,7 +160,7 @@ class InviteClient(
     ): InviteBindResult {
         val code = normalizeInviteCode(rawCode)
         if (!isWellFormedInviteCode(code)) {
-            return InviteBindResult.Failed("邀请码格式不对，请检查后重新输入（可带空格和连字符）")
+            return InviteBindResult.Failed(L10n.t("邀请码格式不对，请检查后重新输入（可带空格和连字符）"))
         }
         val response = try {
             http.postJson(
@@ -259,7 +261,7 @@ class InviteClient(
             val item = element as? JsonObject ?: return@mapNotNull null
             InviteDetail(
                 maskedLabel = item.stringOrNull("maskedLabel")?.takeIf { it.isNotBlank() }
-                    ?: "好友",
+                    ?: L10n.t("好友"),
                 status = item.stringOrNull("status") ?: "bound",
                 boundAtMs = item.longOrNull("boundAt")?.takeIf { it > 0 },
                 qualifiedAtMs = item.longOrNull("qualifiedAt")?.takeIf { it > 0 },
@@ -270,33 +272,33 @@ class InviteClient(
 
     private fun mapError(error: BillingApiException, fallback: String): String = when {
         error.isRateLimited -> error.rateLimitMessage()
-        error.httpCode == 401 || error.httpCode == 403 -> "登录状态已失效，请重新登录后重试"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
+        error.httpCode == 401 || error.httpCode == 403 -> L10n.t("登录状态已失效，请重新登录后重试")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
         else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
     }
 
     private fun mapFreeActivateError(error: BillingApiException): String = when {
         error.isRateLimited -> error.rateLimitMessage()
         error.serverCode in NOT_ENOUGH_INVITES_CODES ->
-            "邀请人数还没满 25 人，应付还不是 0，不能免费开通；请刷新邀请状态核对"
+            L10n.t("邀请人数还没满 25 人，应付还不是 0，不能免费开通；请刷新邀请状态核对")
         error.serverCode in ALREADY_ACTIVATED_CODES || error.httpCode == 409 ->
-            "已经开通过了，请点「恢复权益」刷新状态"
-        else -> mapError(error, "免费开通失败，请稍后重试")
+            L10n.t("已经开通过了，请点「恢复权益」刷新状态")
+        else -> mapError(error, L10n.t("免费开通失败，请稍后重试"))
     }
 
     private fun mapBindError(error: BillingApiException): String = when {
-        error.isRateLimited -> "尝试太多次，请稍后再试"
+        error.isRateLimited -> L10n.t("尝试太多次，请稍后再试")
         error.serverCode in ALREADY_BOUND_CODES || error.httpCode == 409 ->
-            "你已经绑定过邀请码了，绑定后不能更改"
+            L10n.t("你已经绑定过邀请码了，绑定后不能更改")
         error.serverCode in SELF_INVITE_CODES ->
-            "不能填写自己的邀请码，请填邀请你的好友的码"
+            L10n.t("不能填写自己的邀请码，请填邀请你的好友的码")
         error.serverCode in NOT_FOUND_CODES || error.httpCode == 404 ->
-            "这个邀请码不存在，请核对好友发你的码再填"
+            L10n.t("这个邀请码不存在，请核对好友发你的码再填")
         error.serverCode in DEVICE_USED_CODES ->
-            "这台手机已经用过邀请码了，一台手机只能绑定一次"
-        error.httpCode == 400 -> "邀请码格式不对，请检查后重新输入"
-        error.serverCode == "network_error" -> "网络连接失败，请检查网络后重试"
-        else -> mapError(error, "绑定失败，请稍后重试")
+            L10n.t("这台手机已经用过邀请码了，一台手机只能绑定一次")
+        error.httpCode == 400 -> L10n.t("邀请码格式不对，请检查后重新输入")
+        error.serverCode == "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
+        else -> mapError(error, L10n.t("绑定失败，请稍后重试"))
     }
 
     companion object {

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.billing.BillingHttp
@@ -93,63 +95,63 @@ data class OutboxReport(
             .joinToString("、") { "「$it」" }
         return when {
             !groupsKnown ->
-                "$what 还没上传出去：${failureMessage ?: "群组列表没拉到"}" +
-                    "，事件留在本机发件箱，联网后自动重试" +
-                    (targetName?.let { "（目标是指定群组「$it」）" }
+                L10n.tp((what), L10n.t(" 还没上传出去："), (failureMessage ?: L10n.t("群组列表没拉到"))) +
+                    L10n.t("，事件留在本机发件箱，联网后自动重试") +
+                    (targetName?.let { L10n.tp(L10n.t("（目标是指定群组「"), (it), "」）") }
                         ?: "") + "。"
             totalGroups == 0 && targetName != null ->
-                "$what 还没上传出去：指定群组「$targetName」已不在" +
-                    "你的群组里，没人能收到。重新加入该群后会自动" +
-                    "补投（SOS 24 小时内有效），不会改投其它群组。"
+                L10n.tp((what), L10n.t(" 还没上传出去：指定群组「"), (targetName), L10n.t("」已不在")) +
+                    L10n.t("你的群组里，没人能收到。重新加入该群后会自动") +
+                    L10n.t("补投（SOS 24 小时内有效），不会改投其它群组。")
             totalGroups == 0 ->
-                "$what 还没上传出去：你还没加入任何群组，没人能收到。" +
-                    "先创建或加入群组，加入后会自动补投（SOS 24 小时内有效）。"
+                L10n.tp((what), L10n.t(" 还没上传出去：你还没加入任何群组，没人能收到。")) +
+                    L10n.t("先创建或加入群组，加入后会自动补投（SOS 24 小时内有效）。")
             recipientCountByEvent[eventId] == 0 && targetName != null ->
-                "$what 已上传到指定群组「$targetName」的信箱，但群里" +
-                    "只有你一个人，没人能收到。把家人邀请进这个群后，" +
-                    "对方打开应用就能看到；紧急情况请直接打电话。"
+                L10n.tp((what), L10n.t(" 已上传到指定群组「"), (targetName), L10n.t("」的信箱，但群里")) +
+                    L10n.t("只有你一个人，没人能收到。把家人邀请进这个群后，") +
+                    L10n.t("对方打开应用就能看到；紧急情况请直接打电话。")
             recipientCountByEvent[eventId] == 0 ->
-                "$what 已上传到全部 $totalGroups 个群组" +
+                L10n.tp((what), L10n.t(" 已上传到全部 "), (totalGroups), L10n.t(" 个群组")) +
                     (if (deliveredText.isNotEmpty()) {
                         "（$deliveredText）"
                     } else {
                         ""
-                    }) + "的信箱，但群里只有你一个人，没人能收到。" +
-                    "把家人邀请进群后，对方打开应用就能看到；" +
-                    "紧急情况请直接打电话。"
+                    }) + L10n.t("的信箱，但群里只有你一个人，没人能收到。") +
+                    L10n.t("把家人邀请进群后，对方打开应用就能看到；") +
+                    L10n.t("紧急情况请直接打电话。")
             eventId in fullyDeliveredEventIds && targetName != null ->
-                "$what 已上传到指定群组「$targetName」" +
+                L10n.tp((what), L10n.t(" 已上传到指定群组「"), (targetName), "」") +
                     (recipientCountByEvent[eventId]
-                        ?.let { "（共 $it 位收件人）" } ?: "") +
-                    "，该群成员联网打开应用后会在主页看到提醒；" +
-                    "其它群组没有收到。"
+                        ?.let { L10n.tp(L10n.t("（共 "), (it), L10n.t(" 位收件人）")) } ?: "") +
+                    L10n.t("，该群成员联网打开应用后会在主页看到提醒；") +
+                    L10n.t("其它群组没有收到。")
             eventId in fullyDeliveredEventIds ->
-                "$what 已上传到全部 $totalGroups 个群组" +
+                L10n.tp((what), L10n.t(" 已上传到全部 "), (totalGroups), L10n.t(" 个群组")) +
                     (if (deliveredText.isNotEmpty()) {
                         "（$deliveredText）"
                     } else {
                         ""
                     }) +
                     (recipientCountByEvent[eventId]
-                        ?.let { "（共 $it 位收件人）" } ?: "") +
-                    "，成员联网打开应用后会在主页看到提醒。"
+                        ?.let { L10n.tp(L10n.t("（共 "), (it), L10n.t(" 位收件人）")) } ?: "") +
+                    L10n.t("，成员联网打开应用后会在主页看到提醒。")
             eventId in deliveredEventIds || alreadyDelivered ->
-                "$what 已上传到" +
+                L10n.tp((what), L10n.t(" 已上传到")) +
                     (if (deliveredText.isNotEmpty()) {
                         deliveredText
                     } else {
-                        "部分群组"
-                    }) + "，还有群组没确认" +
+                        L10n.t("部分群组")
+                    }) + L10n.t("，还有群组没确认") +
                     partialFailures.firstOrNull()
                         ?.let { "（$it）" }.orEmpty() +
-                    "，没确认的群组会自动重试。"
+                    L10n.t("，没确认的群组会自动重试。")
             partialFailures.isNotEmpty() ->
-                "$what 还没上传成功：${partialFailures.first()}。" +
-                    "事件留在本机发件箱，稍后自动重试。"
+                L10n.tp((what), L10n.t(" 还没上传成功："), (partialFailures.first()), "。") +
+                    L10n.t("事件留在本机发件箱，稍后自动重试。")
             targetName != null ->
-                "$what 已记录在本机，正在上传到指定群组「$targetName」…"
+                L10n.tp((what), L10n.t(" 已记录在本机，正在上传到指定群组「"), (targetName), "」…")
             else ->
-                "$what 已记录在本机，正在上传到全部群组…"
+                L10n.tp((what), L10n.t(" 已记录在本机，正在上传到全部群组…"))
         }
     }
 }
@@ -278,9 +280,9 @@ object GroupEventReceiver {
                     !EventOutboxPolicy.isExpired(event, nowMs)
             }
             .forEach { event ->
-                failures += "指定群组「${event.targetGroupName ?: "所选群组"}」" +
-                    "已不在你的群组里，事件留在本机，重新加入该群后" +
-                    "自动补投，不会改投其它群组"
+                failures += L10n.tp(L10n.t("指定群组「"), (event.targetGroupName ?: L10n.t("所选群组")), "」") +
+                    L10n.t("已不在你的群组里，事件留在本机，重新加入该群后") +
+                    L10n.t("自动补投，不会改投其它群组")
             }
         for (event in pending) {
             when (val result = client.sendEvent(event)) {
@@ -299,7 +301,7 @@ object GroupEventReceiver {
                     if (event.kind == BorrowedEventKind.SOS &&
                         report.persisted == false
                     ) {
-                        failures += "服务器没能把 SOS 落盘，稍后自动重试"
+                        failures += L10n.t("服务器没能把 SOS 落盘，稍后自动重试")
                         continue
                     }
                     report.recipientCount?.let {
@@ -326,13 +328,13 @@ object GroupEventReceiver {
                         delivered += event.id
                     }
                     for ((groupId, error) in report.failedGroups) {
-                        failures += "「${nameById[groupId] ?: "群组"}」" +
+                        failures += "「${nameById[groupId] ?: L10n.t("群组")}」" +
                             deliveryErrorText(error)
                     }
                 }
                 is GroupEventResult.Failed -> failures +=
                     if (!event.targetGroupId.isNullOrBlank()) {
-                        "指定群组「${event.targetGroupName ?: "所选群组"}」：" +
+                        L10n.tp(L10n.t("指定群组「"), (event.targetGroupName ?: L10n.t("所选群组")), "」：") +
                             result.message
                     } else {
                         result.message
@@ -389,7 +391,7 @@ object GroupEventReceiver {
         .associate {
             it.id to (it.targetGroupName?.takeIf { name ->
                 name.isNotBlank()
-            } ?: "所选群组")
+            } ?: L10n.t("所选群组"))
         }
 
     /**
@@ -409,11 +411,11 @@ object GroupEventReceiver {
         .filterValues { it.isNotEmpty() }
 
     private fun deliveryErrorText(code: String): String = when (code) {
-        "group_event_mailbox_full" -> "群组信箱满了，稍后自动重试"
+        "group_event_mailbox_full" -> L10n.t("群组信箱满了，稍后自动重试")
         "duplicate_event_id", "sos_id_mismatch" ->
-            "事件编号与服务器记录冲突"
-        "sos_ended" -> "这次 SOS 在服务器上已结束"
-        else -> "投递失败（$code），稍后自动重试"
+            L10n.t("事件编号与服务器记录冲突")
+        "sos_ended" -> L10n.t("这次 SOS 在服务器上已结束")
+        else -> L10n.tp(L10n.t("投递失败（"), (code), L10n.t("），稍后自动重试"))
     }
 
     // ------------------------------------------------------------ 拉取

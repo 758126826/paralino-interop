@@ -1,5 +1,7 @@
 package app.paralino.android.interop.camera
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
@@ -63,14 +65,14 @@ class CameraShareService : Service() {
         try {
             return handleStartCommand(intent)
         } catch (error: Throwable) {
-            CrashLog.note("摄像头共享服务启动失败：${error.message ?: error.javaClass.simpleName}")
+            CrashLog.note(L10n.tp(L10n.t("摄像头共享服务启动失败："), (error.message ?: error.javaClass.simpleName)))
             CameraShareRuntime.signalForeground(false)
             runCatching {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "摄像头共享启动失败：${error.message ?: "系统拒绝启动"}" +
-                        "（请保持应用在前台、确认摄像头权限已允许后重试）",
+                    L10n.tp(L10n.t("摄像头共享启动失败："), (error.message ?: L10n.t("系统拒绝启动"))) +
+                        L10n.t("（请保持应用在前台、确认摄像头权限已允许后重试）"),
                 )
             }
             runCatching { stopSelf() }
@@ -81,7 +83,7 @@ class CameraShareService : Service() {
     private fun handleStartCommand(intent: Intent?): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopSharing("用户点击通知停止")
+                stopSharing(L10n.t("用户点击通知停止"))
                 return START_NOT_STICKY
             }
             ACTION_SWITCH_FACING -> {
@@ -96,7 +98,7 @@ class CameraShareService : Service() {
                             CameraShareRuntime.onSharingStateChanged?.invoke(
                                 false,
                                 peerDeviceId,
-                                "切换摄像头失败：${error.message ?: "设备不支持"}",
+                                L10n.tp(L10n.t("切换摄像头失败："), (error.message ?: L10n.t("设备不支持"))),
                             )
                         }
                     }
@@ -137,7 +139,7 @@ class CameraShareService : Service() {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "缺少摄像头/麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）",
+                    L10n.t("缺少摄像头/麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）"),
                 )
             }
             stopSelf()
@@ -148,33 +150,33 @@ class CameraShareService : Service() {
             CompactShareNotification.ensureChannel(
                 context = this,
                 channelId = CHANNEL_ID,
-                channelName = "摄像头共享",
-                description = "互通摄像头/麦克风共享进行中时显示，可随时停止",
+                channelName = L10n.t("摄像头共享"),
+                description = L10n.t("互通摄像头/麦克风共享进行中时显示，可随时停止"),
                 legacyChannelId = LEGACY_CHANNEL_ID,
             )
         }
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_CAMERA / FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
-        CrashLog.breadcrumb("摄像头前台服务进入前台")
+        CrashLog.breadcrumb(L10n.t("摄像头前台服务进入前台"))
         if (!enterForeground(notification)) {
             // 降级提示而不是闪退：多为应用在后台被系统限制 camera 类型
             // 前台服务、或权限刚被收回。回传上层明示并停服务，
             // 上层据此通知发起方并结束会话。
-            CrashLog.note("摄像头前台服务进入前台被系统拒绝")
+            CrashLog.note(L10n.t("摄像头前台服务进入前台被系统拒绝"))
             CameraShareRuntime.signalForeground(false)
             runCatching {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "摄像头共享启动被系统拒绝（请保持应用在前台、" +
-                        "确认摄像头权限已允许后重新请求）",
+                    L10n.t("摄像头共享启动被系统拒绝（请保持应用在前台、") +
+                        L10n.t("确认摄像头权限已允许后重新请求）"),
                 )
             }
             stopSelf()
             return
         }
-        CrashLog.stageDone("摄像头前台服务进入前台")
+        CrashLog.stageDone(L10n.t("摄像头前台服务进入前台"))
         // camera 类型前台已真正进入，上层现在才可开 Camera2 采集。
         // 旧顺序服务异步启动、上层立刻 startCapture，Android 14+
         // 常设授权/后台时摄像头 while-in-use 资格未就绪，
@@ -191,7 +193,7 @@ class CameraShareService : Service() {
                 source.start(facing, CameraShareRuntime.captureConfig, sink)
             }.onFailure { error ->
                 runCatching { sink.onError(error) }
-                stopSharing("摄像头采集启动失败：${error.message ?: "摄像头不可用"}")
+                stopSharing(L10n.tp(L10n.t("摄像头采集启动失败："), (error.message ?: L10n.t("摄像头不可用"))))
                 return
             }
         }
@@ -263,12 +265,12 @@ class CameraShareService : Service() {
         runCatching { CameraShareRuntime.videoSource?.stop() }
         if (!stopping) {
             stopping = true
-            runCatching { CameraShareRuntime.frameSink?.onStopped("摄像头共享已停止") }
+            runCatching { CameraShareRuntime.frameSink?.onStopped(L10n.t("摄像头共享已停止")) }
             runCatching {
                 CameraShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "摄像头共享已停止",
+                    L10n.t("摄像头共享已停止"),
                 )
             }
         }
@@ -307,7 +309,7 @@ class CameraShareService : Service() {
         )
         // 紧凑小字：一行标题 + subText 状态（朝向/含麦克风）；不写对方标识。
         val subText = if (includeMicrophone) {
-            "${facing.displayName} · 含麦克风"
+            L10n.tp((facing.displayName), L10n.t(" · 含麦克风"))
         } else {
             facing.displayName
         }
@@ -315,13 +317,13 @@ class CameraShareService : Service() {
             context = this,
             channelId = CHANNEL_ID,
             smallIconRes = android.R.drawable.ic_menu_camera,
-            title = notificationTitle ?: "摄像头共享中 · 点击停止",
+            title = notificationTitle ?: L10n.t("摄像头共享中 · 点击停止"),
             subText = subText,
             stopPendingIntent = stopPendingIntent,
             extraActions = listOf(
                 CompactShareNotification.Action(
                     iconRes = android.R.drawable.ic_menu_revert,
-                    title = "切换到${facing.opposite().displayName}",
+                    title = L10n.tp(L10n.t("切换到"), (facing.opposite().displayName)),
                     pendingIntent = switchPendingIntent,
                 ),
             ),

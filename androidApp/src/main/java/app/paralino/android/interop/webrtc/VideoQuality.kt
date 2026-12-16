@@ -1,5 +1,7 @@
 package app.paralino.android.interop.webrtc
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 
 /**
@@ -44,13 +46,13 @@ enum class VideoQualityTier(
 ) {
     SMOOTH(
         wireName = "smooth",
-        label = "流畅",
+        label = L10n.t("流畅"),
         screenSpec = VideoQualitySpec(540, 960, fps = 10, maxBitrateBps = 600_000),
         cameraSpec = VideoQualitySpec(360, 640, fps = 10, maxBitrateBps = 300_000),
     ),
     DEFAULT(
         wireName = "default",
-        label = "默认",
+        label = L10n.t("默认"),
         // 与旧写死参数一致：屏幕 addScreenVideoTrack(720,1280,15) +
         // 帧宽 ≤720；摄像头 addCameraVideoTrack(720,1280,24)；无码率上限。
         screenSpec = VideoQualitySpec(720, 1280, fps = 15, maxBitrateBps = null),
@@ -58,13 +60,13 @@ enum class VideoQualityTier(
     ),
     HD(
         wireName = "hd",
-        label = "高清",
+        label = L10n.t("高清"),
         screenSpec = VideoQualitySpec(1080, 1920, fps = 20, maxBitrateBps = 3_500_000),
         cameraSpec = VideoQualitySpec(1080, 1920, fps = 30, maxBitrateBps = 4_000_000),
     ),
     ULTRA(
         wireName = "ultra",
-        label = "超清",
+        label = L10n.t("超清"),
         screenSpec = VideoQualitySpec(1440, 2560, fps = 24, maxBitrateBps = 6_000_000),
         cameraSpec = VideoQualitySpec(1440, 2560, fps = 30, maxBitrateBps = 8_000_000),
     ),

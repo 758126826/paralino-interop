@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -103,7 +105,7 @@ fun SessionDiagnosticsBar(
             // 诊断行可能带坐标/原因码：长按整行复制，方便发给排查的人。
             CopyableText(
                 text = diag.displayText(),
-                copyLabel = "诊断信息",
+                copyLabel = L10n.t("诊断信息"),
                 style = MaterialTheme.typography.caption.copy(
                     fontSize = 11.5.sp,
                     color = if (failed) {

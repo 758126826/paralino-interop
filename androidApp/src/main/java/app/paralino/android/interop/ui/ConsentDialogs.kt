@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -90,10 +92,10 @@ import app.paralino.core.ui.theme.AppTheme
 
 /** 授权有效期选项（接收方在同意前选择）。[durationMillis] 供上层生成 ConsentGrant.expiresAt。 */
 enum class ConsentDurationOption(val label: String, val durationMillis: Long) {
-    THIS_SESSION("仅本次", 30 * 60 * 1000L),
-    FIFTEEN_MINUTES("15 分钟", 15 * 60 * 1000L),
-    ONE_HOUR("1 小时", 60 * 60 * 1000L),
-    TODAY("今天内", 12 * 60 * 60 * 1000L),
+    THIS_SESSION(L10n.t("仅本次"), 30 * 60 * 1000L),
+    FIFTEEN_MINUTES(L10n.t("15 分钟"), 15 * 60 * 1000L),
+    ONE_HOUR(L10n.t("1 小时"), 60 * 60 * 1000L),
+    TODAY(L10n.t("今天内"), 12 * 60 * 60 * 1000L),
 }
 
 /** 弹窗顶部的大图标徽章：accent 渐变圆 + 白色图标。 */
@@ -150,8 +152,8 @@ private fun InteropOptOutNote() {
 private fun DeviceStatusCategoryNote() {
     Spacer(Modifier.height(8.dp))
     Text(
-        text = "设备状态里只回前台应用类别（如视频/社交/游戏），" +
-            "不回应用名和包名；移动/海拔只在定位同意有效时才带。",
+        text = L10n.t("设备状态里只回前台应用类别（如视频/社交/游戏），") +
+            L10n.t("不回应用名和包名；移动/海拔只在定位同意有效时才带。"),
         style = MaterialTheme.typography.caption.copy(
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
         ),
@@ -309,18 +311,18 @@ fun RequestConsentSheetContent(
         ConsentIconBadge(feature = feature)
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "请求查看${memberName}的${feature.title}",
+            text = L10n.tp(L10n.t("请求查看"), (memberName), L10n.t("的"), (feature.title)),
             style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "互惠共享：${memberName}点一次「同意」，即同意全部功能" +
-                "并允许保存，之后不再逐项弹窗；同时你发起申请即视为" +
-                "同意${memberName}查看你，${memberName}同意后也有权查看" +
-                "你的全部已授权功能并保存，可直接查看你、不再弹同意窗" +
-                "（截屏与屏幕仍弹安卓系统确认）。双方都可在共享设置" +
-                "逐项关闭或撤销，关后对方立即不能看该项。",
+            text = L10n.tp(L10n.t("互惠共享："), (memberName), L10n.t("点一次「同意」，即同意全部功能")) +
+                L10n.t("并允许保存，之后不再逐项弹窗；同时你发起申请即视为") +
+                L10n.tp(L10n.t("同意"), (memberName), L10n.t("查看你，"), (memberName), L10n.t("同意后也有权查看")) +
+                L10n.t("你的全部已授权功能并保存，可直接查看你、不再弹同意窗") +
+                L10n.t("（截屏与屏幕仍弹安卓系统确认）。双方都可在共享设置") +
+                L10n.t("逐项关闭或撤销，关后对方立即不能看该项。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
                 lineHeight = 20.sp,
@@ -345,8 +347,8 @@ fun RequestConsentSheetContent(
             onValueChange = onReasonChange,
             modifier = Modifier.fillMaxWidth(),
             enabled = !isSending,
-            label = { Text("请求理由（可选，对方能看到）") },
-            placeholder = { Text("查看一下") },
+            label = { Text(L10n.t("请求理由（可选，对方能看到）")) },
+            placeholder = { Text(L10n.t("查看一下")) },
             singleLine = false,
             minLines = 2,
             maxLines = 3,
@@ -361,7 +363,7 @@ fun RequestConsentSheetContent(
         if (reason.isBlank()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "可不填，发送时按「查看一下」告诉对方",
+                text = L10n.t("可不填，发送时按「查看一下」告诉对方"),
                 style = MaterialTheme.typography.caption.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),
@@ -372,7 +374,7 @@ fun RequestConsentSheetContent(
 
         Row(modifier = Modifier.fillMaxWidth()) {
             InteropSecondaryButton(
-                text = "取消",
+                text = L10n.t("取消"),
                 onClick = onCancel,
                 enabled = !isSending,
                 modifier = Modifier.weight(1f),
@@ -395,7 +397,7 @@ fun RequestConsentSheetContent(
                         )
                         Spacer(Modifier.width(8.dp))
                         Text(
-                            text = "发送中…",
+                            text = L10n.t("发送中…"),
                             style = MaterialTheme.typography.button.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
@@ -405,7 +407,7 @@ fun RequestConsentSheetContent(
                 }
             } else {
                 InteropPrimaryButton(
-                    text = "发送请求",
+                    text = L10n.t("发送请求"),
                     onClick = onSend,
                     enabled = true,
                     modifier = Modifier.weight(1.4f),
@@ -414,7 +416,7 @@ fun RequestConsentSheetContent(
         }
         Spacer(Modifier.height(10.dp))
         Text(
-            text = "对方同意前不会看到任何内容；对方拒绝则互惠不生效",
+            text = L10n.t("对方同意前不会看到任何内容；对方拒绝则互惠不生效"),
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
             ),
@@ -528,7 +530,7 @@ fun IncomingConsentDialogContent(
         ConsentIconBadge(feature = feature)
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "${requesterName}请求查看你的${feature.title}",
+            text = L10n.tp((requesterName), L10n.t("请求查看你的"), (feature.title)),
             style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
         )
@@ -536,35 +538,35 @@ fun IncomingConsentDialogContent(
         Text(
             text = when {
                 grantsAllStanding && saveRequestedByRequester ->
-                    "这是首次同意：点「同意」即一次同意全部功能并允许" +
-                        "对方保存，之后对方申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕仍每次弹安卓系统确认，通话每次亲手接听）。" +
+                    L10n.t("这是首次同意：点「同意」即一次同意全部功能并允许") +
+                        L10n.t("对方保存，之后对方申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕仍每次弹安卓系统确认，通话每次亲手接听）。") +
                         (if (reciprocalConsent) {
-                            "互惠共享：对方发起申请即已同意你查看他，" +
-                                "你点同意后也有权查看对方全部已授权功能" +
-                                "并保存，可直接查看对方、不再弹同意窗" +
-                                "（截屏与屏幕仍弹对方手机的安卓系统确认）。" +
-                                "双方都可在共享设置逐项关闭或撤销，关后" +
-                                "对方立即不能看该项。"
+                            L10n.t("互惠共享：对方发起申请即已同意你查看他，") +
+                                L10n.t("你点同意后也有权查看对方全部已授权功能") +
+                                L10n.t("并保存，可直接查看对方、不再弹同意窗") +
+                                L10n.t("（截屏与屏幕仍弹对方手机的安卓系统确认）。") +
+                                L10n.t("双方都可在共享设置逐项关闭或撤销，关后") +
+                                L10n.t("对方立即不能看该项。")
                         } else {
-                            "本次为自动监测请求，不产生互惠授权。" +
-                                "不想授权哪项，在共享设置关闭即可，关后" +
-                                "对方请求直接不开始、不弹窗打扰你。"
+                            L10n.t("本次为自动监测请求，不产生互惠授权。") +
+                                L10n.t("不想授权哪项，在共享设置关闭即可，关后") +
+                                L10n.t("对方请求直接不开始、不弹窗打扰你。")
                         }) +
-                        "共享中常驻提示、可随时停止。"
+                        L10n.t("共享中常驻提示、可随时停止。")
                 grantsAllStanding ->
-                    "这是首次同意：点「同意」即一次同意全部功能，" +
-                        "之后对方申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕仍每次弹安卓系统确认，通话每次亲手接听）。" +
+                    L10n.t("这是首次同意：点「同意」即一次同意全部功能，") +
+                        L10n.t("之后对方申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕仍每次弹安卓系统确认，通话每次亲手接听）。") +
                         (if (reciprocalConsent) {
-                            "互惠共享：对方发起即已同意你查看他，你同意" +
-                                "后也有权查看对方全部已授权功能。双方都可" +
-                                "在共享设置逐项关闭，关后对方不能看该项。"
+                            L10n.t("互惠共享：对方发起即已同意你查看他，你同意") +
+                                L10n.t("后也有权查看对方全部已授权功能。双方都可") +
+                                L10n.t("在共享设置逐项关闭，关后对方不能看该项。")
                         } else {
-                            "本次为自动监测请求，不产生互惠授权。" +
-                                "不想授权哪项，在共享设置关闭即可。"
+                            L10n.t("本次为自动监测请求，不产生互惠授权。") +
+                                L10n.t("不想授权哪项，在共享设置关闭即可。")
                         }) +
-                        "本次对方未申请保存，只看不存。"
+                        L10n.t("本次对方未申请保存，只看不存。")
                 else ->
-                    "点「同意」只同意本次${feature.title}。"
+                    L10n.tp(L10n.t("点「同意」只同意本次"), (feature.title), "。")
             },
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
@@ -583,7 +585,7 @@ fun IncomingConsentDialogContent(
         if (reason.isNotBlank()) {
             Spacer(Modifier.height(14.dp))
             Text(
-                text = "理由：$reason",
+                text = L10n.tp(L10n.t("理由："), (reason)),
                 style = MaterialTheme.typography.body2.copy(lineHeight = 20.sp),
                 textAlign = TextAlign.Center,
             )
@@ -593,13 +595,13 @@ fun IncomingConsentDialogContent(
         Text(
             text = when (feature) {
                 InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE ->
-                    "例外：截屏/屏幕每次还会弹安卓系统确认（系统规则，" +
-                        "无法免除），点系统弹窗的允许才开始。"
+                    L10n.t("例外：截屏/屏幕每次还会弹安卓系统确认（系统规则，") +
+                        L10n.t("无法免除），点系统弹窗的允许才开始。")
                 InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK ->
-                    "摄像头首次还会弹安卓系统权限，这是系统规则。"
+                    L10n.t("摄像头首次还会弹安卓系统权限，这是系统规则。")
                 InteropFeature.MIC, InteropFeature.VOICE_MESSAGE ->
-                    "麦克风首次还会弹安卓系统权限，这是系统规则。"
-                else -> "相关系统权限首次还会弹安卓确认，这是系统规则。"
+                    L10n.t("麦克风首次还会弹安卓系统权限，这是系统规则。")
+                else -> L10n.t("相关系统权限首次还会弹安卓确认，这是系统规则。")
             },
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -622,7 +624,7 @@ fun IncomingConsentDialogContent(
         if (feature == InteropFeature.CLIPBOARD) {
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "剪贴板含验证码/卡号等敏感内容时仍会打码二次确认。",
+                text = L10n.t("剪贴板含验证码/卡号等敏感内容时仍会打码二次确认。"),
                 style = MaterialTheme.typography.caption.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),
@@ -643,9 +645,9 @@ fun IncomingConsentDialogContent(
         if (requiresHighSensitivitySecondConfirm(feature)) {
             Spacer(Modifier.height(10.dp))
             Text(
-                text = "${feature.title}是高敏感功能：点「同意」后还会" +
-                    "再弹一次确认，看清对方会获得什么、可能保存什么、" +
-                    "有什么风险、怎么关闭撤销，二次确认后才开始。",
+                text = L10n.tp((feature.title), L10n.t("是高敏感功能：点「同意」后还会")) +
+                    L10n.t("再弹一次确认，看清对方会获得什么、可能保存什么、") +
+                    L10n.t("有什么风险、怎么关闭撤销，二次确认后才开始。"),
                 style = MaterialTheme.typography.body2.copy(
                     color = AppColors.redMain,
                     fontWeight = FontWeight.SemiBold,
@@ -657,14 +659,14 @@ fun IncomingConsentDialogContent(
         Spacer(Modifier.height(22.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             InteropSecondaryButton(
-                text = "拒绝",
+                text = L10n.t("拒绝"),
                 onClick = onReject,
                 danger = true,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
             InteropPrimaryButton(
-                text = "同意",
+                text = L10n.t("同意"),
                 onClick = onApprove,
                 icon = CoreAppIcons.Check.asPainterResource(),
                 modifier = Modifier.weight(1.4f),
@@ -715,30 +717,30 @@ fun HighSensitivitySecondConfirmContent(
         ConsentIconBadge(feature = feature)
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "再次确认：允许${requesterName}查看你的${feature.title}？",
+            text = L10n.tp(L10n.t("再次确认：允许"), (requesterName), L10n.t("查看你的"), (feature.title), "？"),
             style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             textAlign = TextAlign.Center,
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "你刚才点了「同意」，但还没有开始，也还没有开通" +
-                "任何授权。${feature.title}是高敏感功能，请再看清" +
-                "下面对方会获得什么、可能保存什么、有什么风险、" +
-                "怎么关闭撤销，确认后才开始。" +
+            text = L10n.t("你刚才点了「同意」，但还没有开始，也还没有开通") +
+                L10n.tp(L10n.t("任何授权。"), (feature.title), L10n.t("是高敏感功能，请再看清")) +
+                L10n.t("下面对方会获得什么、可能保存什么、有什么风险、") +
+                L10n.t("怎么关闭撤销，确认后才开始。") +
                 when {
                     grantsAllStanding && saveRequestedByRequester ->
-                        "这是首次同意：确认后即一次同意全部功能并" +
-                            "允许对方保存，之后对方申请直接进入功能、" +
-                            "不再逐项弹应用同意窗，也不会再弹这个二次" +
-                            "确认（截屏/实时屏幕仍每次弹安卓系统确认，" +
-                            "通话每次亲手接听）。"
+                        L10n.t("这是首次同意：确认后即一次同意全部功能并") +
+                            L10n.t("允许对方保存，之后对方申请直接进入功能、") +
+                            L10n.t("不再逐项弹应用同意窗，也不会再弹这个二次") +
+                            L10n.t("确认（截屏/实时屏幕仍每次弹安卓系统确认，") +
+                            L10n.t("通话每次亲手接听）。")
                     grantsAllStanding ->
-                        "这是首次同意：确认后即一次同意全部功能，" +
-                            "之后对方申请直接进入功能、不再逐项弹应用" +
-                            "同意窗，也不会再弹这个二次确认（截屏/实时" +
-                            "屏幕仍每次弹安卓系统确认，通话每次亲手" +
-                            "接听）。本次对方未申请保存，只看不存。"
-                    else -> "确认后只同意本次${feature.title}。"
+                        L10n.t("这是首次同意：确认后即一次同意全部功能，") +
+                            L10n.t("之后对方申请直接进入功能、不再逐项弹应用") +
+                            L10n.t("同意窗，也不会再弹这个二次确认（截屏/实时") +
+                            L10n.t("屏幕仍每次弹安卓系统确认，通话每次亲手") +
+                            L10n.t("接听）。本次对方未申请保存，只看不存。")
+                    else -> L10n.tp(L10n.t("确认后只同意本次"), (feature.title), "。")
                 },
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
@@ -758,16 +760,16 @@ fun HighSensitivitySecondConfirmContent(
         Text(
             text = when (feature) {
                 InteropFeature.SCREEN_LIVE, InteropFeature.SCREEN_CAPTURE ->
-                    "确认后还会弹安卓系统确认（系统规则，无法免除），" +
-                        "你在系统弹窗点允许才真正开始；系统弹窗取消" +
-                        "则本次不开始。开始后共享中常驻提示，可随时停止。"
+                    L10n.t("确认后还会弹安卓系统确认（系统规则，无法免除），") +
+                        L10n.t("你在系统弹窗点允许才真正开始；系统弹窗取消") +
+                        L10n.t("则本次不开始。开始后共享中常驻提示，可随时停止。")
                 InteropFeature.CAMERA_FRONT, InteropFeature.CAMERA_BACK ->
-                    "确认后摄像头首次还会弹安卓系统权限，这是系统" +
-                        "规则；开始后共享中常驻提示，可随时停止。"
+                    L10n.t("确认后摄像头首次还会弹安卓系统权限，这是系统") +
+                        L10n.t("规则；开始后共享中常驻提示，可随时停止。")
                 InteropFeature.ALBUM ->
-                    "确认后相册首次还会弹安卓系统权限，这是系统" +
-                        "规则；开始后共享中常驻提示，可随时停止。"
-                else -> "开始后共享中常驻提示，可随时停止。"
+                    L10n.t("确认后相册首次还会弹安卓系统权限，这是系统") +
+                        L10n.t("规则；开始后共享中常驻提示，可随时停止。")
+                else -> L10n.t("开始后共享中常驻提示，可随时停止。")
             },
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -786,10 +788,10 @@ fun HighSensitivitySecondConfirmContent(
         }
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "点「取消，返回上一步」不会开始、不会开通授权，" +
-                "也不会告诉对方你拒绝了——对方仍显示暂未同意、" +
-                "请等待；回到上一步你可以再点同意，或亲手点拒绝。" +
-                "请求到期未处理只算过期，不算拒绝。",
+            text = L10n.t("点「取消，返回上一步」不会开始、不会开通授权，") +
+                L10n.t("也不会告诉对方你拒绝了——对方仍显示暂未同意、") +
+                L10n.t("请等待；回到上一步你可以再点同意，或亲手点拒绝。") +
+                L10n.t("请求到期未处理只算过期，不算拒绝。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                 fontWeight = FontWeight.SemiBold,
@@ -800,13 +802,13 @@ fun HighSensitivitySecondConfirmContent(
         Spacer(Modifier.height(22.dp))
         Row(modifier = Modifier.fillMaxWidth()) {
             InteropSecondaryButton(
-                text = "取消，返回上一步",
+                text = L10n.t("取消，返回上一步"),
                 onClick = onCancel,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(12.dp))
             InteropPrimaryButton(
-                text = "确认同意",
+                text = L10n.t("确认同意"),
                 onClick = onConfirm,
                 icon = CoreAppIcons.Check.asPainterResource(),
                 modifier = Modifier.weight(1.2f),
@@ -954,9 +956,9 @@ fun ConsentOutcomeDialog(
             Spacer(Modifier.height(16.dp))
             Text(
                 text = if (isRejected) {
-                    "${memberName}拒绝了${feature.title}请求"
+                    L10n.tp((memberName), L10n.t("拒绝了"), (feature.title), L10n.t("请求"))
                 } else {
-                    "${feature.title}授权已过期"
+                    L10n.tp((feature.title), L10n.t("授权已过期"))
                 },
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center,
@@ -964,9 +966,9 @@ fun ConsentOutcomeDialog(
             Spacer(Modifier.height(8.dp))
             Text(
                 text = detailText ?: if (isRejected) {
-                    "对方已明确拒绝，这次没有看到任何内容。可以换个时间再请求。"
+                    L10n.t("对方已明确拒绝，这次没有看到任何内容。可以换个时间再请求。")
                 } else {
-                    "授权时间已结束，查看已自动停止。需要的话可以重新发起请求。"
+                    L10n.t("授权时间已结束，查看已自动停止。需要的话可以重新发起请求。")
                 },
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
@@ -978,9 +980,9 @@ fun ConsentOutcomeDialog(
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (saveAllowed) {
-                        "保存已获准，可保存到你的手机随时查看"
+                        L10n.t("保存已获准，可保存到你的手机随时查看")
                     } else {
-                        "保存未获准，本次只能看、不能保存"
+                        L10n.t("保存未获准，本次只能看、不能保存")
                     },
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
@@ -997,14 +999,14 @@ fun ConsentOutcomeDialog(
             Spacer(Modifier.height(22.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 InteropSecondaryButton(
-                    text = "知道了",
+                    text = L10n.t("知道了"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 if (onRetry != null) {
                     Spacer(Modifier.width(12.dp))
                     InteropPrimaryButton(
-                        text = "重新请求",
+                        text = L10n.t("重新请求"),
                         onClick = onRetry,
                         modifier = Modifier.weight(1.2f),
                     )
@@ -1053,18 +1055,18 @@ fun ConsentGrantedDialog(
             }
             Spacer(Modifier.height(16.dp))
             Text(
-                text = "${memberName}已同意查看${feature.title}",
+                text = L10n.tp((memberName), L10n.t("已同意查看"), (feature.title)),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 textAlign = TextAlign.Center,
             )
             Spacer(Modifier.height(8.dp))
             Text(
                 text = if (saveAllowed) {
-                    "全部功能已同意并允许保存，之后不再逐项弹窗。" +
-                        "互惠共享：对方也有权查看你的全部已授权功能，" +
-                        "可在共享设置逐项关闭，关后对方不能看该项"
+                    L10n.t("全部功能已同意并允许保存，之后不再逐项弹窗。") +
+                        L10n.t("互惠共享：对方也有权查看你的全部已授权功能，") +
+                        L10n.t("可在共享设置逐项关闭，关后对方不能看该项")
                 } else {
-                    "本次只能看、不能保存"
+                    L10n.t("本次只能看、不能保存")
                 },
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
@@ -1076,14 +1078,14 @@ fun ConsentGrantedDialog(
             Spacer(Modifier.height(22.dp))
             Row(modifier = Modifier.fillMaxWidth()) {
                 InteropSecondaryButton(
-                    text = "知道了",
+                    text = L10n.t("知道了"),
                     onClick = onDismiss,
                     modifier = Modifier.weight(1f),
                 )
                 if (onStartViewing != null) {
                     Spacer(Modifier.width(12.dp))
                     InteropPrimaryButton(
-                        text = "开始查看",
+                        text = L10n.t("开始查看"),
                         onClick = onStartViewing,
                         modifier = Modifier.weight(1.2f),
                     )
@@ -1093,15 +1095,15 @@ fun ConsentGrantedDialog(
     }
 }
 
-@Preview(name = "发起请求 · 浅色", showBackground = true)
+@Preview(name = L10n.t("发起请求 · 浅色"), showBackground = true)
 @Composable
 private fun RequestConsentPreviewLight() {
     AppTheme(useDarkTheme = false) {
         Surface(color = MaterialTheme.colors.background) {
             RequestConsentSheetContent(
                 feature = InteropFeature.SCREEN_LIVE,
-                memberName = "妈妈",
-                reason = "帮你看看手机为什么卡",
+                memberName = L10n.t("妈妈"),
+                reason = L10n.t("帮你看看手机为什么卡"),
                 onReasonChange = {},
                 onSend = {},
                 onCancel = {},
@@ -1112,7 +1114,7 @@ private fun RequestConsentPreviewLight() {
 }
 
 @Preview(
-    name = "收到请求 · 深色",
+    name = L10n.t("收到请求 · 深色"),
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
@@ -1123,13 +1125,13 @@ private fun IncomingConsentPreviewDark() {
             Box(modifier = Modifier.padding(20.dp)) {
                 IncomingConsentDialogContent(
                     feature = InteropFeature.CAMERA_FRONT,
-                    requesterName = "小明",
-                    reason = "看看你到家没有",
+                    requesterName = L10n.t("小明"),
+                    reason = L10n.t("看看你到家没有"),
                     selectedDuration = ConsentDurationOption.THIS_SESSION,
                     onDurationChange = {},
                     onApprove = {},
                     onReject = {},
-                    requestExpiresText = "请求将在 4 分 32 秒后过期",
+                    requestExpiresText = L10n.t("请求将在 4 分 32 秒后过期"),
                     saveRequestedByRequester = true,
                     // 预览：一次同意全部功能+保存
                 )
@@ -1138,7 +1140,7 @@ private fun IncomingConsentPreviewDark() {
     }
 }
 
-@Preview(name = "高敏感二次确认 · 相册", showBackground = true)
+@Preview(name = L10n.t("高敏感二次确认 · 相册"), showBackground = true)
 @Composable
 private fun HighSensitivitySecondConfirmPreview() {
     AppTheme(useDarkTheme = false) {
@@ -1146,11 +1148,11 @@ private fun HighSensitivitySecondConfirmPreview() {
             Box(modifier = Modifier.padding(20.dp)) {
                 HighSensitivitySecondConfirmContent(
                     feature = InteropFeature.ALBUM,
-                    requesterName = "小明",
+                    requesterName = L10n.t("小明"),
                     saveRequestedByRequester = true,
                     grantsAllStanding = true,
                     reciprocalConsent = true,
-                    requestExpiresText = "请求将在 4 分 32 秒后过期",
+                    requestExpiresText = L10n.t("请求将在 4 分 32 秒后过期"),
                     onConfirm = {},
                     onCancel = {},
                 )

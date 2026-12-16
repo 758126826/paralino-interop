@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map.maplibre
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.location.Address
 import android.location.Geocoder
@@ -201,7 +203,7 @@ suspend fun searchHomeMapPlace(
 ): HomeMapSearchOutcome {
     val trimmed = query.trim()
     if (trimmed.isEmpty()) {
-        return HomeMapSearchOutcome.Failure("先输入地名，或直接输入经纬度（纬度,经度）。")
+        return HomeMapSearchOutcome.Failure(L10n.t("先输入地名，或直接输入经纬度（纬度,经度）。"))
     }
     val outcome = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
         withContext(Dispatchers.IO) {
@@ -214,8 +216,8 @@ suspend fun searchHomeMapPlace(
         }
     }
     return outcome ?: HomeMapSearchOutcome.Failure(
-        "地名搜索超时：网络慢或搜索服务连不上。检查网络后重试，" +
-            "或直接输入经纬度（纬度,经度）定位，经纬度不用联网。",
+        L10n.t("地名搜索超时：网络慢或搜索服务连不上。检查网络后重试，") +
+            L10n.t("或直接输入经纬度（纬度,经度）定位，经纬度不用联网。"),
     )
 }
 
@@ -289,8 +291,8 @@ private fun searchWithNominatim(query: String): HomeMapSearchOutcome {
             val code = connection.responseCode
             if (code !in 200..299) {
                 return HomeMapSearchOutcome.Failure(
-                    "地名搜索服务返回 HTTP $code，稍后再试；" +
-                        "或直接输入经纬度（纬度,经度）定位。",
+                    L10n.tp(L10n.t("地名搜索服务返回 HTTP "), (code), L10n.t("，稍后再试；")) +
+                        L10n.t("或直接输入经纬度（纬度,经度）定位。"),
                 )
             }
             connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
@@ -299,16 +301,16 @@ private fun searchWithNominatim(query: String): HomeMapSearchOutcome {
         }
     } catch (e: IOException) {
         return HomeMapSearchOutcome.Failure(
-            "地名搜索失败：网络连不上搜索服务（地名搜索需要联网）。" +
-                "检查网络后重试，或直接输入经纬度（纬度,经度）定位，" +
-                "经纬度不用联网。",
+            L10n.t("地名搜索失败：网络连不上搜索服务（地名搜索需要联网）。") +
+                L10n.t("检查网络后重试，或直接输入经纬度（纬度,经度）定位，") +
+                L10n.t("经纬度不用联网。"),
         )
     }
     val results = parseNominatimResults(body)
     return if (results.isEmpty()) {
         HomeMapSearchOutcome.Failure(
-            "没找到「$query」：换个写法试试（如带上城市名），" +
-                "或直接输入经纬度（纬度,经度）定位。",
+            L10n.tp(L10n.t("没找到「"), (query), L10n.t("」：换个写法试试（如带上城市名），")) +
+                L10n.t("或直接输入经纬度（纬度,经度）定位。"),
         )
     } else {
         HomeMapSearchOutcome.Results(results)

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.parity
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
@@ -330,28 +332,28 @@ fun FeatureParityScreen(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             TextButton(onClick = { handleBack() }, modifier = Modifier.heightIn(min = 48.dp)) {
-                Text("← 返回", fontSize = 15.sp)
+                Text(L10n.t("← 返回"), fontSize = 15.sp)
             }
             Spacer(Modifier.weight(1f))
             TextButton(
-                onClick = { runBusy { refreshAll(); show("已刷新") } },
+                onClick = { runBusy { refreshAll(); show(L10n.t("已刷新")) } },
                 modifier = Modifier.heightIn(min = 48.dp),
-            ) { Text(if (loading) "刷新中…" else "刷新") }
+            ) { Text(if (loading) L10n.t("刷新中…") else L10n.t("刷新")) }
         }
         Text(
             // 独立页标题即该项名；目录页标题「更多功能」。
-            text = openSection?.label ?: "更多功能",
+            text = openSection?.label ?: L10n.t("更多功能"),
             style = MaterialTheme.typography.h5.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(6.dp))
         Text(
             text = if (openSection == null) {
-                "点任意图标直接进入该项设置页修改，返回回到这里；" +
-                    "全部设置都在自己的服务器上，坐标与设置在本机加密后上送，" +
-                    "服务器只存密文。"
+                L10n.t("点任意图标直接进入该项设置页修改，返回回到这里；") +
+                    L10n.t("全部设置都在自己的服务器上，坐标与设置在本机加密后上送，") +
+                    L10n.t("服务器只存密文。")
             } else {
-                "在本页直接修改，改完点返回；设置保存在自己的服务器上，" +
-                    "坐标与设置在本机加密后上送，服务器只存密文。"
+                L10n.t("在本页直接修改，改完点返回；设置保存在自己的服务器上，") +
+                    L10n.t("坐标与设置在本机加密后上送，服务器只存密文。")
             },
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -361,11 +363,11 @@ fun FeatureParityScreen(
         if (openSection?.let { it in groupScopedSections } == true) {
             Spacer(Modifier.height(6.dp))
             Text(
-                text = "当前群组：" + when {
+                text = L10n.t("当前群组：") + when {
                     selectedGroup != null -> selectedGroup.name
-                    loading -> "加载中…"
-                    else -> "未加入群组"
-                } + "（在「选择群组」里切换）",
+                    loading -> L10n.t("加载中…")
+                    else -> L10n.t("未加入群组")
+                } + L10n.t("（在「选择群组」里切换）"),
                 style = MaterialTheme.typography.body2,
                 color = AppColors.accentDark,
                 fontWeight = FontWeight.SemiBold,
@@ -405,17 +407,17 @@ fun FeatureParityScreen(
 
         if (openSection == MoreSection.GROUP_SELECT) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "选择群组") {
+        SectionCard(title = L10n.t("选择群组")) {
             if (groups.isEmpty()) {
                 Text(
-                    "还没有群组：先到「群组」页创建或用邀请码加入；" +
-                        "个人地点、隐私区、通知设置不依赖群组，返回后点对应图标即可使用。",
+                    L10n.t("还没有群组：先到「群组」页创建或用邀请码加入；") +
+                        L10n.t("个人地点、隐私区、通知设置不依赖群组，返回后点对应图标即可使用。"),
                     style = MaterialTheme.typography.body2,
                 )
             } else {
                 groups.forEach { group ->
                     ChoiceRow(
-                        label = group.name + if (group.role == "owner") "（群主）" else "",
+                        label = group.name + if (group.role == "owner") L10n.t("（群主）") else "",
                         selected = group.groupId == selectedGroupId,
                         onClick = { selectGroup(group.groupId) },
                     )
@@ -427,18 +429,18 @@ fun FeatureParityScreen(
         // ---------------- 位置历史（独立页） ----------------
         if (openSection == MoreSection.HISTORY) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "位置历史") {
+        SectionCard(title = L10n.t("位置历史")) {
             if (gid == null) {
-                Text("加入群组后，这里显示群内位置上报历史。", style = MaterialTheme.typography.body2)
+                Text(L10n.t("加入群组后，这里显示群内位置上报历史。"), style = MaterialTheme.typography.body2)
             } else if (history.isEmpty()) {
                 Text(
-                    "这个群还没有位置上报记录。成员开启位置共享后，记录会出现在这里。",
+                    L10n.t("这个群还没有位置上报记录。成员开启位置共享后，记录会出现在这里。"),
                     style = MaterialTheme.typography.body2,
                 )
             } else {
                 Text(
-                    "共 ${history.size} 条（最近在前）。坐标是群密文，群密钥接通前" +
-                        "只显示时间和设备，不画假轨迹。",
+                    L10n.tp(L10n.t("共 "), (history.size), L10n.t(" 条（最近在前）。坐标是群密文，群密钥接通前")) +
+                        L10n.t("只显示时间和设备，不画假轨迹。"),
                     style = MaterialTheme.typography.body2,
                 )
                 history.take(20).forEach { rec ->
@@ -456,7 +458,7 @@ fun FeatureParityScreen(
                     onClick = {
                         runBusy {
                             unwrap(client.deleteLocationHistory(gid)) { deleted ->
-                                show("已删除我的 $deleted 条位置历史")
+                                show(L10n.tp(L10n.t("已删除我的 "), (deleted), L10n.t(" 条位置历史")))
                             }
                             refreshAll()
                         }
@@ -464,7 +466,7 @@ fun FeatureParityScreen(
                     enabled = !busy,
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("删除我的位置历史") }
+                ) { Text(L10n.t("删除我的位置历史")) }
             }
         }
 
@@ -532,7 +534,7 @@ fun FeatureParityScreen(
                                     pendingSync = false,
                                 ),
                             )
-                            show("围栏「${draft.name}」已保存到自己的服务器和本机")
+                            show(L10n.tp(L10n.t("围栏「"), (draft.name), L10n.t("」已保存到自己的服务器和本机")))
                         }
                         is ParityResult.Failed -> {
                             // 断网不丢：先存本机并标待同步，列表可重试。
@@ -553,9 +555,9 @@ fun FeatureParityScreen(
                                 ),
                             )
                             show(
-                                "围栏「${draft.name}」已先存本机，" +
-                                    "同步服务器失败（${result.message}），" +
-                                    "联网后在列表点「重试同步」。",
+                                L10n.tp(L10n.t("围栏「"), (draft.name), L10n.t("」已先存本机，")) +
+                                    L10n.tp(L10n.t("同步服务器失败（"), (result.message), "），") +
+                                    L10n.t("联网后在列表点「重试同步」。"),
                                 isError = true,
                             )
                         }
@@ -567,7 +569,7 @@ fun FeatureParityScreen(
                 runBusy {
                     unwrap(client.deleteRecord(record.recordId)) {
                         borrowedStore.removeLocalFence(record.recordId)
-                        show("围栏已删除")
+                        show(L10n.t("围栏已删除"))
                     }
                     refreshAll()
                 }
@@ -575,7 +577,7 @@ fun FeatureParityScreen(
             onDeletePending = { fence ->
                 borrowedStore.removeLocalFence(fence.recordId)
                 localFences = borrowedStore.loadLocalFences()
-                show("待同步围栏「${fence.name}」已从本机删除")
+                show(L10n.tp(L10n.t("待同步围栏「"), (fence.name), L10n.t("」已从本机删除")))
             },
         )
 
@@ -610,13 +612,13 @@ fun FeatureParityScreen(
                             ParityKind.PRIVACY_ZONE, "personal", null, payload,
                             expiresAtMs = expires,
                         ),
-                    ) { show("隐私区「$name」已保存，只有你自己能看到它的位置") }
+                    ) { show(L10n.tp(L10n.t("隐私区「"), (name), L10n.t("」已保存，只有你自己能看到它的位置"))) }
                     refreshAll()
                 }
             },
             onDelete = { record ->
                 runBusy {
-                    unwrap(client.deleteRecord(record.recordId)) { show("隐私区已删除") }
+                    unwrap(client.deleteRecord(record.recordId)) { show(L10n.t("隐私区已删除")) }
                     refreshAll()
                 }
             },
@@ -639,14 +641,14 @@ fun FeatureParityScreen(
                         client.upsertRecord(
                             ParityKind.FALSE_LOCATION, "personal", null, payload,
                         ),
-                    ) { show("已记住这个错误定位点，之后判定地点进出时会忽略它") }
+                    ) { show(L10n.t("已记住这个错误定位点，之后判定地点进出时会忽略它")) }
                     refreshAll()
                 }
             },
             onDelete = { record ->
                 runBusy {
                     unwrap(client.deleteRecord(record.recordId)) {
-                        show("已取消忽略这个定位点")
+                        show(L10n.t("已取消忽略这个定位点"))
                     }
                     refreshAll()
                 }
@@ -657,7 +659,7 @@ fun FeatureParityScreen(
         // ---------------- 电量提醒 + 设备状态（独立页） ----------------
         if (openSection == MoreSection.BATTERY) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "电量提醒与设备状态") {
+        SectionCard(title = L10n.t("电量提醒与设备状态")) {
             var alertEnabled by remember(batteryAlert?.recordId) {
                 mutableStateOf(batteryAlert?.payload.parityBoolean("enabled", true) ?: true)
             }
@@ -666,22 +668,22 @@ fun FeatureParityScreen(
                     (batteryAlert?.payload.parityInt("thresholdPercent") ?: 15).toString(),
                 )
             }
-            SwitchRow("成员低电量时提醒我", alertEnabled) { alertEnabled = it }
+            SwitchRow(L10n.t("成员低电量时提醒我"), alertEnabled) { alertEnabled = it }
             OutlinedTextField(
                 value = threshold,
                 onValueChange = { threshold = it.filter { c -> c.isDigit() }.take(3) },
-                label = { Text("低电量阈值（%，原软件默认 15）") },
+                label = { Text(L10n.t("低电量阈值（%，原软件默认 15）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(8.dp))
-            PrimaryButton("保存电量提醒设置", busy) {
+            PrimaryButton(L10n.t("保存电量提醒设置"), busy) {
                 if (gid == null) {
-                    show("电量提醒按群设置，请先加入群组", isError = true)
+                    show(L10n.t("电量提醒按群设置，请先加入群组"), isError = true)
                 } else {
                     val value = threshold.toIntOrNull()
                     if (value == null || value !in 1..100) {
-                        show("阈值请填 1 到 100 之间的数字", isError = true)
+                        show(L10n.t("阈值请填 1 到 100 之间的数字"), isError = true)
                     } else {
                         runBusy {
                             val payload = buildJsonObject {
@@ -693,34 +695,34 @@ fun FeatureParityScreen(
                                     ParityKind.BATTERY_ALERT, "group", gid, payload,
                                     recordId = batteryAlert?.recordId,
                                 ),
-                            ) { show("电量提醒设置已保存") }
+                            ) { show(L10n.t("电量提醒设置已保存")) }
                             refreshAll()
                         }
                     }
                 }
             }
             Spacer(Modifier.height(12.dp))
-            Text("群成员设备状态", style = MaterialTheme.typography.subtitle2)
+            Text(L10n.t("群成员设备状态"), style = MaterialTheme.typography.subtitle2)
             if (gid == null) {
-                Text("加入群组后显示成员电量与在线状态。", style = MaterialTheme.typography.body2)
+                Text(L10n.t("加入群组后显示成员电量与在线状态。"), style = MaterialTheme.typography.body2)
             } else if (statuses.isEmpty()) {
                 Text(
-                    "还没有成员上报设备状态。点下面按钮先上报本机状态。",
+                    L10n.t("还没有成员上报设备状态。点下面按钮先上报本机状态。"),
                     style = MaterialTheme.typography.body2,
                 )
             } else {
                 statuses.forEach { st ->
                     val name = members.firstOrNull { it.deviceId == st.deviceId }
                         ?.displayName ?: st.deviceId.take(12)
-                    val battery = st.batteryLevel?.let { "$it%" } ?: "电量未知"
+                    val battery = st.batteryLevel?.let { "$it%" } ?: L10n.t("电量未知")
                     val charging = when (st.isCharging) {
-                        true -> "充电中"
-                        false -> "未充电"
+                        true -> L10n.t("充电中")
+                        false -> L10n.t("未充电")
                         null -> ""
                     }
                     Text(
                         "· $name：$battery $charging ${statusLabel(st.statusType)}" +
-                            (if (st.lowBattery) "（低电量）" else "") +
+                            (if (st.lowBattery) L10n.t("（低电量）") else "") +
                             "  ${formatTime(st.reportedAtMs)}",
                         style = MaterialTheme.typography.body2,
                         color = if (st.lowBattery) {
@@ -738,29 +740,29 @@ fun FeatureParityScreen(
                         val (level, charging) = readBattery(context)
                         unwrap(
                             client.reportDeviceStatus(level, charging, "ACTIVE", null),
-                        ) { show("本机设备状态已上报（电量 ${level ?: "未知"}%）") }
+                        ) { show(L10n.tp(L10n.t("本机设备状态已上报（电量 "), (level ?: L10n.t("未知")), "%）")) }
                         refreshAll()
                     }
                 },
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("上报本机设备状态") }
+            ) { Text(L10n.t("上报本机设备状态")) }
         }
 
         }
         // ---------------- 个人空间 + 头像昵称（独立页） ----------------
         if (openSection == MoreSection.PROFILE) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "个人空间与头像昵称") {
+        SectionCard(title = L10n.t("个人空间与头像昵称")) {
             val s = summary
             if (s == null) {
-                Text("正在加载个人空间…", style = MaterialTheme.typography.body2)
+                Text(L10n.t("正在加载个人空间…"), style = MaterialTheme.typography.body2)
             } else {
                 Text(
-                    "群组 ${s.groupCount} 个 · 地点 ${s.recordCounts["place"] ?: 0} 个 · " +
-                        "隐私区 ${s.recordCounts["privacy-zone"] ?: 0} 个 · " +
-                        "错误定位点 ${s.recordCounts["false-location"] ?: 0} 个",
+                    L10n.tp(L10n.t("群组 "), (s.groupCount), L10n.t(" 个 · 地点 "), (s.recordCounts["place"] ?: 0), L10n.t(" 个 · ")) +
+                        L10n.tp(L10n.t("隐私区 "), (s.recordCounts["privacy-zone"] ?: 0), L10n.t(" 个 · ")) +
+                        L10n.tp(L10n.t("错误定位点 "), (s.recordCounts["false-location"] ?: 0), L10n.t(" 个")),
                     style = MaterialTheme.typography.body2,
                 )
             }
@@ -777,7 +779,7 @@ fun FeatureParityScreen(
             OutlinedTextField(
                 value = nickname,
                 onValueChange = { nickname = it.take(64) },
-                label = { Text("昵称（群成员能看到）") },
+                label = { Text(L10n.t("昵称（群成员能看到）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -785,7 +787,7 @@ fun FeatureParityScreen(
             OutlinedTextField(
                 value = avatarEmoji,
                 onValueChange = { avatarEmoji = it.take(8) },
-                label = { Text("头像（填一个表情符号，如 🦁）") },
+                label = { Text(L10n.t("头像（填一个表情符号，如 🦁）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -802,24 +804,24 @@ fun FeatureParityScreen(
                 )
             }
             Spacer(Modifier.height(8.dp))
-            Text("性别", style = MaterialTheme.typography.body2)
+            Text(L10n.t("性别"), style = MaterialTheme.typography.body2)
             Spacer(Modifier.height(4.dp))
             Row {
-                ChoiceChip("男", gender == Gender.MALE) { gender = Gender.MALE }
-                ChoiceChip("女", gender == Gender.FEMALE) { gender = Gender.FEMALE }
-                ChoiceChip("不设置", gender == Gender.UNSPECIFIED) {
+                ChoiceChip(L10n.t("男"), gender == Gender.MALE) { gender = Gender.MALE }
+                ChoiceChip(L10n.t("女"), gender == Gender.FEMALE) { gender = Gender.FEMALE }
+                ChoiceChip(L10n.t("不设置"), gender == Gender.UNSPECIFIED) {
                     gender = Gender.UNSPECIFIED
                 }
             }
             Text(
-                "性别会同步到服务器，同一群组的成员能看到；选「不设置」则不显示。",
+                L10n.t("性别会同步到服务器，同一群组的成员能看到；选「不设置」则不显示。"),
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
             )
-            SwitchRow("启用个人空间（我的设备与个人地点）", personalEnabled) {
+            SwitchRow(L10n.t("启用个人空间（我的设备与个人地点）"), personalEnabled) {
                 personalEnabled = it
             }
-            PrimaryButton("保存个人空间与资料", busy) {
+            PrimaryButton(L10n.t("保存个人空间与资料"), busy) {
                 runBusy {
                     GenderStore(context.applicationContext).save(gender)
                     unwrap(
@@ -836,7 +838,7 @@ fun FeatureParityScreen(
                             buildJsonObject { put("enabled", personalEnabled) },
                             recordId = personalSettings?.recordId,
                         ),
-                    ) { show("个人空间与资料已保存") }
+                    ) { show(L10n.t("个人空间与资料已保存")) }
                     refreshAll()
                 }
             }
@@ -855,7 +857,7 @@ fun FeatureParityScreen(
         // 「保存」再把同一份开关同步到自己的服务器作备份/换机种子。
         if (openSection == MoreSection.NOTIFICATIONS) {
         Spacer(Modifier.height(12.dp))
-        SectionCard(title = "通知设置") {
+        SectionCard(title = L10n.t("通知设置")) {
             val p = notificationSettings?.payload
             var noticeStates by remember(notificationSettings?.recordId) {
                 mutableStateOf(
@@ -878,9 +880,9 @@ fun FeatureParityScreen(
                 mutableStateOf(p.parityBoolean("grouping", false))
             }
             Text(
-                "逐项开关，拨动立刻生效：关掉哪类，哪类就不再弹通知" +
-                    "（事件仍进应用内列表）。共享进行中、自动执行、" +
-                    "轨迹记录的常驻提示是防静默共享的铁律，不在此关闭。",
+                L10n.t("逐项开关，拨动立刻生效：关掉哪类，哪类就不再弹通知") +
+                    L10n.t("（事件仍进应用内列表）。共享进行中、自动执行、") +
+                    L10n.t("轨迹记录的常驻提示是防静默共享的铁律，不在此关闭。"),
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
             )
@@ -896,11 +898,11 @@ fun FeatureParityScreen(
                     )
                     show(
                         if (enabled) {
-                            "「${category.title}」已打开，立刻生效；" +
-                                "点保存同步到服务器"
+                            L10n.tp("「", (category.title), L10n.t("」已打开，立刻生效；")) +
+                                L10n.t("点保存同步到服务器")
                         } else {
-                            "「${category.title}」已关闭，立刻生效，" +
-                                "该类通知不再弹出；点保存同步到服务器"
+                            L10n.tp("「", (category.title), L10n.t("」已关闭，立刻生效，")) +
+                                L10n.t("该类通知不再弹出；点保存同步到服务器")
                         },
                     )
                 }
@@ -922,23 +924,23 @@ fun FeatureParityScreen(
             val channelImportance =
                 CategoryNotifiers.interopRequestChannelImportance(context)
             Text(
-                "首次同意提醒：系统通知" +
-                    (if (interopNotifyAllowed) "已允许" else "未允许（提醒发不出去）") +
-                    "；全屏通知" +
+                L10n.t("首次同意提醒：系统通知") +
+                    (if (interopNotifyAllowed) L10n.t("已允许") else L10n.t("未允许（提醒发不出去）")) +
+                    L10n.t("；全屏通知") +
                     (if (fullScreenAllowed) {
-                        "已允许（锁屏直接弹出，解锁用其他软件时顶部横幅）"
+                        L10n.t("已允许（锁屏直接弹出，解锁用其他软件时顶部横幅）")
                     } else {
-                        "未允许（只有顶部横幅，锁屏不会直接弹出）"
+                        L10n.t("未允许（只有顶部横幅，锁屏不会直接弹出）")
                     }) +
-                    "；提醒渠道" +
+                    L10n.t("；提醒渠道") +
                     (when {
-                        channelImportance == null -> "尚未建立（首次提醒时自动建）"
+                        channelImportance == null -> L10n.t("尚未建立（首次提醒时自动建）")
                         channelImportance >=
                             NotificationManager.IMPORTANCE_HIGH ->
-                            "重要性正常（横幅+响铃振动）"
-                        else -> "重要性被调低（可能不横幅、不响）"
+                            L10n.t("重要性正常（横幅+响铃振动）")
+                        else -> L10n.t("重要性被调低（可能不横幅、不响）")
                     }) +
-                    "。未处理会在 60 秒、180 秒再次提醒。",
+                    L10n.t("。未处理会在 60 秒、180 秒再次提醒。"),
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
             )
@@ -951,13 +953,13 @@ fun FeatureParityScreen(
                                     .appNotificationSettingsIntent(context),
                             )
                         }.onFailure {
-                            show("打不开系统通知设置，请到手机设置里手动开启", isError = true)
+                            show(L10n.t("打不开系统通知设置，请到手机设置里手动开启"), isError = true)
                         }
                     },
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("去系统设置允许通知")
+                    Text(L10n.t("去系统设置允许通知"))
                 }
             }
             if (!fullScreenAllowed &&
@@ -968,12 +970,12 @@ fun FeatureParityScreen(
                         val intent = CategoryNotifiers
                             .fullScreenIntentSettingsIntent(context)
                         if (intent == null) {
-                            show("当前系统不需要单独开启全屏通知")
+                            show(L10n.t("当前系统不需要单独开启全屏通知"))
                         } else {
                             runCatching { context.startActivity(intent) }
                                 .onFailure {
                                     show(
-                                        "打不开全屏通知设置，请到手机设置里手动开启",
+                                        L10n.t("打不开全屏通知设置，请到手机设置里手动开启"),
                                         isError = true,
                                     )
                                 }
@@ -982,7 +984,7 @@ fun FeatureParityScreen(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("去系统设置开启全屏通知（锁屏直接弹出同意框）")
+                    Text(L10n.t("去系统设置开启全屏通知（锁屏直接弹出同意框）"))
                 }
             }
             if (channelImportance != null &&
@@ -993,12 +995,12 @@ fun FeatureParityScreen(
                         val intent = CategoryNotifiers
                             .interopRequestChannelSettingsIntent(context)
                         if (intent == null) {
-                            show("当前系统不支持单独设置提醒渠道")
+                            show(L10n.t("当前系统不支持单独设置提醒渠道"))
                         } else {
                             runCatching { context.startActivity(intent) }
                                 .onFailure {
                                     show(
-                                        "打不开提醒渠道设置，请到手机设置里手动调高",
+                                        L10n.t("打不开提醒渠道设置，请到手机设置里手动调高"),
                                         isError = true,
                                     )
                                 }
@@ -1007,7 +1009,7 @@ fun FeatureParityScreen(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
                 ) {
-                    Text("去系统设置把互通请求提醒调回横幅+响铃")
+                    Text(L10n.t("去系统设置把互通请求提醒调回横幅+响铃"))
                 }
             }
             // 出圈警报铃：开关/音量/试听直写本机 FenceAlarmPrefs
@@ -1027,24 +1029,24 @@ fun FeatureParityScreen(
             }
             val fenceAlarmPlaying by FenceAlarmPrefs.playing.collectAsState()
             SwitchRow(
-                label = "出圈警报铃",
+                label = L10n.t("出圈警报铃"),
                 checked = fenceAlarmEnabled,
-                subtitle = "自己或家人离开地点围栏时响铃提醒" +
-                    "（默认开，最长响 30 秒自动停）；" +
-                    "关后只弹通知不响铃，进圈不响铃。",
+                subtitle = L10n.t("自己或家人离开地点围栏时响铃提醒") +
+                    L10n.t("（默认开，最长响 30 秒自动停）；") +
+                    L10n.t("关后只弹通知不响铃，进圈不响铃。"),
             ) { enabled ->
                 fenceAlarmEnabled = enabled
                 FenceAlarmPrefs.setEnabled(context.applicationContext, enabled)
                 show(
                     if (enabled) {
-                        "出圈警报铃已打开，立刻生效"
+                        L10n.t("出圈警报铃已打开，立刻生效")
                     } else {
-                        "出圈警报铃已关闭，出圈只弹通知不响铃"
+                        L10n.t("出圈警报铃已关闭，出圈只弹通知不响铃")
                     },
                 )
             }
             Text(
-                "警报音量 ${fenceAlarmVolume.toInt()}%",
+                L10n.tp(L10n.t("警报音量 "), (fenceAlarmVolume.toInt()), "%"),
                 style = MaterialTheme.typography.body2,
             )
             Slider(
@@ -1066,7 +1068,7 @@ fun FeatureParityScreen(
                             context.applicationContext,
                         )
                     ) {
-                        show("试听没响起来：系统闹钟铃声不可用", isError = true)
+                        show(L10n.t("试听没响起来：系统闹钟铃声不可用"), isError = true)
                     }
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -1074,14 +1076,14 @@ fun FeatureParityScreen(
             ) {
                 Text(
                     if (fenceAlarmPlaying) {
-                        "停止试听"
+                        L10n.t("停止试听")
                     } else {
-                        "试听警报铃（最长 30 秒自动停）"
+                        L10n.t("试听警报铃（最长 30 秒自动停）")
                     },
                 )
             }
-            SwitchRow("通知分组合并", grouping) { grouping = it }
-            PrimaryButton("保存通知设置", busy) {
+            SwitchRow(L10n.t("通知分组合并"), grouping) { grouping = it }
+            PrimaryButton(L10n.t("保存通知设置"), busy) {
                 runBusy {
                     val payload = buildJsonObject {
                         NotificationCategory.entries.forEach { category ->
@@ -1094,7 +1096,7 @@ fun FeatureParityScreen(
                             ParityKind.NOTIFICATION_SETTINGS, "personal", null, payload,
                             recordId = notificationSettings?.recordId,
                         ),
-                    ) { show("通知设置已保存到自己的服务器") }
+                    ) { show(L10n.t("通知设置已保存到自己的服务器")) }
                     refreshAll()
                 }
             }
@@ -1110,7 +1112,7 @@ fun FeatureParityScreen(
             busy = busy,
             onSave = { payload ->
                 if (gid == null) {
-                    show("共享设置按群保存，请先加入群组", isError = true)
+                    show(L10n.t("共享设置按群保存，请先加入群组"), isError = true)
                 } else {
                     runBusy {
                         unwrap(
@@ -1118,7 +1120,7 @@ fun FeatureParityScreen(
                                 ParityKind.SHARING_CONTRACT, "group", gid, payload,
                                 recordId = sharingContract?.recordId,
                             ),
-                        ) { show("共享时长与精度设置已保存") }
+                        ) { show(L10n.t("共享时长与精度设置已保存")) }
                         refreshAll()
                     }
                 }
@@ -1151,7 +1153,7 @@ fun FeatureParityScreen(
                     ?.split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty(),
                 onRename = { name ->
                     runBusy {
-                        unwrap(client.renameGroup(gid, name)) { show("群名已改为「$name」") }
+                        unwrap(client.renameGroup(gid, name)) { show(L10n.tp(L10n.t("群名已改为「"), (name), "」")) }
                         refreshAll()
                     }
                 },
@@ -1159,14 +1161,14 @@ fun FeatureParityScreen(
                     runBusy {
                         unwrap(client.regenerateInvite(gid)) { code ->
                             onCode(code)
-                            show("新邀请码已生成，旧邀请码已失效")
+                            show(L10n.t("新邀请码已生成，旧邀请码已失效"))
                         }
                     }
                 },
                 onRemoveMember = { member ->
                     runBusy {
                         unwrap(client.removeMember(gid, member.deviceId)) {
-                            show("已把 ${member.displayName ?: "该成员"} 移出群组")
+                            show(L10n.tp(L10n.t("已把 "), (member.displayName ?: L10n.t("该成员")), L10n.t(" 移出群组")))
                         }
                         refreshAll()
                     }
@@ -1175,7 +1177,7 @@ fun FeatureParityScreen(
                     runBusy {
                         unwrap(client.deleteGroup(gid)) {
                             selectGroup(null)
-                            show("群组已删除，群内地点与位置记录一并清除")
+                            show(L10n.t("群组已删除，群内地点与位置记录一并清除"))
                         }
                         refreshAll()
                     }
@@ -1197,7 +1199,7 @@ fun FeatureParityScreen(
                             ),
                         ) {
                             show(
-                                if (blocked) "已解除拉黑" else "已拉黑，对方不能再向你发起绑定/互通",
+                                if (blocked) L10n.t("已解除拉黑") else L10n.t("已拉黑，对方不能再向你发起绑定/互通"),
                             )
                         }
                         refreshAll()
@@ -1206,19 +1208,19 @@ fun FeatureParityScreen(
             )
         } else {
             // 没加入群组点群管理不死点：明示并给直达选择群组的按钮。
-            SectionCard(title = "群管理与成员") {
+            SectionCard(title = L10n.t("群管理与成员")) {
                 Text(
                     if (loading) {
-                        "正在加载群组…"
+                        L10n.t("正在加载群组…")
                     } else {
-                        "群管理要先加入群组：先在「选择群组」创建或用" +
-                            "邀请码加入，再回来管理成员。"
+                        L10n.t("群管理要先加入群组：先在「选择群组」创建或用") +
+                            L10n.t("邀请码加入，再回来管理成员。")
                     },
                     style = MaterialTheme.typography.body2,
                 )
                 if (!loading) {
                     Spacer(Modifier.height(8.dp))
-                    PrimaryButton("去选择群组", busy) {
+                    PrimaryButton(L10n.t("去选择群组"), busy) {
                         // 替换当前独立页；返回去向不变
                         // （目录页进来回目录页，直达进来回原处）。
                         message = null
@@ -1276,12 +1278,12 @@ private fun PlaceSection(
     renaming?.let { fence ->
         AlertDialog(
             onDismissRequest = { renaming = null },
-            title = { Text("给围栏改名") },
+            title = { Text(L10n.t("给围栏改名")) },
             text = {
                 OutlinedTextField(
                     value = renameText,
                     onValueChange = { renameText = it.take(64) },
-                    label = { Text("围栏名称") },
+                    label = { Text(L10n.t("围栏名称")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -1296,22 +1298,22 @@ private fun PlaceSection(
                         }
                     },
                     enabled = renameText.isNotBlank() && !busy,
-                ) { Text("保存") }
+                ) { Text(L10n.t("保存")) }
             },
             dismissButton = {
-                TextButton(onClick = { renaming = null }) { Text("取消") }
+                TextButton(onClick = { renaming = null }) { Text(L10n.t("取消")) }
             },
         )
     }
     deletingRecord?.let { record ->
-        val fenceName = FencePayload.fromRecord(record)?.name ?: "这个围栏"
+        val fenceName = FencePayload.fromRecord(record)?.name ?: L10n.t("这个围栏")
         AlertDialog(
             onDismissRequest = { deletingRecord = null },
-            title = { Text("删除围栏？") },
+            title = { Text(L10n.t("删除围栏？")) },
             text = {
                 Text(
-                    "将删除「$fenceName」，服务器和本机记录一并清除，" +
-                        "之后到达/离开不再提醒。此操作不能撤销。",
+                    L10n.tp(L10n.t("将删除「"), (fenceName), L10n.t("」，服务器和本机记录一并清除，")) +
+                        L10n.t("之后到达/离开不再提醒。此操作不能撤销。"),
                 )
             },
             confirmButton = {
@@ -1319,12 +1321,12 @@ private fun PlaceSection(
                     deletingRecord = null
                     onDelete(record)
                 }) {
-                    Text("确定删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("确定删除"), color = MaterialTheme.colors.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingRecord = null }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -1332,11 +1334,11 @@ private fun PlaceSection(
     deletingPending?.let { fence ->
         AlertDialog(
             onDismissRequest = { deletingPending = null },
-            title = { Text("删除待同步围栏？") },
+            title = { Text(L10n.t("删除待同步围栏？")) },
             text = {
                 Text(
-                    "「${fence.name}」还没同步到服务器，" +
-                        "删除后本机记录一并清除。此操作不能撤销。",
+                    L10n.tp("「", (fence.name), L10n.t("」还没同步到服务器，")) +
+                        L10n.t("删除后本机记录一并清除。此操作不能撤销。"),
                 )
             },
             confirmButton = {
@@ -1344,29 +1346,29 @@ private fun PlaceSection(
                     deletingPending = null
                     onDeletePending(fence)
                 }) {
-                    Text("确定删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("确定删除"), color = MaterialTheme.colors.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingPending = null }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
     }
 
-    SectionCard(title = "地点围栏（到达 / 离开提醒）", modifier = modifier) {
+    SectionCard(title = L10n.t("地点围栏（到达 / 离开提醒）"), modifier = modifier) {
         Text(
-            "直接在地图上标记：点地图放标记点、调半径，或手指描出" +
-                "多边形范围。围栏存自己的服务器和本机，位置共享时" +
-                "自动检测进出并提醒家人。",
+            L10n.t("直接在地图上标记：点地图放标记点、调半径，或手指描出") +
+                L10n.t("多边形范围。围栏存自己的服务器和本机，位置共享时") +
+                L10n.t("自动检测进出并提醒家人。"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
         )
         Spacer(Modifier.height(8.dp))
         Row {
             PrimaryButton(
-                text = "在地图上标记",
+                text = L10n.t("在地图上标记"),
                 busy = busy,
                 modifier = Modifier.weight(1f),
             ) {
@@ -1386,25 +1388,25 @@ private fun PlaceSection(
                     .weight(1f)
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("手动画围栏") }
+            ) { Text(L10n.t("手动画围栏")) }
         }
         Spacer(Modifier.height(8.dp))
 
         if (places.isEmpty() && pendingFences.isEmpty()) {
             Text(
-                "还没有围栏。点上面按钮在地图上给家、公司、学校" +
-                    "画一个范围。",
+                L10n.t("还没有围栏。点上面按钮在地图上给家、公司、学校") +
+                    L10n.t("画一个范围。"),
                 style = MaterialTheme.typography.body2,
             )
         }
         places.forEach { rec ->
             val fence = FencePayload.fromRecord(rec)
-            val scope = if (rec.scopeType == "group") "群组围栏" else "个人围栏"
+            val scope = if (rec.scopeType == "group") L10n.t("群组围栏") else L10n.t("个人围栏")
             val mine = rec.ownerDeviceId == myDeviceId
             if (fence == null) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        "· 未命名地点（$scope）",
+                        L10n.tp(L10n.t("· 未命名地点（"), (scope), "）"),
                         style = MaterialTheme.typography.body2,
                         modifier = Modifier.weight(1f),
                     )
@@ -1412,12 +1414,12 @@ private fun PlaceSection(
                         TextButton(
                             onClick = { deletingRecord = rec },
                             enabled = !busy,
-                        ) { Text("删除") }
+                        ) { Text(L10n.t("删除")) }
                     }
                 }
                 Text(
-                    "  这条记录在本机解不开（可能是家人设备创建的），" +
-                        "群密钥接通后才能显示详情。",
+                    L10n.t("  这条记录在本机解不开（可能是家人设备创建的），") +
+                        L10n.t("群密钥接通后才能显示详情。"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
@@ -1431,16 +1433,16 @@ private fun PlaceSection(
                         Text(
                             "  " + listOfNotNull(
                                 fence.watchText(),
-                                if (fence.notifyOnEnter) "到达提醒" else null,
-                                if (fence.notifyOnExit) "离开提醒" else null,
+                                if (fence.notifyOnEnter) L10n.t("到达提醒") else null,
+                                if (fence.notifyOnExit) L10n.t("离开提醒") else null,
                                 if (!fence.notifyOnEnter &&
                                     !fence.notifyOnExit
                                 ) {
-                                    "提醒已关"
+                                    L10n.t("提醒已关")
                                 } else {
                                     null
                                 },
-                                if (!fence.enabled) "已关闭" else null,
+                                if (!fence.enabled) L10n.t("已关闭") else null,
                             ).joinToString(" · "),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
@@ -1465,7 +1467,7 @@ private fun PlaceSection(
                                 renaming = fence
                             },
                             enabled = !busy,
-                        ) { Text("改名") }
+                        ) { Text(L10n.t("改名")) }
                         TextButton(
                             onClick = {
                                 editorInitial = fence
@@ -1476,13 +1478,13 @@ private fun PlaceSection(
                                 editorOpen = true
                             },
                             enabled = !busy,
-                        ) { Text("地图编辑") }
+                        ) { Text(L10n.t("地图编辑")) }
                         TextButton(
                             onClick = { deletingRecord = rec },
                             enabled = !busy,
                         ) {
                             Text(
-                                "删除",
+                                L10n.t("删除"),
                                 color = MaterialTheme.colors.error,
                             )
                         }
@@ -1498,7 +1500,7 @@ private fun PlaceSection(
                         style = MaterialTheme.typography.body2,
                     )
                     Text(
-                        "  ${fence.watchText()} · 已存本机，待同步到服务器",
+                        L10n.tp("  ", (fence.watchText()), L10n.t(" · 已存本机，待同步到服务器")),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.accentDark,
                     )
@@ -1515,14 +1517,14 @@ private fun PlaceSection(
                 TextButton(
                     onClick = { onSaveFence(fence) },
                     enabled = !busy,
-                ) { Text("重试同步") }
+                ) { Text(L10n.t("重试同步")) }
                 TextButton(
                     onClick = {
                         renameText = fence.name
                         renaming = fence
                     },
                     enabled = !busy,
-                ) { Text("改名") }
+                ) { Text(L10n.t("改名")) }
                 TextButton(
                     onClick = {
                         editorInitial = fence
@@ -1533,12 +1535,12 @@ private fun PlaceSection(
                         editorOpen = true
                     },
                     enabled = !busy,
-                ) { Text("地图编辑") }
+                ) { Text(L10n.t("地图编辑")) }
                 TextButton(
                     onClick = { deletingPending = fence },
                     enabled = !busy,
                 ) {
-                    Text("删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("删除"), color = MaterialTheme.colors.error)
                 }
             }
         }
@@ -1548,9 +1550,9 @@ private fun PlaceSection(
         TextButton(onClick = { showManualForm = !showManualForm }) {
             Text(
                 if (showManualForm) {
-                    "收起手动填写"
+                    L10n.t("收起手动填写")
                 } else {
-                    "手动填写经纬度（备用）"
+                    L10n.t("手动填写经纬度（备用）")
                 },
             )
         }
@@ -1566,7 +1568,7 @@ private fun PlaceSection(
             OutlinedTextField(
                 name,
                 { name = it.take(64) },
-                label = { Text("地点名称") },
+                label = { Text(L10n.t("地点名称")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -1574,7 +1576,7 @@ private fun PlaceSection(
                 OutlinedTextField(
                     lat,
                     { lat = it },
-                    label = { Text("纬度") },
+                    label = { Text(L10n.t("纬度")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -1582,7 +1584,7 @@ private fun PlaceSection(
                 OutlinedTextField(
                     lng,
                     { lng = it },
-                    label = { Text("经度") },
+                    label = { Text(L10n.t("经度")) },
                     singleLine = true,
                     modifier = Modifier.weight(1f),
                 )
@@ -1590,17 +1592,17 @@ private fun PlaceSection(
             OutlinedTextField(
                 radius,
                 { radius = it.filter { c -> c.isDigit() }.take(6) },
-                label = { Text("半径（米）") },
+                label = { Text(L10n.t("半径（米）")) },
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
             if (hasGroup) {
-                SwitchRow("群组围栏（成员都能看到）", groupScope) {
+                SwitchRow(L10n.t("群组围栏（成员都能看到）"), groupScope) {
                     groupScope = it
                 }
             }
-            SwitchRow("到达时提醒", notifyEnter) { notifyEnter = it }
-            SwitchRow("离开时提醒", notifyExit) { notifyExit = it }
+            SwitchRow(L10n.t("到达时提醒"), notifyEnter) { notifyEnter = it }
+            SwitchRow(L10n.t("离开时提醒"), notifyExit) { notifyExit = it }
             formError?.let {
                 Text(
                     it,
@@ -1608,18 +1610,18 @@ private fun PlaceSection(
                     style = MaterialTheme.typography.body2,
                 )
             }
-            PrimaryButton("添加地点", busy) {
+            PrimaryButton(L10n.t("添加地点"), busy) {
                 val la = lat.toDoubleOrNull()
                 val ln = lng.toDoubleOrNull()
                 val r = radius.toIntOrNull()
                 formError = when {
-                    name.isBlank() -> "请填地点名称"
+                    name.isBlank() -> L10n.t("请填地点名称")
                     la == null || la !in -90.0..90.0 ->
-                        "纬度请填 -90 到 90 之间的数字"
+                        L10n.t("纬度请填 -90 到 90 之间的数字")
                     ln == null || ln !in -180.0..180.0 ->
-                        "经度请填 -180 到 180 之间的数字"
+                        L10n.t("经度请填 -180 到 180 之间的数字")
                     r == null || r !in 10..100000 ->
-                        "半径请填 10 到 100000 米"
+                        L10n.t("半径请填 10 到 100000 米")
                     else -> null
                 }
                 if (formError == null) {
@@ -1655,22 +1657,22 @@ private fun PrivacyZoneSection(
     onCreate: (String, Double, Double, Int, Boolean, String, Int) -> Unit,
     onDelete: (ParityRecord) -> Unit,
 ) {
-    SectionCard(title = "隐私区", modifier = modifier) {
+    SectionCard(title = L10n.t("隐私区"), modifier = modifier) {
         Text(
-            "进入隐私区后，家人只会看到你预设的提示语，看不到你的准确位置。" +
-                "隐私区位置只有你自己能看到。",
+            L10n.t("进入隐私区后，家人只会看到你预设的提示语，看不到你的准确位置。") +
+                L10n.t("隐私区位置只有你自己能看到。"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
         )
         zones.forEach { rec ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "· ${rec.payload.parityString("name") ?: "未命名隐私区"}" +
-                        (rec.expiresAtMs?.let { "（到期 ${formatTime(it)}）" } ?: "（长期）"),
+                    "· ${rec.payload.parityString("name") ?: L10n.t("未命名隐私区")}" +
+                        (rec.expiresAtMs?.let { L10n.tp(L10n.t("（到期 "), (formatTime(it)), "）") } ?: L10n.t("（长期）")),
                     style = MaterialTheme.typography.body2,
                     modifier = Modifier.weight(1f),
                 )
-                TextButton(onClick = { onDelete(rec) }, enabled = !busy) { Text("删除") }
+                TextButton(onClick = { onDelete(rec) }, enabled = !busy) { Text(L10n.t("删除")) }
             }
         }
         var name by remember { mutableStateOf("") }
@@ -1678,48 +1680,48 @@ private fun PrivacyZoneSection(
         var lng by remember { mutableStateOf("") }
         var radius by remember { mutableStateOf("300") }
         var notifyOthers by remember { mutableStateOf(false) }
-        var zoneMessage by remember { mutableStateOf("在隐私区内") }
+        var zoneMessage by remember { mutableStateOf(L10n.t("在隐私区内")) }
         var days by remember { mutableStateOf("0") }
         var formError by remember { mutableStateOf<String?>(null) }
         Spacer(Modifier.height(8.dp))
-        OutlinedTextField(name, { name = it.take(64) }, label = { Text("隐私区名称") },
+        OutlinedTextField(name, { name = it.take(64) }, label = { Text(L10n.t("隐私区名称")) },
             singleLine = true, modifier = Modifier.fillMaxWidth())
         Row {
-            OutlinedTextField(lat, { lat = it }, label = { Text("纬度") },
+            OutlinedTextField(lat, { lat = it }, label = { Text(L10n.t("纬度")) },
                 singleLine = true, modifier = Modifier.weight(1f))
             Spacer(Modifier.padding(horizontal = 4.dp))
-            OutlinedTextField(lng, { lng = it }, label = { Text("经度") },
+            OutlinedTextField(lng, { lng = it }, label = { Text(L10n.t("经度")) },
                 singleLine = true, modifier = Modifier.weight(1f))
         }
         OutlinedTextField(radius, { radius = it.filter { c -> c.isDigit() }.take(6) },
-            label = { Text("半径（米）") }, singleLine = true,
+            label = { Text(L10n.t("半径（米）")) }, singleLine = true,
             modifier = Modifier.fillMaxWidth())
         OutlinedTextField(zoneMessage, { zoneMessage = it.take(64) },
-            label = { Text("家人看到的提示语") }, singleLine = true,
+            label = { Text(L10n.t("家人看到的提示语")) }, singleLine = true,
             modifier = Modifier.fillMaxWidth())
         OutlinedTextField(days, { days = it.filter { c -> c.isDigit() }.take(4) },
-            label = { Text("有效天数（0 = 长期）") }, singleLine = true,
+            label = { Text(L10n.t("有效天数（0 = 长期）")) }, singleLine = true,
             modifier = Modifier.fillMaxWidth())
-        SwitchRow("进入隐私区时通知家人", notifyOthers) { notifyOthers = it }
+        SwitchRow(L10n.t("进入隐私区时通知家人"), notifyOthers) { notifyOthers = it }
         formError?.let {
             Text(it, color = MaterialTheme.colors.error,
                 style = MaterialTheme.typography.body2)
         }
-        PrimaryButton("添加隐私区", busy) {
+        PrimaryButton(L10n.t("添加隐私区"), busy) {
             val la = lat.toDoubleOrNull()
             val ln = lng.toDoubleOrNull()
             val r = radius.toIntOrNull()
             formError = when {
-                name.isBlank() -> "请填隐私区名称"
-                la == null || la !in -90.0..90.0 -> "纬度请填 -90 到 90 之间的数字"
-                ln == null || ln !in -180.0..180.0 -> "经度请填 -180 到 180 之间的数字"
-                r == null || r !in 10..100000 -> "半径请填 10 到 100000 米"
+                name.isBlank() -> L10n.t("请填隐私区名称")
+                la == null || la !in -90.0..90.0 -> L10n.t("纬度请填 -90 到 90 之间的数字")
+                ln == null || ln !in -180.0..180.0 -> L10n.t("经度请填 -180 到 180 之间的数字")
+                r == null || r !in 10..100000 -> L10n.t("半径请填 10 到 100000 米")
                 else -> null
             }
             if (formError == null) {
                 onCreate(
                     name.trim(), la!!, ln!!, r!!, notifyOthers,
-                    zoneMessage.ifBlank { "在隐私区内" }, days.toIntOrNull() ?: 0,
+                    zoneMessage.ifBlank { L10n.t("在隐私区内") }, days.toIntOrNull() ?: 0,
                 )
                 name = ""; lat = ""; lng = ""
             }
@@ -1735,25 +1737,25 @@ private fun FalseLocationSection(
     onCreate: (String, Double, Double) -> Unit,
     onDelete: (ParityRecord) -> Unit,
 ) {
-    SectionCard(title = "假位置修正（错误定位点）", modifier = modifier) {
+    SectionCard(title = L10n.t("假位置修正（错误定位点）"), modifier = modifier) {
         Text(
-            "原软件的「假位置」指的是 Wi-Fi 等造成的错误定位点：" +
-                "把误定位点记下来，之后判定到达/离开地点时会忽略它，" +
-                "避免误报。不是伪造 GPS 位置。",
+            L10n.t("原软件的「假位置」指的是 Wi-Fi 等造成的错误定位点：") +
+                L10n.t("把误定位点记下来，之后判定到达/离开地点时会忽略它，") +
+                L10n.t("避免误报。不是伪造 GPS 位置。"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
         )
         records.forEach { rec ->
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    "· ${rec.payload.parityString("label") ?: "错误定位点"}" +
+                    "· ${rec.payload.parityString("label") ?: L10n.t("错误定位点")}" +
                         "（${rec.payload.parityDouble("lat") ?: "?"}," +
                         " ${rec.payload.parityDouble("lng") ?: "?"}）",
                     style = MaterialTheme.typography.body2,
                     modifier = Modifier.weight(1f),
                 )
                 TextButton(onClick = { onDelete(rec) }, enabled = !busy) {
-                    Text("取消忽略")
+                    Text(L10n.t("取消忽略"))
                 }
             }
         }
@@ -1763,29 +1765,29 @@ private fun FalseLocationSection(
         var formError by remember { mutableStateOf<String?>(null) }
         Spacer(Modifier.height(8.dp))
         OutlinedTextField(label, { label = it.take(64) },
-            label = { Text("备注（如：家里 Wi-Fi 误定位到隔壁小区）") },
+            label = { Text(L10n.t("备注（如：家里 Wi-Fi 误定位到隔壁小区）")) },
             singleLine = true, modifier = Modifier.fillMaxWidth())
         Row {
-            OutlinedTextField(lat, { lat = it }, label = { Text("错误点纬度") },
+            OutlinedTextField(lat, { lat = it }, label = { Text(L10n.t("错误点纬度")) },
                 singleLine = true, modifier = Modifier.weight(1f))
             Spacer(Modifier.padding(horizontal = 4.dp))
-            OutlinedTextField(lng, { lng = it }, label = { Text("错误点经度") },
+            OutlinedTextField(lng, { lng = it }, label = { Text(L10n.t("错误点经度")) },
                 singleLine = true, modifier = Modifier.weight(1f))
         }
         formError?.let {
             Text(it, color = MaterialTheme.colors.error,
                 style = MaterialTheme.typography.body2)
         }
-        PrimaryButton("记住这个错误定位点", busy) {
+        PrimaryButton(L10n.t("记住这个错误定位点"), busy) {
             val la = lat.toDoubleOrNull()
             val ln = lng.toDoubleOrNull()
             formError = when {
-                la == null || la !in -90.0..90.0 -> "纬度请填 -90 到 90 之间的数字"
-                ln == null || ln !in -180.0..180.0 -> "经度请填 -180 到 180 之间的数字"
+                la == null || la !in -90.0..90.0 -> L10n.t("纬度请填 -90 到 90 之间的数字")
+                ln == null || ln !in -180.0..180.0 -> L10n.t("经度请填 -180 到 180 之间的数字")
                 else -> null
             }
             if (formError == null) {
-                onCreate(label.ifBlank { "错误定位点" }, la!!, ln!!)
+                onCreate(label.ifBlank { L10n.t("错误定位点") }, la!!, ln!!)
                 label = ""; lat = ""; lng = ""
             }
         }
@@ -1800,9 +1802,9 @@ private fun SharingSection(
     busy: Boolean,
     onSave: (kotlinx.serialization.json.JsonObject) -> Unit,
 ) {
-    SectionCard(title = "位置共享开关 / 时长 / 精度", modifier = modifier) {
+    SectionCard(title = L10n.t("位置共享开关 / 时长 / 精度"), modifier = modifier) {
         if (!hasGroup) {
-            Text("加入群组后，按群设置共享开关、时长和精度。",
+            Text(L10n.t("加入群组后，按群设置共享开关、时长和精度。"),
                 style = MaterialTheme.typography.body2)
         }
         val p = contract?.payload
@@ -1839,11 +1841,11 @@ private fun SharingSection(
         var realtime by remember(contract?.recordId) {
             mutableStateOf(p.parityBoolean("realtimeUpdates", false))
         }
-        SwitchRow("向这个群共享我的位置", enabled) { enabled = it }
-        Text("共享时长", style = MaterialTheme.typography.subtitle2)
+        SwitchRow(L10n.t("向这个群共享我的位置"), enabled) { enabled = it }
+        Text(L10n.t("共享时长"), style = MaterialTheme.typography.subtitle2)
         listOf(
-            15 to "15 分钟", 60 to "1 小时", 240 to "4 小时", 480 to "8 小时",
-            1440 to "1 天", 10080 to "7 天", 43200 to "30 天", -1 to "长期",
+            15 to L10n.t("15 分钟"), 60 to L10n.t("1 小时"), 240 to L10n.t("4 小时"), 480 to L10n.t("8 小时"),
+            1440 to L10n.t("1 天"), 10080 to L10n.t("7 天"), 43200 to L10n.t("30 天"), -1 to L10n.t("长期"),
         ).chunked(4).forEach { row ->
             Row {
                 row.forEach { (minutes, label) ->
@@ -1853,10 +1855,10 @@ private fun SharingSection(
                 }
             }
         }
-        Text("位置精度（模糊半径）", style = MaterialTheme.typography.subtitle2)
+        Text(L10n.t("位置精度（模糊半径）"), style = MaterialTheme.typography.subtitle2)
         listOf(
-            0 to "精确", 500 to "约 500 米", 1000 to "约 1 公里",
-            2000 to "约 2 公里", 5000 to "约 5 公里", 10000 to "约 10 公里",
+            0 to L10n.t("精确"), 500 to L10n.t("约 500 米"), 1000 to L10n.t("约 1 公里"),
+            2000 to L10n.t("约 2 公里"), 5000 to L10n.t("约 5 公里"), 10000 to L10n.t("约 10 公里"),
         ).chunked(3).forEach { row ->
             Row {
                 row.forEach { (meters, label) ->
@@ -1866,15 +1868,15 @@ private fun SharingSection(
                 }
             }
         }
-        SwitchRow("共享电量", shareBattery) { shareBattery = it }
-        SwitchRow("共享速度", shareSpeed) { shareSpeed = it }
-        SwitchRow("共享海拔", shareElevation) { shareElevation = it }
-        SwitchRow("共享网络状态", shareNetwork) { shareNetwork = it }
-        SwitchRow("共享设备状态", shareDeviceStatus) { shareDeviceStatus = it }
-        SwitchRow("保存到位置历史", saveHistory) { saveHistory = it }
-        SwitchRow("开始共享时通知家人", notifyOthers) { notifyOthers = it }
-        SwitchRow("实时更新（更耗电）", realtime) { realtime = it }
-        PrimaryButton("保存共享设置", busy) {
+        SwitchRow(L10n.t("共享电量"), shareBattery) { shareBattery = it }
+        SwitchRow(L10n.t("共享速度"), shareSpeed) { shareSpeed = it }
+        SwitchRow(L10n.t("共享海拔"), shareElevation) { shareElevation = it }
+        SwitchRow(L10n.t("共享网络状态"), shareNetwork) { shareNetwork = it }
+        SwitchRow(L10n.t("共享设备状态"), shareDeviceStatus) { shareDeviceStatus = it }
+        SwitchRow(L10n.t("保存到位置历史"), saveHistory) { saveHistory = it }
+        SwitchRow(L10n.t("开始共享时通知家人"), notifyOthers) { notifyOthers = it }
+        SwitchRow(L10n.t("实时更新（更耗电）"), realtime) { realtime = it }
+        PrimaryButton(L10n.t("保存共享设置"), busy) {
             onSave(
                 buildJsonObject {
                     put("enabled", enabled)
@@ -1939,7 +1941,7 @@ private fun FeatureSharingSection(
             it.deviceId == grant.granteeDeviceId ||
                 grant.granteeDeviceId in it.deviceIds
         }?.displayName?.takeIf { it.isNotBlank() }
-            ?: ("成员设备 ···" + grant.granteeDeviceId.takeLast(6))
+            ?: (L10n.t("成员设备 ···") + grant.granteeDeviceId.takeLast(6))
 
     fun applyToggle(
         grant: StandingGrant,
@@ -2002,35 +2004,35 @@ private fun FeatureSharingSection(
                     (sync as? StandingSyncResult.Failed)?.message
                 onMessage(
                     when {
-                        saved == null -> "当前没有生效中的长期授权。"
+                        saved == null -> L10n.t("当前没有生效中的长期授权。")
                         nextScopes.isEmpty() ->
-                            "已全部关闭并撤销长期授权，立刻生效；" +
-                                "以后对方请求直接不开始、不弹窗打扰你，" +
-                                "申请方会看到已关闭。" +
+                            L10n.t("已全部关闭并撤销长期授权，立刻生效；") +
+                                L10n.t("以后对方请求直接不开始、不弹窗打扰你，") +
+                                L10n.t("申请方会看到已关闭。") +
                                 (syncFailMessage?.let {
-                                    "本机已生效，" + it
+                                    L10n.t("本机已生效，") + it
                                 } ?: "")
                         enabled ->
-                            "「$featureTitle」已打开并保存，长期授权管理" +
-                                "同步显示；对方请求该项直接开始、不弹窗" +
-                                "（截屏/屏幕仍弹安卓系统确认，系统规则）。" +
+                            L10n.tp("「", (featureTitle), L10n.t("」已打开并保存，长期授权管理")) +
+                                L10n.t("同步显示；对方请求该项直接开始、不弹窗") +
+                                L10n.t("（截屏/屏幕仍弹安卓系统确认，系统规则）。") +
                                 (syncFailMessage?.let {
-                                    "本机已生效，" + it
+                                    L10n.t("本机已生效，") + it
                                 } ?: "")
                         else ->
-                            "「$featureTitle」已关闭，立刻生效：正在共享" +
-                                "的已停止，对方下次请求直接不开始、" +
-                                "不弹窗打扰你，申请方会看到已关闭。" +
-                                "长期授权管理同步显示。" +
+                            L10n.tp("「", (featureTitle), L10n.t("」已关闭，立刻生效：正在共享")) +
+                                L10n.t("的已停止，对方下次请求直接不开始、") +
+                                L10n.t("不弹窗打扰你，申请方会看到已关闭。") +
+                                L10n.t("长期授权管理同步显示。") +
                                 (syncFailMessage?.let {
-                                    "本机已生效，" + it
+                                    L10n.t("本机已生效，") + it
                                 } ?: "")
                     },
                     false,
                 )
             }.onFailure { error ->
                 onMessage(
-                    "开关没保存成功，授权保持原样：" +
+                    L10n.t("开关没保存成功，授权保持原样：") +
                         (error.message ?: error.javaClass.simpleName),
                     true,
                 )
@@ -2038,25 +2040,25 @@ private fun FeatureSharingSection(
         }
     }
 
-    SectionCard(title = "互通功能共享开关（与长期授权同步）", modifier = modifier) {
+    SectionCard(title = L10n.t("互通功能共享开关（与长期授权同步）"), modifier = modifier) {
         Text(
-            "互惠共享授权也在这里管：首次同意或互惠开通后不再逐项弹应用同意窗，" +
-                "已开的项对方请求直接查看。不想授权哪项就在这里关闭，" +
-                "关后对方立即不能看该项、请求直接静默" +
-                "拒绝、不弹窗打扰你，申请方明示已关闭；正在共享的" +
-                "立刻停止。开关与「长期授权管理」同一份记录、两处同步。" +
-                "例外：截屏/屏幕每次仍弹安卓系统确认（系统规则）。" +
-                "「位置」是互通位置查看授权，群位置共享在上方按群设置。",
+            L10n.t("互惠共享授权也在这里管：首次同意或互惠开通后不再逐项弹应用同意窗，") +
+                L10n.t("已开的项对方请求直接查看。不想授权哪项就在这里关闭，") +
+                L10n.t("关后对方立即不能看该项、请求直接静默") +
+                L10n.t("拒绝、不弹窗打扰你，申请方明示已关闭；正在共享的") +
+                L10n.t("立刻停止。开关与「长期授权管理」同一份记录、两处同步。") +
+                L10n.t("例外：截屏/屏幕每次仍弹安卓系统确认（系统规则）。") +
+                L10n.t("「位置」是互通位置查看授权，群位置共享在上方按群设置。"),
             style = MaterialTheme.typography.caption,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
         )
         if (grants.isEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text(
-                "还没有长期授权记录。先到「长期授权管理」或成员页" +
-                    "开通，或对方首次请求时点同意开通（只弹这一次），" +
-                    "或你向对方申请且对方同意后互惠自动开通，" +
-                    "之后就能在这里逐项关，关后对方不能看该项。",
+                L10n.t("还没有长期授权记录。先到「长期授权管理」或成员页") +
+                    L10n.t("开通，或对方首次请求时点同意开通（只弹这一次），") +
+                    L10n.t("或你向对方申请且对方同意后互惠自动开通，") +
+                    L10n.t("之后就能在这里逐项关，关后对方不能看该项。"),
                 style = MaterialTheme.typography.body2,
             )
         }
@@ -2064,9 +2066,9 @@ private fun FeatureSharingSection(
         grants.forEach { grant ->
             val active = SharingFeatureSwitches.isActive(grant, now)
             val statusText = when {
-                grant.revoked -> "已全部关闭（授权已撤销）"
-                grant.isExpiredAt(now) -> "已过期，全部按关闭显示"
-                else -> "生效中 · 已开 ${grant.scopes.size} 项"
+                grant.revoked -> L10n.t("已全部关闭（授权已撤销）")
+                grant.isExpiredAt(now) -> L10n.t("已过期，全部按关闭显示")
+                else -> L10n.tp(L10n.t("生效中 · 已开 "), (grant.scopes.size), L10n.t(" 项"))
             }
             Spacer(Modifier.height(12.dp))
             Text(
@@ -2077,8 +2079,8 @@ private fun FeatureSharingSection(
             )
             if (!active) {
                 Text(
-                    "打开任意一项只开通这一项重新生效，不会恢复" +
-                        "以前的全部项；保存开关重置为关。",
+                    L10n.t("打开任意一项只开通这一项重新生效，不会恢复") +
+                        L10n.t("以前的全部项；保存开关重置为关。"),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
@@ -2098,20 +2100,20 @@ private fun FeatureSharingSection(
                 }
             }
             SwitchRow(
-                label = "允许对方保存到其手机",
+                label = L10n.t("允许对方保存到其手机"),
                 checked = active && grant.saveAllowed,
                 subtitle = if (active) {
-                    "与功能开关独立；关后对方只能看、不能保存。"
+                    L10n.t("与功能开关独立；关后对方只能看、不能保存。")
                 } else {
-                    "先打开任意一项功能生效后，才能开保存。"
+                    L10n.t("先打开任意一项功能生效后，才能开保存。")
                 },
                 enabled = active && savingPeerId == null,
             ) { enabled ->
-                applyToggle(grant, null, enabled, "允许对方保存")
+                applyToggle(grant, null, enabled, L10n.t("允许对方保存"))
             }
             if (savingPeerId == grant.granteeDeviceId) {
                 Text(
-                    "保存中…",
+                    L10n.t("保存中…"),
                     style = MaterialTheme.typography.caption,
                     color = AppColors.accentDark,
                 )
@@ -2134,10 +2136,10 @@ private fun GroupManageSection(
     onDeleteGroup: () -> Unit,
     onToggleBlock: (OwnGroupMember, Boolean) -> Unit,
 ) {
-    SectionCard(title = "群管理与成员", modifier = modifier) {
+    SectionCard(title = L10n.t("群管理与成员"), modifier = modifier) {
         Text(
-            "「${group.name}」共 ${members.size} 人" +
-                if (isOwner) "，你是群主" else "，群主才能改名/换邀请码/移人/删群",
+            L10n.tp("「", (group.name), L10n.t("」共 "), (members.size), L10n.t(" 人")) +
+                if (isOwner) L10n.t("，你是群主") else L10n.t("，群主才能改名/换邀请码/移人/删群"),
             style = MaterialTheme.typography.body2,
         )
         members.forEach { member ->
@@ -2145,9 +2147,9 @@ private fun GroupManageSection(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "· ${member.displayName ?: member.deviceId.take(12)}" +
-                        (if (member.role == "owner") "（群主）" else "") +
-                        (if (member.isMe) "（我）" else "") +
-                        (if (blocked) "（已拉黑）" else ""),
+                        (if (member.role == "owner") L10n.t("（群主）") else "") +
+                        (if (member.isMe) L10n.t("（我）") else "") +
+                        (if (blocked) L10n.t("（已拉黑）") else ""),
                     style = MaterialTheme.typography.body2,
                     modifier = Modifier.weight(1f),
                 )
@@ -2155,13 +2157,13 @@ private fun GroupManageSection(
                     TextButton(
                         onClick = { onToggleBlock(member, blocked) },
                         enabled = !busy,
-                    ) { Text(if (blocked) "解除拉黑" else "拉黑") }
+                    ) { Text(if (blocked) L10n.t("解除拉黑") else L10n.t("拉黑")) }
                 }
                 if (isOwner && !member.isMe) {
                     TextButton(
                         onClick = { onRemoveMember(member) },
                         enabled = !busy,
-                    ) { Text("移出") }
+                    ) { Text(L10n.t("移出")) }
                 }
             }
         }
@@ -2171,9 +2173,9 @@ private fun GroupManageSection(
             var confirmDelete by remember { mutableStateOf(false) }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(newName, { newName = it.take(64) },
-                label = { Text("群组名称") }, singleLine = true,
+                label = { Text(L10n.t("群组名称")) }, singleLine = true,
                 modifier = Modifier.fillMaxWidth())
-            PrimaryButton("保存群名", busy) {
+            PrimaryButton(L10n.t("保存群名"), busy) {
                 if (newName.isNotBlank()) onRename(newName.trim())
             }
             Spacer(Modifier.height(8.dp))
@@ -2182,10 +2184,10 @@ private fun GroupManageSection(
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("重新生成邀请码（旧码失效）") }
+            ) { Text(L10n.t("重新生成邀请码（旧码失效）")) }
             inviteCode?.let { code ->
                 Text(
-                    "新邀请码：$code（只显示这一次，请发给家人）",
+                    L10n.tp(L10n.t("新邀请码："), (code), L10n.t("（只显示这一次，请发给家人）")),
                     style = MaterialTheme.typography.body1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
@@ -2198,24 +2200,24 @@ private fun GroupManageSection(
                 enabled = !busy,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("删除这个群组", color = MaterialTheme.colors.error) }
+            ) { Text(L10n.t("删除这个群组"), color = MaterialTheme.colors.error) }
             if (confirmDelete) {
                 AlertDialog(
                     onDismissRequest = { confirmDelete = false },
-                    title = { Text("删除群组？") },
+                    title = { Text(L10n.t("删除群组？")) },
                     text = {
-                        Text("删除后邀请码、群内地点和位置记录都会清除，" +
-                            "成员将不再能看到彼此位置。此操作不能撤销。")
+                        Text(L10n.t("删除后邀请码、群内地点和位置记录都会清除，") +
+                            L10n.t("成员将不再能看到彼此位置。此操作不能撤销。"))
                     },
                     confirmButton = {
                         TextButton(onClick = {
                             confirmDelete = false
                             onDeleteGroup()
-                        }) { Text("确定删除") }
+                        }) { Text(L10n.t("确定删除")) }
                     },
                     dismissButton = {
                         TextButton(onClick = { confirmDelete = false }) {
-                            Text("取消")
+                            Text(L10n.t("取消"))
                         }
                     },
                 )
@@ -2235,18 +2237,18 @@ private fun GroupManageSection(
  * 目录页。不再切到「更多功能」长页往下翻定位。
  */
 enum class MoreSection(val label: String) {
-    GROUP_SELECT("选择群组"),
-    HISTORY("位置历史"),
-    FENCE("地点围栏"),
-    SAFETY("安全与轨迹"),
-    PRIVACY_ZONE("隐私区"),
-    FALSE_LOCATION("假位置修正"),
-    BATTERY("电量提醒"),
-    PROFILE("个人空间"),
-    NOTIFICATIONS("通知设置"),
-    SHARING("共享设置"),
-    FEATURE_SHARING("互通开关"),
-    GROUP_MANAGE("群管理"),
+    GROUP_SELECT(L10n.t("选择群组")),
+    HISTORY(L10n.t("位置历史")),
+    FENCE(L10n.t("地点围栏")),
+    SAFETY(L10n.t("安全与轨迹")),
+    PRIVACY_ZONE(L10n.t("隐私区")),
+    FALSE_LOCATION(L10n.t("假位置修正")),
+    BATTERY(L10n.t("电量提醒")),
+    PROFILE(L10n.t("个人空间")),
+    NOTIFICATIONS(L10n.t("通知设置")),
+    SHARING(L10n.t("共享设置")),
+    FEATURE_SHARING(L10n.t("互通开关")),
+    GROUP_MANAGE(L10n.t("群管理")),
     ;
 
     companion object {
@@ -2321,14 +2323,14 @@ fun MoreSettingsGridBox(
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                text = "设置项目",
+                text = L10n.t("设置项目"),
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                 ),
                 modifier = Modifier.weight(1f),
             )
             Text(
-                text = "点图标进入该项设置页",
+                text = L10n.t("点图标进入该项设置页"),
                 style = MaterialTheme.typography.caption,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -2364,7 +2366,7 @@ private fun MoreSettingsGridCell(
             .clip(RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .semantics {
-                contentDescription = "打开${section.label}设置"
+                contentDescription = L10n.tp(L10n.t("打开"), (section.label), L10n.t("设置"))
             }
             .padding(vertical = 6.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -2484,7 +2486,7 @@ private fun ChoiceRow(label: String, selected: Boolean, onClick: () -> Unit) {
             ),
             modifier = Modifier.weight(1f),
         )
-        if (selected) Text("已选", color = AppColors.accentDark)
+        if (selected) Text(L10n.t("已选"), color = AppColors.accentDark)
     }
 }
 
@@ -2513,22 +2515,22 @@ private fun ChoiceChip(label: String, selected: Boolean, onClick: () -> Unit) {
 }
 
 private fun statusLabel(statusType: String?): String = when (statusType) {
-    "ACTIVE" -> "活跃"
-    "IDLE" -> "空闲"
-    "INACTIVE" -> "不活跃"
-    "NOT_SHARING" -> "未共享"
-    "GPS_OFF" -> "定位已关"
-    "MISSING_PERMISSIONS" -> "缺权限"
-    "BATTERY_SAVER_ON" -> "省电模式"
-    "TOO_MANY_REQUESTS" -> "请求太频繁"
-    "THROTTLING" -> "限流中"
-    "ACTIVE_NO_LOCATION" -> "活跃但无位置"
-    "IDLE_NO_LOCATION" -> "空闲且无位置"
+    "ACTIVE" -> L10n.t("活跃")
+    "IDLE" -> L10n.t("空闲")
+    "INACTIVE" -> L10n.t("不活跃")
+    "NOT_SHARING" -> L10n.t("未共享")
+    "GPS_OFF" -> L10n.t("定位已关")
+    "MISSING_PERMISSIONS" -> L10n.t("缺权限")
+    "BATTERY_SAVER_ON" -> L10n.t("省电模式")
+    "TOO_MANY_REQUESTS" -> L10n.t("请求太频繁")
+    "THROTTLING" -> L10n.t("限流中")
+    "ACTIVE_NO_LOCATION" -> L10n.t("活跃但无位置")
+    "IDLE_NO_LOCATION" -> L10n.t("空闲且无位置")
     else -> statusType ?: ""
 }
 
 private fun formatTime(ms: Long?): String {
-    if (ms == null || ms <= 0) return "时间未知"
+    if (ms == null || ms <= 0) return L10n.t("时间未知")
     return SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(ms))
 }
 

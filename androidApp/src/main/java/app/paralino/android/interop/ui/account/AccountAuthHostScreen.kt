@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.account
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -163,10 +165,10 @@ fun AccountAuthHostScreen(
                 rememberPassword = !passwordStore.isOptedOut(),
                 submitState = when {
                     !serverConfigured -> AccountSubmitUiState.Failed(
-                        "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
+                        L10n.t("服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。"),
                     )
                     existing != null -> AccountSubmitUiState.Success(
-                        "已登录：${existing.maskedIdentifier}，可直接返回使用。",
+                        L10n.tp(L10n.t("已登录："), (existing.maskedIdentifier), L10n.t("，可直接返回使用。")),
                     )
                     else -> AccountSubmitUiState.Idle
                 },
@@ -371,7 +373,7 @@ fun AccountAuthHostScreen(
                 if (!serverConfigured) {
                     state = state.copy(
                         emailCodeNotice =
-                            "服务器地址还没配置好，暂时不能获取验证码。",
+                            L10n.t("服务器地址还没配置好，暂时不能获取验证码。"),
                     )
                     return
                 }
@@ -398,7 +400,7 @@ fun AccountAuthHostScreen(
                             emailCodeCountdownSeconds =
                                 result.resendAfterSeconds,
                             emailCodeNotice =
-                                "验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱",
+                                L10n.t("验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱"),
                         )
                         is EmailCodeSendResult.Failed -> state.copy(
                             emailCodeSending = false,
@@ -414,7 +416,7 @@ fun AccountAuthHostScreen(
                 if (!serverConfigured) {
                     state = state.copy(
                         submitState = AccountSubmitUiState.Failed(
-                            "服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。",
+                            L10n.t("服务器地址还没配置好，暂时不能注册/登录，请等正式版更新。"),
                         ),
                     )
                     return
@@ -512,20 +514,20 @@ fun AccountAuthHostScreen(
                                 guestModeStore.clear()
                                 onAuthSuccess?.invoke()
                                 val baseMessage = if (submitting.isRegister) {
-                                    "注册成功，已登录：${result.session.maskedIdentifier}"
+                                    L10n.tp(L10n.t("注册成功，已登录："), (result.session.maskedIdentifier))
                                 } else {
-                                    "登录成功：${result.session.maskedIdentifier}"
+                                    L10n.tp(L10n.t("登录成功："), (result.session.maskedIdentifier))
                                 }
                                 val emailNotice = if (submitting.isRegister &&
                                     result.session.emailVerified == false
                                 ) {
-                                    "。邮箱尚未验证"
+                                    L10n.t("。邮箱尚未验证")
                                 } else {
                                     ""
                                 }
                                 val degradedNotice = if (saveResult.degraded) {
-                                    "。登录状态已用备用方式保存" +
-                                        "（诊断码 ${saveResult.diagnosticCode ?: "未知"}）"
+                                    L10n.t("。登录状态已用备用方式保存") +
+                                        L10n.tp(L10n.t("（诊断码 "), (saveResult.diagnosticCode ?: L10n.t("未知")), "）")
                                 } else {
                                     ""
                                 }
@@ -542,9 +544,9 @@ fun AccountAuthHostScreen(
                                     passwordInput = "",
                                     emailCodeInput = "",
                                     submitState = AccountSubmitUiState.Failed(
-                                        "登录状态保存失败，请重试" +
-                                            "（诊断码 ${saveResult.diagnosticCode ?: "未知"}）。" +
-                                            "账号本身不受影响，可稍后重新登录。",
+                                        L10n.t("登录状态保存失败，请重试") +
+                                            L10n.tp(L10n.t("（诊断码 "), (saveResult.diagnosticCode ?: L10n.t("未知")), "）。") +
+                                            L10n.t("账号本身不受影响，可稍后重新登录。"),
                                     ),
                                 )
                             }
@@ -635,7 +637,7 @@ fun AccountAuthHostScreen(
                 if (!serverConfigured) {
                     state = state.copy(
                         recoverEmailCodeNotice =
-                            "服务器地址还没配置好，暂时不能获取验证码。",
+                            L10n.t("服务器地址还没配置好，暂时不能获取验证码。"),
                     )
                     return
                 }
@@ -661,7 +663,7 @@ fun AccountAuthHostScreen(
                             recoverEmailCodeCountdownSeconds =
                                 result.resendAfterSeconds,
                             recoverEmailCodeNotice =
-                                "验证码已发到绑定邮箱，10分钟内有效，没收到看垃圾邮件箱",
+                                L10n.t("验证码已发到绑定邮箱，10分钟内有效，没收到看垃圾邮件箱"),
                         )
                         is EmailCodeSendResult.Failed -> state.copy(
                             recoverEmailCodeSending = false,
@@ -677,7 +679,7 @@ fun AccountAuthHostScreen(
                 if (!serverConfigured) {
                     state = state.copy(
                         submitState = AccountSubmitUiState.Failed(
-                            "服务器地址还没配置好，暂时不能找回账号，请等正式版更新。",
+                            L10n.t("服务器地址还没配置好，暂时不能找回账号，请等正式版更新。"),
                         ),
                     )
                     return
@@ -745,12 +747,12 @@ fun AccountAuthHostScreen(
                             val confidenceLabel = AccountClient
                                 .recoveryConfidenceLabel(result.confidence)
                             val scorePart = if (result.score > 0) {
-                                "得分 ${result.score}，"
+                                L10n.tp(L10n.t("得分 "), (result.score), "，")
                             } else {
                                 ""
                             }
                             val factorPart = if (factorLabels.isNotEmpty()) {
-                                "通过：" +
+                                L10n.t("通过：") +
                                     factorLabels.joinToString("、") + "。"
                             } else {
                                 ""
@@ -765,10 +767,10 @@ fun AccountAuthHostScreen(
                                 recoverNewPasswordInput = "",
                                 recoverConfirmPasswordInput = "",
                                 submitState = AccountSubmitUiState.Success(
-                                    "账号找回成功（${scorePart}" +
+                                    L10n.tp(L10n.t("账号找回成功（"), (scorePart)) +
                                         "${confidenceLabel}）。" +
                                         factorPart +
-                                        "请用新密码登录。",
+                                        L10n.t("请用新密码登录。"),
                                 ),
                             )
                         }
@@ -809,8 +811,8 @@ fun AccountAuthHostScreen(
                     .padding(horizontal = 20.dp, vertical = 12.dp),
             ) {
                 Text(
-                    text = "服务器地址还没配置好，暂时不能注册/登录。" +
-                        "账号只会注册在自己的服务器上，不会发到其他地方。",
+                    text = L10n.t("服务器地址还没配置好，暂时不能注册/登录。") +
+                        L10n.t("账号只会注册在自己的服务器上，不会发到其他地方。"),
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colors.error,

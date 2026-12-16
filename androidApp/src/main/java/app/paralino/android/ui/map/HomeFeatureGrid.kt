@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -79,14 +81,14 @@ private data class HomeGridItem(
 )
 
 private val homeGridItems = listOf(
-    HomeGridItem(label = "位置", feature = InteropFeature.LOCATION),
-    HomeGridItem(label = "相册", feature = InteropFeature.ALBUM),
-    HomeGridItem(label = "截屏", feature = InteropFeature.SCREEN_CAPTURE),
-    HomeGridItem(label = "实时屏幕", feature = InteropFeature.SCREEN_LIVE),
-    HomeGridItem(label = "摄像头", feature = InteropFeature.CAMERA_FRONT),
-    HomeGridItem(label = "麦克风", feature = InteropFeature.MIC),
-    HomeGridItem(label = "应用情况", feature = InteropFeature.APPS_USAGE),
-    HomeGridItem(label = "更多功能", feature = null),
+    HomeGridItem(label = L10n.t("位置"), feature = InteropFeature.LOCATION),
+    HomeGridItem(label = L10n.t("相册"), feature = InteropFeature.ALBUM),
+    HomeGridItem(label = L10n.t("截屏"), feature = InteropFeature.SCREEN_CAPTURE),
+    HomeGridItem(label = L10n.t("实时屏幕"), feature = InteropFeature.SCREEN_LIVE),
+    HomeGridItem(label = L10n.t("摄像头"), feature = InteropFeature.CAMERA_FRONT),
+    HomeGridItem(label = L10n.t("麦克风"), feature = InteropFeature.MIC),
+    HomeGridItem(label = L10n.t("应用情况"), feature = InteropFeature.APPS_USAGE),
+    HomeGridItem(label = L10n.t("更多功能"), feature = null),
 )
 
 /**
@@ -133,9 +135,9 @@ internal fun homeGridSharingCaption(sharing: List<SharingUi>): String? {
     val first = sharing.firstOrNull() ?: return null
     val peerCount = sharing.map { it.peerDeviceId }.distinct().size
     return if (peerCount > 1) {
-        "正在向${first.peerName}等${peerCount}人共享"
+        L10n.tp(L10n.t("正在向"), (first.peerName), L10n.t("等"), (peerCount), L10n.t("人共享"))
     } else {
-        "正在向${first.peerName}共享"
+        L10n.tp(L10n.t("正在向"), (first.peerName), L10n.t("共享"))
     }
 }
 
@@ -172,20 +174,20 @@ fun HomeFeatureGrid(
         when {
             isGuest -> guestBlockedLabel = item.label
             feature == null -> pinNotice =
-                "「更多功能」不能置顶，长按位置/相册等功能可置顶常用。"
+                L10n.t("「更多功能」不能置顶，长按位置/相册等功能可置顶常用。")
             else -> {
                 val (next, result) = togglePinned(pinnedFeatures, feature)
                 pinnedFeatures = next
                 pinStore.save(next)
                 pinNotice = when (result) {
                     PinToggleResult.PINNED ->
-                        "已置顶「${item.label}」，在功能框顶部点开就能选成员；" +
-                            "再长按一次取消置顶。"
-                    PinToggleResult.UNPINNED -> "已取消置顶「${item.label}」。"
+                        L10n.tp(L10n.t("已置顶「"), (item.label), L10n.t("」，在功能框顶部点开就能选成员；")) +
+                            L10n.t("再长按一次取消置顶。")
+                    PinToggleResult.UNPINNED -> L10n.tp(L10n.t("已取消置顶「"), (item.label), "」。")
                     PinToggleResult.FULL ->
-                        "常用已置顶 $MAX_PINNED_FEATURES 个，先长按取消一个再置顶。"
+                        L10n.tp(L10n.t("常用已置顶 "), (MAX_PINNED_FEATURES), L10n.t(" 个，先长按取消一个再置顶。"))
                     PinToggleResult.NOT_PINNABLE ->
-                        "「${item.label}」不能置顶。"
+                        L10n.tp("「", (item.label), L10n.t("」不能置顶。"))
                 }
             }
         }
@@ -236,7 +238,7 @@ fun HomeFeatureGrid(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "功能",
+                    text = L10n.t("功能"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
@@ -244,9 +246,9 @@ fun HomeFeatureGrid(
                 )
                 Text(
                     text = if (isGuest) {
-                        "游客模式 · 点功能先注册/登录"
+                        L10n.t("游客模式 · 点功能先注册/登录")
                     } else {
-                        "点功能选成员 · 长按置顶常用"
+                        L10n.t("点功能选成员 · 长按置顶常用")
                     },
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
@@ -261,7 +263,7 @@ fun HomeFeatureGrid(
             if (!isGuest && pinnedItems.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "常用置顶 · 长按取消",
+                    text = L10n.t("常用置顶 · 长按取消"),
                     style = MaterialTheme.typography.caption.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -319,7 +321,7 @@ fun HomeFeatureGrid(
         VaultEntryCard(
             onClick = {
                 if (isGuest) {
-                    guestBlockedLabel = "保险库"
+                    guestBlockedLabel = L10n.t("保险库")
                 } else {
                     showVault = true
                 }
@@ -346,10 +348,10 @@ fun HomeFeatureGrid(
     pinNotice?.let { text ->
         AlertDialog(
             onDismissRequest = { pinNotice = null },
-            title = { Text("常用置顶") },
+            title = { Text(L10n.t("常用置顶")) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { pinNotice = null }) { Text("知道了") }
+                TextButton(onClick = { pinNotice = null }) { Text(L10n.t("知道了")) }
             },
         )
     }
@@ -357,13 +359,13 @@ fun HomeFeatureGrid(
     guestBlockedLabel?.let { label ->
         AlertDialog(
             onDismissRequest = { guestBlockedLabel = null },
-            title = { Text("先注册/登录") },
+            title = { Text(L10n.t("先注册/登录")) },
             text = {
                 Text(
-                    "游客模式不能使用「$label」。注册或登录后，功能点选" +
-                        "一位群组成员就能发起请求（对方同意后才会开始），" +
-                        "设置点图标直接进入该项设置页；群组页可以继续浏览，" +
-                        "游客浏览不会创建账号，也不会上传任何信息。",
+                    L10n.tp(L10n.t("游客模式不能使用「"), (label), L10n.t("」。注册或登录后，功能点选")) +
+                        L10n.t("一位群组成员就能发起请求（对方同意后才会开始），") +
+                        L10n.t("设置点图标直接进入该项设置页；群组页可以继续浏览，") +
+                        L10n.t("游客浏览不会创建账号，也不会上传任何信息。"),
                 )
             },
             confirmButton = {
@@ -372,11 +374,11 @@ fun HomeFeatureGrid(
                         guestBlockedLabel = null
                         onGuestRegisterLogin()
                     },
-                ) { Text("去注册/登录") }
+                ) { Text(L10n.t("去注册/登录")) }
             },
             dismissButton = {
                 TextButton(onClick = { guestBlockedLabel = null }) {
-                    Text("先看看群组")
+                    Text(L10n.t("先看看群组"))
                 }
             },
         )
@@ -426,16 +428,16 @@ private fun HomeGridCell(
     // 中只说正在查看、点击选成员，绝不说关闭共享。
     val cellDescription = when {
         sharingCaption != null -> buildString {
-            append("${item.label}，$sharingCaption，点击关闭共享")
+            append(L10n.tp((item.label), "，", (sharingCaption), L10n.t("，点击关闭共享")))
             if (viewing != null) {
-                append("；正在查看${viewing.peerName}不受影响")
+                append(L10n.tp(L10n.t("；正在查看"), (viewing.peerName), L10n.t("不受影响")))
             }
-            append("，长按置顶或取消置顶")
+            append(L10n.t("，长按置顶或取消置顶"))
         }
         viewing != null ->
-            "${item.label}，正在查看${viewing.peerName}，" +
-                "点击选成员，长按置顶或取消置顶"
-        else -> "${item.label}，长按置顶或取消置顶"
+            L10n.tp((item.label), L10n.t("，正在查看"), (viewing.peerName), "，") +
+                L10n.t("点击选成员，长按置顶或取消置顶")
+        else -> L10n.tp((item.label), L10n.t("，长按置顶或取消置顶"))
     }
     Column(
         modifier = modifier
@@ -444,11 +446,11 @@ private fun HomeGridCell(
                 onClick = onClick,
                 onLongClick = onLongClick,
                 onClickLabel = if (sharingNow.isNotEmpty()) {
-                    "关闭共享"
+                    L10n.t("关闭共享")
                 } else {
                     null
                 },
-                onLongClickLabel = "置顶或取消置顶",
+                onLongClickLabel = L10n.t("置顶或取消置顶"),
             )
             .semantics { contentDescription = cellDescription }
             .padding(vertical = 6.dp),
@@ -481,7 +483,7 @@ private fun HomeGridCell(
                 maxLines = 2,
             )
             Text(
-                text = "点击关闭共享",
+                text = L10n.t("点击关闭共享"),
                 fontSize = 10.sp,
                 color = AppColors.accentDark,
                 fontWeight = FontWeight.Bold,
@@ -490,7 +492,7 @@ private fun HomeGridCell(
             )
         } else if (viewing != null) {
             Text(
-                text = "正在查看${viewing.peerName}",
+                text = L10n.tp(L10n.t("正在查看"), (viewing.peerName)),
                 fontSize = 10.sp,
                 color = AppColors.accentDark,
                 fontWeight = FontWeight.SemiBold,

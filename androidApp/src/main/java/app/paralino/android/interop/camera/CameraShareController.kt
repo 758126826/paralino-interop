@@ -1,5 +1,7 @@
 package app.paralino.android.interop.camera
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -77,27 +79,27 @@ class CameraShareController(
         includeMicrophone: Boolean = false,
     ): Result<Unit> {
         if (isSharing) {
-            return Result.failure(IllegalStateException("摄像头共享已在进行中，先停止再重新开始"))
+            return Result.failure(IllegalStateException(L10n.t("摄像头共享已在进行中，先停止再重新开始")))
         }
         val now = System.currentTimeMillis()
         if (!grant.isValidAt(now, expectedScope = facing.consentScope)) {
-            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, "票据无效或已过期，未启动${facing.displayName}")
-            return Result.failure(SecurityException("授权票据无效或已过期"))
+            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, L10n.tp(L10n.t("票据无效或已过期，未启动"), (facing.displayName)))
+            return Result.failure(SecurityException(L10n.t("授权票据无效或已过期")))
         }
         val verifier = grantVerifier
         if (verifier != null &&
             !runCatching { verifier.verify(grant) }.getOrDefault(false)
         ) {
-            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, "票据签名校验失败，未启动${facing.displayName}")
-            return Result.failure(SecurityException("授权票据签名校验失败"))
+            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, L10n.tp(L10n.t("票据签名校验失败，未启动"), (facing.displayName)))
+            return Result.failure(SecurityException(L10n.t("授权票据签名校验失败")))
         }
         if (!hasCameraPermission(appContext)) {
-            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, "未授予 CAMERA 权限，未启动${facing.displayName}")
-            return Result.failure(SecurityException("未授予 CAMERA 权限"))
+            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, L10n.tp(L10n.t("未授予 CAMERA 权限，未启动"), (facing.displayName)))
+            return Result.failure(SecurityException(L10n.t("未授予 CAMERA 权限")))
         }
         if (includeMicrophone && !hasRecordAudioPermission(appContext)) {
-            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, "未授予 RECORD_AUDIO 权限，未启动带麦克风的摄像头共享")
-            return Result.failure(SecurityException("未授予 RECORD_AUDIO 权限"))
+            audit(peerDeviceId, facing.consentScope, AuditAction.REJECTED, L10n.t("未授予 RECORD_AUDIO 权限，未启动带麦克风的摄像头共享"))
+            return Result.failure(SecurityException(L10n.t("未授予 RECORD_AUDIO 权限")))
         }
 
         // 先启动前台服务（常驻通知）再开始采集，顺序与 ScreenShareService 一致：
@@ -115,12 +117,12 @@ class CameraShareController(
                 peerDeviceId,
                 facing.consentScope,
                 AuditAction.REJECTED,
-                "摄像头共享服务启动被系统拒绝，未开始共享",
+                L10n.t("摄像头共享服务启动被系统拒绝，未开始共享"),
             )
             return Result.failure(
                 IllegalStateException(
-                    "摄像头共享启动被系统拒绝（请保持应用在前台、" +
-                        "确认摄像头权限已允许后重新请求）",
+                    L10n.t("摄像头共享启动被系统拒绝（请保持应用在前台、") +
+                        L10n.t("确认摄像头权限已允许后重新请求）"),
                 ),
             )
         }
@@ -132,7 +134,7 @@ class CameraShareController(
             peerDeviceId,
             facing.consentScope,
             AuditAction.STARTED,
-            "开始共享${facing.displayName}" + if (includeMicrophone) "（含麦克风）" else "",
+            L10n.tp(L10n.t("开始共享"), (facing.displayName)) + if (includeMicrophone) L10n.t("（含麦克风）") else "",
         )
         runCatching { onStateChanged(state, peerDeviceId) }
         return Result.success(Unit)
@@ -145,7 +147,7 @@ class CameraShareController(
     fun switchFacing(target: CameraFacing, grantForTarget: ConsentGrant): Result<Unit> {
         val peer = peerDeviceId
         if (!isSharing || peer == null) {
-            return Result.failure(IllegalStateException("摄像头共享未在进行中"))
+            return Result.failure(IllegalStateException(L10n.t("摄像头共享未在进行中")))
         }
         if (target == currentFacing) return Result.success(Unit)
         val now = System.currentTimeMillis()
@@ -155,23 +157,23 @@ class CameraShareController(
                     .getOrDefault(false)
             } == true)
         ) {
-            audit(peer, target.consentScope, AuditAction.REJECTED, "无${target.displayName}有效票据，拒绝切换")
-            return Result.failure(SecurityException("无${target.displayName}有效授权票据"))
+            audit(peer, target.consentScope, AuditAction.REJECTED, L10n.tp(L10n.t("无"), (target.displayName), L10n.t("有效票据，拒绝切换")))
+            return Result.failure(SecurityException(L10n.tp(L10n.t("无"), (target.displayName), L10n.t("有效授权票据"))))
         }
         if (!hasCameraPermission(appContext)) {
             // 共享中权限被收回：立即停止整个会话，而不是只拒绝切换。
-            stop("CAMERA 权限已被收回")
-            return Result.failure(SecurityException("CAMERA 权限已被收回，已停止共享"))
+            stop(L10n.t("CAMERA 权限已被收回"))
+            return Result.failure(SecurityException(L10n.t("CAMERA 权限已被收回，已停止共享")))
         }
         if (!CameraShareService.switchFacing(appContext, target)) {
-            audit(peer, target.consentScope, AuditAction.REJECTED, "切换朝向被系统拒绝，保持原朝向")
+            audit(peer, target.consentScope, AuditAction.REJECTED, L10n.t("切换朝向被系统拒绝，保持原朝向"))
             return Result.failure(
-                IllegalStateException("切换摄像头被系统拒绝，已保持原朝向"),
+                IllegalStateException(L10n.t("切换摄像头被系统拒绝，已保持原朝向")),
             )
         }
         currentFacing = target
         activeGrant = grantForTarget
-        audit(peer, target.consentScope, AuditAction.STARTED, "切换到${target.displayName}")
+        audit(peer, target.consentScope, AuditAction.STARTED, L10n.tp(L10n.t("切换到"), (target.displayName)))
         runCatching { onStateChanged(state, peer) }
         return Result.success(Unit)
     }
@@ -181,13 +183,13 @@ class CameraShareController(
      * 调用本方法或直接停服务）、对方 session.stop、票据过期、权限被收回。
      * 重复调用无副作用；无论服务是否还在，都写审计 STOPPED。
      */
-    fun stop(reason: String = "用户停止") {
+    fun stop(reason: String = L10n.t("用户停止")) {
         val peer = peerDeviceId
         val facing = currentFacing
         // 停止路径任何一步失败都不能阻断状态复位，更不能闪退。
         runCatching { CameraShareService.stop(appContext) }
         if (state == CameraShareState.ACTIVE && peer != null && facing != null) {
-            audit(peer, facing.consentScope, AuditAction.STOPPED, "停止共享${facing.displayName}：$reason")
+            audit(peer, facing.consentScope, AuditAction.STOPPED, L10n.tp(L10n.t("停止共享"), (facing.displayName), "：", (reason)))
         }
         state = CameraShareState.IDLE
         currentFacing = null

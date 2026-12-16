@@ -1,5 +1,7 @@
 package app.paralino.android.interop.screen
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 import android.content.Context
 import android.content.Intent
@@ -110,7 +112,7 @@ class ScreenShareController(
         fun createScreenCaptureIntent(context: Context): Intent {
             val manager =
                 context.getSystemService(MediaProjectionManager::class.java)
-                    ?: throw IllegalStateException("屏幕共享服务不可用（系统未提供）")
+                    ?: throw IllegalStateException(L10n.t("屏幕共享服务不可用（系统未提供）"))
             return manager.createScreenCaptureIntent()
         }
     }

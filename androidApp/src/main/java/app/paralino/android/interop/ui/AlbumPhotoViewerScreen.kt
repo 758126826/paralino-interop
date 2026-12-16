@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -86,7 +88,7 @@ fun AlbumPhotoViewerScreen(
             modifier = modifier.fillMaxSize().background(Color.Black),
             contentAlignment = Alignment.Center,
         ) {
-            Text("暂无照片", color = Color.White)
+            Text(L10n.t("暂无照片"), color = Color.White)
         }
         return
     }
@@ -163,7 +165,7 @@ fun AlbumPhotoViewerScreen(
             ) {
                 Icon(
                     painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                    contentDescription = "返回相册",
+                    contentDescription = L10n.t("返回相册"),
                     modifier = Modifier.size(24.dp),
                     tint = Color.White,
                 )
@@ -221,7 +223,7 @@ fun AlbumPhotoViewerScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "保存到保险库",
+                    text = L10n.t("保存到保险库"),
                     style = MaterialTheme.typography.button.copy(
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
@@ -231,11 +233,11 @@ fun AlbumPhotoViewerScreen(
             }
             Text(
                 text = when {
-                    !saveAllowed -> "对方只同意查看、暂未同意保存，本图不保存"
+                    !saveAllowed -> L10n.t("对方只同意查看、暂未同意保存，本图不保存")
                     current?.fullFailed == true ->
-                        "原图加载失败，点图上的重试按钮再试"
-                    current?.fullJpeg == null -> "原图加载中，加载完成后可保存"
-                    else -> "左右滑动切换 · 上下滑动关闭 · 双指缩放"
+                        L10n.t("原图加载失败，点图上的重试按钮再试")
+                    current?.fullJpeg == null -> L10n.t("原图加载中，加载完成后可保存")
+                    else -> L10n.t("左右滑动切换 · 上下滑动关闭 · 双指缩放")
                 },
                 style = MaterialTheme.typography.caption.copy(
                     color = Color.White.copy(alpha = 0.75f),
@@ -441,7 +443,7 @@ private fun ZoomablePhotoPage(
                     strokeWidth = 3.dp,
                 )
                 Text(
-                    text = "正在加载照片…",
+                    text = L10n.t("正在加载照片…"),
                     color = Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.padding(top = 14.dp),
                 )
@@ -465,9 +467,9 @@ private fun ZoomablePhotoPage(
             ) {
                 Text(
                     text = if (photo.fullFailed) {
-                        "原图加载失败，点击重试"
+                        L10n.t("原图加载失败，点击重试")
                     } else {
-                        "原图加载超时，点击重试"
+                        L10n.t("原图加载超时，点击重试")
                     },
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White,
@@ -492,7 +494,7 @@ private fun ZoomablePhotoPage(
                 )
                 Spacer(Modifier.width(8.dp))
                 Text(
-                    text = "正在加载原图…",
+                    text = L10n.t("正在加载原图…"),
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White,
                     ),

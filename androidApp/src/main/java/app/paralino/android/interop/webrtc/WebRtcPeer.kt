@@ -1,5 +1,7 @@
 package app.paralino.android.interop.webrtc
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.screen.ScreenFrameSink
 import kotlinx.serialization.Serializable
 
@@ -108,7 +110,7 @@ interface ScreenPeer : ScreenFrameSink {
  */
 class PlaceholderScreenPeer : ScreenPeer {
     private fun notImplemented(): Nothing = throw NotImplementedError(
-        "WebRTC 未接入：需先引入 org.webrtc:google-webrtc 并实现 ScreenPeer，见 INTEGRATION.md",
+        L10n.t("WebRTC 未接入：需先引入 org.webrtc:google-webrtc 并实现 ScreenPeer，见 INTEGRATION.md"),
     )
 
     override fun createOffer(): Unit = notImplemented()

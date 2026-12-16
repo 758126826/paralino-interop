@@ -1,5 +1,7 @@
 package app.paralino.android.interop.webrtc
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -121,38 +123,38 @@ class WebRtcPeerConnectionFactory(
         // 旧实现把 ADM 放在属性初始化里、initialize() 在 init 块，
         // ADM 的 native 构造跑在库加载之前，是双端同意瞬间闪退的首要嫌疑。
         // 每步先落面包屑：native 崩溃带走进程时，崩溃日志能指出死在哪一步。
-        CrashLog.breadcrumb("WebRTC 工厂初始化（加载 native 库）")
+        CrashLog.breadcrumb(L10n.t("WebRTC 工厂初始化（加载 native 库）"))
         ensureInitialized(appContext)
-        CrashLog.stageDone("WebRTC 工厂初始化（加载 native 库）")
-        CrashLog.breadcrumb("创建 EGL 上下文")
+        CrashLog.stageDone(L10n.t("WebRTC 工厂初始化（加载 native 库）"))
+        CrashLog.breadcrumb(L10n.t("创建 EGL 上下文"))
         eglBase = runCatching { EglBase.create() }.getOrNull()
         if (eglBase == null) {
             // EGL 建不出来绝不能让硬件编解码工厂拿 null 上下文硬上：
             // 解码纹理/摄像头纹理在不存在的上下文里用，轻则黑屏重则
             // native 崩溃。降级纯软件编解码（I420 帧），慢但不闪退。
-            CrashLog.note("EGL 上下文创建失败，已降级软件编解码（画面可能较慢）")
+            CrashLog.note(L10n.t("EGL 上下文创建失败，已降级软件编解码（画面可能较慢）"))
         }
-        CrashLog.stageDone("创建 EGL 上下文")
-        CrashLog.breadcrumb("创建音频模块 ADM（麦克风/扬声器）")
+        CrashLog.stageDone(L10n.t("创建 EGL 上下文"))
+        CrashLog.breadcrumb(L10n.t("创建音频模块 ADM（麦克风/扬声器）"))
         audioDeviceModule = createAudioDeviceModule(appContext) { message ->
-            CrashLog.note("音频模块报错：$message")
+            CrashLog.note(L10n.tp(L10n.t("音频模块报错："), (message)))
             runCatching { onAudioError?.invoke(message) }
         }
-        CrashLog.stageDone("创建音频模块 ADM（麦克风/扬声器）")
+        CrashLog.stageDone(L10n.t("创建音频模块 ADM（麦克风/扬声器）"))
         if (audioDeviceModule == null) {
             // ADM 建不出来时旧实现让 Factory 用默认音频模块降级，
             // 但默认模块带默认抛错回调，麦克风一开就在录音线程
             // 抛 RuntimeException 闪退（runCatching 兜不住）。
             // 改为整厂中文失败：不闪退，界面明示，重启可重试。
             runCatching { eglBase?.release() }
-            CrashLog.note("音频模块 ADM 创建失败，WebRTC 工厂拒绝启动（防默认回调闪退）")
+            CrashLog.note(L10n.t("音频模块 ADM 创建失败，WebRTC 工厂拒绝启动（防默认回调闪退）"))
             throw IllegalStateException(
-                "声音组件初始化失败，摄像头/屏幕/麦克风暂时不能用" +
-                    "（请重启应用后重试，仍失败请看「崩溃日志」）",
+                L10n.t("声音组件初始化失败，摄像头/屏幕/麦克风暂时不能用") +
+                    L10n.t("（请重启应用后重试，仍失败请看「崩溃日志」）"),
             )
         }
         factory = try {
-            CrashLog.breadcrumb("创建 PeerConnectionFactory")
+            CrashLog.breadcrumb(L10n.t("创建 PeerConnectionFactory"))
             PeerConnectionFactory.builder()
                 .setVideoEncoderFactory(
                     if (eglBase != null) {
@@ -170,19 +172,19 @@ class WebRtcPeerConnectionFactory(
                 )
                 .setAudioDeviceModule(audioDeviceModule)
                 .createPeerConnectionFactory()
-                ?: throw IllegalStateException("PeerConnectionFactory 创建返回空")
+                ?: throw IllegalStateException(L10n.t("PeerConnectionFactory 创建返回空"))
         } catch (error: Throwable) {
             // 工厂建不出来就把已建资源释放干净，异常带中文原因抛给上层明示，
             // 不留半初始化对象被后续会话复用。
             runCatching { audioDeviceModule?.release() }
             runCatching { eglBase?.release() }
             throw IllegalStateException(
-                "视频连接组件初始化失败：${error.message ?: error.javaClass.simpleName}" +
-                    "（请重启应用后重试）",
+                L10n.tp(L10n.t("视频连接组件初始化失败："), (error.message ?: error.javaClass.simpleName)) +
+                    L10n.t("（请重启应用后重试）"),
                 error,
             )
         }
-        CrashLog.stageDone("创建 PeerConnectionFactory")
+        CrashLog.stageDone(L10n.t("创建 PeerConnectionFactory"))
     }
 
     override fun createScreenPeer(
@@ -198,7 +200,7 @@ class WebRtcPeerConnectionFactory(
         foregroundPackageProvider: (() -> String?)? = null,
         relayOnly: Boolean = false,
     ): WebRtcScreenPeer {
-        check(!disposed.get()) { "视频连接组件已释放，请重新进入后再试" }
+        check(!disposed.get()) { L10n.t("视频连接组件已释放，请重新进入后再试") }
         return try {
             WebRtcScreenPeer(
                 context = appContext,
@@ -212,7 +214,7 @@ class WebRtcPeerConnectionFactory(
             )
         } catch (error: Throwable) {
             throw IllegalStateException(
-                "建立视频连接失败：${error.message ?: error.javaClass.simpleName}",
+                L10n.tp(L10n.t("建立视频连接失败："), (error.message ?: error.javaClass.simpleName)),
                 error,
             )
         }
@@ -272,7 +274,7 @@ class WebRtcPeerConnectionFactory(
             }
             if (!finished && !initialized) {
                 CrashLog.note(
-                    "WebRTC 主线程初始化等待超时，改在本线程加载（请看崩溃日志）",
+                    L10n.t("WebRTC 主线程初始化等待超时，改在本线程加载（请看崩溃日志）"),
                 )
                 initializeOnce(appContext)
                 return
@@ -293,8 +295,8 @@ class WebRtcPeerConnectionFactory(
                     )
                 } catch (error: Throwable) {
                     throw IllegalStateException(
-                        "视频组件加载失败：${error.message ?: error.javaClass.simpleName}" +
-                            "（设备可能不支持，请重启应用后重试）",
+                        L10n.tp(L10n.t("视频组件加载失败："), (error.message ?: error.javaClass.simpleName)) +
+                            L10n.t("（设备可能不支持，请重启应用后重试）"),
                         error,
                     )
                 }
@@ -350,12 +352,12 @@ class WebRtcPeerConnectionFactory(
             }
             if (missing.isNotEmpty()) {
                 CrashLog.note(
-                    "WebRTC native 预检失败，缺失类：${missing.joinToString()}",
+                    L10n.tp(L10n.t("WebRTC native 预检失败，缺失类："), (missing.joinToString())),
                 )
                 throw IllegalStateException(
-                    "视频组件不完整，缺失类：${missing.joinToString()}，" +
-                        "屏幕/摄像头/麦克风暂时不能用" +
-                        "（请更新或重装应用，仍失败请看「崩溃日志」）",
+                    L10n.tp(L10n.t("视频组件不完整，缺失类："), (missing.joinToString()), "，") +
+                        L10n.t("屏幕/摄像头/麦克风暂时不能用") +
+                        L10n.t("（请更新或重装应用，仍失败请看「崩溃日志」）"),
                 )
             }
         }
@@ -382,23 +384,23 @@ class WebRtcPeerConnectionFactory(
                     override fun onWebRtcAudioRecordInitError(
                         errorMessage: String?,
                     ) = onAudioError(
-                        "麦克风初始化失败：${errorMessage ?: "麦克风不可用"}" +
-                            "（请确认麦克风权限已允许、没被其他应用占用）",
+                        L10n.tp(L10n.t("麦克风初始化失败："), (errorMessage ?: L10n.t("麦克风不可用"))) +
+                            L10n.t("（请确认麦克风权限已允许、没被其他应用占用）"),
                     )
 
                     override fun onWebRtcAudioRecordStartError(
                         errorCode: JavaAudioDeviceModule.AudioRecordStartErrorCode?,
                         errorMessage: String?,
                     ) = onAudioError(
-                        "麦克风启动失败：${errorMessage ?: errorCode?.name ?: "系统拒绝录音"}" +
-                            "（请保持应用在前台、确认麦克风权限已允许后重新请求）",
+                        L10n.tp(L10n.t("麦克风启动失败："), (errorMessage ?: errorCode?.name ?: L10n.t("系统拒绝录音"))) +
+                            L10n.t("（请保持应用在前台、确认麦克风权限已允许后重新请求）"),
                     )
 
                     override fun onWebRtcAudioRecordError(
                         errorMessage: String?,
                     ) = onAudioError(
-                        "麦克风录音出错：${errorMessage ?: "录音中断"}" +
-                            "（可能被其他应用占用或权限被收回）",
+                        L10n.tp(L10n.t("麦克风录音出错："), (errorMessage ?: L10n.t("录音中断"))) +
+                            L10n.t("（可能被其他应用占用或权限被收回）"),
                     )
                 }
             val trackCallback =
@@ -406,20 +408,20 @@ class WebRtcPeerConnectionFactory(
                     override fun onWebRtcAudioTrackInitError(
                         errorMessage: String?,
                     ) = onAudioError(
-                        "声音播放初始化失败：${errorMessage ?: "扬声器不可用"}",
+                        L10n.tp(L10n.t("声音播放初始化失败："), (errorMessage ?: L10n.t("扬声器不可用"))),
                     )
 
                     override fun onWebRtcAudioTrackStartError(
                         errorCode: JavaAudioDeviceModule.AudioTrackStartErrorCode?,
                         errorMessage: String?,
                     ) = onAudioError(
-                        "声音播放启动失败：${errorMessage ?: errorCode?.name ?: "系统拒绝播放"}",
+                        L10n.tp(L10n.t("声音播放启动失败："), (errorMessage ?: errorCode?.name ?: L10n.t("系统拒绝播放"))),
                     )
 
                     override fun onWebRtcAudioTrackError(
                         errorMessage: String?,
                     ) = onAudioError(
-                        "声音播放出错：${errorMessage ?: "播放中断"}",
+                        L10n.tp(L10n.t("声音播放出错："), (errorMessage ?: L10n.t("播放中断"))),
                     )
                 }
             return runCatching {
@@ -452,7 +454,7 @@ class WebRtcPeerConnectionFactory(
                 val gate = ScreenShareRuntime.maskingGate
                 if (gate == null) {
                     ScreenShareRuntime.onMaskingUnavailable?.invoke(
-                        "屏蔽不可用，画面已暂停",
+                        L10n.t("屏蔽不可用，画面已暂停"),
                     )
                     null
                 } else {
@@ -559,7 +561,7 @@ class WebRtcScreenPeer internal constructor(
                         runCatching { track.addSink(value) }
                             .onSuccess { boundRemoteVideoSink = value }
                             .onFailure { error ->
-                                reportError("画面显示初始化失败：${error.message ?: "渲染器不可用"}")
+                                reportError(L10n.tp(L10n.t("画面显示初始化失败："), (error.message ?: L10n.t("渲染器不可用"))))
                             }
                     }
                 } else if (value == null) {
@@ -633,8 +635,8 @@ class WebRtcScreenPeer internal constructor(
                             .onSuccess { boundRemoteRecordingSink = value }
                             .onFailure { error ->
                                 reportError(
-                                    "录制初始化失败：" +
-                                        (error.message ?: "录制器不可用"),
+                                    L10n.t("录制初始化失败：") +
+                                        (error.message ?: L10n.t("录制器不可用")),
                                 )
                             }
                     }
@@ -652,7 +654,7 @@ class WebRtcScreenPeer internal constructor(
             .onSuccess { boundRemoteRecordingSink = recordingSink }
             .onFailure { error ->
                 reportError(
-                    "录制初始化失败：" + (error.message ?: "录制器不可用"),
+                    L10n.t("录制初始化失败：") + (error.message ?: L10n.t("录制器不可用")),
                 )
             }
     }
@@ -685,8 +687,8 @@ class WebRtcScreenPeer internal constructor(
                         .onSuccess { boundRemoteVideoSink = sink }
                         .onFailure { error ->
                             reportError(
-                                "画面显示初始化失败：" +
-                                    (error.message ?: "渲染器不可用"),
+                                L10n.t("画面显示初始化失败：") +
+                                    (error.message ?: L10n.t("渲染器不可用")),
                             )
                         }
                 }
@@ -710,13 +712,13 @@ class WebRtcScreenPeer internal constructor(
                     .onSuccess { boundRemoteVideoSink = sink }
                     .onFailure { error ->
                         reportError(
-                            "画面显示初始化失败：" +
-                                (error.message ?: "渲染器不可用"),
+                            L10n.t("画面显示初始化失败：") +
+                                (error.message ?: L10n.t("渲染器不可用")),
                         )
                     }
             }
             bindRecordingSinkLocked(track)
-            CrashLog.note("远端视频轨已绑定（等待帧到达渲染器）")
+            CrashLog.note(L10n.t("远端视频轨已绑定（等待帧到达渲染器）"))
         }
     }
 
@@ -815,7 +817,7 @@ class WebRtcScreenPeer internal constructor(
             }
         }.onFailure { error ->
             CrashLog.note(
-                "扬声器路由设置失败（声音可能走听筒）：${error.message}",
+                L10n.tp(L10n.t("扬声器路由设置失败（声音可能走听筒）："), (error.message)),
             )
         }
     }
@@ -996,7 +998,7 @@ class WebRtcScreenPeer internal constructor(
         // 非空列表，此兜底自动不触发。relayOnly 时不兜底：
         // 只走 TURN 是明确的隐藏 IP 决定，不能偷偷直连。
         val effectiveIceServers = if (configuredIceServers.isEmpty() && !relayOnly) {
-            CrashLog.note("中继未下发 ICE 服务器，已兜底公共 STUN（跨网直连）")
+            CrashLog.note(L10n.t("中继未下发 ICE 服务器，已兜底公共 STUN（跨网直连）"))
             listOf(
                 "stun:stun.l.google.com:19302",
                 "stun:stun1.l.google.com:19302",
@@ -1024,11 +1026,11 @@ class WebRtcScreenPeer internal constructor(
             }
             // 不设置任何关闭 DTLS-SRTP 的选项：媒体加密为 WebRTC 默认行为。
         }
-        CrashLog.breadcrumb("创建 PeerConnection")
+        CrashLog.breadcrumb(L10n.t("创建 PeerConnection"))
         peerConnection = runCatching {
             factory.createPeerConnection(rtcConfig, observer)
-        }.getOrNull() ?: throw IllegalStateException("PeerConnection 创建失败（设备可能不支持）")
-        CrashLog.stageDone("创建 PeerConnection")
+        }.getOrNull() ?: throw IllegalStateException(L10n.t("PeerConnection 创建失败（设备可能不支持）"))
+        CrashLog.stageDone(L10n.t("创建 PeerConnection"))
         // 文件分片 DataChannel：可靠有序；建不出来只降级文件通道，
         // 不拖垮摄像头/屏幕/麦克风媒体会话。
         dataChannel = runCatching {
@@ -1047,32 +1049,32 @@ class WebRtcScreenPeer internal constructor(
 
     override fun addScreenVideoTrack(spec: VideoQualitySpec) {
         synchronized(lock) {
-            if (closed.get()) throw IllegalStateException("会话已结束，无法添加屏幕画面")
+            if (closed.get()) throw IllegalStateException(L10n.t("会话已结束，无法添加屏幕画面"))
             // 开轨前收到过 applyVideoQuality 时以最新档位为准：
             // 调用方传的是请求时档位，会话中切换可能已先到。
             if (videoTrack != null) return
             if (!qualityAppliedBeforeTrack) videoQualitySpec = spec
             videoTrackIsCamera = false
             lastScreenFrameAcceptedAtNs = 0L
-            CrashLog.breadcrumb("添加屏幕视频轨")
+            CrashLog.breadcrumb(L10n.t("添加屏幕视频轨"))
             try {
                 // isScreencast=true：编码器按屏幕内容优化（保文字清晰优先于帧率）。
                 val source = factory.createVideoSource(true)
-                    ?: throw IllegalStateException("屏幕视频源创建失败")
+                    ?: throw IllegalStateException(L10n.t("屏幕视频源创建失败"))
                 videoSource = source
                 val track = factory.createVideoTrack(VIDEO_TRACK_ID, source)
-                    ?: throw IllegalStateException("屏幕视频轨创建失败")
+                    ?: throw IllegalStateException(L10n.t("屏幕视频轨创建失败"))
                 videoTrack = track
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
-                    ?: throw IllegalStateException("屏幕视频轨加入会话失败")
+                    ?: throw IllegalStateException(L10n.t("屏幕视频轨加入会话失败"))
                 applySenderQualityLocked(videoQualitySpec)
                 hasLocalTrack = true
                 startStaticFrameKeepalive()
-                CrashLog.stageDone("添加屏幕视频轨")
+                CrashLog.stageDone(L10n.t("添加屏幕视频轨"))
             } catch (error: Throwable) {
                 cleanupVideoTrackLocked()
                 throw IllegalStateException(
-                    "屏幕画面启动失败：${error.message ?: error.javaClass.simpleName}",
+                    L10n.tp(L10n.t("屏幕画面启动失败："), (error.message ?: error.javaClass.simpleName)),
                     error,
                 )
             }
@@ -1087,7 +1089,7 @@ class WebRtcScreenPeer internal constructor(
      */
     fun addCameraVideoTrack(facing: CameraFacing, spec: VideoQualitySpec) {
         synchronized(lock) {
-            if (closed.get()) throw IllegalStateException("会话已结束，无法打开摄像头")
+            if (closed.get()) throw IllegalStateException(L10n.t("会话已结束，无法打开摄像头"))
             if (videoTrack != null) return
             if (!qualityAppliedBeforeTrack) videoQualitySpec = spec
             videoTrackIsCamera = true
@@ -1098,31 +1100,31 @@ class WebRtcScreenPeer internal constructor(
                 ) != android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
                 throw IllegalStateException(
-                    "未授予摄像头权限，未打开摄像头" +
-                        "（请在系统设置里允许后重新请求）",
+                    L10n.t("未授予摄像头权限，未打开摄像头") +
+                        L10n.t("（请在系统设置里允许后重新请求）"),
                 )
             }
-            CrashLog.breadcrumb("打开摄像头（${facing.displayName}）")
+            CrashLog.breadcrumb(L10n.tp(L10n.t("打开摄像头（"), (facing.displayName), "）"))
             try {
                 val deviceName = findCameraDeviceName(facing)
                     ?: throw IllegalStateException(
-                        "这台手机没有可用的${facing.displayName}（或被其他应用占用）",
+                        L10n.tp(L10n.t("这台手机没有可用的"), (facing.displayName), L10n.t("（或被其他应用占用）")),
                     )
                 val source = factory.createVideoSource(false)
-                    ?: throw IllegalStateException("摄像头视频源创建失败")
+                    ?: throw IllegalStateException(L10n.t("摄像头视频源创建失败"))
                 videoSource = source
                 val helper = SurfaceTextureHelper.create(
                     "interop-camera",
                     eglBase?.eglBaseContext,
-                ) ?: throw IllegalStateException("摄像头画面通道创建失败")
+                ) ?: throw IllegalStateException(L10n.t("摄像头画面通道创建失败"))
                 surfaceTextureHelper = helper
                 val capturer = Camera2Capturer(context, deviceName, cameraEventsHandler)
                 cameraCapturer = capturer
                 val track = factory.createVideoTrack(VIDEO_TRACK_ID, source)
-                    ?: throw IllegalStateException("摄像头视频轨创建失败")
+                    ?: throw IllegalStateException(L10n.t("摄像头视频轨创建失败"))
                 videoTrack = track
                 videoSender = peerConnection.addTrack(track, listOf(STREAM_ID))
-                    ?: throw IllegalStateException("摄像头视频轨加入会话失败")
+                    ?: throw IllegalStateException(L10n.t("摄像头视频轨加入会话失败"))
                 // 视频通话本地预览：渲染器先就绪时开轨即接上。
                 localVideoSink?.let { sink ->
                     runCatching { track.addSink(sink) }
@@ -1132,7 +1134,7 @@ class WebRtcScreenPeer internal constructor(
                 // 先加轨再开采集：开采集失败时上面清理路径能把轨一并撤掉。
                 // initialize/startCapture 是 native 崩溃高发点，单独面包屑：
                 // 闪退后崩溃日志最后一条停在这里即定位到开相机这一步。
-                CrashLog.breadcrumb("摄像头采集启动 startCapture")
+                CrashLog.breadcrumb(L10n.t("摄像头采集启动 startCapture"))
                 capturer.initialize(helper, context, source.capturerObserver)
                 // 输出格式约束与采集格式同档位：采集器选不到精确
                 // 格式时，VideoSource 再按档位缩放/限帧兜底。
@@ -1149,14 +1151,14 @@ class WebRtcScreenPeer internal constructor(
                     effectiveSpec.height.coerceIn(160, 2560),
                     effectiveSpec.fps.coerceIn(1, 30),
                 )
-                CrashLog.stageDone("摄像头采集启动 startCapture")
+                CrashLog.stageDone(L10n.t("摄像头采集启动 startCapture"))
                 hasLocalTrack = true
-                CrashLog.stageDone("打开摄像头（${facing.displayName}）")
+                CrashLog.stageDone(L10n.tp(L10n.t("打开摄像头（"), (facing.displayName), "）"))
             } catch (error: Throwable) {
                 cleanupVideoTrackLocked()
                 throw IllegalStateException(
-                    "摄像头打开失败：${error.message ?: error.javaClass.simpleName}" +
-                        "（请确认摄像头权限已允许、没被其他应用占用）",
+                    L10n.tp(L10n.t("摄像头打开失败："), (error.message ?: error.javaClass.simpleName)) +
+                        L10n.t("（请确认摄像头权限已允许、没被其他应用占用）"),
                     error,
                 )
             }
@@ -1221,7 +1223,7 @@ class WebRtcScreenPeer internal constructor(
                 )
             }.onFailure { error ->
                 CrashLog.note(
-                    "摄像头改采集格式失败，保持原格式只改码率：" +
+                    L10n.t("摄像头改采集格式失败，保持原格式只改码率：") +
                         (error.message ?: error.javaClass.simpleName),
                 )
             }
@@ -1246,7 +1248,7 @@ class WebRtcScreenPeer internal constructor(
             }.onFailure { error ->
                 if (error is CancellationException) throw error
                 CrashLog.note(
-                    "切换清晰度重推保留帧失败，等下一帧：" +
+                    L10n.t("切换清晰度重推保留帧失败，等下一帧：") +
                         (error.message ?: error.javaClass.simpleName),
                 )
             }
@@ -1269,7 +1271,7 @@ class WebRtcScreenPeer internal constructor(
             sender.parameters = params
         }.onFailure { error ->
             CrashLog.note(
-                "设置编码帧率/码率上限失败，保持原参数：" +
+                L10n.t("设置编码帧率/码率上限失败，保持原参数：") +
                     (error.message ?: error.javaClass.simpleName),
             )
         }
@@ -1278,19 +1280,19 @@ class WebRtcScreenPeer internal constructor(
     fun switchCamera(onError: (String) -> Unit) {
         val capturer = synchronized(lock) { cameraCapturer }
         if (capturer == null || closed.get()) {
-            runCatching { onError("摄像头未启动，无法切换朝向") }
+            runCatching { onError(L10n.t("摄像头未启动，无法切换朝向")) }
             return
         }
         runCatching {
             capturer.switchCamera(object : CameraVideoCapturer.CameraSwitchHandler {
                 override fun onCameraSwitchDone(isFrontCamera: Boolean) = Unit
                 override fun onCameraSwitchError(errorDescription: String) {
-                    runCatching { onError("切换摄像头失败：$errorDescription") }
+                    runCatching { onError(L10n.tp(L10n.t("切换摄像头失败："), (errorDescription))) }
                 }
             })
         }.onFailure { error ->
             runCatching {
-                onError("切换摄像头失败：${error.message ?: "设备不支持切换"}")
+                onError(L10n.tp(L10n.t("切换摄像头失败："), (error.message ?: L10n.t("设备不支持切换"))))
             }
         }
     }
@@ -1298,7 +1300,7 @@ class WebRtcScreenPeer internal constructor(
     /** 麦克风轨：JavaAudioDeviceModule 采集 + WebRTC 内置回声消除/降噪。 */
     fun addMicrophoneTrack() {
         synchronized(lock) {
-            if (closed.get()) throw IllegalStateException("会话已结束，无法打开麦克风")
+            if (closed.get()) throw IllegalStateException(L10n.t("会话已结束，无法打开麦克风"))
             // 开轨前最后一道权限复查：无 RECORD_AUDIO 时 ADM
             // 录音线程抛错闪退（默认回调），绝不硬开。
             if (context.checkSelfPermission(
@@ -1306,12 +1308,12 @@ class WebRtcScreenPeer internal constructor(
                 ) != android.content.pm.PackageManager.PERMISSION_GRANTED
             ) {
                 throw IllegalStateException(
-                    "未授予麦克风权限，未打开麦克风" +
-                        "（请在系统设置里允许后重新请求）",
+                    L10n.t("未授予麦克风权限，未打开麦克风") +
+                        L10n.t("（请在系统设置里允许后重新请求）"),
                 )
             }
             if (audioTrack != null) return
-            CrashLog.breadcrumb("打开麦克风音频轨")
+            CrashLog.breadcrumb(L10n.t("打开麦克风音频轨"))
             try {
                 val constraints = MediaConstraints().apply {
                     mandatory.add(
@@ -1325,21 +1327,21 @@ class WebRtcScreenPeer internal constructor(
                     )
                 }
                 val source = factory.createAudioSource(constraints)
-                    ?: throw IllegalStateException("麦克风音频源创建失败")
+                    ?: throw IllegalStateException(L10n.t("麦克风音频源创建失败"))
                 audioSource = source
                 val track = factory.createAudioTrack(AUDIO_TRACK_ID, source)
-                    ?: throw IllegalStateException("麦克风音频轨创建失败")
+                    ?: throw IllegalStateException(L10n.t("麦克风音频轨创建失败"))
                 audioTrack = track
                 audioSender = peerConnection.addTrack(track, listOf(STREAM_ID))
-                    ?: throw IllegalStateException("麦克风音频轨加入会话失败")
+                    ?: throw IllegalStateException(L10n.t("麦克风音频轨加入会话失败"))
                 hasLocalTrack = true
                 routeAudioToSpeaker()
-                CrashLog.stageDone("打开麦克风音频轨")
+                CrashLog.stageDone(L10n.t("打开麦克风音频轨"))
             } catch (error: Throwable) {
                 cleanupAudioTrackLocked()
                 throw IllegalStateException(
-                    "麦克风打开失败：${error.message ?: error.javaClass.simpleName}" +
-                        "（请确认麦克风权限已允许）",
+                    L10n.tp(L10n.t("麦克风打开失败："), (error.message ?: error.javaClass.simpleName)) +
+                        L10n.t("（请确认麦克风权限已允许）"),
                     error,
                 )
             }
@@ -1427,7 +1429,7 @@ class WebRtcScreenPeer internal constructor(
         } catch (error: Throwable) {
             frameBusy.set(false)
             if (!closed.get()) {
-                reportFrameError("屏幕帧处理失败：${error.message ?: "画面解码失败"}")
+                reportFrameError(L10n.tp(L10n.t("屏幕帧处理失败："), (error.message ?: L10n.t("画面解码失败"))))
             }
             return
         }
@@ -1448,7 +1450,7 @@ class WebRtcScreenPeer internal constructor(
             } catch (error: Throwable) {
                 // 打码失败丢帧，绝不回退发原文。
                 if (!closed.get()) {
-                    reportFrameError("屏幕画面处理失败：${error.message ?: "打码失败"}")
+                    reportFrameError(L10n.tp(L10n.t("屏幕画面处理失败："), (error.message ?: L10n.t("打码失败"))))
                 }
             } finally {
                 runCatching { bitmap.recycle() }
@@ -1527,8 +1529,8 @@ class WebRtcScreenPeer internal constructor(
                 } catch (error: Throwable) {
                     if (!closed.get()) {
                         reportFrameError(
-                            "屏幕画面发送失败：" +
-                                (error.message ?: "帧发送失败"),
+                            L10n.t("屏幕画面发送失败：") +
+                                (error.message ?: L10n.t("帧发送失败")),
                         )
                     }
                 } finally {
@@ -1608,7 +1610,7 @@ class WebRtcScreenPeer internal constructor(
                 offerCreated = false
                 localOfferPending = false
             }
-            reportError("建立连接失败：${error.message ?: "创建连接请求失败"}")
+            reportError(L10n.tp(L10n.t("建立连接失败："), (error.message ?: L10n.t("创建连接请求失败"))))
         }
     }
 
@@ -1636,13 +1638,13 @@ class WebRtcScreenPeer internal constructor(
         val videoTransceiver = peerConnection.addTransceiver(
             MediaStreamTrack.MediaType.MEDIA_TYPE_VIDEO,
             init,
-        ) ?: throw IllegalStateException("视频接收通道创建失败")
+        ) ?: throw IllegalStateException(L10n.t("视频接收通道创建失败"))
         val audioTransceiver = peerConnection.addTransceiver(
             MediaStreamTrack.MediaType.MEDIA_TYPE_AUDIO,
             RtpTransceiver.RtpTransceiverInit(
                 RtpTransceiver.RtpTransceiverDirection.RECV_ONLY,
             ),
-        ) ?: throw IllegalStateException("音频接收通道创建失败")
+        ) ?: throw IllegalStateException(L10n.t("音频接收通道创建失败"))
         // 关键修复（黑屏根因之一）：recvonly transceiver 的
         // receiver.track() 在 addTransceiver 时就已存在，
         // 立刻绑定并 addSink 当前渲染器；协商完成后解码帧
@@ -1694,7 +1696,7 @@ class WebRtcScreenPeer internal constructor(
             }
         }.onFailure { error ->
             CrashLog.note(
-                "远端轨扫描失败（靠 onTrack 绑定）：${error.message}",
+                L10n.tp(L10n.t("远端轨扫描失败（靠 onTrack 绑定）："), (error.message)),
             )
         }
     }
@@ -1702,7 +1704,7 @@ class WebRtcScreenPeer internal constructor(
     override fun handleOffer(offer: SdpDescription) {
         if (closed.get()) return
         if (offer.sdp.isBlank()) {
-            reportError("对方连接请求损坏（内容为空），请让对方重新请求")
+            reportError(L10n.t("对方连接请求损坏（内容为空），请让对方重新请求"))
             return
         }
         runCatching {
@@ -1716,21 +1718,21 @@ class WebRtcScreenPeer internal constructor(
                         )
                     }.onFailure { error ->
                         reportError(
-                            "回应连接失败：${error.message ?: "创建回应失败"}",
+                            L10n.tp(L10n.t("回应连接失败："), (error.message ?: L10n.t("创建回应失败"))),
                         )
                     }
                 }),
                 SessionDescription(SessionDescription.Type.OFFER, offer.sdp),
             )
         }.onFailure { error ->
-            reportError("处理对方连接请求失败：${error.message ?: "内容损坏"}")
+            reportError(L10n.tp(L10n.t("处理对方连接请求失败："), (error.message ?: L10n.t("内容损坏"))))
         }
     }
 
     override fun handleAnswer(answer: SdpDescription) {
         if (closed.get()) return
         if (answer.sdp.isBlank()) {
-            reportError("对方连接回应损坏（内容为空），请停止后重新请求")
+            reportError(L10n.t("对方连接回应损坏（内容为空），请停止后重新请求"))
             return
         }
         // 重复 answer 忽略；但 ICE 重启的新 answer 必须收：
@@ -1744,7 +1746,7 @@ class WebRtcScreenPeer internal constructor(
                 SessionDescription(SessionDescription.Type.ANSWER, answer.sdp),
             )
         }.onFailure { error ->
-            reportError("处理对方连接回应失败：${error.message ?: "内容损坏"}")
+            reportError(L10n.tp(L10n.t("处理对方连接回应失败："), (error.message ?: L10n.t("内容损坏"))))
         }
     }
 
@@ -1820,21 +1822,21 @@ class WebRtcScreenPeer internal constructor(
                     description,
                 )
             }.onFailure { error ->
-                reportError("建立连接失败：${error.message ?: "设置本地连接信息失败"}")
+                reportError(L10n.tp(L10n.t("建立连接失败："), (error.message ?: L10n.t("设置本地连接信息失败"))))
             }
         }
 
         override fun onSetSuccess() {
             runCatching { afterSet?.invoke() }
                 .onFailure { error ->
-                    reportError("建立连接失败：${error.message ?: "连接信息处理失败"}")
+                    reportError(L10n.tp(L10n.t("建立连接失败："), (error.message ?: L10n.t("连接信息处理失败"))))
                 }
         }
 
         override fun onCreateFailure(error: String) {
             // 创建失败清 pending，否则 ICE 重启被闩死永不重试。
             if (isLocal) localOfferPending = false
-            if (!closed.get()) reportError("建立连接失败（SDP 创建失败）：$error")
+            if (!closed.get()) reportError(L10n.tp(L10n.t("建立连接失败（SDP 创建失败）："), (error)))
         }
 
         override fun onSetFailure(error: String) {
@@ -1842,9 +1844,9 @@ class WebRtcScreenPeer internal constructor(
             if (!closed.get()) {
                 reportError(
                     if (isLocal) {
-                        "建立连接失败（本地连接信息被拒）：$error"
+                        L10n.tp(L10n.t("建立连接失败（本地连接信息被拒）："), (error))
                     } else {
-                        "建立连接失败（对方连接信息被拒，请两台手机更新到同一版本后重试）：$error"
+                        L10n.tp(L10n.t("建立连接失败（对方连接信息被拒，请两台手机更新到同一版本后重试）："), (error))
                     },
                 )
             }
@@ -1865,18 +1867,18 @@ class WebRtcScreenPeer internal constructor(
         override fun onCameraError(errorDescription: String) {
             if (!closed.get()) {
                 reportError(
-                    "摄像头出错：$errorDescription" +
-                        "（可能被其他应用占用或权限被收回）",
+                    L10n.tp(L10n.t("摄像头出错："), (errorDescription)) +
+                        L10n.t("（可能被其他应用占用或权限被收回）"),
                 )
             }
         }
 
         override fun onCameraDisconnected() {
-            if (!closed.get()) reportError("摄像头已断开，请停止后重新请求")
+            if (!closed.get()) reportError(L10n.t("摄像头已断开，请停止后重新请求"))
         }
 
         override fun onCameraFreezed(errorDescription: String) {
-            if (!closed.get()) reportError("摄像头画面冻结：$errorDescription")
+            if (!closed.get()) reportError(L10n.tp(L10n.t("摄像头画面冻结："), (errorDescription)))
         }
 
         override fun onCameraOpening(cameraName: String) = Unit
@@ -1986,10 +1988,10 @@ object WebRtcSignalingBridge {
 
     fun decodeDescription(payloadJson: String): SdpDescription {
         val json = runCatching { JSONObject(payloadJson) }.getOrNull()
-            ?: throw IllegalArgumentException("连接信息损坏（不是有效数据）")
+            ?: throw IllegalArgumentException(L10n.t("连接信息损坏（不是有效数据）"))
         val type = json.optString("type")
         val sdp = json.optString("sdp")
-        require(type.isNotBlank() && sdp.isNotBlank()) { "连接信息不完整" }
+        require(type.isNotBlank() && sdp.isNotBlank()) { L10n.t("连接信息不完整") }
         return SdpDescription(type, sdp)
     }
 
@@ -2002,9 +2004,9 @@ object WebRtcSignalingBridge {
 
     fun decodeIce(payloadJson: String): IceCandidateData {
         val json = runCatching { JSONObject(payloadJson) }.getOrNull()
-            ?: throw IllegalArgumentException("连接候选信息损坏")
+            ?: throw IllegalArgumentException(L10n.t("连接候选信息损坏"))
         val candidate = json.optString("candidate")
-        require(candidate.isNotBlank()) { "连接候选信息不完整" }
+        require(candidate.isNotBlank()) { L10n.t("连接候选信息不完整") }
         return IceCandidateData(
             sdpMid = if (json.isNull("sdpMid")) {
                 null
@@ -2088,8 +2090,8 @@ object TurnConfigClient {
             .apply { authToken?.let { header("Authorization", "Bearer $it") } }
             .build()
         httpClient.newCall(request).execute().use { response ->
-            check(response.isSuccessful) { "TURN 配置拉取失败: HTTP ${response.code}" }
-            val body = response.body?.string() ?: error("TURN 配置响应为空")
+            check(response.isSuccessful) { L10n.tp(L10n.t("TURN 配置拉取失败: HTTP "), (response.code)) }
+            val body = response.body?.string() ?: error(L10n.t("TURN 配置响应为空"))
             parse(body)
         }
     }
@@ -2145,7 +2147,7 @@ private fun imageToBitmap(image: Image, maxWidth: Int = 720): Bitmap {
         val out = ByteArrayOutputStream()
         yuvImage.compressToJpeg(Rect(0, 0, image.width, image.height), 90, out)
         BitmapFactory.decodeByteArray(out.toByteArray(), 0, out.size())
-            ?: error("屏幕帧解码失败")
+            ?: error(L10n.t("屏幕帧解码失败"))
     }
     return downscaleForLive(raw, maxWidth)
 }
@@ -2153,9 +2155,9 @@ private fun imageToBitmap(image: Image, maxWidth: Int = 720): Bitmap {
 /** RGBA_8888 单平面帧转 Bitmap，处理 rowStride 行尾填充。 */
 private fun rgbaImageToBitmap(image: Image): Bitmap {
     val plane = image.planes.firstOrNull()
-        ?: error("屏幕帧格式不支持（无图像平面）")
+        ?: error(L10n.t("屏幕帧格式不支持（无图像平面）"))
     require(image.width > 0 && image.height > 0 && plane.pixelStride > 0) {
-        "屏幕帧尺寸无效"
+        L10n.t("屏幕帧尺寸无效")
     }
     val rowPadding = plane.rowStride - plane.pixelStride * image.width
     val paddedWidth = image.width + rowPadding / plane.pixelStride
@@ -2192,8 +2194,8 @@ private fun imageToNv21(image: Image): ByteArray {
     val ySize = width * height
     val nv21 = ByteArray(ySize + ySize / 2)
     val planes = image.planes
-    require(planes.size >= 3) { "屏幕帧格式不支持（平面数不足）" }
-    require(width > 0 && height > 0) { "屏幕帧尺寸无效" }
+    require(planes.size >= 3) { L10n.t("屏幕帧格式不支持（平面数不足）") }
+    require(width > 0 && height > 0) { L10n.t("屏幕帧尺寸无效") }
     // Y 平面
     copyPlane(planes[0], width, height, nv21, 0, 1)
     // VU 交错（NV21 顺序 V,U）

@@ -1,5 +1,7 @@
 package app.paralino.android.ui.main
 
+import app.paralino.android.utils.L10n
+
 import android.content.Intent
 import android.net.Uri
 import android.os.Bundle
@@ -313,12 +315,12 @@ fun RootApp(
         sessionReplacedMessage?.let { message ->
             AlertDialog(
                 onDismissRequest = { sessionReplacedMessage = null },
-                title = { Text("已在其他设备登录") },
+                title = { Text(L10n.t("已在其他设备登录")) },
                 text = { Text(message) },
                 confirmButton = {
                     TextButton(
                         onClick = { sessionReplacedMessage = null },
-                    ) { Text("知道了") }
+                    ) { Text(L10n.t("知道了")) }
                 },
             )
         }

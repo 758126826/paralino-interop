@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import androidx.compose.foundation.Image
@@ -323,7 +325,7 @@ fun SosHomeSection(
         val lat = displayLat
         val lng = displayLng
         if (lat == null || lng == null) {
-            navMessage = "对方还没上报位置，暂时没法导航；轨迹到了会自动显示。"
+            navMessage = L10n.t("对方还没上报位置，暂时没法导航；轨迹到了会自动显示。")
             return
         }
         val result = navigateToPeerInAmap(
@@ -331,7 +333,7 @@ fun SosHomeSection(
             marker = PeerMapMarker(
                 markerId = "sos-${event.sosKey()}",
                 deviceId = event.senderDeviceId ?: "",
-                title = "${sosSenderName(event)} SOS位置",
+                title = L10n.tp((sosSenderName(event)), L10n.t(" SOS位置")),
                 lat = lat,
                 lng = lng,
                 accuracyMeters = latestPoint?.accuracyMeters
@@ -341,11 +343,11 @@ fun SosHomeSection(
             myLocationWgs = null,
         )
         navMessage = when (result) {
-            AmapNavResult.AMAP_NAVI -> "已打开高德导航，终点是对方最新位置。"
-            AmapNavResult.AMAP_ROUTE -> "已打开高德路线规划，终点是对方最新位置。"
-            AmapNavResult.AMAP_WEB -> "没装高德 App，已打开高德网页导航。"
-            AmapNavResult.SYSTEM_CHOOSER -> "已打开系统地图选择，请选一个地图导航。"
-            AmapNavResult.FAILED -> "没能打开地图导航，请检查手机里有没有地图 App。"
+            AmapNavResult.AMAP_NAVI -> L10n.t("已打开高德导航，终点是对方最新位置。")
+            AmapNavResult.AMAP_ROUTE -> L10n.t("已打开高德路线规划，终点是对方最新位置。")
+            AmapNavResult.AMAP_WEB -> L10n.t("没装高德 App，已打开高德网页导航。")
+            AmapNavResult.SYSTEM_CHOOSER -> L10n.t("已打开系统地图选择，请选一个地图导航。")
+            AmapNavResult.FAILED -> L10n.t("没能打开地图导航，请检查手机里有没有地图 App。")
         }
     }
 
@@ -416,7 +418,7 @@ fun SosHomeSection(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "轨迹",
+                            text = L10n.t("轨迹"),
                             style = MaterialTheme.typography.subtitle1.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -425,14 +427,14 @@ fun SosHomeSection(
                         Text(
                             text = when {
                                 effective != null && !trackEnded ->
-                                    "${sosSenderName(effective)} 的 SOS 轨迹" +
-                                        "正在实时更新，点这里看地图"
+                                    L10n.tp((sosSenderName(effective)), L10n.t(" 的 SOS 轨迹")) +
+                                        L10n.t("正在实时更新，点这里看地图")
                                 effective != null ->
-                                    "${sosSenderName(effective)} 的 SOS 已结束，" +
-                                        "点这里看轨迹"
+                                    L10n.tp((sosSenderName(effective)), L10n.t(" 的 SOS 已结束，")) +
+                                        L10n.t("点这里看轨迹")
                                 ownSessions.isNotEmpty() ->
-                                    "查看我的轨迹记录（${ownSessions.size} 段）"
-                                else -> "查看我的轨迹记录"
+                                    L10n.tp(L10n.t("查看我的轨迹记录（"), (ownSessions.size), L10n.t(" 段）"))
+                                else -> L10n.t("查看我的轨迹记录")
                             },
                             style = MaterialTheme.typography.body2,
                             color = if (effective != null) {
@@ -443,7 +445,7 @@ fun SosHomeSection(
                         )
                     }
                     Text(
-                        text = "点这里进入 ›",
+                        text = L10n.t("点这里进入 ›"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -490,7 +492,7 @@ fun SosHomeSection(
     if (showOwnTracks) {
         AlertDialog(
             onDismissRequest = { showOwnTracks = false },
-            title = { Text("我的轨迹记录") },
+            title = { Text(L10n.t("我的轨迹记录")) },
             text = {
                 Column(
                     modifier = Modifier
@@ -499,9 +501,9 @@ fun SosHomeSection(
                 ) {
                     if (ownSessions.isEmpty()) {
                         Text(
-                            "还没有轨迹记录。位置共享开启时会自动记录" +
-                                "（默认开），也可以在「更多功能」里手动记录；" +
-                                "轨迹只存本机。",
+                            L10n.t("还没有轨迹记录。位置共享开启时会自动记录") +
+                                L10n.t("（默认开），也可以在「更多功能」里手动记录；") +
+                                L10n.t("轨迹只存本机。"),
                             style = MaterialTheme.typography.body2,
                         )
                     } else {
@@ -519,19 +521,19 @@ fun SosHomeSection(
                                 Text(
                                     text = formatSosTime(session.startedAtMs) +
                                         " · ${session.sourceText()}" +
-                                        if (session.isOpen) " · 正在记录" else "",
+                                        if (session.isOpen) L10n.t(" · 正在记录") else "",
                                     style = MaterialTheme.typography.body1.copy(
                                         fontWeight = FontWeight.SemiBold,
                                     ),
                                 )
                                 Text(
-                                    text = "里程 " +
+                                    text = L10n.t("里程 ") +
                                         GeoTrack.humanDistance(
                                             session.distanceMeters,
                                         ) +
-                                        " · 时长 " +
+                                        L10n.t(" · 时长 ") +
                                         GeoTrack.humanDuration(session.durationMs) +
-                                        " · ${session.points.size} 个点",
+                                        L10n.tp(" · ", (session.points.size), L10n.t(" 个点")),
                                     style = MaterialTheme.typography.body2,
                                     color = MaterialTheme.colors.onSurface
                                         .copy(alpha = 0.72f),
@@ -543,7 +545,7 @@ fun SosHomeSection(
             },
             confirmButton = {
                 TextButton(onClick = { showOwnTracks = false }) {
-                    Text("关闭")
+                    Text(L10n.t("关闭"))
                 }
             },
         )
@@ -559,8 +561,8 @@ fun SosHomeSection(
     deletingSession?.let { session ->
         AlertDialog(
             onDismissRequest = { deletingSession = null },
-            title = { Text("删除这段轨迹？") },
-            text = { Text("删了就找不回来了，只删本机这一段记录。") },
+            title = { Text(L10n.t("删除这段轨迹？")) },
+            text = { Text(L10n.t("删了就找不回来了，只删本机这一段记录。")) },
             confirmButton = {
                 TextButton(
                     onClick = {
@@ -569,11 +571,11 @@ fun SosHomeSection(
                         viewingSession = null
                         refreshLocal()
                     },
-                ) { Text("删除", color = MaterialTheme.colors.error) }
+                ) { Text(L10n.t("删除"), color = MaterialTheme.colors.error) }
             },
             dismissButton = {
                 TextButton(onClick = { deletingSession = null }) {
-                    Text("先不删")
+                    Text(L10n.t("先不删"))
                 }
             },
         )
@@ -628,7 +630,7 @@ private fun SosAlertCard(
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "${sosSenderName(event)} 发出求助",
+                    text = L10n.tp((sosSenderName(event)), L10n.t(" 发出求助")),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
@@ -643,7 +645,7 @@ private fun SosAlertCard(
                             .padding(horizontal = 10.dp, vertical = 4.dp),
                     ) {
                         Text(
-                            text = "未读 $unreadCount",
+                            text = L10n.tp(L10n.t("未读 "), (unreadCount)),
                             color = Color.White,
                             fontSize = 13.sp,
                             fontWeight = FontWeight.Bold,
@@ -653,48 +655,48 @@ private fun SosAlertCard(
             }
             Spacer(Modifier.height(8.dp))
             Text(
-                text = "时间：${formatSosTime(event.createdAtMs)}" +
+                text = L10n.tp(L10n.t("时间："), (formatSosTime(event.createdAtMs))) +
                     "（${relativeSosTime(event.createdAtMs, nowMs)}）" +
-                    if (ended) " · 已结束" else " · 求助中",
+                    if (ended) L10n.t(" · 已结束") else L10n.t(" · 求助中"),
                 style = MaterialTheme.typography.body2,
                 color = AppColors.ink,
             )
             // SOS 坐标长按复制纯坐标，方便粘贴到地图/发给救援；
             // 没带位置时不复制提示文案。
             CopyableText(
-                text = "位置：" + if (lat != null && lng != null) {
+                text = L10n.t("位置：") + if (lat != null && lng != null) {
                     formatCoords(lat, lng) +
                         (accuracyMeters?.takeIf { it > 0f }
-                            ?.let { " · 精度约 ${it.toInt()} 米" } ?: "")
+                            ?.let { L10n.tp(L10n.t(" · 精度约 "), (it.toInt()), L10n.t(" 米")) } ?: "")
                 } else {
-                    "对方求助时没带位置，轨迹到了会自动显示"
+                    L10n.t("对方求助时没带位置，轨迹到了会自动显示")
                 },
                 copyText = if (lat != null && lng != null) {
                     formatCoords(lat, lng)
                 } else {
                     ""
                 },
-                copyLabel = "经纬度",
+                copyLabel = L10n.t("经纬度"),
                 style = MaterialTheme.typography.body2,
                 color = AppColors.ink,
             )
             Text(
-                text = "电量：" + (batteryPercent?.let { "$it%" } ?: "未知") +
+                text = L10n.t("电量：") + (batteryPercent?.let { "$it%" } ?: L10n.t("未知")) +
                     when {
                         trackPointCount > 0 ->
-                            " · 轨迹 $trackPointCount 个点" +
+                            L10n.tp(L10n.t(" · 轨迹 "), (trackPointCount), L10n.t(" 个点")) +
                                 (latestPointAtMs?.let {
-                                    "，最新位置 ${relativeSosTime(it, nowMs)}"
+                                    L10n.tp(L10n.t("，最新位置 "), (relativeSosTime(it, nowMs)))
                                 } ?: "")
-                        trackError != null -> " · 轨迹还没拉到，先显示求助时位置"
-                        else -> " · 正在拉取实时轨迹…"
+                        trackError != null -> L10n.t(" · 轨迹还没拉到，先显示求助时位置")
+                        else -> L10n.t(" · 正在拉取实时轨迹…")
                     },
                 style = MaterialTheme.typography.body2,
                 color = AppColors.ink,
             )
             if (otherCount > 0) {
                 Text(
-                    text = "另外还有 $otherCount 条 SOS，点开详情可切换查看。",
+                    text = L10n.tp(L10n.t("另外还有 "), (otherCount), L10n.t(" 条 SOS，点开详情可切换查看。")),
                     style = MaterialTheme.typography.body2,
                     color = AppColors.accentDark,
                 )
@@ -713,7 +715,7 @@ private fun SosAlertCard(
                     ),
                 ) {
                     Text(
-                        "查看详情和轨迹",
+                        L10n.t("查看详情和轨迹"),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -726,7 +728,7 @@ private fun SosAlertCard(
                     shape = RoundedCornerShape(12.dp),
                 ) {
                     Text(
-                        "高德导航去找TA",
+                        L10n.t("高德导航去找TA"),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                         color = AppColors.roseStrong,
@@ -742,7 +744,7 @@ private fun SosAlertCard(
                     .heightIn(min = 48.dp),
             ) {
                 Text(
-                    "确认关闭（不再提醒）",
+                    L10n.t("确认关闭（不再提醒）"),
                     color = AppColors.roseStrong,
                     fontWeight = FontWeight.SemiBold,
                 )
@@ -825,11 +827,11 @@ internal fun SosDetailDialog(
                             onClick = onClose,
                             modifier = Modifier.heightIn(min = 48.dp),
                         ) {
-                            Text("← 返回", fontSize = 15.sp, color = AppColors.ink)
+                            Text(L10n.t("← 返回"), fontSize = 15.sp, color = AppColors.ink)
                         }
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = "SOS 详情 · ${sosSenderName(event)}",
+                                text = L10n.tp(L10n.t("SOS 详情 · "), (sosSenderName(event))),
                                 style = MaterialTheme.typography.subtitle1
                                     .copy(fontWeight = FontWeight.Bold),
                                 color = AppColors.ink,
@@ -838,9 +840,9 @@ internal fun SosDetailDialog(
                                 text = formatSosTime(event.createdAtMs) +
                                     "（${relativeSosTime(event.createdAtMs, nowMs)}）" +
                                     if (ended) {
-                                        " · 已结束"
+                                        L10n.t(" · 已结束")
                                     } else {
-                                        " · 求助中，轨迹每 10 秒更新"
+                                        L10n.t(" · 求助中，轨迹每 10 秒更新")
                                     },
                                 style = MaterialTheme.typography.body2,
                                 color = AppColors.inkSecondary,
@@ -859,7 +861,7 @@ internal fun SosDetailDialog(
                                 .padding(horizontal = 10.dp, vertical = 4.dp),
                         ) {
                             Text(
-                                text = if (ended) "已结束" else "SOS",
+                                text = if (ended) L10n.t("已结束") else "SOS",
                                 color = Color.White,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -902,7 +904,7 @@ internal fun SosDetailDialog(
                                             if (other.sosKey() !in readIds &&
                                                 other.id !in readIds
                                             ) {
-                                                " ·未读"
+                                                L10n.t(" ·未读")
                                             } else {
                                                 ""
                                             },
@@ -936,14 +938,14 @@ internal fun SosDetailDialog(
                     ) {
                         Column(modifier = Modifier.padding(18.dp)) {
                             Text(
-                                text = "还没有位置",
+                                text = L10n.t("还没有位置"),
                                 style = MaterialTheme.typography.subtitle1
                                     .copy(fontWeight = FontWeight.Bold),
                             )
                             Spacer(Modifier.height(6.dp))
                             Text(
-                                text = "对方求助时没带位置。" +
-                                    (trackError ?: "正在等对方上报轨迹，到了会自动显示在地图上。"),
+                                text = L10n.t("对方求助时没带位置。") +
+                                    (trackError ?: L10n.t("正在等对方上报轨迹，到了会自动显示在地图上。")),
                                 style = MaterialTheme.typography.body2,
                             )
                         }
@@ -972,12 +974,12 @@ internal fun SosDetailDialog(
                         .padding(14.dp),
                 ) {
                     CopyableText(
-                        text = "最新位置：" + if (displayLat != null &&
+                        text = L10n.t("最新位置：") + if (displayLat != null &&
                             displayLng != null
                         ) {
                             formatCoords(displayLat, displayLng)
                         } else {
-                            "未知"
+                            L10n.t("未知")
                         },
                         copyText = if (displayLat != null &&
                             displayLng != null
@@ -986,36 +988,36 @@ internal fun SosDetailDialog(
                         } else {
                             ""
                         },
-                        copyLabel = "经纬度",
+                        copyLabel = L10n.t("经纬度"),
                         style = MaterialTheme.typography.body1
                             .copy(fontWeight = FontWeight.Bold),
                     )
                     Text(
-                        text = "电量：" +
-                            (batteryPercent?.let { "$it%" } ?: "未知") +
-                            " · 轨迹 ${trackPoints.size} 个点" +
+                        text = L10n.t("电量：") +
+                            (batteryPercent?.let { "$it%" } ?: L10n.t("未知")) +
+                            L10n.tp(L10n.t(" · 轨迹 "), (trackPoints.size), L10n.t(" 个点")) +
                             if (trackPoints.size >= 2) {
-                                " · 里程 " + GeoTrack.humanDistance(distanceMeters)
+                                L10n.t(" · 里程 ") + GeoTrack.humanDistance(distanceMeters)
                             } else {
                                 ""
                             } +
                             (latestPoint?.let {
-                                " · 最新位置 ${relativeSosTime(it.capturedAtMs, nowMs)}"
+                                L10n.tp(L10n.t(" · 最新位置 "), (relativeSosTime(it.capturedAtMs, nowMs)))
                             } ?: ""),
                         style = MaterialTheme.typography.body2,
                     )
                     Text(
                         text = when {
-                            ended -> "这条 SOS 已结束" +
+                            ended -> L10n.t("这条 SOS 已结束") +
                                 (status?.let { "（$it）" } ?: "") +
-                                "，轨迹停在最后上报的位置。"
+                                L10n.t("，轨迹停在最后上报的位置。")
                             trackError != null ->
-                                "$trackError。地图上是上次拿到的位置，" +
-                                    "不是实时位置，请留意时间。"
+                                L10n.tp((trackError), L10n.t("。地图上是上次拿到的位置，")) +
+                                    L10n.t("不是实时位置，请留意时间。")
                             trackUpdatedAtMs != null ->
-                                "轨迹已更新（${relativeSosTime(trackUpdatedAtMs, nowMs)}拉取），" +
-                                    "红点是对方最新位置，深玫红点是轨迹起点。"
-                            else -> "正在拉取实时轨迹…"
+                                L10n.tp(L10n.t("轨迹已更新（"), (relativeSosTime(trackUpdatedAtMs, nowMs)), L10n.t("拉取），")) +
+                                    L10n.t("红点是对方最新位置，深玫红点是轨迹起点。")
+                            else -> L10n.t("正在拉取实时轨迹…")
                         },
                         style = MaterialTheme.typography.body2,
                         color = if (trackError != null && !ended) {
@@ -1044,7 +1046,7 @@ internal fun SosDetailDialog(
                     Spacer(Modifier.height(8.dp))
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
-                            text = "地图跟随最新位置",
+                            text = L10n.t("地图跟随最新位置"),
                             style = MaterialTheme.typography.body2,
                             modifier = Modifier.weight(1f),
                         )
@@ -1067,7 +1069,7 @@ internal fun SosDetailDialog(
                             ),
                         ) {
                             Text(
-                                "高德导航去找TA",
+                                L10n.t("高德导航去找TA"),
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Bold,
                             )
@@ -1078,7 +1080,7 @@ internal fun SosDetailDialog(
                                 .weight(1f)
                                 .heightIn(min = 52.dp),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("立即刷新轨迹") }
+                        ) { Text(L10n.t("立即刷新轨迹")) }
                     }
                     Spacer(Modifier.height(8.dp))
                     // 两确认动作纵排全宽：大字号下不挤压截断，
@@ -1090,7 +1092,7 @@ internal fun SosDetailDialog(
                                 .fillMaxWidth()
                                 .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("已处理，不再显示") }
+                        ) { Text(L10n.t("已处理，不再显示")) }
                         Spacer(Modifier.height(4.dp))
                     }
                     TextButton(
@@ -1101,9 +1103,9 @@ internal fun SosDetailDialog(
                     ) {
                         Text(
                             if (onConfirmClose != null) {
-                                "已确认关闭，不再提醒"
+                                L10n.t("已确认关闭，不再提醒")
                             } else {
-                                "关闭"
+                                L10n.t("关闭")
                             },
                         )
                     }
@@ -1150,7 +1152,7 @@ private fun SosEvidenceSection(
     LaunchedEffect(event.sosKey(), event.groupId, refreshNonce) {
         val groupId = event.groupId?.takeIf { it.isNotBlank() }
         if (groupId == null) {
-            error = "这条 SOS 没带群组信息，拉不到照片和截图清单。"
+            error = L10n.t("这条 SOS 没带群组信息，拉不到照片和截图清单。")
             return@LaunchedEffect
         }
         loading = true
@@ -1168,7 +1170,7 @@ private fun SosEvidenceSection(
     // 用事件自带的；都没有明示没带信息包。
     val info = meta?.sosInfo ?: event.sosInfo
     Text(
-        text = "警方信息包（家人确认安危、必要时提供给警方找人）",
+        text = L10n.t("警方信息包（家人确认安危、必要时提供给警方找人）"),
         style = MaterialTheme.typography.body1
             .copy(fontWeight = FontWeight.Bold),
         color = AppColors.roseStrong,
@@ -1178,8 +1180,8 @@ private fun SosEvidenceSection(
     }
     meta?.expiresAtMs?.let { expiresAt ->
         Text(
-            text = "照片和截图在服务器保留到 " +
-                SosEvidenceText.formatClock(expiresAt) + "，之后删除。",
+            text = L10n.t("照片和截图在服务器保留到 ") +
+                SosEvidenceText.formatClock(expiresAt) + L10n.t("，之后删除。"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
         )
@@ -1187,28 +1189,28 @@ private fun SosEvidenceSection(
     Spacer(Modifier.height(4.dp))
     when {
         loading && meta == null -> Text(
-            text = "正在拉取照片和截图清单…",
+            text = L10n.t("正在拉取照片和截图清单…"),
             style = MaterialTheme.typography.body2,
         )
         meta == null -> Text(
-            text = (error ?: "照片和截图清单还没拉到。") +
-                "对方发送时会拍前置、后置照片各一张，之后每 5 分钟" +
-                "再拍照片加屏幕截图；可能还没上传或对方没授权摄像头/截图，" +
-                "稍后点下面刷新再看。",
+            text = (error ?: L10n.t("照片和截图清单还没拉到。")) +
+                L10n.t("对方发送时会拍前置、后置照片各一张，之后每 5 分钟") +
+                L10n.t("再拍照片加屏幕截图；可能还没上传或对方没授权摄像头/截图，") +
+                L10n.t("稍后点下面刷新再看。"),
             style = MaterialTheme.typography.body2,
             color = AppColors.roseStrong,
         )
         meta!!.photos.isEmpty() -> Text(
-            text = "还没收到照片/截图：对方发送时会拍前置、后置照片各一张，" +
-                "之后每 5 分钟再拍照片加屏幕截图；可能还没上传完成，" +
-                "或对方没授权摄像头/截图，稍后点下面刷新再看。",
+            text = L10n.t("还没收到照片/截图：对方发送时会拍前置、后置照片各一张，") +
+                L10n.t("之后每 5 分钟再拍照片加屏幕截图；可能还没上传完成，") +
+                L10n.t("或对方没授权摄像头/截图，稍后点下面刷新再看。"),
             style = MaterialTheme.typography.body2,
             color = AppColors.roseStrong,
         )
         else -> {
             if (error != null) {
                 Text(
-                    text = "清单刷新没成功（$error），下面是上次拉到的。",
+                    text = L10n.tp(L10n.t("清单刷新没成功（"), (error), L10n.t("），下面是上次拉到的。")),
                     style = MaterialTheme.typography.body2,
                     color = AppColors.roseStrong,
                 )
@@ -1234,8 +1236,8 @@ private fun SosEvidenceSection(
                                     if (bitmap != null) {
                                         viewingPhoto = photo to bitmap
                                     } else {
-                                        error = "这张照片下载到了但打不开" +
-                                            "（文件可能损坏），可刷新后重试。"
+                                        error = L10n.t("这张照片下载到了但打不开") +
+                                            L10n.t("（文件可能损坏），可刷新后重试。")
                                     }
                                 }
                                 is GroupEventResult.Failed ->
@@ -1253,7 +1255,7 @@ private fun SosEvidenceSection(
                 ) {
                     Text(
                         text = if (downloadingId == photo.id) {
-                            "正在下载${SosEvidenceKind.label(photo.kind)}…"
+                            L10n.tp(L10n.t("正在下载"), (SosEvidenceKind.label(photo.kind)), "…")
                         } else {
                             SosEvidenceText.photoButtonText(photo)
                         },
@@ -1270,7 +1272,7 @@ private fun SosEvidenceSection(
             .heightIn(min = 48.dp),
         shape = RoundedCornerShape(12.dp),
     ) {
-        Text(if (loading) "正在刷新警方信息包…" else "刷新警方信息包")
+        Text(if (loading) L10n.t("正在刷新警方信息包…") else L10n.t("刷新警方信息包"))
     }
 
     viewingPhoto?.let { (photo, bitmap) ->
@@ -1298,16 +1300,16 @@ private fun SosEvidenceSection(
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Text(
-                        text = "这是对方 SOS 警方信息包里的" +
+                        text = L10n.t("这是对方 SOS 警方信息包里的") +
                             SosEvidenceKind.label(photo.kind) +
-                            "，必要时可提供给警方找人。",
+                            L10n.t("，必要时可提供给警方找人。"),
                         style = MaterialTheme.typography.body2,
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { viewingPhoto = null }) {
-                    Text("关闭")
+                    Text(L10n.t("关闭"))
                 }
             },
         )
@@ -1511,17 +1513,17 @@ private fun SosTrackMap(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "地图还没加载出来",
+                        text = L10n.t("地图还没加载出来"),
                         style = MaterialTheme.typography.subtitle1
                             .copy(fontWeight = FontWeight.Bold),
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = (tileFallback.failureReason?.let {
-                            "失败原因：" + it + "。"
-                        } ?: "可能是网络慢，或地图瓦片暂时连不上。") +
-                            "轨迹点还在，检查网络后点重试；" +
-                            "也可以直接点下面「高德导航去找TA」。",
+                            L10n.t("失败原因：") + it + "。"
+                        } ?: L10n.t("可能是网络慢，或地图瓦片暂时连不上。")) +
+                            L10n.t("轨迹点还在，检查网络后点重试；") +
+                            L10n.t("也可以直接点下面「高德导航去找TA」。"),
                         style = MaterialTheme.typography.body2,
                     )
                     Spacer(Modifier.height(14.dp))
@@ -1539,7 +1541,7 @@ private fun SosTrackMap(
                             backgroundColor = AppColors.accentDark,
                             contentColor = Color.White,
                         ),
-                    ) { Text("重试加载地图") }
+                    ) { Text(L10n.t("重试加载地图")) }
                 }
             }
         }
@@ -1611,7 +1613,7 @@ internal fun BorrowedEvent.sosKey(): String =
     sosId?.takeIf { it.isNotBlank() } ?: id
 
 internal fun sosSenderName(event: BorrowedEvent): String =
-    event.senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
+    event.senderDisplayName?.takeIf { it.isNotBlank() } ?: L10n.t("家人")
 
 internal fun formatCoords(lat: Double, lng: Double): String =
     "%.5f, %.5f".format(Locale.US, lat, lng)
@@ -1622,10 +1624,10 @@ internal fun formatSosTime(ms: Long): String =
 internal fun relativeSosTime(ms: Long, nowMs: Long): String {
     val diffSec = ((nowMs - ms) / 1000).coerceAtLeast(0)
     return when {
-        diffSec < 10 -> "刚刚"
-        diffSec < 60 -> "$diffSec 秒前"
-        diffSec < 3600 -> "${diffSec / 60} 分钟前"
-        diffSec < 86_400 -> "${diffSec / 3600} 小时前"
+        diffSec < 10 -> L10n.t("刚刚")
+        diffSec < 60 -> L10n.tp((diffSec), L10n.t(" 秒前"))
+        diffSec < 3600 -> L10n.tp((diffSec / 60), L10n.t(" 分钟前"))
+        diffSec < 86_400 -> L10n.tp((diffSec / 3600), L10n.t(" 小时前"))
         else -> formatSosTime(ms)
     }
 }

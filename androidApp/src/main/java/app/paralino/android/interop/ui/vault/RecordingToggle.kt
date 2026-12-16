@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
@@ -129,7 +131,7 @@ fun RecordingToggle(
             Column(modifier = Modifier.weight(1f)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = if (isRecording) "正在录制并保存" else "录制并保存",
+                        text = if (isRecording) L10n.t("正在录制并保存") else L10n.t("录制并保存"),
                         style = MaterialTheme.typography.subtitle2.copy(
                             fontWeight = FontWeight.Bold,
                             color = if (saveAllowed || isRecording) {
@@ -155,13 +157,13 @@ fun RecordingToggle(
                 Text(
                     text = when {
                         isRecording ->
-                            "录制内容将加密存入保存库，对方同步可见录制状态"
+                            L10n.t("录制内容将加密存入保存库，对方同步可见录制状态")
                         saveAllowed ->
-                            "对方已同意保存，开启后录制内容存入保存库"
+                            L10n.t("对方已同意保存，开启后录制内容存入保存库")
                         peerName != null ->
-                            "${peerName}暂未同意保存，不能录制。保存需对方事先同意"
+                            L10n.tp((peerName), L10n.t("暂未同意保存，不能录制。保存需对方事先同意"))
                         else ->
-                            "对方暂未同意保存，不能录制。保存需对方事先同意"
+                            L10n.t("对方暂未同意保存，不能录制。保存需对方事先同意")
                     },
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 12.5.sp,
@@ -244,7 +246,7 @@ private fun RecordingDot() {
     }
 }
 
-@Preview(name = "录制开关 · 浅色三态", showBackground = true, heightDp = 430)
+@Preview(name = L10n.t("录制开关 · 浅色三态"), showBackground = true, heightDp = 430)
 @Composable
 private fun RecordingTogglePreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -255,7 +257,7 @@ private fun RecordingTogglePreviewLight() {
                     isRecording = false,
                     elapsedSeconds = 0,
                     onRecordingChange = {},
-                    peerName = "妈妈",
+                    peerName = L10n.t("妈妈"),
                 )
                 Spacer(Modifier.height(14.dp))
                 RecordingToggle(
@@ -263,7 +265,7 @@ private fun RecordingTogglePreviewLight() {
                     isRecording = true,
                     elapsedSeconds = 754,
                     onRecordingChange = {},
-                    peerName = "妈妈",
+                    peerName = L10n.t("妈妈"),
                 )
                 Spacer(Modifier.height(14.dp))
                 RecordingToggle(
@@ -271,7 +273,7 @@ private fun RecordingTogglePreviewLight() {
                     isRecording = false,
                     elapsedSeconds = 0,
                     onRecordingChange = {},
-                    peerName = "妈妈",
+                    peerName = L10n.t("妈妈"),
                 )
             }
         }
@@ -279,7 +281,7 @@ private fun RecordingTogglePreviewLight() {
 }
 
 @Preview(
-    name = "录制开关 · 深色叠加",
+    name = L10n.t("录制开关 · 深色叠加"),
     showBackground = true,
     heightDp = 430,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -294,7 +296,7 @@ private fun RecordingTogglePreviewDark() {
                     isRecording = true,
                     elapsedSeconds = 65,
                     onRecordingChange = {},
-                    peerName = "妈妈",
+                    peerName = L10n.t("妈妈"),
                     darkOverlay = true,
                 )
                 Spacer(Modifier.height(14.dp))
@@ -303,7 +305,7 @@ private fun RecordingTogglePreviewDark() {
                     isRecording = false,
                     elapsedSeconds = 0,
                     onRecordingChange = {},
-                    peerName = "妈妈",
+                    peerName = L10n.t("妈妈"),
                     darkOverlay = true,
                 )
             }

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
@@ -251,9 +253,9 @@ private fun FenceMapEditorScreen(
     var message by remember {
         mutableStateOf(
             when {
-                initial != null -> "正在编辑「${initial.name}」：改完点保存。"
-                startWithPolygon -> "手指在地图上描出围栏范围，描完点「闭合围栏」。"
-                else -> "点地图放标记点，再调半径，圆圈就是围栏范围。"
+                initial != null -> L10n.tp(L10n.t("正在编辑「"), (initial.name), L10n.t("」：改完点保存。"))
+                startWithPolygon -> L10n.t("手指在地图上描出围栏范围，描完点「闭合围栏」。")
+                else -> L10n.t("点地图放标记点，再调半径，圆圈就是围栏范围。")
             },
         )
     }
@@ -288,7 +290,7 @@ private fun FenceMapEditorScreen(
     fun startLocateMe() {
         if (locatingMe) return
         locatingMe = true
-        locateMessage = "正在定位你的位置…"
+        locateMessage = L10n.t("正在定位你的位置…")
         myLocator.fetch { result ->
             locatingMe = false
             when (result) {
@@ -298,11 +300,11 @@ private fun FenceMapEditorScreen(
                         center = result.latLng
                     }
                     val text = buildString {
-                        append("已定位到你的位置")
+                        append(L10n.t("已定位到你的位置"))
                         if (shape == FenceShape.CIRCLE) {
-                            append("，圆形标记已放到这里，可点地图改位置")
+                            append(L10n.t("，圆形标记已放到这里，可点地图改位置"))
                         } else {
-                            append("，可手指描出围栏范围")
+                            append(L10n.t("，可手指描出围栏范围"))
                         }
                         append("。")
                         result.staleNote?.let { append(it) }
@@ -312,7 +314,7 @@ private fun FenceMapEditorScreen(
                 }
                 is MyLocationResult.Failure -> {
                     val text = result.message +
-                        "也可以手动拖动地图点选围栏。"
+                        L10n.t("也可以手动拖动地图点选围栏。")
                     locateMessage = text
                     message = text
                 }
@@ -326,8 +328,8 @@ private fun FenceMapEditorScreen(
         if (grants.values.any { it }) {
             startLocateMe()
         } else {
-            val text = "没有定位权限，定不到你的位置；" +
-                "也可以手动拖动地图点选围栏。"
+            val text = L10n.t("没有定位权限，定不到你的位置；") +
+                L10n.t("也可以手动拖动地图点选围栏。")
             locateMessage = text
             message = text
         }
@@ -351,20 +353,20 @@ private fun FenceMapEditorScreen(
     // 对方手机弹窗明示理由，同意后 peerLocation 回到这里移地图。
     fun requestWatchLocation(member: OwnGroupMember) {
         val memberName = member.displayName?.takeIf { it.isNotBlank() }
-            ?: "群成员"
+            ?: L10n.t("群成员")
         pendingWatchLocateDeviceId = member.deviceId
         pendingWatchLocateSinceMs = System.currentTimeMillis()
-        watchMessage = "正在向「$memberName」请求位置：" +
-            "对方已授权会直接回位置；第一次申请对方手机会弹窗，同意一次开通全部功能，之后直接进入，" +
-            "他同意后地图自动移到他那里。互惠共享：他同意后也有权" +
-            "查看你的全部已授权功能，可在共享设置逐项关闭。"
+        watchMessage = L10n.tp(L10n.t("正在向「"), (memberName), L10n.t("」请求位置：")) +
+            L10n.t("对方已授权会直接回位置；第一次申请对方手机会弹窗，同意一次开通全部功能，之后直接进入，") +
+            L10n.t("他同意后地图自动移到他那里。互惠共享：他同意后也有权") +
+            L10n.t("查看你的全部已授权功能，可在共享设置逐项关闭。")
         InteropSessionManager.sendRequest(
             peerDeviceId = member.deviceId,
             peerName = memberName,
             scope = ConsentScope.LOCATION_SHARE,
-            reason = "围栏监测定位：为「" +
-                name.trim().ifBlank { "新围栏" } +
-                "」定位到你当前位置，确认围栏范围",
+            reason = L10n.t("围栏监测定位：为「") +
+                name.trim().ifBlank { L10n.t("新围栏") } +
+                L10n.t("」定位到你当前位置，确认围栏范围"),
             saveRequested = false,
         )
     }
@@ -378,7 +380,7 @@ private fun FenceMapEditorScreen(
         watchGroupName = null
         watchDeviceIds = emptyList()
         pendingWatchLocateDeviceId = null
-        watchMessage = "监测对象：我自己，我进出围栏时提醒。"
+        watchMessage = L10n.t("监测对象：我自己，我进出围栏时提醒。")
     }
 
     fun selectWatchGroup(group: OwnGroup) {
@@ -391,13 +393,13 @@ private fun FenceMapEditorScreen(
         }
         watchGroupId = group.groupId
         watchGroupName = group.name
-        watchMessage = "已选群组「${group.name}」，再选要监测的成员。"
+        watchMessage = L10n.tp(L10n.t("已选群组「"), (group.name), L10n.t("」，再选要监测的成员。"))
     }
 
     fun selectWatchMember(member: OwnGroupMember) {
         watchDeviceId = member.deviceId
         watchName = member.displayName?.takeIf { it.isNotBlank() }
-            ?: "群成员"
+            ?: L10n.t("群成员")
         watchDeviceIds = member.deviceIds.ifEmpty {
             listOf(member.deviceId)
         }
@@ -418,8 +420,8 @@ private fun FenceMapEditorScreen(
             watchMembers = onLoadMembers(gid).filter { !it.isMe }
         } catch (error: Exception) {
             watchMembers = emptyList()
-            watchMessage = "拉取群成员失败：" +
-                (error.message ?: "网络异常") + "，请稍后重新选群重试。"
+            watchMessage = L10n.t("拉取群成员失败：") +
+                (error.message ?: L10n.t("网络异常")) + L10n.t("，请稍后重新选群重试。")
         } finally {
             watchMembersLoading = false
         }
@@ -453,17 +455,17 @@ private fun FenceMapEditorScreen(
                 center = target
             }
             pendingWatchLocateDeviceId = null
-            val memberName = watchName ?: "群成员"
+            val memberName = watchName ?: L10n.t("群成员")
             val ageSeconds = location.ageSeconds()
             val text = buildString {
-                append("已定位到「$memberName」")
+                append(L10n.tp(L10n.t("已定位到「"), (memberName), "」"))
                 if (ageSeconds > 60) {
-                    append("（这是约 ${ageSeconds / 60} 分钟前的位置）")
+                    append(L10n.tp(L10n.t("（这是约 "), (ageSeconds / 60), L10n.t(" 分钟前的位置）")))
                 }
                 if (shape == FenceShape.CIRCLE) {
-                    append("，圆形标记已放到他位置，可点地图微调")
+                    append(L10n.t("，圆形标记已放到他位置，可点地图微调"))
                 } else {
-                    append("，地图已移到他位置，可手指描围栏")
+                    append(L10n.t("，地图已移到他位置，可手指描围栏"))
                 }
                 append("。")
             }
@@ -481,19 +483,19 @@ private fun FenceMapEditorScreen(
                     return@LaunchedEffect
                 }
                 pendingWatchLocateDeviceId = null
-                val memberName = watchName ?: "群成员"
-                val text = "定位到「$memberName」没成功：" +
+                val memberName = watchName ?: L10n.t("群成员")
+                val text = L10n.tp(L10n.t("定位到「"), (memberName), L10n.t("」没成功：")) +
                     ui.detail.ifBlank {
                         when (ui.phase) {
-                            OutgoingPhase.REJECTED -> "对方已明确拒绝"
+                            OutgoingPhase.REJECTED -> L10n.t("对方已明确拒绝")
                             OutgoingPhase.EXPIRED ->
-                                "对方暂未同意，请求已过期" +
-                                    "（不是对方明确拒绝）"
-                            else -> "未接通（不是对方拒绝）"
+                                L10n.t("对方暂未同意，请求已过期") +
+                                    L10n.t("（不是对方明确拒绝）")
+                            else -> L10n.t("未接通（不是对方拒绝）")
                         }
                     } +
-                    "。围栏仍可手动在地图上标记后保存，" +
-                    "也可点「重新定位到他」再试。"
+                    L10n.t("。围栏仍可手动在地图上标记后保存，") +
+                    L10n.t("也可点「重新定位到他」再试。")
                 watchMessage = text
                 message = text
             }
@@ -503,7 +505,7 @@ private fun FenceMapEditorScreen(
 
     fun addVertex(point: LatLng) {
         if (polygonClosed) {
-            message = "围栏已闭合。想改形状点「重新描画」。"
+            message = L10n.t("围栏已闭合。想改形状点「重新描画」。")
             return
         }
         val vertex = FenceVertex(point.lat, point.lng)
@@ -513,29 +515,29 @@ private fun FenceMapEditorScreen(
             GeoTrack.distanceMeters(first.lat, first.lng, point.lat, point.lng) < 30.0
         ) {
             polygonClosed = true
-            message = "围栏已闭合，共 ${vertices.size} 个点，填名称后保存。"
+            message = L10n.tp(L10n.t("围栏已闭合，共 "), (vertices.size), L10n.t(" 个点，填名称后保存。"))
             return
         }
         val next = GeoTrack.simplifyPolygon(vertices + vertex)
         if (next.size == vertices.size && vertices.isNotEmpty()) return
         vertices = next
-        message = "已描 ${vertices.size} 个点" +
+        message = L10n.tp(L10n.t("已描 "), (vertices.size), L10n.t(" 个点")) +
             if (vertices.size >= 3) {
-                "，可点「闭合围栏」，或继续描。"
+                L10n.t("，可点「闭合围栏」，或继续描。")
             } else {
-                "，至少描 3 个点围成范围。"
+                L10n.t("，至少描 3 个点围成范围。")
             }
     }
 
     fun save() {
         val cleanName = name.trim()
         if (cleanName.isBlank()) {
-            message = "请先填围栏名称（如：家、公司、学校）。"
+            message = L10n.t("请先填围栏名称（如：家、公司、学校）。")
             return
         }
         if (watchMemberMode && watchDeviceId.isNullOrBlank()) {
-            message = "监测对象选了群组成员但还没选人：" +
-                "先选群组再选成员，或改回监测我自己。"
+            message = L10n.t("监测对象选了群组成员但还没选人：") +
+                L10n.t("先选群组再选成员，或改回监测我自己。")
             watchPickerExpanded = true
             return
         }
@@ -543,7 +545,7 @@ private fun FenceMapEditorScreen(
             FenceShape.CIRCLE -> {
                 val c = center
                 if (c == null) {
-                    message = "还没放标记点：先点一下地图选中心位置。"
+                    message = L10n.t("还没放标记点：先点一下地图选中心位置。")
                     return
                 }
                 PlaceFence(
@@ -582,11 +584,11 @@ private fun FenceMapEditorScreen(
             }
             FenceShape.POLYGON -> {
                 if (vertices.size < 3) {
-                    message = "手画围栏至少要 3 个点，请继续描。"
+                    message = L10n.t("手画围栏至少要 3 个点，请继续描。")
                     return
                 }
                 if (!polygonClosed) {
-                    message = "请先点「闭合围栏」确认范围，再保存。"
+                    message = L10n.t("请先点「闭合围栏」确认范围，再保存。")
                     return
                 }
                 PlaceFence.polygonFence(
@@ -622,7 +624,7 @@ private fun FenceMapEditorScreen(
             }
         }
         if (!draft.isValid()) {
-            message = "围栏数据不完整，请检查名称和范围后再保存。"
+            message = L10n.t("围栏数据不完整，请检查名称和范围后再保存。")
             return
         }
         onSave(draft)
@@ -729,8 +731,8 @@ private fun FenceMapEditorScreen(
                         interaction == EditorInteraction.MOVE -> Unit
                         shape == FenceShape.CIRCLE -> {
                             center = tapped
-                            message = "标记点已放好，拖动滑杆调半径" +
-                                "（当前 ${radiusMeters.toInt()} 米）。"
+                            message = L10n.t("标记点已放好，拖动滑杆调半径") +
+                                L10n.tp(L10n.t("（当前 "), (radiusMeters.toInt()), L10n.t(" 米）。"))
                         }
                         interaction == EditorInteraction.TAP ->
                             addVertex(tapped)
@@ -740,7 +742,7 @@ private fun FenceMapEditorScreen(
                 onMapLongClick = { tapped ->
                     if (shape == FenceShape.CIRCLE) {
                         center = tapped
-                        message = "标记点已放到长按位置。"
+                        message = L10n.t("标记点已放到长按位置。")
                     }
                 },
                 onMapLoaded = {
@@ -813,20 +815,20 @@ private fun FenceMapEditorScreen(
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) {
-                        Text("← 返回", fontSize = 15.sp)
+                        Text(L10n.t("← 返回"), fontSize = 15.sp)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = if (initial == null) {
-                                "在地图上建围栏"
+                                L10n.t("在地图上建围栏")
                             } else {
-                                "编辑围栏"
+                                L10n.t("编辑围栏")
                             },
                             style = MaterialTheme.typography.subtitle1
                                 .copy(fontWeight = FontWeight.Bold),
                         )
                         Text(
-                            text = "高德地图 · ${mapLayer.label}图",
+                            text = L10n.tp(L10n.t("高德地图 · "), (mapLayer.label), L10n.t("图")),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.65f),
@@ -837,7 +839,7 @@ private fun FenceMapEditorScreen(
                         enabled = !locatingMe,
                     ) {
                         Text(
-                            if (locatingMe) "定位中…" else "定位到我",
+                            if (locatingMe) L10n.t("定位中…") else L10n.t("定位到我"),
                             fontSize = 15.sp,
                         )
                     }
@@ -931,16 +933,16 @@ private fun FenceMapEditorScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "地图还没加载出来",
+                        text = L10n.t("地图还没加载出来"),
                         style = MaterialTheme.typography.subtitle1
                             .copy(fontWeight = FontWeight.Bold),
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = (tileFallback.failureReason?.let {
-                            "失败原因：" + it + "。"
-                        } ?: "可能是网络慢，或地图瓦片暂时连不上。") +
-                            "检查网络后点重试。",
+                            L10n.t("失败原因：") + it + "。"
+                        } ?: L10n.t("可能是网络慢，或地图瓦片暂时连不上。")) +
+                            L10n.t("检查网络后点重试。"),
                         style = MaterialTheme.typography.body2,
                     )
                     Spacer(Modifier.height(14.dp))
@@ -958,7 +960,7 @@ private fun FenceMapEditorScreen(
                             backgroundColor = AppColors.accentDark,
                             contentColor = Color.White,
                         ),
-                    ) { Text("重试加载地图") }
+                    ) { Text(L10n.t("重试加载地图")) }
                 }
             }
         }
@@ -992,17 +994,17 @@ private fun FenceMapEditorScreen(
                     ) {
                         Text(
                             if (settingsPanelExpanded) {
-                                "收起设置"
+                                L10n.t("收起设置")
                             } else {
-                                "展开设置"
+                                L10n.t("展开设置")
                             },
                         )
                     }
                 }
                 if (!settingsPanelExpanded) {
                     Text(
-                        "地图已放大：可移动、点选标记或手指描画；" +
-                            "点「展开设置」继续选对象、调半径和保存。",
+                        L10n.t("地图已放大：可移动、点选标记或手指描画；") +
+                            L10n.t("点「展开设置」继续选对象、调半径和保存。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.72f),
@@ -1014,7 +1016,7 @@ private fun FenceMapEditorScreen(
                 // 形状二选一
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChoiceButton(
-                        label = "圆形围栏",
+                        label = L10n.t("圆形围栏"),
                         selected = shape == FenceShape.CIRCLE,
                         modifier = Modifier.weight(1f),
                     ) {
@@ -1022,16 +1024,16 @@ private fun FenceMapEditorScreen(
                         if (interaction == EditorInteraction.DRAW) {
                             interaction = EditorInteraction.TAP
                         }
-                        message = "点地图放标记点，再调半径。"
+                        message = L10n.t("点地图放标记点，再调半径。")
                     }
                     ChoiceButton(
-                        label = "手画围栏",
+                        label = L10n.t("手画围栏"),
                         selected = shape == FenceShape.POLYGON,
                         modifier = Modifier.weight(1f),
                     ) {
                         shape = FenceShape.POLYGON
                         enterDrawMode()
-                        message = "手指在地图上描出范围，描完点「闭合围栏」。"
+                        message = L10n.t("手指在地图上描出范围，描完点「闭合围栏」。")
                     }
                 }
                 Spacer(Modifier.height(8.dp))
@@ -1039,22 +1041,22 @@ private fun FenceMapEditorScreen(
                 // 交互方式
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChoiceButton(
-                        label = "移动地图",
+                        label = L10n.t("移动地图"),
                         selected = interaction == EditorInteraction.MOVE,
                         modifier = Modifier.weight(1f),
                     ) { interaction = EditorInteraction.MOVE }
                     ChoiceButton(
                         label = if (shape == FenceShape.CIRCLE) {
-                            "点选标记"
+                            L10n.t("点选标记")
                         } else {
-                            "逐点点选"
+                            L10n.t("逐点点选")
                         },
                         selected = interaction == EditorInteraction.TAP,
                         modifier = Modifier.weight(1f),
                     ) { interaction = EditorInteraction.TAP }
                     if (shape == FenceShape.POLYGON) {
                         ChoiceButton(
-                            label = "手指描画",
+                            label = L10n.t("手指描画"),
                             selected = interaction == EditorInteraction.DRAW,
                             modifier = Modifier.weight(1f),
                         ) { enterDrawMode() }
@@ -1063,7 +1065,7 @@ private fun FenceMapEditorScreen(
                 if (interaction == EditorInteraction.DRAW) {
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "描画中地图不会平移；想挪地图先点「移动地图」。",
+                        L10n.t("描画中地图不会平移；想挪地图先点「移动地图」。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
                             .copy(alpha = 0.65f),
@@ -1073,22 +1075,22 @@ private fun FenceMapEditorScreen(
                 // 监测对象：我自己 / 指定群组成员（先选群再选人）
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "监测对象（谁进出这个围栏时提醒）",
+                    text = L10n.t("监测对象（谁进出这个围栏时提醒）"),
                     style = MaterialTheme.typography.subtitle2
                         .copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when {
-                        !watchMemberMode -> "监测：我自己"
+                        !watchMemberMode -> L10n.t("监测：我自己")
                         watchDeviceId.isNullOrBlank() ->
-                            "监测：还没选人（先选群组再选成员）"
-                        else -> "监测：" +
+                            L10n.t("监测：还没选人（先选群组再选成员）")
+                        else -> L10n.t("监测：") +
                             (watchGroupName?.takeIf { it.isNotBlank() }
-                                ?: "群组") +
+                                ?: L10n.t("群组")) +
                             "·" +
                             (watchName?.takeIf { it.isNotBlank() }
-                                ?: "群成员")
+                                ?: L10n.t("群成员"))
                     },
                     style = MaterialTheme.typography.body2,
                     color = AppColors.accentDark,
@@ -1096,23 +1098,23 @@ private fun FenceMapEditorScreen(
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     ChoiceButton(
-                        label = "我自己",
+                        label = L10n.t("我自己"),
                         selected = !watchMemberMode,
                         modifier = Modifier.weight(1f),
                     ) { selectWatchSelf() }
                     ChoiceButton(
-                        label = "群组成员",
+                        label = L10n.t("群组成员"),
                         selected = watchMemberMode,
                         modifier = Modifier.weight(1f),
                     ) {
                         watchMemberMode = true
                         watchPickerExpanded = true
                         if (groups.isEmpty()) {
-                            watchMessage = "还没有群组：先到「群组」页" +
-                                "创建或加入群组，才能选成员监测；" +
-                                "也可以先监测我自己。"
+                            watchMessage = L10n.t("还没有群组：先到「群组」页") +
+                                L10n.t("创建或加入群组，才能选成员监测；") +
+                                L10n.t("也可以先监测我自己。")
                         } else if (watchGroupId == null) {
-                            watchMessage = "先选群组，再选要监测的成员。"
+                            watchMessage = L10n.t("先选群组，再选要监测的成员。")
                         }
                     }
                 }
@@ -1120,13 +1122,13 @@ private fun FenceMapEditorScreen(
                     if (groups.isEmpty()) {
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            "还没有群组，暂时选不了成员。",
+                            L10n.t("还没有群组，暂时选不了成员。"),
                             style = MaterialTheme.typography.body2,
                         )
                     } else {
                         Spacer(Modifier.height(8.dp))
                         Text(
-                            "1. 选群组",
+                            L10n.t("1. 选群组"),
                             style = MaterialTheme.typography.body2,
                             fontWeight = FontWeight.Bold,
                         )
@@ -1134,7 +1136,7 @@ private fun FenceMapEditorScreen(
                         groups.forEach { group ->
                             ChoiceButton(
                                 label = group.name +
-                                    "（${group.memberCount} 人）",
+                                    L10n.tp("（", (group.memberCount), L10n.t(" 人）")),
                                 selected = group.groupId == watchGroupId,
                                 modifier = Modifier.fillMaxWidth(),
                             ) { selectWatchGroup(group) }
@@ -1142,28 +1144,28 @@ private fun FenceMapEditorScreen(
                         }
                         if (watchGroupId != null) {
                             Text(
-                                "2. 选成员（选中后自动定位到他）",
+                                L10n.t("2. 选成员（选中后自动定位到他）"),
                                 style = MaterialTheme.typography.body2,
                                 fontWeight = FontWeight.Bold,
                             )
                             Spacer(Modifier.height(4.dp))
                             when {
                                 watchMembersLoading -> Text(
-                                    "正在拉取群成员…",
+                                    L10n.t("正在拉取群成员…"),
                                     style = MaterialTheme.typography.body2,
                                 )
                                 watchMembers.isEmpty() -> Text(
-                                    "这个群里除你之外还没有其他成员。",
+                                    L10n.t("这个群里除你之外还没有其他成员。"),
                                     style = MaterialTheme.typography.body2,
                                 )
                                 else -> watchMembers.forEach { member ->
                                     val memberName = member.displayName
                                         ?.takeIf { it.isNotBlank() }
-                                        ?: "群成员"
+                                        ?: L10n.t("群成员")
                                     ChoiceButton(
                                         label = memberName +
                                             if (member.online) {
-                                                "（在线）"
+                                                L10n.t("（在线）")
                                             } else {
                                                 ""
                                             },
@@ -1215,9 +1217,9 @@ private fun FenceMapEditorScreen(
                         ) {
                             Text(
                                 if (pendingWatchLocateDeviceId != null) {
-                                    "定位他中…"
+                                    L10n.t("定位他中…")
                                 } else {
-                                    "重新定位到他"
+                                    L10n.t("重新定位到他")
                                 },
                             )
                         }
@@ -1227,7 +1229,7 @@ private fun FenceMapEditorScreen(
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("更换监测对象") }
+                        ) { Text(L10n.t("更换监测对象")) }
                     }
                 }
                 watchMessage?.let { text ->
@@ -1243,9 +1245,9 @@ private fun FenceMapEditorScreen(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = if (center == null) {
-                            "还没放标记点"
+                            L10n.t("还没放标记点")
                         } else {
-                            "标记点已放好 · 半径 ${radiusMeters.toInt()} 米"
+                            L10n.tp(L10n.t("标记点已放好 · 半径 "), (radiusMeters.toInt()), L10n.t(" 米"))
                         },
                         style = MaterialTheme.typography.body2,
                     )
@@ -1269,13 +1271,13 @@ private fun FenceMapEditorScreen(
                                     radiusMeters = value.coerceIn(50f, 2000f)
                                 }
                             },
-                            label = { Text("半径（米，50–2000）") },
+                            label = { Text(L10n.t("半径（米，50–2000）")) },
                             singleLine = true,
                             modifier = Modifier.weight(1f),
                         )
                         Spacer(Modifier.padding(horizontal = 4.dp))
                         Text(
-                            "周围 ${radiusMeters.toInt()} 米内算到达",
+                            L10n.tp(L10n.t("周围 "), (radiusMeters.toInt()), L10n.t(" 米内算到达")),
                             style = MaterialTheme.typography.body2,
                         )
                     }
@@ -1283,19 +1285,19 @@ private fun FenceMapEditorScreen(
                     Spacer(Modifier.height(10.dp))
                     Text(
                         text = when {
-                            vertices.isEmpty() -> "还没描点"
+                            vertices.isEmpty() -> L10n.t("还没描点")
                             polygonClosed ->
-                                "已闭合 · ${vertices.size} 个点 · " +
-                                    "约 ${GeoTrack.humanDistance(
+                                L10n.tp(L10n.t("已闭合 · "), (vertices.size), L10n.t(" 个点 · ")) +
+                                    L10n.tp(L10n.t("约 "), (GeoTrack.humanDistance(
                                         GeoTrack.polygonEquivalentRadiusMeters(
                                             vertices,
                                         ) * 2,
-                                    )} 宽"
-                            else -> "已描 ${vertices.size} 个点" +
+                                    )), L10n.t(" 宽"))
+                            else -> L10n.tp(L10n.t("已描 "), (vertices.size), L10n.t(" 个点")) +
                                 if (vertices.size < 3) {
-                                    "（至少 3 个）"
+                                    L10n.t("（至少 3 个）")
                                 } else {
-                                    "，可闭合"
+                                    L10n.t("，可闭合")
                                 }
                         },
                         style = MaterialTheme.typography.body2,
@@ -1307,8 +1309,8 @@ private fun FenceMapEditorScreen(
                                 if (vertices.isNotEmpty()) {
                                     vertices = vertices.dropLast(1)
                                     polygonClosed = false
-                                    message = "已撤销一点，还剩 " +
-                                        "${vertices.size} 个点。"
+                                    message = L10n.t("已撤销一点，还剩 ") +
+                                        L10n.tp((vertices.size), L10n.t(" 个点。"))
                                 }
                             },
                             enabled = vertices.isNotEmpty(),
@@ -1316,26 +1318,26 @@ private fun FenceMapEditorScreen(
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("撤销一点") }
+                        ) { Text(L10n.t("撤销一点")) }
                         OutlinedButton(
                             onClick = {
                                 vertices = emptyList()
                                 polygonClosed = false
-                                message = "已清空，重新描画。"
+                                message = L10n.t("已清空，重新描画。")
                             },
                             enabled = vertices.isNotEmpty(),
                             modifier = Modifier
                                 .weight(1f)
                                 .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(12.dp),
-                        ) { Text("重新描画") }
+                        ) { Text(L10n.t("重新描画")) }
                         Button(
                             onClick = {
                                 if (vertices.size >= 3) {
                                     polygonClosed = true
-                                    message = "围栏已闭合，填名称后保存。"
+                                    message = L10n.t("围栏已闭合，填名称后保存。")
                                 } else {
-                                    message = "至少描 3 个点才能闭合。"
+                                    message = L10n.t("至少描 3 个点才能闭合。")
                                 }
                             },
                             enabled = vertices.size >= 3 && !polygonClosed,
@@ -1347,7 +1349,7 @@ private fun FenceMapEditorScreen(
                                 backgroundColor = AppColors.accentDark,
                                 contentColor = Color.White,
                             ),
-                        ) { Text("闭合围栏") }
+                        ) { Text(L10n.t("闭合围栏")) }
                     }
                 }
 
@@ -1355,15 +1357,15 @@ private fun FenceMapEditorScreen(
                 OutlinedTextField(
                     value = name,
                     onValueChange = { name = it.take(64) },
-                    label = { Text("围栏名称（如：家、公司、学校）") },
+                    label = { Text(L10n.t("围栏名称（如：家、公司、学校）")) },
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth(),
                 )
-                SwitchRowEditor("到达时提醒", notifyEnter) { notifyEnter = it }
-                SwitchRowEditor("离开时提醒", notifyExit) { notifyExit = it }
+                SwitchRowEditor(L10n.t("到达时提醒"), notifyEnter) { notifyEnter = it }
+                SwitchRowEditor(L10n.t("离开时提醒"), notifyExit) { notifyExit = it }
                 if (hasGroup) {
                     SwitchRowEditor(
-                        "群组围栏（成员都能看到）",
+                        L10n.t("群组围栏（成员都能看到）"),
                         groupScope,
                     ) { groupScope = it }
                 }
@@ -1380,7 +1382,7 @@ private fun FenceMapEditorScreen(
                     ),
                 ) {
                     Text(
-                        if (initial == null) "保存围栏" else "保存修改",
+                        if (initial == null) L10n.t("保存围栏") else L10n.t("保存修改"),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )

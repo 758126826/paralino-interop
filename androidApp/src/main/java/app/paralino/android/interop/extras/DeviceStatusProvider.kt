@@ -1,5 +1,7 @@
 package app.paralino.android.interop.extras
 
+import app.paralino.android.utils.L10n
+
 import android.app.ActivityManager
 import android.app.AppOpsManager
 import android.app.KeyguardManager
@@ -60,7 +62,7 @@ object DeviceStatusProvider {
         // ---- 电量 ----
         var percent = -1
         var charging = false
-        var pluggedText = "未充电"
+        var pluggedText = L10n.t("未充电")
         var tempC: Float? = null
         var healthText = ""
         var voltageMv = 0
@@ -80,10 +82,10 @@ object DeviceStatusProvider {
                 pluggedText = when (
                     batteryIntent.getIntExtra(BatteryManager.EXTRA_PLUGGED, 0)
                 ) {
-                    BatteryManager.BATTERY_PLUGGED_AC -> "交流充电"
-                    BatteryManager.BATTERY_PLUGGED_USB -> "USB 充电"
-                    BatteryManager.BATTERY_PLUGGED_WIRELESS -> "无线充电"
-                    else -> if (charging) "充电中" else "未充电"
+                    BatteryManager.BATTERY_PLUGGED_AC -> L10n.t("交流充电")
+                    BatteryManager.BATTERY_PLUGGED_USB -> L10n.t("USB 充电")
+                    BatteryManager.BATTERY_PLUGGED_WIRELESS -> L10n.t("无线充电")
+                    else -> if (charging) L10n.t("充电中") else L10n.t("未充电")
                 }
                 val tempTenths = batteryIntent.getIntExtra(
                     BatteryManager.EXTRA_TEMPERATURE, Int.MIN_VALUE,
@@ -92,12 +94,12 @@ object DeviceStatusProvider {
                 healthText = when (
                     batteryIntent.getIntExtra(BatteryManager.EXTRA_HEALTH, -1)
                 ) {
-                    BatteryManager.BATTERY_HEALTH_GOOD -> "良好"
-                    BatteryManager.BATTERY_HEALTH_OVERHEAT -> "过热"
-                    BatteryManager.BATTERY_HEALTH_DEAD -> "已损坏"
-                    BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> "电压过高"
-                    BatteryManager.BATTERY_HEALTH_COLD -> "过冷"
-                    BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> "异常"
+                    BatteryManager.BATTERY_HEALTH_GOOD -> L10n.t("良好")
+                    BatteryManager.BATTERY_HEALTH_OVERHEAT -> L10n.t("过热")
+                    BatteryManager.BATTERY_HEALTH_DEAD -> L10n.t("已损坏")
+                    BatteryManager.BATTERY_HEALTH_OVER_VOLTAGE -> L10n.t("电压过高")
+                    BatteryManager.BATTERY_HEALTH_COLD -> L10n.t("过冷")
+                    BatteryManager.BATTERY_HEALTH_UNSPECIFIED_FAILURE -> L10n.t("异常")
                     else -> ""
                 }
                 voltageMv = batteryIntent.getIntExtra(
@@ -130,7 +132,7 @@ object DeviceStatusProvider {
         }
 
         // ---- 网络 / Wi-Fi ----
-        var networkText = "无网络"
+        var networkText = L10n.t("无网络")
         var metered = false
         var downstreamKbps = 0
         var upstreamKbps = 0
@@ -152,11 +154,11 @@ object DeviceStatusProvider {
                 networkText = when {
                     isWifi -> "Wi-Fi"
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR) ->
-                        "移动数据"
+                        L10n.t("移动数据")
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ->
-                        "有线网络"
+                        L10n.t("有线网络")
                     caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN) -> "VPN"
-                    else -> "其他网络"
+                    else -> L10n.t("其他网络")
                 }
                 vpnActive = caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)
                 metered = !caps.hasCapability(
@@ -258,13 +260,13 @@ object DeviceStatusProvider {
                 screenOn = pm.isInteractive
                 powerSaveMode = pm.isPowerSaveMode
                 thermalText = when (pm.currentThermalStatus) {
-                    PowerManager.THERMAL_STATUS_NONE -> "正常"
-                    PowerManager.THERMAL_STATUS_LIGHT -> "轻微发热"
-                    PowerManager.THERMAL_STATUS_MODERATE -> "发热"
-                    PowerManager.THERMAL_STATUS_SEVERE -> "严重发热"
+                    PowerManager.THERMAL_STATUS_NONE -> L10n.t("正常")
+                    PowerManager.THERMAL_STATUS_LIGHT -> L10n.t("轻微发热")
+                    PowerManager.THERMAL_STATUS_MODERATE -> L10n.t("发热")
+                    PowerManager.THERMAL_STATUS_SEVERE -> L10n.t("严重发热")
                     PowerManager.THERMAL_STATUS_CRITICAL,
                     PowerManager.THERMAL_STATUS_EMERGENCY,
-                    PowerManager.THERMAL_STATUS_SHUTDOWN -> "过热"
+                    PowerManager.THERMAL_STATUS_SHUTDOWN -> L10n.t("过热")
                     else -> ""
                 }
             }
@@ -305,9 +307,9 @@ object DeviceStatusProvider {
                 @Suppress("DEPRECATION")
                 mediaAudioActive = audio.isMusicActive
                 ringerModeText = when (audio.ringerMode) {
-                    AudioManager.RINGER_MODE_NORMAL -> "响铃"
-                    AudioManager.RINGER_MODE_VIBRATE -> "振动"
-                    AudioManager.RINGER_MODE_SILENT -> "静音"
+                    AudioManager.RINGER_MODE_NORMAL -> L10n.t("响铃")
+                    AudioManager.RINGER_MODE_VIBRATE -> L10n.t("振动")
+                    AudioManager.RINGER_MODE_SILENT -> L10n.t("静音")
                     else -> ""
                 }
                 val outputs = audio.getDevices(
@@ -324,15 +326,15 @@ object DeviceStatusProvider {
                                 it == AudioDeviceInfo.TYPE_BLE_HEADSET ||
                                     it == AudioDeviceInfo.TYPE_BLE_SPEAKER
                             }
-                        ) -> "蓝牙耳机/音箱"
+                        ) -> L10n.t("蓝牙耳机/音箱")
                     outputs.any {
                         it == AudioDeviceInfo.TYPE_WIRED_HEADPHONES ||
                             it == AudioDeviceInfo.TYPE_WIRED_HEADSET ||
                             it == AudioDeviceInfo.TYPE_USB_HEADSET
-                    } -> "有线耳机"
+                    } -> L10n.t("有线耳机")
                     outputs.contains(
                         AudioDeviceInfo.TYPE_BUILTIN_SPEAKER,
-                    ) -> "扬声器"
+                    ) -> L10n.t("扬声器")
                     else -> ""
                 }
             }

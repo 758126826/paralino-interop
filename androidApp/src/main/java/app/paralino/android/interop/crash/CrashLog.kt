@@ -1,5 +1,7 @@
 package app.paralino.android.interop.crash
 
+import app.paralino.android.utils.L10n
+
 import android.app.ActivityManager
 import android.app.Application
 import android.app.ApplicationExitInfo
@@ -65,13 +67,13 @@ object CrashLog {
             Thread.setDefaultUncaughtExceptionHandler { thread, error ->
                 runCatching {
                     val text = buildString {
-                        appendLine("==== 应用崩溃（Java 异常）====")
-                        appendLine("时间：${formatTime(System.currentTimeMillis())}")
-                        appendLine("线程：${thread.name}")
+                        appendLine(L10n.t("==== 应用崩溃（Java 异常）===="))
+                        appendLine(L10n.tp(L10n.t("时间："), (formatTime(System.currentTimeMillis()))))
+                        appendLine(L10n.tp(L10n.t("线程："), (thread.name)))
                         appendLine(deviceLine())
-                        appendLine("异常：${error.javaClass.name}：${error.message}")
+                        appendLine(L10n.tp(L10n.t("异常："), (error.javaClass.name), "：", (error.message)))
                         appendLine(stackTraceText(error))
-                        appendLine("崩溃前最后阶段见下方日志尾部（只有「开始」没有「完成」的阶段即崩溃点）")
+                        appendLine(L10n.t("崩溃前最后阶段见下方日志尾部（只有「开始」没有「完成」的阶段即崩溃点）"))
                     }
                     appendText(text)
                     writeUnacked(text)
@@ -86,22 +88,22 @@ object CrashLog {
         }
         // native 崩溃证据：读系统历史退出记录（上次进程的死因）。
         runCatching { collectPreviousExitInfo(context.applicationContext) }
-        breadcrumb("应用启动")
+        breadcrumb(L10n.t("应用启动"))
     }
 
     /** 进 native 危险点之前同步落盘；进程被带走时这条就是定位证据。 */
     fun breadcrumb(stage: String) {
-        appendText("${formatTime(System.currentTimeMillis())} [阶段] 开始：$stage")
+        appendText(L10n.tp((formatTime(System.currentTimeMillis())), L10n.t(" [阶段] 开始："), (stage)))
     }
 
     /** 危险点成功走完后落盘，与 [breadcrumb] 配对。 */
     fun stageDone(stage: String) {
-        appendText("${formatTime(System.currentTimeMillis())} [阶段] 完成：$stage")
+        appendText(L10n.tp((formatTime(System.currentTimeMillis())), L10n.t(" [阶段] 完成："), (stage)))
     }
 
     /** 一般记录（降级、失败原因等），同样落盘供界面查看。 */
     fun note(text: String) {
-        appendText("${formatTime(System.currentTimeMillis())} [记录] $text")
+        appendText(L10n.tp((formatTime(System.currentTimeMillis())), L10n.t(" [记录] "), (text)))
     }
 
     /** 有未确认的崩溃时返回其摘要文本，界面据此自动弹窗；无则 null。 */
@@ -123,13 +125,13 @@ object CrashLog {
     fun readLog(context: Context): String {
         val file = File(context.applicationContext.filesDir, LOG_FILE)
         if (!file.exists() || file.length() == 0L) {
-            return "暂无崩溃日志。\n摄像头/屏幕/麦克风再闪退后，重新打开应用会自动弹出崩溃记录，" +
-                "也可点「崩溃日志」查看崩溃前最后走到的阶段。"
+            return L10n.t("暂无崩溃日志。\n摄像头/屏幕/麦克风再闪退后，重新打开应用会自动弹出崩溃记录，") +
+                L10n.t("也可点「崩溃日志」查看崩溃前最后走到的阶段。")
         }
         val text = runCatching { file.readText() }.getOrNull()
-            ?: return "崩溃日志读取失败（文件可能已损坏），可清除后重新记录。"
+            ?: return L10n.t("崩溃日志读取失败（文件可能已损坏），可清除后重新记录。")
         return if (text.length > MAX_READ_CHARS) {
-            "（只显示最近部分）\n" + text.takeLast(MAX_READ_CHARS)
+            L10n.t("（只显示最近部分）\n") + text.takeLast(MAX_READ_CHARS)
         } else {
             text
         }
@@ -184,26 +186,26 @@ object CrashLog {
         }.getOrNull()
         val lastStages = lastStageLines(context)
         val text = buildString {
-            appendLine("==== 上次闪退记录（系统退出记录）====")
-            appendLine("崩溃时间：${formatTime(crash.timestamp)}")
-            appendLine("类型：${reasonText(crash.reason)}")
-            appendLine("进程：${crash.processName}")
+            appendLine(L10n.t("==== 上次闪退记录（系统退出记录）===="))
+            appendLine(L10n.tp(L10n.t("崩溃时间："), (formatTime(crash.timestamp))))
+            appendLine(L10n.tp(L10n.t("类型："), (reasonText(crash.reason))))
+            appendLine(L10n.tp(L10n.t("进程："), (crash.processName)))
             appendLine(deviceLine())
             crash.description?.takeIf { it.isNotBlank() }?.let {
-                appendLine("系统描述：$it")
+                appendLine(L10n.tp(L10n.t("系统描述："), (it)))
             }
             if (crash.reason == ApplicationExitInfo.REASON_CRASH_NATIVE) {
-                appendLine("信号状态码：${crash.status}（如 11=SIGSEGV 段错误、6=SIGABRT）")
+                appendLine(L10n.tp(L10n.t("信号状态码："), (crash.status), L10n.t("（如 11=SIGSEGV 段错误、6=SIGABRT）")))
             }
             if (lastStages.isNotEmpty()) {
-                appendLine("崩溃前最后阶段（只有「开始」没有「完成」的就是崩溃点）：")
+                appendLine(L10n.t("崩溃前最后阶段（只有「开始」没有「完成」的就是崩溃点）："))
                 lastStages.forEach { appendLine("  $it") }
             }
             if (!trace.isNullOrBlank()) {
-                appendLine("---- 系统 trace（节选）----")
+                appendLine(L10n.t("---- 系统 trace（节选）----"))
                 appendLine(trace)
             }
-            appendLine("完整记录在「崩溃日志」里，可复制发给排查的人。")
+            appendLine(L10n.t("完整记录在「崩溃日志」里，可复制发给排查的人。"))
         }
         appendText(text)
         writeUnacked(text)
@@ -258,15 +260,15 @@ object CrashLog {
 
     private fun reasonText(reason: Int): String = when (reason) {
         ApplicationExitInfo.REASON_CRASH_NATIVE ->
-            "Native 崩溃（底层库段错误等，Java 层抓不到）"
-        ApplicationExitInfo.REASON_CRASH -> "Java 崩溃（未捕获异常）"
-        ApplicationExitInfo.REASON_ANR -> "应用无响应（ANR）被系统杀掉"
-        else -> "退出原因码 $reason"
+            L10n.t("Native 崩溃（底层库段错误等，Java 层抓不到）")
+        ApplicationExitInfo.REASON_CRASH -> L10n.t("Java 崩溃（未捕获异常）")
+        ApplicationExitInfo.REASON_ANR -> L10n.t("应用无响应（ANR）被系统杀掉")
+        else -> L10n.tp(L10n.t("退出原因码 "), (reason))
     }
 
     private fun deviceLine(): String =
-        "设备：${Build.MANUFACTURER} ${Build.MODEL}，Android ${Build.VERSION.RELEASE}" +
-            "（API ${Build.VERSION.SDK_INT}），进程：${Application.getProcessName()}"
+        L10n.tp(L10n.t("设备："), (Build.MANUFACTURER), " ", (Build.MODEL), "，Android ", (Build.VERSION.RELEASE)) +
+            L10n.tp("（API ", (Build.VERSION.SDK_INT), L10n.t("），进程："), (Application.getProcessName()))
 
     private fun stackTraceText(error: Throwable): String {
         val writer = StringWriter()

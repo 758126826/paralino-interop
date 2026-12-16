@@ -1,5 +1,7 @@
 package app.paralino.android.interop.notification
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import java.util.Calendar
 
@@ -36,46 +38,46 @@ enum class NotificationCategory(
 ) {
     SOS(
         key = "sos",
-        title = "SOS 求助提醒",
-        subtitle = "关后家人 SOS 与自己发出的确认都不弹通知；" +
-            "SOS 仍进主页红卡，打开应用能看到。",
+        title = L10n.t("SOS 求助提醒"),
+        subtitle = L10n.t("关后家人 SOS 与自己发出的确认都不弹通知；") +
+            L10n.t("SOS 仍进主页红卡，打开应用能看到。"),
     ),
     GROUP_CHAT(
         key = "groupChat",
-        title = "群聊新消息",
-        subtitle = "关后群聊新消息不弹通知；未读数与消息照常保留。",
+        title = L10n.t("群聊新消息"),
+        subtitle = L10n.t("关后群聊新消息不弹通知；未读数与消息照常保留。"),
     ),
     INTEROP_REQUEST(
         key = "interopRequests",
-        title = "互通请求提醒（只提醒，不带内容）",
-        subtitle = "只在首次同意时提醒；已授权直接开始、关闭项" +
-            "不开始的请求都不发请求通知。关后首次请求不弹系统通知，" +
-            "应用内首次同意弹窗照常；暂未同意到期后请求过期，不会自动同意。",
+        title = L10n.t("互通请求提醒（只提醒，不带内容）"),
+        subtitle = L10n.t("只在首次同意时提醒；已授权直接开始、关闭项") +
+            L10n.t("不开始的请求都不发请求通知。关后首次请求不弹系统通知，") +
+            L10n.t("应用内首次同意弹窗照常；暂未同意到期后请求过期，不会自动同意。"),
     ),
     PLACE_EVENTS(
         key = "placeEvents",
-        title = "到达 / 离开地点提醒",
-        subtitle = "关后到达、进入、离开地点不弹通知；事件仍进家人动态。",
+        title = L10n.t("到达 / 离开地点提醒"),
+        subtitle = L10n.t("关后到达、进入、离开地点不弹通知；事件仍进家人动态。"),
     ),
     LOW_BATTERY(
         key = "lowBattery",
-        title = "成员低电量提醒",
-        subtitle = "关后成员低电量不弹通知；设备状态里仍能看到电量。",
+        title = L10n.t("成员低电量提醒"),
+        subtitle = L10n.t("关后成员低电量不弹通知；设备状态里仍能看到电量。"),
     ),
     GROUP_ACTIVITY(
         key = "groupActivity",
-        title = "群组动态提醒",
-        subtitle = "关后成员加入、开始共享位置等群组动态不弹通知。",
+        title = L10n.t("群组动态提醒"),
+        subtitle = L10n.t("关后成员加入、开始共享位置等群组动态不弹通知。"),
     ),
     PRIVACY_ZONE(
         key = "privacyZone",
-        title = "隐私区提醒",
-        subtitle = "关后隐私区创建等提醒不弹通知。",
+        title = L10n.t("隐私区提醒"),
+        subtitle = L10n.t("关后隐私区创建等提醒不弹通知。"),
     ),
     ACCOUNT_SECURITY(
         key = "accountSecurity",
-        title = "账号安全 / 系统提醒",
-        subtitle = "关后账号与系统类提醒不弹通知。",
+        title = L10n.t("账号安全 / 系统提醒"),
+        subtitle = L10n.t("关后账号与系统类提醒不弹通知。"),
     ),
     ;
 

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.borrowed
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
@@ -238,17 +240,17 @@ private fun TrackMapScreen(
             Column(modifier = Modifier.padding(horizontal = 8.dp, vertical = 6.dp)) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     TextButton(onClick = onDismiss) {
-                        Text("← 返回", fontSize = 15.sp)
+                        Text(L10n.t("← 返回"), fontSize = 15.sp)
                     }
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = "轨迹 · ${formatTrackTime(session.startedAtMs)}",
+                            text = L10n.tp(L10n.t("轨迹 · "), (formatTrackTime(session.startedAtMs))),
                             style = MaterialTheme.typography.subtitle1
                                 .copy(fontWeight = FontWeight.Bold),
                         )
                         Text(
-                            text = "${session.sourceText()} · 高德地图 · " +
-                                "${mapLayer.label}图",
+                            text = L10n.tp((session.sourceText()), L10n.t(" · 高德地图 · ")) +
+                                L10n.tp((mapLayer.label), L10n.t("图")),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.65f),
@@ -333,16 +335,16 @@ private fun TrackMapScreen(
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
                     Text(
-                        text = "地图还没加载出来",
+                        text = L10n.t("地图还没加载出来"),
                         style = MaterialTheme.typography.subtitle1
                             .copy(fontWeight = FontWeight.Bold),
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
                         text = (tileFallback.failureReason?.let {
-                            "失败原因：" + it + "。"
-                        } ?: "可能是网络慢，或地图瓦片暂时连不上。") +
-                            "检查网络后点重试；轨迹数据还在本机。",
+                            L10n.t("失败原因：") + it + "。"
+                        } ?: L10n.t("可能是网络慢，或地图瓦片暂时连不上。")) +
+                            L10n.t("检查网络后点重试；轨迹数据还在本机。"),
                         style = MaterialTheme.typography.body2,
                     )
                     Spacer(Modifier.height(14.dp))
@@ -360,7 +362,7 @@ private fun TrackMapScreen(
                             backgroundColor = AppColors.accentDark,
                             contentColor = Color.White,
                         ),
-                    ) { Text("重试加载地图") }
+                    ) { Text(L10n.t("重试加载地图")) }
                 }
             }
         }
@@ -375,19 +377,19 @@ private fun TrackMapScreen(
         ) {
             Column(modifier = Modifier.padding(14.dp)) {
                 Text(
-                    text = "里程 ${GeoTrack.humanDistance(session.distanceMeters)}" +
-                        " · 时长 ${GeoTrack.humanDuration(session.durationMs)}" +
-                        " · ${points.size} 个点" +
-                        if (session.isOpen) " · 正在记录" else "",
+                    text = L10n.tp(L10n.t("里程 "), (GeoTrack.humanDistance(session.distanceMeters))) +
+                        L10n.tp(L10n.t(" · 时长 "), (GeoTrack.humanDuration(session.durationMs))) +
+                        L10n.tp(" · ", (points.size), L10n.t(" 个点")) +
+                        if (session.isOpen) L10n.t(" · 正在记录") else "",
                     style = MaterialTheme.typography.body1
                         .copy(fontWeight = FontWeight.Bold),
                 )
                 Text(
-                    text = "开始 ${formatTrackTime(session.startedAtMs)}" +
+                    text = L10n.tp(L10n.t("开始 "), (formatTrackTime(session.startedAtMs))) +
                         (session.endedAtMs?.let {
-                            " · 结束 ${formatTrackTime(it)}"
+                            L10n.tp(L10n.t(" · 结束 "), (formatTrackTime(it)))
                         } ?: "") +
-                        " · 深玫红点为起点，嫩红点为终点",
+                        L10n.t(" · 深玫红点为起点，嫩红点为终点"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                 )
@@ -403,7 +405,7 @@ private fun TrackMapScreen(
                     )
                     replayPoint?.let { point ->
                         Text(
-                            text = "回放位置：${formatTrackTime(point.capturedAtMs)}",
+                            text = L10n.tp(L10n.t("回放位置："), (formatTrackTime(point.capturedAtMs))),
                             style = MaterialTheme.typography.body2,
                         )
                     }
@@ -419,7 +421,7 @@ private fun TrackMapScreen(
                                 .heightIn(min = 48.dp),
                             shape = RoundedCornerShape(12.dp),
                         ) {
-                            Text(if (replayPlaying) "暂停回放" else "播放回放")
+                            Text(if (replayPlaying) L10n.t("暂停回放") else L10n.t("播放回放"))
                         }
                         OutlinedButton(
                             onClick = onDeleteRequest,
@@ -429,7 +431,7 @@ private fun TrackMapScreen(
                             shape = RoundedCornerShape(12.dp),
                         ) {
                             Text(
-                                "删除这段轨迹",
+                                L10n.t("删除这段轨迹"),
                                 color = MaterialTheme.colors.error,
                             )
                         }
@@ -437,7 +439,7 @@ private fun TrackMapScreen(
                 } else {
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "这段轨迹点太少，还画不出轨迹线。",
+                        text = L10n.t("这段轨迹点太少，还画不出轨迹线。"),
                         style = MaterialTheme.typography.body2,
                     )
                     OutlinedButton(
@@ -448,7 +450,7 @@ private fun TrackMapScreen(
                         shape = RoundedCornerShape(12.dp),
                     ) {
                         Text(
-                            "删除这段轨迹",
+                            L10n.t("删除这段轨迹"),
                             color = MaterialTheme.colors.error,
                         )
                     }

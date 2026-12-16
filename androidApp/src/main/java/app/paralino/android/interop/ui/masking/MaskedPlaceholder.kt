@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.masking
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -54,15 +56,15 @@ import app.paralino.core.ui.theme.AppTheme
 
 /** 屏蔽原因 → 观看端小字说明。只说大类，不泄露具体内容。 */
 internal fun MaskReason.maskedSubtitleZh(): String = when (this) {
-    MaskReason.SENSITIVE_APP -> "对方正在使用敏感应用，画面已自动屏蔽"
-    MaskReason.VERIFICATION_CODE -> "画面中有验证码，已自动屏蔽"
-    MaskReason.BANK_CARD -> "画面中有银行卡信息，已自动屏蔽"
-    MaskReason.ID_CARD -> "画面中有身份证信息，已自动屏蔽"
-    MaskReason.PASSWORD_FIELD -> "对方正在输入密码，画面已自动屏蔽"
-    MaskReason.PHONE_NUMBER -> "画面中有手机号码，已自动屏蔽"
-    MaskReason.MONEY_AMOUNT -> "画面中有存款/余额金额，已自动屏蔽"
-    MaskReason.OCR_UNCERTAIN -> "画面内容无法确认安全，已自动屏蔽"
-    MaskReason.FREE_TIER_HALF -> "旧版半屏截屏，左半边已打码"
+    MaskReason.SENSITIVE_APP -> L10n.t("对方正在使用敏感应用，画面已自动屏蔽")
+    MaskReason.VERIFICATION_CODE -> L10n.t("画面中有验证码，已自动屏蔽")
+    MaskReason.BANK_CARD -> L10n.t("画面中有银行卡信息，已自动屏蔽")
+    MaskReason.ID_CARD -> L10n.t("画面中有身份证信息，已自动屏蔽")
+    MaskReason.PASSWORD_FIELD -> L10n.t("对方正在输入密码，画面已自动屏蔽")
+    MaskReason.PHONE_NUMBER -> L10n.t("画面中有手机号码，已自动屏蔽")
+    MaskReason.MONEY_AMOUNT -> L10n.t("画面中有存款/余额金额，已自动屏蔽")
+    MaskReason.OCR_UNCERTAIN -> L10n.t("画面内容无法确认安全，已自动屏蔽")
+    MaskReason.FREE_TIER_HALF -> L10n.t("旧版半屏截屏，左半边已打码")
 }
 
 /** 屏蔽原因 → 图标（CoreAppIcons 近似映射，补专用图标时只改这里）。 */
@@ -125,7 +127,7 @@ fun MaskedPlaceholder(
             }
             Spacer(Modifier.height(22.dp))
             Text(
-                text = "敏感内容已屏蔽",
+                text = L10n.t("敏感内容已屏蔽"),
                 style = MaterialTheme.typography.h6.copy(
                     color = Color.White,
                     fontWeight = FontWeight.Bold,
@@ -136,7 +138,7 @@ fun MaskedPlaceholder(
             Text(
                 text = subtitleOverride
                     ?: reason?.maskedSubtitleZh()
-                    ?: "对方正在使用敏感应用，画面已自动屏蔽",
+                    ?: L10n.t("对方正在使用敏感应用，画面已自动屏蔽"),
                 style = MaterialTheme.typography.body2.copy(
                     color = Color.White.copy(alpha = 0.72f),
                     lineHeight = 20.sp,
@@ -160,7 +162,7 @@ fun MaskedPlaceholder(
                 )
                 Spacer(Modifier.width(6.dp))
                 Text(
-                    text = "共享仍在进行，离开敏感内容后画面自动恢复",
+                    text = L10n.t("共享仍在进行，离开敏感内容后画面自动恢复"),
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White.copy(alpha = 0.82f),
                         fontSize = 11.5.sp,
@@ -220,13 +222,13 @@ fun MaskedRegionBanner(
         Spacer(Modifier.width(7.dp))
         Text(
             text = when (reason) {
-                MaskReason.VERIFICATION_CODE -> "验证码区域已打码"
-                MaskReason.BANK_CARD -> "银行卡区域已打码"
-                MaskReason.ID_CARD -> "身份证区域已打码"
-                MaskReason.PASSWORD_FIELD -> "密码输入区域已打码"
-                MaskReason.PHONE_NUMBER -> "手机号码区域已打码"
-                MaskReason.MONEY_AMOUNT -> "存款/余额金额区域已打码"
-                else -> "部分敏感内容已打码"
+                MaskReason.VERIFICATION_CODE -> L10n.t("验证码区域已打码")
+                MaskReason.BANK_CARD -> L10n.t("银行卡区域已打码")
+                MaskReason.ID_CARD -> L10n.t("身份证区域已打码")
+                MaskReason.PASSWORD_FIELD -> L10n.t("密码输入区域已打码")
+                MaskReason.PHONE_NUMBER -> L10n.t("手机号码区域已打码")
+                MaskReason.MONEY_AMOUNT -> L10n.t("存款/余额金额区域已打码")
+                else -> L10n.t("部分敏感内容已打码")
             },
             style = MaterialTheme.typography.caption.copy(
                 color = fg.copy(alpha = 0.92f),
@@ -249,7 +251,7 @@ fun MaskedRegionBanner(
 @Composable
 fun MaskedStatusHint(
     modifier: Modifier = Modifier,
-    text: String = "敏感内容已屏蔽",
+    text: String = L10n.t("敏感内容已屏蔽"),
     contentColor: Color? = null,
 ) {
     val fg = contentColor ?: MaterialTheme.colors.onSurface.copy(alpha = 0.72f)
@@ -277,7 +279,7 @@ fun MaskedStatusHint(
     }
 }
 
-@Preview(name = "屏蔽占位 · 浅色主题", showBackground = true, heightDp = 640)
+@Preview(name = L10n.t("屏蔽占位 · 浅色主题"), showBackground = true, heightDp = 640)
 @Composable
 private fun MaskedPlaceholderPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -297,7 +299,7 @@ private fun MaskedPlaceholderPreviewLight() {
 }
 
 @Preview(
-    name = "屏蔽占位 · 深色主题",
+    name = L10n.t("屏蔽占位 · 深色主题"),
     showBackground = true,
     heightDp = 640,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

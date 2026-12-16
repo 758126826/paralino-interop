@@ -1,5 +1,7 @@
 package app.paralino.android.interop.extras
 
+import app.paralino.android.utils.L10n
+
 /**
  * 第二十七阶段 F：回传提速的统一参数（单一事实源，勿在各处散写魔法数）。
  *
@@ -151,14 +153,14 @@ object SpeedPolicy {
         return when {
             message.contains("Unable to resolve host", ignoreCase = true) ||
                 message.contains("No address associated", ignoreCase = true) ->
-                "连不上服务器（域名解析失败），请检查网络后重试"
+                L10n.t("连不上服务器（域名解析失败），请检查网络后重试")
             message.contains("timed out", ignoreCase = true) ||
                 message.contains("timeout", ignoreCase = true) ->
-                "连接超时，请检查网络后重试"
+                L10n.t("连接超时，请检查网络后重试")
             message.contains("Connection refused", ignoreCase = true) ->
-                "服务器拒绝连接，请稍后再试"
+                L10n.t("服务器拒绝连接，请稍后再试")
             message.contains("peer not in room", ignoreCase = true) ->
-                "对方暂时不在线，消息未送达，正在等待对方上线"
+                L10n.t("对方暂时不在线，消息未送达，正在等待对方上线")
             message.isNotBlank() && message.any { it.code in 0x4E00..0x9FFF } ->
                 message
             else -> fallback

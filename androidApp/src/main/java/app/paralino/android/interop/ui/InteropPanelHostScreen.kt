@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -195,9 +197,9 @@ private fun UpstreamInteropPanelHostContent(
         accountEntryState is AccountEntryUiState.LoggedOut
     // 游客拦截文案：明示先注册/登录，且不创建账号不发注册信息。
     fun guestBlock(actionTitle: String) {
-        guestNotice = "游客模式不能使用「$actionTitle」。绑定对方设备、" +
-            "邀请好友、付费开通和互通请求都需要先注册/登录；" +
-            "不会为游客创建账号，也不会发送任何注册信息。"
+        guestNotice = L10n.tp(L10n.t("游客模式不能使用「"), (actionTitle), L10n.t("」。绑定对方设备、")) +
+            L10n.t("邀请好友、付费开通和互通请求都需要先注册/登录；") +
+            L10n.t("不会为游客创建账号，也不会发送任何注册信息。")
     }
 
     Scaffold(
@@ -236,38 +238,38 @@ private fun UpstreamInteropPanelHostContent(
             ) {
                 Text(
                     text = if (peerStatusMode) {
-                        "选择成员 · 对方当前状态"
+                        L10n.t("选择成员 · 对方当前状态")
                     } else if (initialFeature != null) {
-                        "选择成员 · ${initialFeature.title}"
+                        L10n.tp(L10n.t("选择成员 · "), (initialFeature.title))
                     } else {
-                        "互通"
+                        L10n.t("互通")
                     },
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (peerStatusMode) {
-                        "点一位成员，选完直接查看对方具体状态" +
-                            "（设备、电量、Wi-Fi、海拔高度、移动/静止）。" +
-                            "第一次使用、首次申请时弹窗授权，对方点「同意」一次开通" +
-                            "全部 12 项功能和保存；之后申请直接进入、不再逐项弹" +
-                            "应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/" +
-                            "实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。" +
-                            "互惠共享：对方同意后也有权查看你。"
+                        L10n.t("点一位成员，选完直接查看对方具体状态") +
+                            L10n.t("（设备、电量、Wi-Fi、海拔高度、移动/静止）。") +
+                            L10n.t("第一次使用、首次申请时弹窗授权，对方点「同意」一次开通") +
+                            L10n.t("全部 12 项功能和保存；之后申请直接进入、不再逐项弹") +
+                            L10n.t("应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/") +
+                            L10n.t("实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。") +
+                            L10n.t("互惠共享：对方同意后也有权查看你。")
                     } else if (initialFeature != null) {
-                        "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
-                            "第一次使用、首次申请时弹窗授权，对方点「同意」一次开通" +
-                            "全部 12 项功能和保存；之后申请直接进入、不再逐项弹" +
-                            "应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/" +
-                            "实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。" +
-                            "互惠共享：对方同意后也有权查看你。"
+                        L10n.tp(L10n.t("点一位成员，选完直接发起「"), (initialFeature.title), L10n.t("」请求。")) +
+                            L10n.t("第一次使用、首次申请时弹窗授权，对方点「同意」一次开通") +
+                            L10n.t("全部 12 项功能和保存；之后申请直接进入、不再逐项弹") +
+                            L10n.t("应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/") +
+                            L10n.t("实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。") +
+                            L10n.t("互惠共享：对方同意后也有权查看你。")
                     } else {
-                        "选择一位成员。第一次使用、首次申请时弹窗授权，对方点「同意」" +
-                            "一次开通全部 12 项功能和保存；之后申请直接进入、不再" +
-                            "逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；" +
-                            "截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手" +
-                            "接听。互惠共享：你发起即同意对方查看你，对方同意后" +
-                            "双方互看。付费不等于对方同意。"
+                        L10n.t("选择一位成员。第一次使用、首次申请时弹窗授权，对方点「同意」") +
+                            L10n.t("一次开通全部 12 项功能和保存；之后申请直接进入、不再") +
+                            L10n.t("逐项弹应用同意窗。逐项关闭或撤销后该项需重新授权；") +
+                            L10n.t("截屏/实时屏幕仍每次弹安卓系统确认，通话仍每次亲手") +
+                            L10n.t("接听。互惠共享：你发起即同意对方查看你，对方同意后") +
+                            L10n.t("双方互看。付费不等于对方同意。")
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -278,8 +280,8 @@ private fun UpstreamInteropPanelHostContent(
 
                 if (guestWithoutSession) {
                     InteropHostHint(
-                        "游客模式：可浏览互通功能介绍。绑定、邀请、付费和" +
-                            "互通请求需先注册/登录，点击时会提示并可跳账号页。",
+                        L10n.t("游客模式：可浏览互通功能介绍。绑定、邀请、付费和") +
+                            L10n.t("互通请求需先注册/登录，点击时会提示并可跳账号页。"),
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -297,7 +299,7 @@ private fun UpstreamInteropPanelHostContent(
                         if (onAccountLogoutClick != null) {
                             onAccountLogoutClick()
                         } else {
-                            notice = "退出登录接线中，暂不能退出。"
+                            notice = L10n.t("退出登录接线中，暂不能退出。")
                         }
                     },
                 )
@@ -310,7 +312,7 @@ private fun UpstreamInteropPanelHostContent(
                             .filter { !it.isCurrentUser }
                             .distinctBy { it.memberId }
                         if (others.isEmpty()) {
-                            InteropHostHint("这个群组里还没有其他成员，先邀请成员加入。")
+                            InteropHostHint(L10n.t("这个群组里还没有其他成员，先邀请成员加入。"))
                         } else {
                             others.forEach { memberState ->
                                 InteropMemberRow(
@@ -329,8 +331,8 @@ private fun UpstreamInteropPanelHostContent(
                             }
                         }
                     }
-                    is Payload.Error -> InteropHostHint("成员加载失败，返回后重试。")
-                    else -> InteropHostHint("正在加载成员…")
+                    is Payload.Error -> InteropHostHint(L10n.t("成员加载失败，返回后重试。"))
+                    else -> InteropHostHint(L10n.t("正在加载成员…"))
                 }
 
             }
@@ -340,10 +342,10 @@ private fun UpstreamInteropPanelHostContent(
     notice?.let { text ->
         AlertDialog(
             onDismissRequest = { notice = null },
-            title = { Text("互通确认") },
+            title = { Text(L10n.t("互通确认")) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { notice = null }) { Text("知道了") }
+                TextButton(onClick = { notice = null }) { Text(L10n.t("知道了")) }
             },
         )
     }
@@ -351,7 +353,7 @@ private fun UpstreamInteropPanelHostContent(
     guestNotice?.let { text ->
         AlertDialog(
             onDismissRequest = { guestNotice = null },
-            title = { Text("先注册/登录") },
+            title = { Text(L10n.t("先注册/登录")) },
             text = { Text(text) },
             confirmButton = {
                 TextButton(
@@ -364,10 +366,10 @@ private fun UpstreamInteropPanelHostContent(
                             notice = accountNoticeText(accountEntryState)
                         }
                     },
-                ) { Text("去注册/登录") }
+                ) { Text(L10n.t("去注册/登录")) }
             },
             dismissButton = {
-                TextButton(onClick = { guestNotice = null }) { Text("返回") }
+                TextButton(onClick = { guestNotice = null }) { Text(L10n.t("返回")) }
             },
         )
     }
@@ -459,7 +461,7 @@ private fun OwnInteropPanelHostContent(
                                 }
                                 collected.putIfAbsent(
                                     member.deviceId,
-                                    (member.displayName ?: "未命名设备") to
+                                    (member.displayName ?: L10n.t("未命名设备")) to
                                         member.publicKeyBase64,
                                 )
                             }
@@ -491,8 +493,8 @@ private fun OwnInteropPanelHostContent(
             selectedMember = match
             InteropSessionManager.prewarm(match.first)
         } else if (loadError == null) {
-            notice = "「${initialMemberName ?: "该成员"}」已不在你的群组里，" +
-                "请从下方成员列表重新选择。"
+            notice = L10n.tp("「", (initialMemberName ?: L10n.t("该成员")), L10n.t("」已不在你的群组里，")) +
+                L10n.t("请从下方成员列表重新选择。")
         }
     }
 
@@ -508,12 +510,12 @@ private fun OwnInteropPanelHostContent(
         val friend = friends.firstOrNull { it.accountId == targetAccountId }
         when {
             friend == null -> notice =
-                "「${initialMemberName ?: "该好友"}」已不在你的好友列表里，" +
-                    "请从下方好友/成员列表重新选择。"
+                L10n.tp("「", (initialMemberName ?: L10n.t("该好友")), L10n.t("」已不在你的好友列表里，")) +
+                    L10n.t("请从下方好友/成员列表重新选择。")
             friend.deviceId == null -> notice =
-                "「${friend.displayTitle}」还没有在这台手机登录过" +
-                    "（账号下暂无设备），暂时不能发起共享。" +
-                    "让对方先打开软件登录一次。"
+                L10n.tp("「", (friend.displayTitle), L10n.t("」还没有在这台手机登录过")) +
+                    L10n.t("（账号下暂无设备），暂时不能发起共享。") +
+                    L10n.t("让对方先打开软件登录一次。")
             else -> {
                 selectedMember = Triple(
                     friend.deviceId,
@@ -561,38 +563,38 @@ private fun OwnInteropPanelHostContent(
             ) {
                 Text(
                     text = if (peerStatusMode) {
-                        "选择成员 · 对方当前状态"
+                        L10n.t("选择成员 · 对方当前状态")
                     } else if (initialFeature != null) {
-                        "选择成员 · ${initialFeature.title}"
+                        L10n.tp(L10n.t("选择成员 · "), (initialFeature.title))
                     } else {
-                        "互通"
+                        L10n.t("互通")
                     },
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = if (peerStatusMode) {
-                        "点一位成员，选完直接查看对方具体状态" +
-                            "（设备、电量、Wi-Fi、海拔高度、移动/静止）。" +
-                            "第一次使用、首次申请时弹窗授权，对方点「同意」一次开通" +
-                            "全部 12 项功能和保存；之后申请直接进入、不再逐项弹" +
-                            "应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/" +
-                            "实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。" +
-                            "互惠共享：对方同意后也有权查看你。"
+                        L10n.t("点一位成员，选完直接查看对方具体状态") +
+                            L10n.t("（设备、电量、Wi-Fi、海拔高度、移动/静止）。") +
+                            L10n.t("第一次使用、首次申请时弹窗授权，对方点「同意」一次开通") +
+                            L10n.t("全部 12 项功能和保存；之后申请直接进入、不再逐项弹") +
+                            L10n.t("应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/") +
+                            L10n.t("实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。") +
+                            L10n.t("互惠共享：对方同意后也有权查看你。")
                     } else if (initialFeature != null) {
-                        "点一位成员，选完直接发起「${initialFeature.title}」请求。" +
-                            "第一次使用、首次申请时弹窗授权，对方点「同意」一次开通" +
-                            "全部 12 项功能和保存；之后申请直接进入、不再逐项弹" +
-                            "应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/" +
-                            "实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。" +
-                            "互惠共享：对方同意后也有权查看你。"
+                        L10n.tp(L10n.t("点一位成员，选完直接发起「"), (initialFeature.title), L10n.t("」请求。")) +
+                            L10n.t("第一次使用、首次申请时弹窗授权，对方点「同意」一次开通") +
+                            L10n.t("全部 12 项功能和保存；之后申请直接进入、不再逐项弹") +
+                            L10n.t("应用同意窗。逐项关闭或撤销后该项需重新授权；截屏/") +
+                            L10n.t("实时屏幕仍每次弹安卓系统确认，通话仍每次亲手接听。") +
+                            L10n.t("互惠共享：对方同意后也有权查看你。")
                     } else {
-                        "选择一位好友或群组成员。互惠共享：你发起即同意对方查看你，" +
-                            "对方同意后双方互看。第一次使用、首次申请时弹窗授权，" +
-                            "对方点「同意」一次开通全部 12 项功能和保存；之后申请" +
-                            "直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后该项" +
-                            "需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话" +
-                            "仍每次亲手接听。付费不等于对方同意。"
+                        L10n.t("选择一位好友或群组成员。互惠共享：你发起即同意对方查看你，") +
+                            L10n.t("对方同意后双方互看。第一次使用、首次申请时弹窗授权，") +
+                            L10n.t("对方点「同意」一次开通全部 12 项功能和保存；之后申请") +
+                            L10n.t("直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后该项") +
+                            L10n.t("需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话") +
+                            L10n.t("仍每次亲手接听。付费不等于对方同意。")
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -603,8 +605,8 @@ private fun OwnInteropPanelHostContent(
 
                 if (guestWithoutSession) {
                     InteropHostHint(
-                        "游客模式：可浏览互通功能介绍。绑定、邀请、付费和" +
-                            "互通请求需先注册/登录，点击时会提示并可跳账号页。",
+                        L10n.t("游客模式：可浏览互通功能介绍。绑定、邀请、付费和") +
+                            L10n.t("互通请求需先注册/登录，点击时会提示并可跳账号页。"),
                     )
                     Spacer(Modifier.height(16.dp))
                 }
@@ -622,29 +624,29 @@ private fun OwnInteropPanelHostContent(
                         if (onAccountLogoutClick != null) {
                             onAccountLogoutClick()
                         } else {
-                            notice = "退出登录接线中，暂不能退出。"
+                            notice = L10n.t("退出登录接线中，暂不能退出。")
                         }
                     },
                 )
                 Spacer(Modifier.height(16.dp))
 
                 when {
-                    loading -> InteropHostHint("正在从自己的服务器加载群组成员…")
+                    loading -> InteropHostHint(L10n.t("正在从自己的服务器加载群组成员…"))
                     loadError != null -> {
-                        InteropHostHint(loadError ?: "成员加载失败，请重试。")
+                        InteropHostHint(loadError ?: L10n.t("成员加载失败，请重试。"))
                         Spacer(Modifier.height(12.dp))
                         TextButton(onClick = { reloadKey += 1 }) {
-                            Text("重新加载")
+                            Text(L10n.t("重新加载"))
                         }
                     }
                     members.isEmpty() -> InteropHostHint(
                         if (hasAnyGroup) {
-                            "你的群组里还没有其他成员。先在「群组」页把邀请码" +
-                                "发给家人，对方加入后这里就能选人互通；" +
-                                "也可以在下方选好友直接申请共享。"
+                            L10n.t("你的群组里还没有其他成员。先在「群组」页把邀请码") +
+                                L10n.t("发给家人，对方加入后这里就能选人互通；") +
+                                L10n.t("也可以在下方选好友直接申请共享。")
                         } else {
-                            "还没有群组。可以先在下方选好友直接申请共享，" +
-                                "或回主界面进「群组」创建群组/用邀请码加入。"
+                            L10n.t("还没有群组。可以先在下方选好友直接申请共享，") +
+                                L10n.t("或回主界面进「群组」创建群组/用邀请码加入。")
                         },
                     )
                     else -> members.forEach { (deviceId, name, publicKey) ->
@@ -670,7 +672,7 @@ private fun OwnInteropPanelHostContent(
                 Spacer(Modifier.height(20.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Text(
-                        text = "好友",
+                        text = L10n.t("好友"),
                         style = MaterialTheme.typography.subtitle1.copy(
                             fontWeight = FontWeight.Bold,
                         ),
@@ -679,16 +681,16 @@ private fun OwnInteropPanelHostContent(
                     if (onFriendsClick != null) {
                         TextButton(onClick = {
                             if (guestWithoutSession) {
-                                guestNotice = guestBlockText("好友")
+                                guestNotice = guestBlockText(L10n.t("好友"))
                             } else {
                                 onFriendsClick()
                             }
                         }) {
                             Text(
                                 if (incomingFriendRequests > 0) {
-                                    "好友申请（$incomingFriendRequests）· 搜索添加"
+                                    L10n.tp(L10n.t("好友申请（"), (incomingFriendRequests), L10n.t("）· 搜索添加"))
                                 } else {
-                                    "搜索添加好友"
+                                    L10n.t("搜索添加好友")
                                 },
                             )
                         }
@@ -697,19 +699,19 @@ private fun OwnInteropPanelHostContent(
                 Spacer(Modifier.height(8.dp))
                 when {
                     guestWithoutSession -> InteropHostHint(
-                        "注册/登录后可搜索添加好友，点好友直接申请共享。",
+                        L10n.t("注册/登录后可搜索添加好友，点好友直接申请共享。"),
                     )
-                    !friendsLoaded -> InteropHostHint("正在加载好友…")
+                    !friendsLoaded -> InteropHostHint(L10n.t("正在加载好友…"))
                     friendsLoadError != null -> {
-                        InteropHostHint(friendsLoadError ?: "好友加载失败，请重试。")
+                        InteropHostHint(friendsLoadError ?: L10n.t("好友加载失败，请重试。"))
                         Spacer(Modifier.height(8.dp))
                         TextButton(onClick = { reloadKey += 1 }) {
-                            Text("重新加载")
+                            Text(L10n.t("重新加载"))
                         }
                     }
                     friends.isEmpty() -> InteropHostHint(
-                        "还没有好友。点「搜索添加好友」输入对方手机号/邮箱，" +
-                            "对方同意后这里就能选好友申请共享，不用先建群组。",
+                        L10n.t("还没有好友。点「搜索添加好友」输入对方手机号/邮箱，") +
+                            L10n.t("对方同意后这里就能选好友申请共享，不用先建群组。"),
                     )
                     else -> friends.forEach { friend ->
                         InteropMemberRow(
@@ -723,10 +725,10 @@ private fun OwnInteropPanelHostContent(
                             onClick = {
                                 val deviceId = friend.deviceId
                                 if (deviceId == null) {
-                                    notice = "「${friend.displayTitle}」还没有" +
-                                        "在这台手机登录过（账号下暂无设备），" +
-                                        "暂时不能发起共享。让对方先打开" +
-                                        "软件登录一次。"
+                                    notice = L10n.tp("「", (friend.displayTitle), L10n.t("」还没有")) +
+                                        L10n.t("在这台手机登录过（账号下暂无设备），") +
+                                        L10n.t("暂时不能发起共享。让对方先打开") +
+                                        L10n.t("软件登录一次。")
                                 } else {
                                     selectedMember = Triple(
                                         deviceId,
@@ -748,10 +750,10 @@ private fun OwnInteropPanelHostContent(
     notice?.let { text ->
         AlertDialog(
             onDismissRequest = { notice = null },
-            title = { Text("互通确认") },
+            title = { Text(L10n.t("互通确认")) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { notice = null }) { Text("知道了") }
+                TextButton(onClick = { notice = null }) { Text(L10n.t("知道了")) }
             },
         )
     }
@@ -759,7 +761,7 @@ private fun OwnInteropPanelHostContent(
     guestNotice?.let { text ->
         AlertDialog(
             onDismissRequest = { guestNotice = null },
-            title = { Text("先注册/登录") },
+            title = { Text(L10n.t("先注册/登录")) },
             text = { Text(text) },
             confirmButton = {
                 TextButton(
@@ -771,10 +773,10 @@ private fun OwnInteropPanelHostContent(
                             notice = accountNoticeText(accountEntryState)
                         }
                     },
-                ) { Text("去注册/登录") }
+                ) { Text(L10n.t("去注册/登录")) }
             },
             dismissButton = {
-                TextButton(onClick = { guestNotice = null }) { Text("返回") }
+                TextButton(onClick = { guestNotice = null }) { Text(L10n.t("返回")) }
             },
         )
     }
@@ -782,9 +784,9 @@ private fun OwnInteropPanelHostContent(
 
 /** 游客拦截文案（成员页/面板共用口径）。 */
 private fun guestBlockText(actionTitle: String): String =
-    "游客模式不能使用「$actionTitle」。绑定对方设备、" +
-        "邀请好友、付费开通和互通请求都需要先注册/登录；" +
-        "不会为游客创建账号，也不会发送任何注册信息。"
+    L10n.tp(L10n.t("游客模式不能使用「"), (actionTitle), L10n.t("」。绑定对方设备、")) +
+        L10n.t("邀请好友、付费开通和互通请求都需要先注册/登录；") +
+        L10n.t("不会为游客创建账号，也不会发送任何注册信息。")
 
 /**
  * 选成员后的互通面板（第 3 项真实接线）。
@@ -833,7 +835,7 @@ private fun InteropPanelWithNotices(
     var notice by remember { mutableStateOf<String?>(null) }
     var guestNotice by remember { mutableStateOf<String?>(null) }
     var requestFeature by remember { mutableStateOf<InteropFeature?>(null) }
-    var requestReason by remember { mutableStateOf("查看一下") }
+    var requestReason by remember { mutableStateOf(L10n.t("查看一下")) }
     var showStanding by remember { mutableStateOf(false) }
     var standingRefreshKey by remember { mutableStateOf(0) }
     var requestSave by remember { mutableStateOf(false) }
@@ -886,7 +888,7 @@ private fun InteropPanelWithNotices(
                     peerDeviceId = deviceId,
                     peerName = displayName,
                     scope = ConsentScope.LOCATION_SHARE,
-                    reason = "查看一下",
+                    reason = L10n.t("查看一下"),
                     saveRequested = true,
                 )
             }
@@ -900,7 +902,7 @@ private fun InteropPanelWithNotices(
                     peerDeviceId = deviceId,
                     peerName = displayName,
                     scope = scope,
-                    reason = "查看一下",
+                    reason = L10n.t("查看一下"),
                     saveRequested = true,
                 )
             }
@@ -938,8 +940,8 @@ private fun InteropPanelWithNotices(
         }
         val deviceId = memberDeviceId
         if (deviceId == null) {
-            notice = "当前是上游群组模式，成员不是自有服务器设备，" +
-                "不能真实互通。请回群组页从功能宫格选自有群组成员。"
+            notice = L10n.t("当前是上游群组模式，成员不是自有服务器设备，") +
+                L10n.t("不能真实互通。请回群组页从功能宫格选自有群组成员。")
             return@LaunchedEffect
         }
         // 阶段44-2：麦克风硬门禁。直达未付费先开付费页，
@@ -987,9 +989,9 @@ private fun InteropPanelWithNotices(
                 when {
                     scope != null && sessionState.sharing.any {
                         it.peerDeviceId == memberDeviceId && it.scope == scope
-                    } -> "正在向${memberName}共享 · 点此停止"
+                    } -> L10n.tp(L10n.t("正在向"), (memberName), L10n.t("共享 · 点此停止"))
                     ui?.phase == OutgoingPhase.ACTIVE ->
-                        "正在查看${memberName} · 退出即停"
+                        L10n.tp(L10n.t("正在查看"), (memberName), L10n.t(" · 退出即停"))
                     else -> null
                 }
             },
@@ -1009,16 +1011,16 @@ private fun InteropPanelWithNotices(
                 }
             }.getOrNull()?.let { (grant, verified) ->
                 when {
-                    grant.revoked -> "已撤销 · 点这里可重新设置"
+                    grant.revoked -> L10n.t("已撤销 · 点这里可重新设置")
                     grant.isExpiredAt(System.currentTimeMillis()) ->
-                        "已过期 · 点这里重新设置"
+                        L10n.t("已过期 · 点这里重新设置")
                     !verified ->
-                        "授权签名验不过（会弹窗）· 对方同意一次自动修复"
-                    else -> "已开 ${grant.scopes.size}/12 项" +
-                        (if (grant.saveAllowed) " · 允许保存" else " · 不允许保存") +
-                        " · 验签通过 · 点这里修改或撤销"
+                        L10n.t("授权签名验不过（会弹窗）· 对方同意一次自动修复")
+                    else -> L10n.tp(L10n.t("已开 "), (grant.scopes.size), L10n.t("/12 项")) +
+                        (if (grant.saveAllowed) L10n.t(" · 允许保存") else L10n.t(" · 不允许保存")) +
+                        L10n.t(" · 验签通过 · 点这里修改或撤销")
                 }
-            } ?: "互惠授权未建立 · 对方同意后双方互看，这里可逐项关"
+            } ?: L10n.t("互惠授权未建立 · 对方同意后双方互看，这里可逐项关")
         }
     }
 
@@ -1065,10 +1067,10 @@ private fun InteropPanelWithNotices(
             },
             onOpenInvite = {
                 showPaywall = false
-                notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                    "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                    "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
-                    "输入对方手机号。邀请页接线中，暂不能打开；减免金额在付费页自动显示。"
+                notice = L10n.t("邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，") +
+                    L10n.t("邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。") +
+                    L10n.t("邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」") +
+                    L10n.t("输入对方手机号。邀请页接线中，暂不能打开；减免金额在付费页自动显示。")
             },
             onUnlockedChanged = { paywallRefreshKey += 1 },
             modifier = modifier,
@@ -1092,14 +1094,14 @@ private fun InteropPanelWithNotices(
                         Text(
                             text = when (ui.phase) {
                                 OutgoingPhase.WAITING ->
-                                    ui.detail.ifBlank { "对方暂未同意，请等待…" }
+                                    ui.detail.ifBlank { L10n.t("对方暂未同意，请等待…") }
                                 OutgoingPhase.REJECTED ->
-                                    ui.detail.ifBlank { "对方已拒绝" }
+                                    ui.detail.ifBlank { L10n.t("对方已拒绝") }
                                 OutgoingPhase.FAILED ->
-                                    "未接通（不是对方拒绝）。${ui.detail}"
+                                    L10n.tp(L10n.t("未接通（不是对方拒绝）。"), (ui.detail))
                                 OutgoingPhase.EXPIRED ->
-                                    "已过期。${ui.detail}"
-                                OutgoingPhase.STOPPED -> "已停止查看"
+                                    L10n.tp(L10n.t("已过期。"), (ui.detail))
+                                OutgoingPhase.STOPPED -> L10n.t("已停止查看")
                                 OutgoingPhase.ACTIVE -> ui.detail
                             },
                             fontSize = 13.sp,
@@ -1112,7 +1114,7 @@ private fun InteropPanelWithNotices(
                         ) {
                             TextButton(onClick = {
                                 requestFeatureStart(viewing)
-                            }) { Text("重新开始") }
+                            }) { Text(L10n.t("重新开始")) }
                         }
                     }
                 }
@@ -1134,7 +1136,7 @@ private fun InteropPanelWithNotices(
                     ui = outgoing(viewing),
                     paidFeaturesUnlocked = paidUnlocked,
                     onOpenPaywall = {
-                        openPaywallOrGuestBlock("付费开通")
+                        openPaywallOrGuestBlock(L10n.t("付费开通"))
                     },
                     onBack = { viewingFeature = null },
                     modifier = Modifier.fillMaxSize(),
@@ -1170,7 +1172,7 @@ private fun InteropPanelWithNotices(
             } else {
                 { showProfileEdit = true }
             },
-            memberSubtitle = "互惠共享 · 对方同意后双方可互相查看",
+            memberSubtitle = L10n.t("互惠共享 · 对方同意后双方可互相查看"),
             statuses = statuses,
             paidFeaturesUnlocked = paidUnlocked,
             onPaidFeatureLockedClick = { feature ->
@@ -1180,8 +1182,8 @@ private fun InteropPanelWithNotices(
                 when {
                     guestWithoutSession -> guestBlock(feature.title)
                     memberDeviceId == null -> notice =
-                        "当前是上游群组模式，成员不是自有服务器设备，" +
-                            "不能真实互通。请回主界面从「互通」选自有群组成员。"
+                        L10n.t("当前是上游群组模式，成员不是自有服务器设备，") +
+                            L10n.t("不能真实互通。请回主界面从「互通」选自有群组成员。")
                     else -> {
                         val scope = ConsentScope.fromWireName(
                             feature.scopeWireName,
@@ -1199,7 +1201,7 @@ private fun InteropPanelWithNotices(
                                 InteropSessionManager.stopSession(
                                     memberDeviceId, scope,
                                 )
-                                notice = "已停止向${memberName}共享" +
+                                notice = L10n.tp(L10n.t("已停止向"), (memberName), L10n.t("共享")) +
                                     feature.title
                             }
                             // 进入功能项即自动开始共享：已授权免确认，
@@ -1219,32 +1221,32 @@ private fun InteropPanelWithNotices(
             },
             onStandingClick = {
                 when {
-                    guestWithoutSession -> guestBlock("长期授权")
+                    guestWithoutSession -> guestBlock(L10n.t("长期授权"))
                     memberDeviceId == null -> notice =
-                        "当前是上游群组模式，成员不是自有服务器设备，" +
-                            "不能设置长期授权。请回主界面从「互通」选自有群组成员。"
+                        L10n.t("当前是上游群组模式，成员不是自有服务器设备，") +
+                            L10n.t("不能设置长期授权。请回主界面从「互通」选自有群组成员。")
                     else -> showStanding = true
                 }
             },
             standingText = standingSummary,
             onInviteClick = {
                 if (guestWithoutSession) {
-                    guestBlock("邀请好友减免")
-                } else notice = "邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，" +
-                    "邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。" +
-                    "邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」" +
-                    "输入对方手机号。"
+                    guestBlock(L10n.t("邀请好友减免"))
+                } else notice = L10n.t("邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，") +
+                    L10n.t("邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。") +
+                    L10n.t("邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」") +
+                    L10n.t("输入对方手机号。")
             },
             onBindDeviceClick = {
                 if (guestWithoutSession) {
-                    guestBlock("绑定对方设备")
-                } else notice = "绑定对方设备（输入手机号）：不用邀请码，" +
-                    "手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，" +
-                    "知道号码也不能冒充。绑定成功不自动开通互通授权：第一次" +
-                    "申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；" +
-                    "之后申请直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后" +
-                    "该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话" +
-                    "仍每次亲手接听。也可在成员页点「长期授权」逐项调整。"
+                    guestBlock(L10n.t("绑定对方设备"))
+                } else notice = L10n.t("绑定对方设备（输入手机号）：不用邀请码，") +
+                    L10n.t("手机号只是查找对方设备，对方在自己手机上点「同意」后才绑上，") +
+                    L10n.t("知道号码也不能冒充。绑定成功不自动开通互通授权：第一次") +
+                    L10n.t("申请时弹窗授权，点「同意」一次开通全部 12 项功能和保存；") +
+                    L10n.t("之后申请直接进入、不再逐项弹应用同意窗。逐项关闭或撤销后") +
+                    L10n.t("该项需重新授权；截屏/实时屏幕仍每次弹安卓系统确认，通话") +
+                    L10n.t("仍每次亲手接听。也可在成员页点「长期授权」逐项调整。")
             },
             accountEntryState = accountEntryState,
             onAccountClick = {
@@ -1258,7 +1260,7 @@ private fun InteropPanelWithNotices(
                 if (onAccountLogoutClick != null) {
                     onAccountLogoutClick()
                 } else {
-                    notice = "退出登录接线中，暂不能退出。"
+                    notice = L10n.t("退出登录接线中，暂不能退出。")
                 }
             },
             onBack = onBack,
@@ -1301,7 +1303,7 @@ private fun InteropPanelWithNotices(
     pendingReciprocalFeature?.let { feature ->
         AlertDialog(
             onDismissRequest = { pendingReciprocalFeature = null },
-            title = { Text("互惠共享确认") },
+            title = { Text(L10n.t("互惠共享确认")) },
             text = {
                 // 风险告知（任务3）：五类敏感功能逐功能明示对方
                 // 同意后可看/可保存/打码边界/撤销边界；文案较长，
@@ -1312,15 +1314,15 @@ private fun InteropPanelWithNotices(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        "你向${memberName}发起申请，即视为同意${memberName}" +
-                            "查看你。${memberName}在首次申请弹窗点「同意」后，一次开通" +
-                            "全部 12 项功能和保存，双方可互相查看并保存：你可直接" +
-                            "查看${memberName}，${memberName}也可直接查看你，之后" +
-                            "申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕" +
-                            "仍每次弹安卓系统确认，通话仍每次亲手接听）。双方都可" +
-                            "在共享设置逐项关闭或撤销，关后对方立即不能看该项，" +
-                            "该项需重新授权。${memberName}拒绝则" +
-                            "互惠不生效。",
+                        L10n.tp(L10n.t("你向"), (memberName), L10n.t("发起申请，即视为同意"), (memberName)) +
+                            L10n.tp(L10n.t("查看你。"), (memberName), L10n.t("在首次申请弹窗点「同意」后，一次开通")) +
+                            L10n.t("全部 12 项功能和保存，双方可互相查看并保存：你可直接") +
+                            L10n.tp(L10n.t("查看"), (memberName), "，", (memberName), L10n.t("也可直接查看你，之后")) +
+                            L10n.t("申请直接进入功能、不再逐项弹应用同意窗（截屏/实时屏幕") +
+                            L10n.t("仍每次弹安卓系统确认，通话仍每次亲手接听）。双方都可") +
+                            L10n.t("在共享设置逐项关闭或撤销，关后对方立即不能看该项，") +
+                            L10n.tp(L10n.t("该项需重新授权。"), (memberName), L10n.t("拒绝则")) +
+                            L10n.t("互惠不生效。"),
                     )
                     ConsentRiskNotice(
                         feature = feature,
@@ -1335,12 +1337,12 @@ private fun InteropPanelWithNotices(
                 TextButton(onClick = {
                     pendingReciprocalFeature = null
                     launchFeature(feature)
-                }) { Text("同意互惠并发送") }
+                }) { Text(L10n.t("同意互惠并发送")) }
             },
             dismissButton = {
                 TextButton(onClick = {
                     pendingReciprocalFeature = null
-                }) { Text("取消") }
+                }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -1348,10 +1350,10 @@ private fun InteropPanelWithNotices(
     notice?.let { text ->
         AlertDialog(
             onDismissRequest = { notice = null },
-            title = { Text("互通确认") },
+            title = { Text(L10n.t("互通确认")) },
             text = { Text(text) },
             confirmButton = {
-                TextButton(onClick = { notice = null }) { Text("知道了") }
+                TextButton(onClick = { notice = null }) { Text(L10n.t("知道了")) }
             },
         )
     }
@@ -1359,7 +1361,7 @@ private fun InteropPanelWithNotices(
     guestNotice?.let { text ->
         AlertDialog(
             onDismissRequest = { guestNotice = null },
-            title = { Text("先注册/登录") },
+            title = { Text(L10n.t("先注册/登录")) },
             text = { Text(text) },
             confirmButton = {
                 TextButton(
@@ -1371,10 +1373,10 @@ private fun InteropPanelWithNotices(
                             notice = accountNoticeText(accountEntryState)
                         }
                     },
-                ) { Text("去注册/登录") }
+                ) { Text(L10n.t("去注册/登录")) }
             },
             dismissButton = {
-                TextButton(onClick = { guestNotice = null }) { Text("返回") }
+                TextButton(onClick = { guestNotice = null }) { Text(L10n.t("返回")) }
             },
         )
     }
@@ -1421,14 +1423,14 @@ private fun InteropViewerContent(
                     .padding(top = 16.dp, bottom = 32.dp),
             ) {
                 Text(
-                    text = "${memberName}的截屏",
+                    text = L10n.tp((memberName), L10n.t("的截屏")),
                     style = MaterialTheme.typography.h6.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = ui?.detail ?: "对方暂未同意，请等待对方同意并完成系统授权…",
+                    text = ui?.detail ?: L10n.t("对方暂未同意，请等待对方同意并完成系统授权…"),
                     style = MaterialTheme.typography.body2,
                 )
                 Spacer(Modifier.height(16.dp))
@@ -1440,7 +1442,7 @@ private fun InteropViewerContent(
                     if (bitmap != null) {
                         Image(
                             bitmap = bitmap.asImageBitmap(),
-                            contentDescription = "对方截屏",
+                            contentDescription = L10n.t("对方截屏"),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clip(RoundedCornerShape(16.dp)),
@@ -1454,16 +1456,16 @@ private fun InteropViewerContent(
                                 InteropSessionManager
                                     .saveScreenshotToVault(memberDeviceId)
                             },
-                        ) { Text("保存到保险库（对方已同意保存）") }
+                        ) { Text(L10n.t("保存到保险库（对方已同意保存）")) }
                     } else {
                         Text(
-                            text = "对方只同意查看、暂未同意保存，本图不保存。",
+                            text = L10n.t("对方只同意查看、暂未同意保存，本图不保存。"),
                             style = MaterialTheme.typography.body2,
                         )
                     }
                 }
                 Spacer(Modifier.height(16.dp))
-                TextButton(onClick = onBack) { Text("返回") }
+                TextButton(onClick = onBack) { Text(L10n.t("返回")) }
             }
         }
         InteropFeature.ALBUM -> {
@@ -1490,7 +1492,7 @@ private fun InteropViewerContent(
                         thumbnailFailed = photo.thumbFailed,
                     )
                 },
-                scopeText = ui?.detail ?: "对方暂未同意，请等待；同意后回传相册…",
+                scopeText = ui?.detail ?: L10n.t("对方暂未同意，请等待；同意后回传相册…"),
                 onPhotoClick = { item ->
                     selectedPhotoId = item.id
                     InteropSessionManager.requestAlbumPhoto(memberDeviceId, item.id)
@@ -1573,16 +1575,16 @@ private fun InteropViewerContent(
                     ),
                     packageName = info.packageName,
                     lastUsedText = if (info.isCurrentForeground) {
-                        "正在使用"
+                        L10n.t("正在使用")
                     } else if (info.lastTimeUsedMs > 0) {
                         java.text.SimpleDateFormat(
                             "MM-dd HH:mm",
                             java.util.Locale.CHINA,
                         ).format(java.util.Date(info.lastTimeUsedMs))
                     } else {
-                        "最近未使用"
+                        L10n.t("最近未使用")
                     },
-                    usageText = "近 7 天 ${info.totalTimeInForegroundMs / 60000} 分钟",
+                    usageText = L10n.tp(L10n.t("近 7 天 "), (info.totalTimeInForegroundMs / 60000), L10n.t(" 分钟")),
                     usageFraction = 0f,
                     isCurrentForeground = info.isCurrentForeground,
                 )
@@ -1622,7 +1624,7 @@ private fun InteropViewerContent(
                 // 粘贴到主页地图搜索框可直接定位。旧版对端只有
                 // 纯文本位置时复制整行文本；还没回传时不显示按钮。
                 val locationLine = ui?.locationText ?: ui?.detail
-                    ?: "对方暂未同意，请等待；同意后回传位置…"
+                    ?: L10n.t("对方暂未同意，请等待；同意后回传位置…")
                 val locationCopyText = ui?.peerLocation?.let { peer ->
                     String.format(
                         java.util.Locale.US,
@@ -1640,19 +1642,19 @@ private fun InteropViewerContent(
                     CopyableText(
                         text = locationLine,
                         copyText = locationCopyText.orEmpty(),
-                        copyLabel = "经纬度",
+                        copyLabel = L10n.t("经纬度"),
                         style = MaterialTheme.typography.body2,
                         modifier = Modifier.weight(1f),
                     )
                     if (!locationCopyText.isNullOrBlank()) {
                         CopyTextButton(
                             text = if (ui?.peerLocation != null) {
-                                "复制经纬度"
+                                L10n.t("复制经纬度")
                             } else {
-                                "复制"
+                                L10n.t("复制")
                             },
                             copyText = locationCopyText,
-                            copyLabel = "经纬度",
+                            copyLabel = L10n.t("经纬度"),
                         )
                     }
                 }
@@ -1670,9 +1672,9 @@ private fun InteropViewerContent(
                         .fillMaxWidth()
                         .padding(horizontal = 16.dp, vertical = 8.dp),
                 ) {
-                    TextButton(onClick = { stop() }) { Text("停止查看") }
+                    TextButton(onClick = { stop() }) { Text(L10n.t("停止查看")) }
                     Spacer(Modifier.width(12.dp))
-                    TextButton(onClick = onBack) { Text("返回") }
+                    TextButton(onClick = onBack) { Text(L10n.t("返回")) }
                 }
             }
         }
@@ -1838,7 +1840,7 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
         // 共用；为 null 时工厂已降软件解码，渲染器自建上下文
         // 接 I420 帧，不拿硬件纹理硬上。
         app.paralino.android.interop.crash.CrashLog
-            .breadcrumb("观看端渲染器初始化")
+            .breadcrumb(L10n.t("观看端渲染器初始化"))
         runCatching {
             // 顺序铁律：先取 EGL 上下文（触发 WebRTC 工厂初始化、
             // 主线程加载 native 库、Java 层预检），成功后再建渲染器。
@@ -1855,7 +1857,7 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
                     object : org.webrtc.RendererCommon.RendererEvents {
                         override fun onFirstFrameRendered() {
                             app.paralino.android.interop.crash.CrashLog
-                                .note("远端画面首帧已渲染")
+                                .note(L10n.t("远端画面首帧已渲染"))
                         }
 
                         override fun onFrameResolutionChanged(
@@ -1865,9 +1867,9 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
                         ) {
                             app.paralino.android.interop.crash.CrashLog
                                 .note(
-                                    "远端画面分辨率 " +
+                                    L10n.t("远端画面分辨率 ") +
                                         "${videoWidth}x$videoHeight" +
-                                        " 旋转$rotation",
+                                        L10n.tp(L10n.t(" 旋转"), (rotation)),
                                 )
                         }
                     },
@@ -1879,10 +1881,10 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
             }
         }.onSuccess {
             app.paralino.android.interop.crash.CrashLog
-                .stageDone("观看端渲染器初始化")
+                .stageDone(L10n.t("观看端渲染器初始化"))
         }.onFailure { error ->
             app.paralino.android.interop.crash.CrashLog.note(
-                "观看端渲染器初始化失败：${error.message ?: error.javaClass.simpleName}",
+                L10n.tp(L10n.t("观看端渲染器初始化失败："), (error.message ?: error.javaClass.simpleName)),
             )
         }.getOrNull()
     }
@@ -1892,8 +1894,8 @@ private fun RemoteVideoView(memberDeviceId: String, scope: ConsentScope?) {
             contentAlignment = Alignment.Center,
         ) {
             Text(
-                text = "画面显示初始化失败（设备可能不支持），" +
-                    "请停止后重新请求或重启应用",
+                text = L10n.t("画面显示初始化失败（设备可能不支持），") +
+                    L10n.t("请停止后重新请求或重启应用"),
                 style = MaterialTheme.typography.body2,
                 color = Color.White,
                 modifier = Modifier.padding(horizontal = 24.dp),
@@ -1964,13 +1966,13 @@ private fun InteropMemberRow(
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = displayName +
-                    if (onlineSuffix) "（在线）" else "",
+                    if (onlineSuffix) L10n.t("（在线）") else "",
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis,
             )
             Text(
-                text = "对方同意后才能查看",
+                text = L10n.t("对方同意后才能查看"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -2055,11 +2057,11 @@ fun InteropEntryCard(
         Spacer(Modifier.width(14.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "互通",
+                text = L10n.t("互通"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
             Text(
-                text = "对方同意后才能查看",
+                text = L10n.t("对方同意后才能查看"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -2079,15 +2081,15 @@ fun InteropEntryCard(
 /** 账号卡未接线时的说明弹窗文案（接线后由 onAccountClick 真实跳转替代）。 */
 private fun accountNoticeText(state: AccountEntryUiState): String = when (state) {
     AccountEntryUiState.LoggedOut ->
-        "登录 / 注册（手机号或邮箱 + 密码）：注册可选填邀请码" +
-            "（ML 开头，只用于付费减免，与设备绑定无关）。" +
-            "登录后账号手机号可自动预填到绑定页。账号页接线中，暂不能打开。"
+        L10n.t("登录 / 注册（手机号或邮箱 + 密码）：注册可选填邀请码") +
+            L10n.t("（ML 开头，只用于付费减免，与设备绑定无关）。") +
+            L10n.t("登录后账号手机号可自动预填到绑定页。账号页接线中，暂不能打开。")
     is AccountEntryUiState.LoggedIn ->
-        "已登录 ${state.maskedIdentifier}。登录只是确认身份，" +
-            "不自动开通互通授权：第一次申请时弹窗授权，点「同意」一次" +
-            "开通全部 12 项功能和保存，之后申请直接进入、不再逐项弹应用" +
-            "同意窗；逐项关闭或撤销后该项需重新授权。截屏/实时屏幕仍每次" +
-            "弹安卓系统确认，通话仍每次亲手接听。"
+        L10n.tp(L10n.t("已登录 "), (state.maskedIdentifier), L10n.t("。登录只是确认身份，")) +
+            L10n.t("不自动开通互通授权：第一次申请时弹窗授权，点「同意」一次") +
+            L10n.t("开通全部 12 项功能和保存，之后申请直接进入、不再逐项弹应用") +
+            L10n.t("同意窗；逐项关闭或撤销后该项需重新授权。截屏/实时屏幕仍每次") +
+            L10n.t("弹安卓系统确认，通话仍每次亲手接听。")
 }
 
 /**
@@ -2101,6 +2103,6 @@ private fun StandingRetryButton(retryPeerId: String?) {
         onClick = { InteropSessionManager.retryStandingSave(retryPeerId) },
         modifier = Modifier.padding(horizontal = 8.dp),
     ) {
-        Text("重试保存长期授权", color = AppColors.accentDark)
+        Text(L10n.t("重试保存长期授权"), color = AppColors.accentDark)
     }
 }

@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map.maplibre
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -163,7 +165,7 @@ fun HomeScreenMapLibreMapComposable(
     fun fetchMyLocation() {
         if (locating) return
         locating = true
-        myLocationStatus = "正在定位…"
+        myLocationStatus = L10n.t("正在定位…")
         locator.fetch { result ->
             locating = false
             when (result) {
@@ -188,8 +190,8 @@ fun HomeScreenMapLibreMapComposable(
         if (grants.values.any { it }) {
             fetchMyLocation()
         } else {
-            myLocationStatus = "你拒绝了定位权限，地图仍可自由浏览；" +
-                "想看自己的位置时再点「我的位置」允许即可。"
+            myLocationStatus = L10n.t("你拒绝了定位权限，地图仍可自由浏览；") +
+                L10n.t("想看自己的位置时再点「我的位置」允许即可。")
         }
     }
 
@@ -224,7 +226,7 @@ fun HomeScreenMapLibreMapComposable(
     fun submitSearch() {
         val query = searchQuery.trim()
         if (query.isEmpty()) {
-            searchStatus = "先输入地名，或直接输入经纬度（纬度,经度，如 39.90,116.40）。"
+            searchStatus = L10n.t("先输入地名，或直接输入经纬度（纬度,经度，如 39.90,116.40）。")
             return
         }
         layerMenuExpanded = false
@@ -238,13 +240,13 @@ fun HomeScreenMapLibreMapComposable(
             val latLngWgs = coordinate.fromMapLatLng()
             dropMarker(
                 latLngWgs = latLngWgs,
-                title = "经纬度标记",
+                title = L10n.t("经纬度标记"),
                 moveCamera = true,
             )
             // 粘贴坐标直接显示地址：反查（坐标会发给地址查询
             // 服务，状态行明示）；查不到标记照常显示。
-            markerStatus = "正在反查这个坐标的地址" +
-                "（坐标会发给地址查询服务）…"
+            markerStatus = L10n.t("正在反查这个坐标的地址") +
+                L10n.t("（坐标会发给地址查询服务）…")
             searchJob = scope.launch {
                 val address = reverseHomeMapAddress(context, latLngWgs)
                 // 期间用户已换标记/清标记则不回填，避免串位。
@@ -253,8 +255,8 @@ fun HomeScreenMapLibreMapComposable(
                         homeMarker = homeMarker?.copy(address = address)
                         markerStatus = null
                     } else {
-                        markerStatus = "没查到这个坐标的地址" +
-                            "（网络或该处无地址数据），坐标标记照常可用。"
+                        markerStatus = L10n.t("没查到这个坐标的地址") +
+                            L10n.t("（网络或该处无地址数据），坐标标记照常可用。")
                     }
                 }
             }
@@ -271,8 +273,8 @@ fun HomeScreenMapLibreMapComposable(
                     searching = false
                     searchResults = outcome.results
                     searchStatus = if (outcome.results.isEmpty()) {
-                        "没找到「$query」：换个写法试试（如带上城市名），" +
-                            "或直接输入经纬度（纬度,经度）定位。"
+                        L10n.tp(L10n.t("没找到「"), (query), L10n.t("」：换个写法试试（如带上城市名），")) +
+                            L10n.t("或直接输入经纬度（纬度,经度）定位。")
                     } else {
                         null
                     }
@@ -297,15 +299,15 @@ fun HomeScreenMapLibreMapComposable(
             )
         ) {
             AmapNavResult.AMAP_NAVI ->
-                "已打开高德地图导航到${marker.title}。"
+                L10n.tp(L10n.t("已打开高德地图导航到"), (marker.title), "。")
             AmapNavResult.AMAP_ROUTE ->
-                "已打开高德地图路线规划到${marker.title}。"
+                L10n.tp(L10n.t("已打开高德地图路线规划到"), (marker.title), "。")
             AmapNavResult.AMAP_WEB ->
-                "没装高德地图，已打开高德网页导航到${marker.title}。"
+                L10n.tp(L10n.t("没装高德地图，已打开高德网页导航到"), (marker.title), "。")
             AmapNavResult.SYSTEM_CHOOSER ->
-                "没装高德地图，请选择地图 App 导航到${marker.title}。"
+                L10n.tp(L10n.t("没装高德地图，请选择地图 App 导航到"), (marker.title), "。")
             AmapNavResult.FAILED ->
-                "打不开地图导航：请确认已装高德地图或浏览器可用，再点「高德导航」重试。"
+                L10n.t("打不开地图导航：请确认已装高德地图或浏览器可用，再点「高德导航」重试。")
         }
     }
 
@@ -348,7 +350,7 @@ fun HomeScreenMapLibreMapComposable(
                                     tileFallback.effectiveLayer.isSatellite,
                                 onClick = {
                                     myLocationStatus =
-                                        "圆圈是定位精度范围，位置只在本机显示。"
+                                        L10n.t("圆圈是定位精度范围，位置只在本机显示。")
                                 },
                             )
                         }
@@ -365,7 +367,7 @@ fun HomeScreenMapLibreMapComposable(
                             source = myLocationSource,
                             onClick = {
                                 myLocationStatus =
-                                    "这是你的位置（只在本机显示，不上传）。"
+                                    L10n.t("这是你的位置（只在本机显示，不上传）。")
                             },
                         )
                     }
@@ -439,7 +441,7 @@ fun HomeScreenMapLibreMapComposable(
                 // GenericMapLibreMapWrapper 点击转换）；其余情况
                 // 原样交给 VM（收起顶部栏/取消聚焦等不变）。
                 if (historyUiState == null && markMode) {
-                    dropMarker(latLng, "标记位置", moveCamera = false)
+                    dropMarker(latLng, L10n.t("标记位置"), moveCamera = false)
                 } else {
                     onMainEvent(MapHomeScreenUiEvent.OnMapClick(latLng))
                 }
@@ -448,7 +450,7 @@ fun HomeScreenMapLibreMapComposable(
                 // 主页长按直接放标记，标记卡带原长按气泡的建地点/
                 // 隐私区入口，不丢原功能；位置历史模式长按行为不变。
                 if (historyUiState == null) {
-                    dropMarker(latLng, "标记位置", moveCamera = false)
+                    dropMarker(latLng, L10n.t("标记位置"), moveCamera = false)
                 } else {
                     onMainEvent(MapHomeScreenUiEvent.OnMapLongPress(latLng))
                 }
@@ -565,8 +567,8 @@ fun HomeScreenMapLibreMapComposable(
                         elevation = 3.dp,
                     ) {
                         Text(
-                            text = "点地图任意位置放标记，标记后可直接高德导航；" +
-                                "再点一次按钮取消。长按地图也可以直接标记。",
+                            text = L10n.t("点地图任意位置放标记，标记后可直接高德导航；") +
+                                L10n.t("再点一次按钮取消。长按地图也可以直接标记。"),
                             style = MaterialTheme.typography.body2,
                             modifier = Modifier.padding(
                                 horizontal = 14.dp,
@@ -589,8 +591,8 @@ fun HomeScreenMapLibreMapComposable(
                         if (hasMyLocationPermission(context)) {
                             fetchMyLocation()
                         } else {
-                            myLocationStatus = "需要定位权限才能显示你的位置，" +
-                                "位置只在本机显示、不上传。"
+                            myLocationStatus = L10n.t("需要定位权限才能显示你的位置，") +
+                                L10n.t("位置只在本机显示、不上传。")
                             locationPermissionLauncher.launch(
                                 arrayOf(
                                     Manifest.permission.ACCESS_FINE_LOCATION,
@@ -737,7 +739,7 @@ fun HomeScreenMapLibreMapComposable(
             ) {
                 Column(modifier = Modifier.padding(14.dp)) {
                     Text(
-                        text = tileStatus,
+                        text = L10n.t(tileStatus),
                         style = MaterialTheme.typography.body2,
                         fontWeight = FontWeight.Bold,
                     )
@@ -758,7 +760,7 @@ fun HomeScreenMapLibreMapComposable(
                                 contentColor = Color.White,
                             ),
                         ) {
-                            Text("重试加载地图", fontSize = 15.sp)
+                            Text(L10n.t("重试加载地图"), fontSize = 15.sp)
                         }
                     }
                 }
@@ -790,7 +792,7 @@ private fun HomeMyLocationButton(
             )
             .clickable(enabled = !locating, role = Role.Button, onClick = onClick)
             .semantics {
-                contentDescription = if (locating) "正在定位" else "我的位置"
+                contentDescription = if (locating) L10n.t("正在定位") else L10n.t("我的位置")
             }
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -811,7 +813,7 @@ private fun HomeMyLocationButton(
         }
         Spacer(Modifier.width(6.dp))
         Text(
-            text = if (locating) "定位中…" else "我的位置",
+            text = if (locating) L10n.t("定位中…") else L10n.t("我的位置"),
             fontSize = 15.sp,
             fontWeight = FontWeight.Bold,
             color = AppColors.accentDark,

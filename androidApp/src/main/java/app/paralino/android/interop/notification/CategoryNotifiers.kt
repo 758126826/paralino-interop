@@ -1,5 +1,7 @@
 package app.paralino.android.interop.notification
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -86,17 +88,17 @@ object CategoryNotifiers {
             return
         }
         val body = if (unreadCount > 1) {
-            "$senderName：${text.take(60)}（共 $unreadCount 条未读）"
+            L10n.tp((senderName), "：", (text.take(60)), L10n.t("（共 "), (unreadCount), L10n.t(" 条未读）"))
         } else {
             "$senderName：${text.take(80)}"
         }
         show(
             context = context,
             channelId = CHANNEL_GROUP_CHAT,
-            channelName = "群聊新消息",
-            channelDescription = "群组聊天的新消息提醒，可在通知设置逐项关闭",
+            channelName = L10n.t("群聊新消息"),
+            channelDescription = L10n.t("群组聊天的新消息提醒，可在通知设置逐项关闭"),
             notificationId = groupChatNotificationId(groupId),
-            title = "群聊新消息",
+            title = L10n.t("群聊新消息"),
             body = body,
             timeoutMs = null,
         )
@@ -158,19 +160,19 @@ object CategoryNotifiers {
         val shown = show(
             context = context,
             channelId = CHANNEL_INTEROP_REQUEST,
-            channelName = "互通请求提醒",
-            channelDescription = "对方发起互通请求时提醒确认；" +
-                "同意前不会开始任何共享，可在通知设置逐项关闭",
+            channelName = L10n.t("互通请求提醒"),
+            channelDescription = L10n.t("对方发起互通请求时提醒确认；") +
+                L10n.t("同意前不会开始任何共享，可在通知设置逐项关闭"),
             notificationId = interopRequestNotificationId(commandId),
             title = if (reminder) {
-                "互通请求 · 仍在等待确认"
+                L10n.t("互通请求 · 仍在等待确认")
             } else {
-                "互通请求 · 待确认"
+                L10n.t("互通请求 · 待确认")
             },
             body = if (reminder) {
-                "对方还在等你确认，点开同意或拒绝；暂未同意请及时处理，到期后请求过期"
+                L10n.t("对方还在等你确认，点开同意或拒绝；暂未同意请及时处理，到期后请求过期")
             } else {
-                "点开确认或拒绝"
+                L10n.t("点开确认或拒绝")
             },
             timeoutMs = timeoutMs,
             fullScreenIntent = fullScreen,
@@ -232,18 +234,18 @@ object CategoryNotifiers {
         val shown = show(
             context = context,
             channelId = CHANNEL_INTEROP_REQUEST,
-            channelName = "互通请求提醒",
-            channelDescription = "对方发起互通请求时提醒确认；" +
-                "同意前不会开始任何共享，可在通知设置逐项关闭",
+            channelName = L10n.t("互通请求提醒"),
+            channelDescription = L10n.t("对方发起互通请求时提醒确认；") +
+                L10n.t("同意前不会开始任何共享，可在通知设置逐项关闭"),
             notificationId = sharingNeedsForegroundNotificationId(commandId),
             title = if (reminder) {
-                "互通共享 · 还在等你打开应用"
+                L10n.t("互通共享 · 还在等你打开应用")
             } else {
-                "互通共享 · 请打开应用开始"
+                L10n.t("互通共享 · 请打开应用开始")
             },
-            body = "对方正在等待查看你的$scopeTitle。" +
-                "按系统规则，应用在后台时不能开始这类共享；" +
-                "打开 My Love 后会自动开始，不打开将超时取消",
+            body = L10n.tp(L10n.t("对方正在等待查看你的"), (scopeTitle), "。") +
+                L10n.t("按系统规则，应用在后台时不能开始这类共享；") +
+                L10n.t("打开 My Love 后会自动开始，不打开将超时取消"),
             timeoutMs = timeoutMs,
             fullScreenIntent = fullScreen,
             alertingChannel = true,
@@ -304,11 +306,11 @@ object CategoryNotifiers {
         show(
             context = context,
             channelId = CHANNEL_SHARING_STATUS,
-            channelName = "共享状态提醒",
-            channelDescription = "共享因进入后台超过6分钟被自动关闭时提醒，" +
-                "可在通知设置关互通请求提醒一并关闭",
+            channelName = L10n.t("共享状态提醒"),
+            channelDescription = L10n.t("共享因进入后台超过6分钟被自动关闭时提醒，") +
+                L10n.t("可在通知设置关互通请求提醒一并关闭"),
             notificationId = "sharing_auto_closed".hashCode(),
-            title = "共享已自动关闭",
+            title = L10n.t("共享已自动关闭"),
             body = body,
             timeoutMs = null,
         )
@@ -333,23 +335,23 @@ object CategoryNotifiers {
         val appContext = context.applicationContext
         ensureSharingActivityChannel(appContext)
         val bodyLines = lines.filter { it.isNotBlank() }.take(8)
-            .ifEmpty { listOf("互通共享进行中") }
+            .ifEmpty { listOf(L10n.t("互通共享进行中")) }
         val latest = latestAction?.takeIf { it.isNotBlank() }
-        val bigText = (bodyLines + listOfNotNull(latest?.let { "最近操作：$it" }))
+        val bigText = (bodyLines + listOfNotNull(latest?.let { L10n.tp(L10n.t("最近操作："), (it)) }))
             .joinToString("\n")
         val publicVersion = NotificationCompat.Builder(
             appContext, CHANNEL_SHARING_ACTIVITY,
         )
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("互通共享进行中")
-            .setContentText("打开应用查看详情")
+            .setContentTitle(L10n.t("互通共享进行中"))
+            .setContentText(L10n.t("打开应用查看详情"))
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
             .build()
         return NotificationCompat.Builder(appContext, CHANNEL_SHARING_ACTIVITY)
             .setSmallIcon(android.R.drawable.stat_notify_sync)
-            .setContentTitle("互通共享进行中")
+            .setContentTitle(L10n.t("互通共享进行中"))
             .setContentText(latest ?: bodyLines.first())
             .setStyle(NotificationCompat.BigTextStyle().bigText(bigText))
             .setOngoing(true)
@@ -403,11 +405,11 @@ object CategoryNotifiers {
         manager.createNotificationChannel(
             NotificationChannel(
                 CHANNEL_SHARING_ACTIVITY,
-                "共享活动",
+                L10n.t("共享活动"),
                 NotificationManager.IMPORTANCE_LOW,
             ).apply {
-                description = "共享进行中常驻显示对方正在查看什么、" +
-                    "最近保存了什么；锁屏不露详情"
+                description = L10n.t("共享进行中常驻显示对方正在查看什么、") +
+                    L10n.t("最近保存了什么；锁屏不露详情")
                 lockscreenVisibility =
                     android.app.Notification.VISIBILITY_PRIVATE
                 setShowBadge(false)
@@ -438,11 +440,11 @@ object CategoryNotifiers {
             manager.createNotificationChannel(
                 NotificationChannel(
                     CHANNEL_PEER_ACTIONS,
-                    "对方操作提醒",
+                    L10n.t("对方操作提醒"),
                     NotificationManager.IMPORTANCE_DEFAULT,
                 ).apply {
-                    description = "对方保存了你的照片/截屏/录制时提醒，" +
-                        "只写文件名与时间，不带原图；锁屏不露详情"
+                    description = L10n.t("对方保存了你的照片/截屏/录制时提醒，") +
+                        L10n.t("只写文件名与时间，不带原图；锁屏不露详情")
                     lockscreenVisibility =
                         android.app.Notification.VISIBILITY_PRIVATE
                 },
@@ -453,7 +455,7 @@ object CategoryNotifiers {
             appContext, CHANNEL_PEER_ACTIONS,
         )
             .setSmallIcon(android.R.drawable.stat_notify_chat)
-            .setContentTitle("对方保存了你的内容")
+            .setContentTitle(L10n.t("对方保存了你的内容"))
             .setContentText(body)
             .setStyle(NotificationCompat.BigTextStyle().bigText(body))
             .setPriority(NotificationCompat.PRIORITY_DEFAULT)

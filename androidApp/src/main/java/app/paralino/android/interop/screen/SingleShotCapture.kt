@@ -1,5 +1,7 @@
 package app.paralino.android.interop.screen
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 import app.paralino.android.interop.billing.CaptureQuality
 import android.content.Context
@@ -61,7 +63,7 @@ class SingleShotCapture(
                 ScreenShareService.captureOnce(appContext, result.resultCode, data, peerDeviceId)
             } else {
                 callback?.invoke(
-                    Result.failure(SecurityException("暂未同意系统屏幕捕获授权")),
+                    Result.failure(SecurityException(L10n.t("暂未同意系统屏幕捕获授权"))),
                 )
             }
         }
@@ -77,7 +79,7 @@ class SingleShotCapture(
         peerDeviceId: String,
         onResult: (Result<ScreenshotCaptureResult>) -> Unit,
     ) {
-        check(pendingCallback == null) { "已有单帧截屏进行中" }
+        check(pendingCallback == null) { L10n.t("已有单帧截屏进行中") }
         // 注入屏蔽依赖到 Service 运行时（骨架阶段静态注入，正式版换 Koin）。
         // 只在传了非空值时覆盖，避免把实时共享已注入的 gate 冲掉。
         if (maskingGate != null) ScreenShareRuntime.maskingGate = maskingGate

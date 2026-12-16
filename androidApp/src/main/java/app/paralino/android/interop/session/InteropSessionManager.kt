@@ -1,5 +1,7 @@
 package app.paralino.android.interop.session
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.content.ClipboardManager
 import android.content.Context
@@ -62,6 +64,8 @@ import app.paralino.android.interop.audio.MicShareController
 import app.paralino.android.interop.audio.MicShareRuntime
 import app.paralino.android.interop.audio.MicShareService
 import app.paralino.android.interop.crash.CrashLog
+import app.paralino.android.interop.crypto.DeviceEncryptionKey
+import app.paralino.android.interop.crypto.E2eEnvelope
 import app.paralino.android.interop.group.DeviceIdentityStore
 import app.paralino.android.interop.friend.FriendPeer
 import app.paralino.android.interop.friend.FriendResult
@@ -501,8 +505,8 @@ object InteropSessionManager {
             runCatching {
                 _state.update {
                     it.copy(
-                        notice = "互通会话出错：${error.message ?: "未知错误"}" +
-                            "（已阻止闪退，请停止后重新请求）",
+                        notice = L10n.tp(L10n.t("互通会话出错："), (error.message ?: L10n.t("未知错误"))) +
+                            L10n.t("（已阻止闪退，请停止后重新请求）"),
                     )
                 }
             }
@@ -774,6 +778,8 @@ object InteropSessionManager {
         val publicKey: String,
         val memberDeviceIds: Set<String>,
         val cachedAtMs: Long,
+        /** 对方加密公钥（第71阶段第二层），旧版对方为 null。 */
+        val encPublicKey: String? = null,
     )
 
     private val peerIdentityCache =
@@ -861,9 +867,9 @@ object InteropSessionManager {
                 }
                 if (sharing != null) {
                     diag(sharing, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, message)
-                    notice("$message（已通知对方）")
-                    runCatching { sendSessionError(sharing, "对方$message") }
-                    stopSharing(sharing, "麦克风出错")
+                    notice(L10n.tp((message), L10n.t("（已通知对方）")))
+                    runCatching { sendSessionError(sharing, L10n.tp(L10n.t("对方"), (message))) }
+                    stopSharing(sharing, L10n.t("麦克风出错"))
                     return@runCatching
                 }
                 val viewing = sessions.values.firstOrNull {
@@ -875,7 +881,7 @@ object InteropSessionManager {
                         DiagCode.WEBRTC_FAILED, message,
                     )
                     updateOutgoing(viewing.key) {
-                        it.copy(detail = "$message（可停止后重新请求）")
+                        it.copy(detail = L10n.tp((message), L10n.t("（可停止后重新请求）")))
                     }
                 }
             }
@@ -966,7 +972,7 @@ object InteropSessionManager {
     }
 
     private fun context(): Context =
-        checkNotNull(appContext) { "InteropSessionManager 未初始化" }
+        checkNotNull(appContext) { L10n.t("InteropSessionManager 未初始化") }
 
     // 单例缓存：GroupClient 内含设备令牌缓存，新建会每轮轮询重新注册设备。
     @Volatile
@@ -1029,7 +1035,7 @@ object InteropSessionManager {
         raw.substringAfterLast('/').substringAfterLast('\\')
             .map { if (it.isISOControl()) ' ' else it }
             .joinToString("").trim().take(80)
-            .ifBlank { "未命名内容" }
+            .ifBlank { L10n.t("未命名内容") }
 
     private fun formatActionTime(ms: Long): String =
         java.text.SimpleDateFormat(
@@ -1079,24 +1085,24 @@ object InteropSessionManager {
         }
         val lines = active.map { session ->
             if (session.outgoing) {
-                "你正在查看${session.peerName}的" +
+                L10n.tp(L10n.t("你正在查看"), (session.peerName), L10n.t("的")) +
                     scopeTitle(session.scope)
             } else if (session.sharingStarted) {
-                "${session.peerName}正在查看你的" +
+                L10n.tp((session.peerName), L10n.t("正在查看你的")) +
                     scopeTitle(session.scope) +
                     if (session.saveAllowed) {
-                        "（可保存，保存会提醒你）"
+                        L10n.t("（可保存，保存会提醒你）")
                     } else {
-                        "（只看不存）"
+                        L10n.t("（只看不存）")
                     }
             } else {
-                "${session.peerName}已获准查看你的" +
-                    scopeTitle(session.scope) + "，等待进入"
+                L10n.tp((session.peerName), L10n.t("已获准查看你的")) +
+                    scopeTitle(session.scope) + L10n.t("，等待进入")
             }
         }.toMutableList()
         if (backgroundSinceMs > 0L) {
-            lines += "应用在后台：满6分钟自动关闭共享，" +
-                "超时需重新申请"
+            lines += L10n.t("应用在后台：满6分钟自动关闭共享，") +
+                L10n.t("超时需重新申请")
         }
         val needsDataSyncService = active.any { session ->
             session.outgoing || session.scope in setOf(
@@ -1520,17 +1526,18 @@ object InteropSessionManager {
             }
         }
         val resolved = resolvePeerIdentity(peerDeviceId)
-        if (!resolved.second.isNullOrBlank()) {
+        if (!resolved.publicKey.isNullOrBlank()) {
             peerIdentityCache[peerDeviceId] = CachedPeerIdentity(
-                name = resolved.first,
-                publicKey = resolved.second.orEmpty(),
-                memberDeviceIds = resolved.third,
+                name = resolved.name,
+                publicKey = resolved.publicKey,
+                memberDeviceIds = resolved.memberDeviceIds,
                 cachedAtMs = System.currentTimeMillis(),
+                encPublicKey = resolved.encPublicKey,
             )
             // 只缓存这一台设备的公钥：同账号其它设备各有自己的
             // 公钥，拿代表设备公钥冒充会验签失败（预热时按台填）。
         }
-        return resolved.first to resolved.second
+        return resolved.name to resolved.publicKey
     }
 
     /** 陈旧缓存后台刷新（同对方只跑一条，失败保留旧缓存）。 */
@@ -1539,12 +1546,13 @@ object InteropSessionManager {
         managerScope.launch {
             try {
                 val resolved = resolvePeerIdentity(peerDeviceId)
-                if (!resolved.second.isNullOrBlank()) {
+                if (!resolved.publicKey.isNullOrBlank()) {
                     peerIdentityCache[peerDeviceId] = CachedPeerIdentity(
-                        name = resolved.first,
-                        publicKey = resolved.second.orEmpty(),
-                        memberDeviceIds = resolved.third,
+                        name = resolved.name,
+                        publicKey = resolved.publicKey,
+                        memberDeviceIds = resolved.memberDeviceIds,
                         cachedAtMs = System.currentTimeMillis(),
+                        encPublicKey = resolved.encPublicKey,
                     )
                 }
             } catch (error: Throwable) {
@@ -1564,7 +1572,7 @@ object InteropSessionManager {
      */
     private suspend fun resolvePeerIdentity(
         peerDeviceId: String,
-    ): Triple<String, String?, Set<String>> = coroutineScope {
+    ): PeerIdentityInfo = coroutineScope {
         val client = groupClient
         val groupsDeferred = async {
             (client.listGroups() as? GroupResult.Success)?.data
@@ -1584,27 +1592,118 @@ object InteropSessionManager {
                 } ?: continue
                 val exactKey = member.devicePublicKeys[peerDeviceId]
                     ?: member.publicKeyBase64
-                return@coroutineScope Triple(
-                    member.displayName ?: "家人",
+                val exactEncKey = member.deviceEncPublicKeys[peerDeviceId]
+                    ?: member.encPublicKeyBase64
+                return@coroutineScope PeerIdentityInfo(
+                    member.displayName ?: L10n.t("家人"),
                     exactKey,
                     member.deviceIds.toSet() + member.deviceId,
+                    exactEncKey,
                 )
             }
         }
         val friend = friendDeferred.await()
         if (friend != null) {
-            val exactKey = friend.devices
+            val exactDevice = friend.devices
                 .firstOrNull { it.deviceId == peerDeviceId }
-                ?.publicKeyBase64
+            val exactKey = exactDevice?.publicKeyBase64
                 ?: friend.publicKeyBase64
-            return@coroutineScope Triple(
+            val exactEncKey = exactDevice?.encPublicKeyBase64
+                ?: friend.encPublicKeyBase64
+            return@coroutineScope PeerIdentityInfo(
                 friend.displayTitle,
                 exactKey,
                 friend.devices.map { it.deviceId }.toSet() +
                     setOfNotNull(friend.deviceId, peerDeviceId),
+                exactEncKey,
             )
         }
-        Triple("家人", null, setOf(peerDeviceId))
+        PeerIdentityInfo(L10n.t("家人"), null, setOf(peerDeviceId), null)
+    }
+
+    /** 对方身份解析结果（显示名/签名公钥/同账号设备/加密公钥）。 */
+    private data class PeerIdentityInfo(
+        val name: String,
+        val publicKey: String?,
+        val memberDeviceIds: Set<String>,
+        val encPublicKey: String?,
+    )
+
+    /**
+     * 对方加密公钥（第71阶段）：缓存优先，缺失现查。查不到
+     * 返回 null，调用方走明文兼容（旧版对方），不阻断互通。
+     */
+    private suspend fun peerEncPublicKey(peerDeviceId: String): String? {
+        peerIdentityCache[peerDeviceId]?.encPublicKey
+            ?.takeIf { it.isNotBlank() }?.let { return it }
+        val resolved = runCatching { resolvePeerIdentity(peerDeviceId) }
+            .getOrNull() ?: return null
+        if (!resolved.publicKey.isNullOrBlank()) {
+            peerIdentityCache[peerDeviceId] = CachedPeerIdentity(
+                name = resolved.name,
+                publicKey = resolved.publicKey,
+                memberDeviceIds = resolved.memberDeviceIds,
+                cachedAtMs = System.currentTimeMillis(),
+                encPublicKey = resolved.encPublicKey,
+            )
+        }
+        return resolved.encPublicKey?.takeIf { it.isNotBlank() }
+    }
+
+    /**
+     * 把互通载荷（请求理由/grant/stop）加密给对方设备：第71
+     * 阶段前这些是签名明文经 relay 转发，服务器能看到理由与
+     * 票据。对方有加密公钥就发 E2E 信封，没有才明文兼容。
+     */
+    private suspend fun encryptForPeer(
+        peerDeviceId: String,
+        plainJson: String,
+        context: String,
+    ): String {
+        val encKey = peerEncPublicKey(peerDeviceId) ?: return plainJson
+        return runCatching {
+            E2eEnvelope.encrypt(
+                plain = plainJson.toByteArray(Charsets.UTF_8),
+                recipients = listOf(
+                    E2eEnvelope.Recipient(peerDeviceId, encKey),
+                ),
+                context = context,
+            )
+        }.getOrDefault(plainJson)
+    }
+
+    /**
+     * 解对方发来的载荷：是 E2E 信封就本机解密（ctx 前缀必须
+     * 匹配用途），不是信封按旧明文 JSON 原样返回；解密失败
+     * 返回 null，调用方按解析失败处理，绝不猜测内容。
+     */
+    private fun decryptFromPeer(
+        payload: String,
+        contextPrefix: String,
+    ): String? {
+        if (!E2eEnvelope.isEnvelope(payload)) return payload
+        val context = runCatching {
+            val root = json.parseToJsonElement(
+                String(
+                    Base64.decode(payload, Base64.NO_WRAP),
+                    Charsets.UTF_8,
+                ),
+            ) as? kotlinx.serialization.json.JsonObject
+            (root?.get("ctx")
+                as? kotlinx.serialization.json.JsonPrimitive)
+                ?.content
+        }.getOrNull() ?: return null
+        if (!context.startsWith(contextPrefix)) return null
+        val plain = runCatching {
+            E2eEnvelope.decrypt(
+                envelopeBase64 = payload,
+                context = context,
+                myDeviceId = identityStore.deviceId(),
+                myPrivateKey = DeviceEncryptionKey(context())
+                    .privateKey(),
+            )
+        }.getOrNull() ?: return null
+        return String(plain, Charsets.UTF_8)
     }
 
     /**
@@ -1650,10 +1749,13 @@ object InteropSessionManager {
                             ?: member.publicKeyBase64
                         if (!key.isNullOrBlank()) {
                             peerIdentityCache[deviceId] = CachedPeerIdentity(
-                                name = member.displayName ?: "家人",
+                                name = member.displayName ?: L10n.t("家人"),
                                 publicKey = key,
                                 memberDeviceIds = ids,
                                 cachedAtMs = now,
+                                encPublicKey = member
+                                    .deviceEncPublicKeys[deviceId]
+                                    ?: member.encPublicKeyBase64,
                             )
                         }
                     }
@@ -1673,6 +1775,8 @@ object InteropSessionManager {
                                 publicKey = key,
                                 memberDeviceIds = ids,
                                 cachedAtMs = now,
+                                encPublicKey = device.encPublicKeyBase64
+                                    ?: friend.encPublicKeyBase64,
                             )
                     }
                 }
@@ -1705,12 +1809,12 @@ object InteropSessionManager {
                 return cached.memberDeviceIds
             }
         }
-        return resolvePeerIdentity(peerDeviceId).third
+        return resolvePeerIdentity(peerDeviceId).memberDeviceIds
     }
 
     private fun myDisplayName(): String {
         val session = runCatching { AccountSessionStore(context()).load() }.getOrNull()
-        return session?.maskedIdentifier?.takeIf { it.isNotBlank() } ?: "家人"
+        return session?.maskedIdentifier?.takeIf { it.isNotBlank() } ?: L10n.t("家人")
     }
 
     private fun entitlementStore(): EntitlementStore = EntitlementStore(
@@ -1844,7 +1948,7 @@ object InteropSessionManager {
                                     diag(
                                         session, DiagStage.FAILED,
                                         DiagCode.PARSE_FAILED,
-                                        "信令处理出错：${error.message ?: "未知错误"}",
+                                        L10n.tp(L10n.t("信令处理出错："), (error.message ?: L10n.t("未知错误"))),
                                     )
                                 }
                         }
@@ -1864,7 +1968,7 @@ object InteropSessionManager {
                         diag(
                             session, DiagStage.FAILED,
                             DiagCode.PEER_NOT_IN_ROOM,
-                            "对方信令连接不在房间，消息未送达，正在重连等待对方上线",
+                            L10n.t("对方信令连接不在房间，消息未送达，正在重连等待对方上线"),
                         )
                     }
                 scheduleReconnect(peerDeviceId)
@@ -1930,7 +2034,7 @@ object InteropSessionManager {
     fun startCall(peerDeviceId: String, peerName: String, video: Boolean) {
         val scope = CallPolicy.scopeFor(video)
         if (callConflictSession() != null) {
-            notice("正在通话或摄像头/麦克风共享中，先挂断/停止后再拨打")
+            notice(L10n.t("正在通话或摄像头/麦克风共享中，先挂断/停止后再拨打"))
             return
         }
         if (!hasPermission(Manifest.permission.RECORD_AUDIO) ||
@@ -1938,9 +2042,9 @@ object InteropSessionManager {
         ) {
             notice(
                 if (video) {
-                    "请先允许麦克风和摄像头权限再拨打视频通话"
+                    L10n.t("请先允许麦克风和摄像头权限再拨打视频通话")
                 } else {
-                    "请先允许麦克风权限再拨打语音通话"
+                    L10n.t("请先允许麦克风权限再拨打语音通话")
                 },
             )
             return
@@ -1949,7 +2053,7 @@ object InteropSessionManager {
             peerDeviceId = peerDeviceId,
             peerName = peerName,
             scope = scope,
-            reason = if (video) "视频通话" else "语音通话",
+            reason = if (video) L10n.t("视频通话") else L10n.t("语音通话"),
             saveRequested = false,
             reciprocalConsent = false,
         )
@@ -2003,7 +2107,7 @@ object InteropSessionManager {
                 updateOutgoing(key) {
                     it.copy(phase = OutgoingPhase.FAILED, detail = detail)
                 }
-                audit(peerDeviceId, scope, AuditAction.REJECTED, "请求发送失败：$detail")
+                audit(peerDeviceId, scope, AuditAction.REJECTED, L10n.tp(L10n.t("请求发送失败："), (detail)))
             }
         }
     }
@@ -2017,7 +2121,7 @@ object InteropSessionManager {
         reciprocalConsent: Boolean = true,
     ) {
         val sendStartedMs = System.currentTimeMillis()
-        check(ServerConfig.isConfigured) { "服务器地址还没配置好，暂时不能发起互通" }
+        check(ServerConfig.isConfigured) { L10n.t("服务器地址还没配置好，暂时不能发起互通") }
         // 阶段44-2 硬门禁只有麦克风：未付费发起麦克风先拦下进
         // 付费页、不打扰对方；相册/摄像头/屏幕/截屏照常发起，
         // 只受分档限制。同意流程不变（付费≠对方同意）。
@@ -2025,15 +2129,15 @@ object InteropSessionManager {
             when (val decision = paywallGate().check(scope)) {
                 is PaywallDecision.Allowed -> Unit
                 is PaywallDecision.NeedsPayment ->
-                    throw IllegalStateException("「${scopeTitle(scope)}」是付费功能，解锁后才能发起")
+                    throw IllegalStateException(L10n.tp("「", (scopeTitle(scope)), L10n.t("」是付费功能，解锁后才能发起")))
                 is PaywallDecision.Expired ->
-                    throw IllegalStateException("付费权益已过期，续费后才能发起")
+                    throw IllegalStateException(L10n.t("付费权益已过期，续费后才能发起"))
                 is PaywallDecision.Revoked ->
-                    throw IllegalStateException("付费权益已被撤销，不能发起")
+                    throw IllegalStateException(L10n.t("付费权益已被撤销，不能发起"))
             }
         }
         val myId = identityStore.deviceId()
-        require(peerDeviceId != myId) { "不能向自己发起互通" }
+        require(peerDeviceId != myId) { L10n.t("不能向自己发起互通") }
         // 同项已有等待/查看中会话：不覆盖、不重复申请。旧实现直接
         // sessions[key]=新会话，旧会话的 grant/stop/异步收尾会串到
         // 新会话上（显示拒绝、grant 被丢弃的竞态来源之一）。
@@ -2052,7 +2156,7 @@ object InteropSessionManager {
         val identityStartedMs = System.currentTimeMillis()
         val identityDeferred = managerScope.async {
             runCatching { peerIdentity(peerDeviceId) }
-                .getOrDefault("家人" to null)
+                .getOrDefault(L10n.t("家人") to null)
         }
         managerScope.launch {
             runCatching { ensureSignaling(peerDeviceId) }
@@ -2063,7 +2167,7 @@ object InteropSessionManager {
             fromDeviceId = myId,
             toDeviceId = peerDeviceId,
             scope = scope,
-            reason = reason.ifBlank { "查看一下" },
+            reason = reason.ifBlank { L10n.t("查看一下") },
             requestedAt = now,
             // 通话响铃 60 秒未接听按未接听结束，不挂 5 分钟。
             expiresAt = now + if (scope.isCall) {
@@ -2132,11 +2236,11 @@ object InteropSessionManager {
                     phase = OutgoingPhase.WAITING,
                     commandId = commandId,
                     detail = when {
-                        scope.isCall -> "正在呼叫对方，对方暂未接听，请等待…"
+                        scope.isCall -> L10n.t("正在呼叫对方，对方暂未接听，请等待…")
                         scope in _state.value.peerStanding[peerDeviceId]
                             .orEmpty() ->
-                            "对方已长期授权，正在自动开始（免对方确认）…"
-                        else -> "正在发送请求到服务器；对方暂未同意，请等待…"
+                            L10n.t("对方已长期授权，正在自动开始（免对方确认）…")
+                        else -> L10n.t("正在发送请求到服务器；对方暂未同意，请等待…")
                     },
                     expiresAtMs = request.expiresAt,
                 )),
@@ -2145,6 +2249,15 @@ object InteropSessionManager {
         // 信令预连接已在上方并行发起，不等它打开就发命令：
         // 命令直推走对方 presence 长连接，grant 回程再用信令。
         val postStartedMs = System.currentTimeMillis()
+        val plainRequestPayload = Base64.encodeToString(
+            json.encodeToString(payload).toByteArray(Charsets.UTF_8),
+            Base64.NO_WRAP,
+        )
+        val encryptedRequestPayload = encryptForPeer(
+            peerDeviceId,
+            json.encodeToString(payload),
+            "interop-request\n$commandId",
+        ).let { if (it == json.encodeToString(payload)) plainRequestPayload else it }
         val commandResponse = relayPost(
             "/command",
             buildJsonObject {
@@ -2154,10 +2267,12 @@ object InteropSessionManager {
                 put("toDeviceId", peerDeviceId)
                 put(
                     "encryptedPayload",
-                    Base64.encodeToString(
-                        json.encodeToString(payload).toByteArray(Charsets.UTF_8),
-                        Base64.NO_WRAP,
-                    ),
+                    // 第71阶段：签名载荷（含申请理由）加密给对方
+                    // 设备再上送，relay 只存密文；对方旧版没加密
+                    // 钥时才回退旧 base64 明文兼容。encryptForPeer
+                    // 是 suspend，这里在 buildJsonObject 外先算好
+                    // （见上方 encryptedRequestPayload）。
+                    encryptedRequestPayload,
                 )
                 put("issuedAt", now)
                 put("expiresAt", request.expiresAt)
@@ -2182,20 +2297,20 @@ object InteropSessionManager {
         // 点发起至服务器收到。只含毫秒数，不含设备 id 与内容。
         val postMs = System.currentTimeMillis() - postStartedMs
         val identityText = if (identityDeferred.isCompleted) {
-            "身份查询 ${System.currentTimeMillis() - identityStartedMs}ms（并行）"
+            L10n.tp(L10n.t("身份查询 "), (System.currentTimeMillis() - identityStartedMs), L10n.t("ms（并行）"))
         } else {
-            "身份查询并行中（不挡发送）"
+            L10n.t("身份查询并行中（不挡发送）")
         }
-        val timingText = "耗时：本地组包签名 ${localPackMs}ms · " +
+        val timingText = L10n.tp(L10n.t("耗时：本地组包签名 "), (localPackMs), "ms · ") +
             "$identityText · " +
-            "发送到服务器往返 ${postMs}ms · " +
-            "点发起至服务器收到约 " +
+            L10n.tp(L10n.t("发送到服务器往返 "), (postMs), "ms · ") +
+            L10n.t("点发起至服务器收到约 ") +
             "${(System.currentTimeMillis() - sendStartedMs)}ms" +
-            "（服务器收到时刻差约 " +
+            L10n.t("（服务器收到时刻差约 ") +
             "${(serverReceivedAtMs - sendStartedMs).coerceAtLeast(0)}ms，" +
-            "两机与服务器时钟可能不同）" +
+            L10n.t("两机与服务器时钟可能不同）") +
             if (deliveryHint == "ws") {
-                "，已直推对方手机，正在等对方弹窗确认"
+                L10n.t("，已直推对方手机，正在等对方弹窗确认")
             } else {
                 ""
             }
@@ -2204,31 +2319,31 @@ object InteropSessionManager {
             it.copy(
                 detail = timingText + "。" + when {
                     scope.isCall && (deliveryHint == "ws" || targetOnline) ->
-                        "对方手机在线，正在响铃；对方暂未接听，请等待…"
+                        L10n.t("对方手机在线，正在响铃；对方暂未接听，请等待…")
                     deliveryHint == "ws" || targetOnline ->
-                        "对方手机在线，请求已发出；对方暂未同意，请等待对方手机" +
-                            "确认收到（还不等于对方已看到）"
+                        L10n.t("对方手机在线，请求已发出；对方暂未同意，请等待对方手机") +
+                            L10n.t("确认收到（还不等于对方已看到）")
                     deliveryHint == "webhook" ->
-                        "请求已发出并已推送提醒对方；对方暂未同意，请等待对方手机" +
-                            "确认收到（还不等于对方已看到）"
+                        L10n.t("请求已发出并已推送提醒对方；对方暂未同意，请等待对方手机") +
+                            L10n.t("确认收到（还不等于对方已看到）")
                     scope.isCall ->
-                        "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
-                            "呼叫已在服务器排队，对方打开应用后会响铃；" +
-                            "60 秒内没接听将按未接听结束"
+                        L10n.tp(L10n.t("对方目前离线（"), (lastSeenText(targetLastSeenMs)), "），") +
+                            L10n.t("呼叫已在服务器排队，对方打开应用后会响铃；") +
+                            L10n.t("60 秒内没接听将按未接听结束")
                     else ->
-                        "对方目前离线（${lastSeenText(targetLastSeenMs)}），" +
-                            "请求已在服务器排队，对方打开应用后会收到；" +
-                            "5 分钟内没打开将过期"
+                        L10n.tp(L10n.t("对方目前离线（"), (lastSeenText(targetLastSeenMs)), "），") +
+                            L10n.t("请求已在服务器排队，对方打开应用后会收到；") +
+                            L10n.t("5 分钟内没打开将过期")
                 },
             )
         }
         audit(
             peerDeviceId, scope, AuditAction.REQUESTED,
-            "发起${scopeTitle(scope)}请求" +
+            L10n.tp(L10n.t("发起"), (scopeTitle(scope)), L10n.t("请求")) +
                 if (reciprocalConsent) {
-                    "（互惠申请：对方同意后对方也有权查看我全部已授权功能）"
+                    L10n.t("（互惠申请：对方同意后对方也有权查看我全部已授权功能）")
                 } else {
-                    "（自动监测请求，不产生互惠授权）"
+                    L10n.t("（自动监测请求，不产生互惠授权）")
                 },
             actor = AuditTrail.ACTOR_SELF,
             reportToPeer = true,
@@ -2245,13 +2360,15 @@ object InteropSessionManager {
         payloadJson: String,
         viaMailbox: Boolean = false,
     ) {
-        val grant = runCatching { json.decodeFromString<GrantPayload>(payloadJson) }
-            .getOrNull() ?: run {
+        val plainGrantJson = decryptFromPeer(payloadJson, "interop-grant\n")
+        val grant = plainGrantJson?.let {
+            runCatching { json.decodeFromString<GrantPayload>(it) }.getOrNull()
+        } ?: run {
                 // 不再静默丢弃：解析失败明示，否则只剩「对方已同意
                 // 但这边显示拒绝」无从排查。
                 _state.update {
-                    it.copy(standingDiag = "授权诊断：收到授权但解析失败" +
-                        "（双方版本可能不一致），请更新后重新进入功能")
+                    it.copy(standingDiag = L10n.t("授权诊断：收到授权但解析失败") +
+                        L10n.t("（双方版本可能不一致），请更新后重新进入功能"))
                 }
                 return
             }
@@ -2270,7 +2387,7 @@ object InteropSessionManager {
                 peerDeviceId = ticket.issuer,
                 commandId = grant.commandId,
                 scope = ticket.scope,
-                reason = "申请方已离开，已自动停止",
+                reason = L10n.t("申请方已离开，已自动停止"),
             )
             return
         }
@@ -2279,7 +2396,7 @@ object InteropSessionManager {
             // 也不把新会话打成失败/拒绝。
             setOutgoingDiag(
                 session.key, DiagStage.CONSENTED,
-                detail = "忽略了一条旧请求的迟到授权，等待本次授权",
+                detail = L10n.t("忽略了一条旧请求的迟到授权，等待本次授权"),
             )
             return
         }
@@ -2291,8 +2408,8 @@ object InteropSessionManager {
         if (issuer != session.peerDeviceId &&
             issuer !in peerMemberDeviceIds(session.peerDeviceId)
         ) {
-            failOutgoing(session, "对方授权校验失败（授权设备与所选成员不一致），会话未开始")
-            audit(peerDeviceId, session.scope, AuditAction.REJECTED, "授权 issuer 与成员不一致")
+            failOutgoing(session, L10n.t("对方授权校验失败（授权设备与所选成员不一致），会话未开始"))
+            audit(peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("授权 issuer 与成员不一致"))
             return
         }
         val peerPublicKey = (if (issuer == session.peerDeviceId) {
@@ -2301,7 +2418,7 @@ object InteropSessionManager {
             null
         }) ?: peerIdentity(issuer).second
             ?: run {
-                failOutgoing(session, "无法核实对方身份（群组/好友里没有对方公钥），会话未开始")
+                failOutgoing(session, L10n.t("无法核实对方身份（群组/好友里没有对方公钥），会话未开始"))
                 return
             }
         val verified = InteropSessionCrypto.verifyBase64(
@@ -2315,10 +2432,10 @@ object InteropSessionManager {
         ) {
             failOutgoing(
                 session,
-                "对方授权校验失败，会话未开始" +
-                    if (!verified) "（签名验不过）" else "（票据已过期或对象不对）",
+                L10n.t("对方授权校验失败，会话未开始") +
+                    if (!verified) L10n.t("（签名验不过）") else L10n.t("（票据已过期或对象不对）"),
             )
-            audit(peerDeviceId, session.scope, AuditAction.REJECTED, "授权票据验签失败")
+            audit(peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("授权票据验签失败"))
             return
         }
         session.grantHandled = true
@@ -2338,9 +2455,9 @@ object InteropSessionManager {
         // 长期授权命中/未命中诊断同步到申请方界面，不只共享方可见。
         val standingText = grant.standingDiag.ifBlank {
             if (grant.standingHit) {
-                "授权诊断：已命中对方长期授权，免确认自动开始"
+                L10n.t("授权诊断：已命中对方长期授权，免确认自动开始")
             } else {
-                "授权诊断：对方本次同意（旧版本未回传长期授权状态）"
+                L10n.t("授权诊断：对方本次同意（旧版本未回传长期授权状态）")
             }
         }
         _state.update { it.copy(standingDiag = standingText) }
@@ -2351,7 +2468,7 @@ object InteropSessionManager {
         )
         audit(
             issuer, session.scope, AuditAction.GRANTED,
-            "对方同意${scopeTitle(session.scope)}，保存${if (ticket.saveAllowed) "已获准" else "未获准（只看不存）"}；$standingText",
+            L10n.tp(L10n.t("对方同意"), (scopeTitle(session.scope)), L10n.t("，保存"), (if (ticket.saveAllowed) L10n.t("已获准") else L10n.t("未获准（只看不存）")), "；", (standingText)),
         )
         // 互惠强制同意（阶段46-C）：对方同意已在本机验签通过，
         // 申请方本机自动签发给对方的同等常设授权（全部功能 +
@@ -2376,14 +2493,14 @@ object InteropSessionManager {
             it.copy(
                 phase = OutgoingPhase.ACTIVE,
                 detail = (if (session.scope.isCall) {
-                    "对方已接听，正在建立通话…"
+                    L10n.t("对方已接听，正在建立通话…")
                 } else {
-                    "对方已同意，正在建立会话…"
+                    L10n.t("对方已同意，正在建立会话…")
                 }) +
-                    (if (grant.standingHit) "（长期授权命中）" else "") +
+                    (if (grant.standingHit) L10n.t("（长期授权命中）") else "") +
                     if (grantArrivedMs > 0L) {
-                        " 耗时：点发起至对方同意到达约 ${grantArrivedMs}ms" +
-                            "（含对方点同意的时间）"
+                        L10n.tp(L10n.t(" 耗时：点发起至对方同意到达约 "), (grantArrivedMs), "ms") +
+                            L10n.t("（含对方点同意的时间）")
                     } else {
                         ""
                     },
@@ -2394,7 +2511,7 @@ object InteropSessionManager {
                 albumLoading = session.scope == ConsentScope.ALBUM_READ,
                 diagnostics = SessionDiagnostics(
                     stage = DiagStage.CONSENTED,
-                    detail = "授权已收到，会话密钥已建立，等待对方采集回传",
+                    detail = L10n.t("授权已收到，会话密钥已建立，等待对方采集回传"),
                 ),
             )
         }
@@ -2409,8 +2526,8 @@ object InteropSessionManager {
             .onFailure { error ->
                 failOutgoing(
                     session,
-                    "对方已同意，但会话启动失败：${error.message ?: "未知错误"}" +
-                        "（请停止后重新请求）",
+                    L10n.tp(L10n.t("对方已同意，但会话启动失败："), (error.message ?: L10n.t("未知错误"))) +
+                        L10n.t("（请停止后重新请求）"),
                 )
             }
         // grant 之前先到的数据密文已暂存，现在密钥就绪，逐条重放。
@@ -2498,11 +2615,11 @@ object InteropSessionManager {
             ConsentScope.DEVICE_STATUS, ConsentScope.CLIPBOARD_SHARE,
             -> {
                 updateOutgoing(session.key) {
-                    it.copy(detail = "对方已同意，等待对方回传${scopeTitle(session.scope)}…")
+                    it.copy(detail = L10n.tp(L10n.t("对方已同意，等待对方回传"), (scopeTitle(session.scope)), "…"))
                 }
                 setOutgoingDiag(
                     session.key, DiagStage.COLLECTING,
-                    detail = "已通知对方可以回传，等待对方采集",
+                    detail = L10n.t("已通知对方可以回传，等待对方采集"),
                 )
                 // ready 是对方重发一次性数据的触发器：发失败就重试，
                 // 直到收到数据（诊断进入已收到之后）或会话结束。
@@ -2531,7 +2648,7 @@ object InteropSessionManager {
                             setOutgoingDiag(
                                 session.key, DiagStage.FAILED,
                                 DiagCode.SEND_FAILED,
-                                "就绪通知没发出去，正在重试（第 ${attempts + 1} 次）",
+                                L10n.tp(L10n.t("就绪通知没发出去，正在重试（第 "), (attempts + 1), L10n.t(" 次）")),
                             )
                         }
                         attempts += 1
@@ -2544,15 +2661,15 @@ object InteropSessionManager {
                 updateOutgoing(session.key) {
                     it.copy(
                         detail = if (session.scope == ConsentScope.FILE_SEND) {
-                            "对方已同意接收，点「选择文件发送」（上限 10MB）"
+                            L10n.t("对方已同意接收，点「选择文件发送」（上限 10MB）")
                         } else {
-                            "对方已同意接收，点「开始录音」（最长 60 秒）"
+                            L10n.t("对方已同意接收，点「开始录音」（最长 60 秒）")
                         },
                     )
                 }
                 setOutgoingDiag(
                     session.key, DiagStage.CONSENTED,
-                    detail = "对方已同意接收，等待本机发送",
+                    detail = L10n.t("对方已同意接收，等待本机发送"),
                 )
             }
             ConsentScope.VAULT_SAVE -> Unit
@@ -2635,13 +2752,13 @@ object InteropSessionManager {
                         if (sessions[session.key] !== session) {
                             return@launch
                         }
-                        notice("对方已离开通话（心跳消失），已自动挂断")
+                        notice(L10n.t("对方已离开通话（心跳消失），已自动挂断"))
                         runCatching {
-                            sendStop(session, "对方心跳消失，已自动挂断")
+                            sendStop(session, L10n.t("对方心跳消失，已自动挂断"))
                         }
                         closeOutgoing(
                             session, OutgoingPhase.STOPPED,
-                            "对方已离开通话，已自动挂断",
+                            L10n.t("对方已离开通话，已自动挂断"),
                         )
                     }
                 }
@@ -2667,12 +2784,12 @@ object InteropSessionManager {
                 managerScope.launch {
                     if (sessions[session.key] !== session) return@launch
                     val reason = if (notEntered) {
-                        "对方未进入查看，已自动停止共享"
+                        L10n.t("对方未进入查看，已自动停止共享")
                     } else {
-                        "对方已离开查看，已自动停止共享"
+                        L10n.t("对方已离开查看，已自动停止共享")
                     }
                     diag(session, DiagStage.FAILED, DiagCode.ACK_TIMEOUT, reason)
-                    notice("${session.peerName}的${scopeTitle(session.scope)}：$reason")
+                    notice(L10n.tp((session.peerName), L10n.t("的"), (scopeTitle(session.scope)), "：", (reason)))
                     runCatching { sendStop(session, reason) }
                     stopSharing(session, reason)
                 }
@@ -2703,9 +2820,17 @@ object InteropSessionManager {
         val type = obj.stringOrNull("type") ?: return
         val scope = ConsentScope.fromWireName(type) ?: return
         val payloadBase64 = obj.stringOrNull("encryptedPayload") ?: return
-        val payloadJson = runCatching {
-            String(Base64.decode(payloadBase64, Base64.DEFAULT), Charsets.UTF_8)
-        }.getOrNull() ?: run {
+        // 第71阶段：E2E 信封本机解密；旧版 base64 明文兼容。
+        val payloadJson = if (E2eEnvelope.isEnvelope(payloadBase64)) {
+            decryptFromPeer(payloadBase64, "interop-request\n$commandId")
+        } else {
+            runCatching {
+                String(
+                    Base64.decode(payloadBase64, Base64.DEFAULT),
+                    Charsets.UTF_8,
+                )
+            }.getOrNull()
+        } ?: run {
             reportReceipt(commandId, "FAILED", "payload decode failed")
             return
         }
@@ -2725,7 +2850,7 @@ object InteropSessionManager {
         }
         if (request.isExpiredAt(now)) {
             reportReceipt(commandId, "EXPIRED", "request expired")
-            audit(fromDeviceId, scope, AuditAction.REJECTED, "收到已过期的${scopeTitle(scope)}请求")
+            audit(fromDeviceId, scope, AuditAction.REJECTED, L10n.tp(L10n.t("收到已过期的"), (scopeTitle(scope)), L10n.t("请求")))
             return
         }
         // 任务 E：查身份的同时预连与申请方的信令房间，同意后
@@ -2745,7 +2870,7 @@ object InteropSessionManager {
         ) {
             // 验签不过绝不弹窗：冒充/篡改的请求直接失败回执。
             reportReceipt(commandId, "FAILED", "signature invalid")
-            audit(fromDeviceId, scope, AuditAction.REJECTED, "请求验签失败，未弹窗")
+            audit(fromDeviceId, scope, AuditAction.REJECTED, L10n.t("请求验签失败，未弹窗"))
             return
         }
         // 可发起的请求只有十二项功能 + 好友通话。VAULT_SAVE
@@ -2757,7 +2882,7 @@ object InteropSessionManager {
             reportReceipt(commandId, "FAILED", "unsupported scope")
             audit(
                 fromDeviceId, scope, AuditAction.REJECTED,
-                "收到不支持的请求功能（${scope.wireName}），未弹窗",
+                L10n.tp(L10n.t("收到不支持的请求功能（"), (scope.wireName), L10n.t("），未弹窗")),
             )
             return
         }
@@ -2785,8 +2910,8 @@ object InteropSessionManager {
         // 无人管理、共享条持续计时。
         sessions[key]?.let { old ->
             if (old.commandId != commandId) {
-                if (old.outgoing) closeOutgoing(old, OutgoingPhase.STOPPED, "对方发起了新请求")
-                else stopSharing(old, "对方重新请求，旧会话结束")
+                if (old.outgoing) closeOutgoing(old, OutgoingPhase.STOPPED, L10n.t("对方发起了新请求"))
+                else stopSharing(old, L10n.t("对方重新请求，旧会话结束"))
             }
         }
         // 临时保存对方临时公钥到 ticket 占位字段外：用 reason 旁路不合适，
@@ -2806,7 +2931,7 @@ object InteropSessionManager {
                 runCatching { peerEntitled(session, scope) }
             }
         }
-        audit(fromDeviceId, scope, AuditAction.REQUESTED, "收到${scopeTitle(scope)}请求")
+        audit(fromDeviceId, scope, AuditAction.REQUESTED, L10n.tp(L10n.t("收到"), (scopeTitle(scope)), L10n.t("请求")))
         // 好友通话来电：完全绕开长期授权判定——永不自动接听、
         // 永不静默拒绝（已授权/已关闭项都照常响铃），每次都
         // 必须主人亲手点接听；接听也不开通长期授权/互惠授权。
@@ -2843,12 +2968,12 @@ object InteropSessionManager {
                         peerDeviceId = fromDeviceId,
                         commandId = commandId,
                         scope = scope,
-                        reason = "对方忙线中，通话未接通",
+                        reason = L10n.t("对方忙线中，通话未接通"),
                     )
                 }
                 audit(
                     fromDeviceId, scope, AuditAction.REJECTED,
-                    "忙线拒绝${scopeTitle(scope)}（已在通话/共享中）",
+                    L10n.tp(L10n.t("忙线拒绝"), (scopeTitle(scope)), L10n.t("（已在通话/共享中）")),
                 )
                 return
             }
@@ -2885,8 +3010,8 @@ object InteropSessionManager {
                 saveRequested = false,
                 expiresAtMs = request.expiresAt,
                 grantsAllStanding = false,
-                standingDiag = "通话每次须本人接听，" +
-                    "不走长期授权自动接听，接听不开通任何授权",
+                standingDiag = L10n.t("通话每次须本人接听，") +
+                    L10n.t("不走长期授权自动接听，接听不开通任何授权"),
                 presentedAtMs = System.currentTimeMillis(),
                 presentationDetail = presentationDetail,
                 reciprocalConsent = false,
@@ -2926,16 +3051,16 @@ object InteropSessionManager {
         val serverReceivedAtMs = (obj["serverReceivedAt"]
             as? kotlinx.serialization.json.JsonPrimitive)
             ?.content?.toLongOrNull()
-        val timingText = "耗时：对方发出至本机收到约 " +
+        val timingText = L10n.t("耗时：对方发出至本机收到约 ") +
             "${(receivedAtMs - request.requestedAt).coerceAtLeast(0)}ms" +
             (if (serverReceivedAtMs != null) {
-                "（服务器收到至本机约 " +
+                L10n.t("（服务器收到至本机约 ") +
                     "${(receivedAtMs - serverReceivedAtMs).coerceAtLeast(0)}ms）"
             } else {
                 ""
             }) +
-            " · 身份验签 ${identityMs}ms · " +
-            "本机收到至弹窗 ${System.currentTimeMillis() - receivedAtMs}ms"
+            L10n.tp(L10n.t(" · 身份验签 "), (identityMs), "ms · ") +
+            L10n.tp(L10n.t("本机收到至弹窗 "), (System.currentTimeMillis() - receivedAtMs), "ms")
         session.timingText = timingText
         Log.i(
             "InteropTiming",
@@ -3000,16 +3125,16 @@ object InteropSessionManager {
                 // （MediaProjection 系统规则，每次必弹）。
                 audit(
                     fromDeviceId, scope, AuditAction.GRANTED,
-                    "长期授权自动同意${scopeTitle(scope)}，直接开始" +
+                    L10n.tp(L10n.t("长期授权自动同意"), (scopeTitle(scope)), L10n.t("，直接开始")) +
                         if (scope == ConsentScope.SCREEN_LIVE ||
                             scope == ConsentScope.SCREEN_CAPTURE
                         ) {
-                            "（安卓系统截屏确认仍需点允许）"
+                            L10n.t("（安卓系统截屏确认仍需点允许）")
                         } else {
                             ""
                         } +
                         if (request.saveRequested && !ticket.saveAllowed) {
-                            "；未授权保存，只看不存"
+                            L10n.t("；未授权保存，只看不存")
                         } else {
                             ""
                         },
@@ -3021,8 +3146,8 @@ object InteropSessionManager {
             sessions.remove(key)
             peerEphemeralKeys.remove(key)
             reportReceipt(commandId, "FAILED", "standing auto-execute failed")
-            audit(fromDeviceId, scope, AuditAction.REJECTED, "长期授权自动执行失败，未开始")
-            notice("按长期授权自动同意${peerName}的${scopeTitle(scope)}失败，请让对方重新请求")
+            audit(fromDeviceId, scope, AuditAction.REJECTED, L10n.t("长期授权自动执行失败，未开始"))
+            notice(L10n.tp(L10n.t("按长期授权自动同意"), (peerName), L10n.t("的"), (scopeTitle(scope)), L10n.t("失败，请让对方重新请求")))
             return
         }
         // 弹窗口径：无授权记录弹首次同意窗，同意一次开通全部
@@ -3061,7 +3186,7 @@ object InteropSessionManager {
             }
             audit(
                 fromDeviceId, scope, AuditAction.REJECTED,
-                "${scopeTitle(scope)}请求未开始（$rejectCode），未弹窗",
+                L10n.tp((scopeTitle(scope)), L10n.t("请求未开始（"), (rejectCode), L10n.t("），未弹窗")),
             )
             return
         }
@@ -3255,16 +3380,16 @@ object InteropSessionManager {
                                 standingTicket = ticket,
                                 standingGrant = decision.grant,
                                 standingHit = true,
-                                standingDiag = "授权诊断：排队请求晋级时" +
-                                    "已命中长期授权，免确认自动开始",
+                                standingDiag = L10n.t("授权诊断：排队请求晋级时") +
+                                    L10n.t("已命中长期授权，免确认自动开始"),
                             )
                         }
                         if (result.isSuccess) {
                             audit(
                                 next.peerDeviceId, next.scope,
                                 AuditAction.GRANTED,
-                                "长期授权自动同意${scopeTitle(next.scope)}" +
-                                    "（排队晋级重判定），直接开始",
+                                L10n.tp(L10n.t("长期授权自动同意"), (scopeTitle(next.scope))) +
+                                    L10n.t("（排队晋级重判定），直接开始"),
                             )
                         } else {
                             sessions.remove(key)
@@ -3276,7 +3401,7 @@ object InteropSessionManager {
                             audit(
                                 next.peerDeviceId, next.scope,
                                 AuditAction.REJECTED,
-                                "长期授权自动执行失败，未开始",
+                                L10n.t("长期授权自动执行失败，未开始"),
                             )
                         }
                     }
@@ -3313,8 +3438,8 @@ object InteropSessionManager {
                     audit(
                         next.peerDeviceId, next.scope,
                         AuditAction.REJECTED,
-                        "${scopeTitle(next.scope)}请求未开始" +
-                            "（$rejectCode，排队晋级重判定），未弹窗",
+                        L10n.tp((scopeTitle(next.scope)), L10n.t("请求未开始")) +
+                            L10n.tp("（", (rejectCode), L10n.t("，排队晋级重判定），未弹窗")),
                     )
                     continue
                 }
@@ -3413,8 +3538,8 @@ object InteropSessionManager {
                         standingTicket = null,
                         standingGrant = null,
                         standingHit = false,
-                        standingDiag = "已接听通话（每次亲手接听，" +
-                            "不开通长期授权，不保存通话内容）",
+                        standingDiag = L10n.t("已接听通话（每次亲手接听，") +
+                            L10n.t("不开通长期授权，不保存通话内容）"),
                     )
                     return@runCatching
                 }
@@ -3437,9 +3562,9 @@ object InteropSessionManager {
                         standingTicket = null,
                         standingGrant = grant,
                         standingHit = false,
-                        standingDiag = "授权诊断：本次只同意这一次，你逐项" +
-                            "关掉的功能保持关闭，没有被补齐打开；之后" +
-                            "关闭项请求直接不开始、不弹窗",
+                        standingDiag = L10n.t("授权诊断：本次只同意这一次，你逐项") +
+                            L10n.t("关掉的功能保持关闭，没有被补齐打开；之后") +
+                            L10n.t("关闭项请求直接不开始、不弹窗"),
                     )
                     return@runCatching
                 }
@@ -3471,19 +3596,19 @@ object InteropSessionManager {
                     // 显示「重试保存长期授权」按钮（standingRetryPeerId）。
                     standingDiag = when {
                         ensured.grant != null ->
-                            "授权诊断：本次未命中已手动同意，已开通/补齐长期授权，" +
-                                "下次进入免确认自动开始"
+                            L10n.t("授权诊断：本次未命中已手动同意，已开通/补齐长期授权，") +
+                                L10n.t("下次进入免确认自动开始")
                         ensured.blockedByExplicitClosures ->
-                            "授权诊断：本次只同意这一次，你逐项关掉的" +
-                                "功能保持关闭，没有被补齐打开"
+                            L10n.t("授权诊断：本次只同意这一次，你逐项关掉的") +
+                                L10n.t("功能保持关闭，没有被补齐打开")
                         else ->
-                            "授权诊断：本次手动同意，但长期授权未保存成功" +
-                                "（${ensured.error ?: "未知错误"}），" +
-                                "下次仍需对方同意；可点「重试保存长期授权」再试"
+                            L10n.t("授权诊断：本次手动同意，但长期授权未保存成功") +
+                                "（${ensured.error ?: L10n.t("未知错误")}），" +
+                                L10n.t("下次仍需对方同意；可点「重试保存长期授权」再试")
                     },
                 )
             }.onFailure { error ->
-                notice("同意失败：${error.message ?: "请重试"}")
+                notice(L10n.tp(L10n.t("同意失败："), (error.message ?: L10n.t("请重试"))))
                 reportReceipt(session.commandId, "FAILED", "approve failed")
             }
             } finally {
@@ -3552,7 +3677,7 @@ object InteropSessionManager {
         managerScope.launch {
             val ensured = ensureAllStanding(peerDeviceId, scope = null)
             if (ensured.grant != null) {
-                notice("长期授权已保存成功，下次对方进入免确认自动开始")
+                notice(L10n.t("长期授权已保存成功，下次对方进入免确认自动开始"))
             }
         }
     }
@@ -3569,8 +3694,8 @@ object InteropSessionManager {
             // 中央防重开（见函数注释）：调用方先查之后主人又
             // 关项/撤销的竞态、保存失败后关项再点重试，都在
             // 这里拦下，不落盘、不留重试按钮，开关保持原样。
-            val reason = "你已逐项关闭或撤销长期授权，没有自动" +
-                "重新打开；想恢复请在共享设置手动打开"
+            val reason = L10n.t("你已逐项关闭或撤销长期授权，没有自动") +
+                L10n.t("重新打开；想恢复请在共享设置手动打开")
             audit(
                 peerDeviceId, scope ?: ConsentScope.LOCATION_SHARE,
                 AuditAction.GRANTED,
@@ -3580,7 +3705,7 @@ object InteropSessionManager {
             )
             _state.update {
                 it.copy(
-                    standingDiag = "授权诊断：$reason",
+                    standingDiag = L10n.tp(L10n.t("授权诊断："), (reason)),
                     standingRetryPeerId = null,
                 )
             }
@@ -3594,10 +3719,10 @@ object InteropSessionManager {
         if (existing != null && isFullStanding(repository, existing, now)) {
             _state.update {
                 it.copy(
-                    standingDiag = "授权诊断：已是全功能授权 " +
-                        "v${existing.version} · 已开 " +
-                        "${existing.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
-                        "验签通过，下次请求免弹",
+                    standingDiag = L10n.t("授权诊断：已是全功能授权 ") +
+                        L10n.tp("v", (existing.version), L10n.t(" · 已开 ")) +
+                        L10n.tp((existing.scopes.size), "/", (StandingGrant.STANDING_SCOPES.size), L10n.t(" 项 · 保存开 · ")) +
+                        L10n.t("验签通过，下次请求免弹"),
                     standingRetryPeerId = null,
                 )
             }
@@ -3644,15 +3769,15 @@ object InteropSessionManager {
                 ) && (scope == null || scope in grant.scopes)
                 _state.update {
                     it.copy(
-                        standingDiag = "授权诊断：" +
-                            (if (reciprocal) "互惠" else "") +
-                            (if (existing == null) "已开通" else "已补齐") +
-                            "全功能授权 v${grant.version} · 已开 " +
-                            "${grant.scopes.size}/${StandingGrant.STANDING_SCOPES.size} 项 · 保存开 · " +
+                        standingDiag = L10n.t("授权诊断：") +
+                            (if (reciprocal) L10n.t("互惠") else "") +
+                            (if (existing == null) L10n.t("已开通") else L10n.t("已补齐")) +
+                            L10n.tp(L10n.t("全功能授权 v"), (grant.version), L10n.t(" · 已开 ")) +
+                            L10n.tp((grant.scopes.size), "/", (StandingGrant.STANDING_SCOPES.size), L10n.t(" 项 · 保存开 · ")) +
                             if (hit) {
-                                "自检命中，下次请求免弹"
+                                L10n.t("自检命中，下次请求免弹")
                             } else {
-                                "自检未命中，请点重试保存长期授权"
+                                L10n.t("自检未命中，请点重试保存长期授权")
                             },
                         standingRetryPeerId = if (hit) null else peerDeviceId,
                     )
@@ -3662,34 +3787,34 @@ object InteropSessionManager {
                 managerScope.launch {
                     val sync = runCatching { repository.sync(grant) }.getOrNull()
                     if (sync is app.paralino.android.interop.standing.StandingSyncResult.Failed) {
-                        notice("全功能授权已保存在本机并生效，但" + sync.message)
+                        notice(L10n.t("全功能授权已保存在本机并生效，但") + sync.message)
                     }
                 }
                 return StandingEnsureResult(grant)
             }
         }
-        val reason = lastError ?: "未知错误"
+        val reason = lastError ?: L10n.t("未知错误")
         _state.update {
             it.copy(
-                standingDiag = "授权诊断：" +
-                    (if (reciprocal) "互惠" else "") +
-                    "全功能授权保存失败（$reason），" +
+                standingDiag = L10n.t("授权诊断：") +
+                    (if (reciprocal) L10n.t("互惠") else "") +
+                    L10n.tp(L10n.t("全功能授权保存失败（"), (reason), "），") +
                     if (reciprocal) {
-                        "对方暂时还不能直接查看你；可点「重试保存长期授权」再试"
+                        L10n.t("对方暂时还不能直接查看你；可点「重试保存长期授权」再试")
                     } else {
-                        "下次还会弹窗；可点「重试保存长期授权」再试"
+                        L10n.t("下次还会弹窗；可点「重试保存长期授权」再试")
                     },
                 standingRetryPeerId = peerDeviceId,
             )
         }
         notice(
             if (reciprocal) {
-                "对方已同意，但互惠授权没保存成功（$reason），" +
-                    "对方暂时还不能直接查看你；可在互通页点" +
-                    "「重试保存长期授权」再试"
+                L10n.tp(L10n.t("对方已同意，但互惠授权没保存成功（"), (reason), "），") +
+                    L10n.t("对方暂时还不能直接查看你；可在互通页点") +
+                    L10n.t("「重试保存长期授权」再试")
             } else {
-                "本次已同意，但全功能授权没保存成功（$reason），" +
-                    "下次对方请求还会弹窗；可在互通页点「重试保存长期授权」"
+                L10n.tp(L10n.t("本次已同意，但全功能授权没保存成功（"), (reason), "），") +
+                    L10n.t("下次对方请求还会弹窗；可在互通页点「重试保存长期授权」")
             },
         )
         return StandingEnsureResult(grant = null, error = reason)
@@ -3752,15 +3877,15 @@ object InteropSessionManager {
                 audit(
                     peerDeviceId, scope, AuditAction.GRANTED,
                     "standing:reciprocal-skipped-explicit-closures " +
-                        "机主已逐项关闭或撤销，互惠不自动重开，" +
-                        "对方只能看仍开着的项",
+                        L10n.t("机主已逐项关闭或撤销，互惠不自动重开，") +
+                        L10n.t("对方只能看仍开着的项"),
                 )
             }
             ReciprocalConsentPolicy.Decision.ALREADY_FULL -> {
                 audit(
                     peerDeviceId, scope, AuditAction.GRANTED,
                     "standing:reciprocal-already-full " +
-                        "互惠授权已建立，对方可直接查看我全部已授权功能",
+                        L10n.t("互惠授权已建立，对方可直接查看我全部已授权功能"),
                 )
             }
             ReciprocalConsentPolicy.Decision.CREATE,
@@ -3772,12 +3897,12 @@ object InteropSessionManager {
                 )
                 if (ensured.grant != null) {
                     notice(
-                        "互惠共享已开通：${peerName}已同意，" +
-                            "同时也有权查看你的全部已授权功能并保存，" +
-                            "之后可直接查看你、不再弹同意窗" +
-                            "（截屏与屏幕仍会弹你手机的安卓系统确认）。" +
-                            "不想让对方看哪项，在共享设置逐项关闭即可，" +
-                            "关后对方立即不能看该项。",
+                        L10n.tp(L10n.t("互惠共享已开通："), (peerName), L10n.t("已同意，")) +
+                            L10n.t("同时也有权查看你的全部已授权功能并保存，") +
+                            L10n.t("之后可直接查看你、不再弹同意窗") +
+                            L10n.t("（截屏与屏幕仍会弹你手机的安卓系统确认）。") +
+                            L10n.t("不想让对方看哪项，在共享设置逐项关闭即可，") +
+                            L10n.t("关后对方立即不能看该项。"),
                     )
                 }
             }
@@ -3799,8 +3924,8 @@ object InteropSessionManager {
     ): String {
         val tail = peerDeviceId.takeLast(6)
         if (error != null) {
-            return "授权诊断：未命中（判定出错：$error）· 对方尾号 $tail · " +
-                "本次同意口径以弹窗明示为准"
+            return L10n.tp(L10n.t("授权诊断：未命中（判定出错："), (error), L10n.t("）· 对方尾号 "), (tail), " · ") +
+                L10n.t("本次同意口径以弹窗明示为准")
         }
         val repository = StandingGrantRepository(context())
         val grant = rawStandingGrant(peerDeviceId)
@@ -3810,41 +3935,41 @@ object InteropSessionManager {
             val readable = runCatching { repository.storeReadable() }
                 .getOrDefault(true)
             when {
-                !readable -> "本机授权文件损坏读不出"
-                tails.isEmpty() -> "本机无授权记录"
-                else -> "本机无此设备授权（已有授权对方尾号 " +
-                    tails.joinToString("、") + "，可能对方换了设备/重装）"
+                !readable -> L10n.t("本机授权文件损坏读不出")
+                tails.isEmpty() -> L10n.t("本机无授权记录")
+                else -> L10n.t("本机无此设备授权（已有授权对方尾号 ") +
+                    tails.joinToString("、") + L10n.t("，可能对方换了设备/重装）")
             }
         } else {
             val problems = grant.validate(requireSignature = true)
             val verified = repository.verify(grant)
-            "本机授权 v${grant.version} · 已开 ${grant.scopes.size}/" +
-                "${StandingGrant.STANDING_SCOPES.size} 项 · " +
-                "保存${if (grant.saveAllowed) "开" else "关"} · " +
+            L10n.tp(L10n.t("本机授权 v"), (grant.version), L10n.t(" · 已开 "), (grant.scopes.size), "/") +
+                L10n.tp((StandingGrant.STANDING_SCOPES.size), L10n.t(" 项 · ")) +
+                L10n.tp(L10n.t("保存"), (if (grant.saveAllowed) L10n.t("开") else L10n.t("关")), " · ") +
                 when {
-                    problems.isNotEmpty() -> "记录不完整"
-                    !verified -> "验签不过"
-                    grant.revoked -> "已撤销"
-                    grant.isExpiredAt(System.currentTimeMillis()) -> "已过期"
-                    grant.allowedTimeWindow != null -> "限时间段"
-                    else -> "验签通过"
+                    problems.isNotEmpty() -> L10n.t("记录不完整")
+                    !verified -> L10n.t("验签不过")
+                    grant.revoked -> L10n.t("已撤销")
+                    grant.isExpiredAt(System.currentTimeMillis()) -> L10n.t("已过期")
+                    grant.allowedTimeWindow != null -> L10n.t("限时间段")
+                    else -> L10n.t("验签通过")
                 }
         }
         return when (decision) {
             is StandingAuthorizer.Decision.AutoExecute ->
-                "授权诊断：已命中免弹 · $summary · 对方尾号 $tail"
+                L10n.tp(L10n.t("授权诊断：已命中免弹 · "), (summary), L10n.t(" · 对方尾号 "), (tail))
             is StandingAuthorizer.Decision.NeedConfirmation -> {
                 val reason = when (decision.reason) {
-                    StandingAuthorizer.Reason.NO_GRANT -> "无有效授权"
+                    StandingAuthorizer.Reason.NO_GRANT -> L10n.t("无有效授权")
                     StandingAuthorizer.Reason.NOT_GRANTED ->
-                        "「${scopeTitle(scope)}」已关闭"
-                    StandingAuthorizer.Reason.SAVE_NOT_ALLOWED -> "未允许保存"
+                        L10n.tp("「", (scopeTitle(scope)), L10n.t("」已关闭"))
+                    StandingAuthorizer.Reason.SAVE_NOT_ALLOWED -> L10n.t("未允许保存")
                     StandingAuthorizer.Reason.EXPIRED ->
-                        "授权已过期或未生效（检查手机时间）"
+                        L10n.t("授权已过期或未生效（检查手机时间）")
                     StandingAuthorizer.Reason.OUTSIDE_TIME_WINDOW ->
-                        "不在允许时间段内"
+                        L10n.t("不在允许时间段内")
                     StandingAuthorizer.Reason.REVOKED ->
-                        "授权已撤销（全部已关闭）"
+                        L10n.t("授权已撤销（全部已关闭）")
                 }
                 // 已有逐项关闭：未命中静默拒绝不弹窗；无关闭的
                 // 首次同意才补齐全开、之后永不弹窗。
@@ -3852,14 +3977,14 @@ object InteropSessionManager {
                     StandingAuthorizer.Reason.NOT_GRANTED ||
                     decision.reason == StandingAuthorizer.Reason.REVOKED ||
                     SharingFeatureSwitches.hasExplicitClosures(grant)
-                "授权诊断：未命中（$reason）· $summary · 对方尾号 $tail · " +
+                L10n.tp(L10n.t("授权诊断：未命中（"), (reason), "）· ", (summary), L10n.t(" · 对方尾号 "), (tail), " · ") +
                     if (closed) {
-                        "已关闭项请求直接不开始、不弹窗（申请方明示已关闭）"
+                        L10n.t("已关闭项请求直接不开始、不弹窗（申请方明示已关闭）")
                     } else {
-                        "本次同意将补齐十二项全开"
+                        L10n.t("本次同意将补齐十二项全开")
                     }
             }
-            null -> "授权诊断：未命中（判定无结果）· $summary · 对方尾号 $tail"
+            null -> L10n.tp(L10n.t("授权诊断：未命中（判定无结果）· "), (summary), L10n.t(" · 对方尾号 "), (tail))
         }
     }
 
@@ -3906,7 +4031,7 @@ object InteropSessionManager {
         }
         if (now >= session.requestExpiresAtMs) {
             reportReceipt(session.commandId, "TIMED_OUT", "request expired before approve")
-            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求已过期，暂未同意（不是对方明确拒绝）")
+            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("请求已过期，暂未同意（不是对方明确拒绝）"))
             sessions.remove(session.key)
             return
         }
@@ -3922,8 +4047,8 @@ object InteropSessionManager {
             !peerEntitled(session, session.scope)
         ) {
             reportReceipt(session.commandId, "FAILED", "peer entitlement invalid")
-            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求方未付费解锁麦克风")
-            notice("${session.peerName}尚未付费解锁麦克风，本次请求未开始")
+            audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("请求方未付费解锁麦克风"))
+            notice(L10n.tp((session.peerName), L10n.t("尚未付费解锁麦克风，本次请求未开始")))
             sessions.remove(session.key)
             return
         }
@@ -3935,7 +4060,7 @@ object InteropSessionManager {
             session.videoQuality = VideoQualityTier.SMOOTH
             audit(
                 session.peerDeviceId, session.scope, AuditAction.STARTED,
-                "请求方未付费，清晰度按流畅档共享",
+                L10n.t("请求方未付费，清晰度按流畅档共享"),
             )
         }
         val effectiveSaveAllowed = saveAllowed && session.saveRequested
@@ -3960,7 +4085,7 @@ object InteropSessionManager {
         session.saveAllowed = ticket.saveAllowed
         session.expiresAtMs = ticket.expiresAt
         val peerEphemeral = peerEphemeralKeys[session.key]
-            ?: throw IllegalStateException("请求缺少会话密钥材料")
+            ?: throw IllegalStateException(L10n.t("请求缺少会话密钥材料"))
         session.sessionKey = InteropSessionCrypto.deriveSessionKey(
             session.ephemeral,
             peerEphemeral,
@@ -3977,18 +4102,18 @@ object InteropSessionManager {
         audit(
             session.peerDeviceId, session.scope, AuditAction.GRANTED,
             if (session.scope.isCall) {
-                "接听${scopeTitle(session.scope)}（不保存通话内容，" +
-                    "不开通长期授权）"
+                L10n.tp(L10n.t("接听"), (scopeTitle(session.scope)), L10n.t("（不保存通话内容，")) +
+                    L10n.t("不开通长期授权）")
             } else {
-                "同意${scopeTitle(session.scope)}，保存${if (ticket.saveAllowed) "已获准" else "未获准（只看不存）"}"
+                L10n.tp(L10n.t("同意"), (scopeTitle(session.scope)), L10n.t("，保存"), (if (ticket.saveAllowed) L10n.t("已获准") else L10n.t("未获准（只看不存）")))
             } +
                 if (session.scope.isCall) {
                     ""
                 } else if (session.reciprocalConsent) {
-                    "；互惠共享：我也有权查看申请方全部已授权功能" +
-                        "（互惠授权由申请方手机本机自动签发）"
+                    L10n.t("；互惠共享：我也有权查看申请方全部已授权功能") +
+                        L10n.t("（互惠授权由申请方手机本机自动签发）")
                 } else {
-                    "；本次为自动监测请求，不产生互惠授权"
+                    L10n.t("；本次为自动监测请求，不产生互惠授权")
                 },
         )
         _state.update { state ->
@@ -4020,7 +4145,13 @@ object InteropSessionManager {
         val grant = unsignedGrant.copy(
             signatureBase64 = identityStore.signBase64(unsignedGrant.canonicalBytes()),
         )
-        val grantJson = json.encodeToString(grant)
+        // 第71阶段：grant（含票据）加密给申请方设备，relay
+        // 邮箱/信令只见密文；对方旧版没加密钥才明文兼容。
+        val grantJson = encryptForPeer(
+            session.peerDeviceId,
+            json.encodeToString(grant),
+            "interop-grant\n${session.commandId}",
+        )
         // grant 双路投递：WS 信令 + relay 命令邮箱。旧实现只有 WS
         // 房间一路，房间名由双方 deviceId 派生，代表/实际 id 不一
         // 致、僵尸连接、隧道断开任一发生 grant 就静默丢失：申请方
@@ -4053,10 +4184,10 @@ object InteropSessionManager {
         if (!wsSent && !mailboxSent) {
             diag(
                 session, DiagStage.FAILED, DiagCode.SEND_FAILED,
-                "授权没发出去（信令与服务器邮箱都失败），已停止共享，请检查网络后让对方重新进入",
+                L10n.t("授权没发出去（信令与服务器邮箱都失败），已停止共享，请检查网络后让对方重新进入"),
             )
-            notice("已同意，但授权没发出去，已停止共享，请检查网络后让对方重新进入")
-            stopSharing(session, "授权投递失败")
+            notice(L10n.t("已同意，但授权没发出去，已停止共享，请检查网络后让对方重新进入"))
+            stopSharing(session, L10n.t("授权投递失败"))
             return
         }
         val approveToGrantMs = if (session.approveClickedAtMs > 0L) {
@@ -4072,11 +4203,11 @@ object InteropSessionManager {
         )
         diag(
             session, DiagStage.CONSENTED,
-            detail = "授权已发出（" +
-                (if (mailboxSent) "服务器邮箱" else "信令") +
-                "），等待对方进入查看后开始共享" +
+            detail = L10n.t("授权已发出（") +
+                (if (mailboxSent) L10n.t("服务器邮箱") else L10n.t("信令")) +
+                L10n.t("），等待对方进入查看后开始共享") +
                 if (approveToGrantMs > 0L) {
-                    "。耗时：点同意至授权发出 ${approveToGrantMs}ms"
+                    L10n.tp(L10n.t("。耗时：点同意至授权发出 "), (approveToGrantMs), "ms")
                 } else {
                     ""
                 },
@@ -4153,12 +4284,12 @@ object InteropSessionManager {
                     ) {
                         return@launch
                     }
-                    val reason = "${scopeTitle(session.scope)}启动失败：" +
-                        (error.message ?: "未知错误")
+                    val reason = L10n.tp((scopeTitle(session.scope)), L10n.t("启动失败：")) +
+                        (error.message ?: L10n.t("未知错误"))
                     diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-                    notice("$reason（已通知对方）")
-                    runCatching { sendSessionError(session, "对方$reason") }
-                    stopSharing(session, "启动失败")
+                    notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+                    runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+                    stopSharing(session, L10n.t("启动失败"))
                 }
         }
     }
@@ -4208,9 +4339,9 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "session.waiting-foreground",
                         sessionKey = session.commandId,
-                        text = "对方已同意，正在等待对方在手机上完成" +
-                            "系统确认（${scopeTitle(session.scope)}），" +
-                            "点允许后自动开始，请稍候",
+                        text = L10n.t("对方已同意，正在等待对方在手机上完成") +
+                            L10n.tp(L10n.t("系统确认（"), (scopeTitle(session.scope)), "），") +
+                            L10n.t("点允许后自动开始，请稍候"),
                     ),
                     quiet = true,
                 )
@@ -4394,12 +4525,12 @@ object InteropSessionManager {
         diag(
             session, DiagStage.COLLECTING,
             DiagCode.WAITING_PEER_FOREGROUND,
-            "本机应用在后台，系统不允许后台启动$title，" +
-                "已提醒主人打开应用，打开后自动开始",
+            L10n.tp(L10n.t("本机应用在后台，系统不允许后台启动"), (title), "，") +
+                L10n.t("已提醒主人打开应用，打开后自动开始"),
         )
         audit(
             session.peerDeviceId, session.scope, AuditAction.REQUESTED,
-            "${title}等待主人打开应用后开始（后台系统限制，未开始采集）",
+            L10n.tp((title), L10n.t("等待主人打开应用后开始（后台系统限制，未开始采集）")),
         )
         val presentation = notifyNeedsForeground(session, reminder = false)
         managerScope.launch {
@@ -4431,22 +4562,22 @@ object InteropSessionManager {
                     context(), session.commandId,
                 )
             }
-            val reason = "对方未在 ${FOREGROUND_WAIT_MS / 60_000} 分钟内" +
-                "打开应用，$title 未开始；请提醒对方打开应用后重新请求"
+            val reason = L10n.tp(L10n.t("对方未在 "), (FOREGROUND_WAIT_MS / 60_000), L10n.t(" 分钟内")) +
+                L10n.tp(L10n.t("打开应用，"), (title), L10n.t(" 未开始；请提醒对方打开应用后重新请求"))
             diag(
                 session, DiagStage.FAILED,
                 DiagCode.WAITING_PEER_FOREGROUND, reason,
             )
             notice(
-                "${session.peerName}等待查看你的$title，" +
-                    "因应用一直在后台未开始，已超时取消",
+                L10n.tp((session.peerName), L10n.t("等待查看你的"), (title), "，") +
+                    L10n.t("因应用一直在后台未开始，已超时取消"),
             )
             audit(
                 session.peerDeviceId, session.scope,
-                AuditAction.REJECTED, "${title}等待打开应用超时，未开始",
+                AuditAction.REJECTED, L10n.tp((title), L10n.t("等待打开应用超时，未开始")),
             )
             runCatching { sendSessionError(session, reason) }
-            stopSharing(session, "等待主人打开应用超时")
+            stopSharing(session, L10n.t("等待主人打开应用超时"))
         }
         return true
     }
@@ -4498,8 +4629,8 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "session.waiting-foreground",
                         sessionKey = session.commandId,
-                        text = "对方划掉了打开应用的提醒（不等于拒绝）；" +
-                            "请提醒对方打开应用，打开后自动开始" +
+                        text = L10n.t("对方划掉了打开应用的提醒（不等于拒绝）；") +
+                            L10n.t("请提醒对方打开应用，打开后自动开始") +
                             scopeTitle(session.scope),
                     ),
                     quiet = true,
@@ -4519,25 +4650,25 @@ object InteropSessionManager {
                 .FULL_SCREEN_INTENT,
             CategoryNotifiers.InteropRequestPresentation.HEADS_UP,
             ->
-                "对方应用在后台，已提醒对方打开应用；按系统规则" +
-                    "打开后才能开始$title，打开后自动开始，" +
-                    "请稍候（最长等约 ${FOREGROUND_WAIT_MS / 60_000} 分钟）"
+                L10n.t("对方应用在后台，已提醒对方打开应用；按系统规则") +
+                    L10n.tp(L10n.t("打开后才能开始"), (title), L10n.t("，打开后自动开始，")) +
+                    L10n.tp(L10n.t("请稍候（最长等约 "), (FOREGROUND_WAIT_MS / 60_000), L10n.t(" 分钟）"))
             CategoryNotifiers.InteropRequestPresentation
                 .SUPPRESSED_BY_SETTING ->
-                "对方应用在后台，且对方关了互通提醒、提醒没能弹出；" +
-                    "请提醒对方打开应用，打开后自动开始$title"
+                L10n.t("对方应用在后台，且对方关了互通提醒、提醒没能弹出；") +
+                    L10n.tp(L10n.t("请提醒对方打开应用，打开后自动开始"), (title))
             CategoryNotifiers.InteropRequestPresentation
                 .NO_NOTIFICATION_PERMISSION ->
-                "对方应用在后台，且对方没给通知权限、提醒没能弹出；" +
-                    "请提醒对方打开应用，打开后自动开始$title"
+                L10n.t("对方应用在后台，且对方没给通知权限、提醒没能弹出；") +
+                    L10n.tp(L10n.t("请提醒对方打开应用，打开后自动开始"), (title))
             CategoryNotifiers.InteropRequestPresentation
                 .CHANNEL_LOW_IMPORTANCE ->
-                "对方应用在后台，且对方把互通提醒调低了、" +
-                    "提醒可能没弹出；请提醒对方打开应用，" +
-                    "打开后自动开始$title"
+                L10n.t("对方应用在后台，且对方把互通提醒调低了、") +
+                    L10n.t("提醒可能没弹出；请提醒对方打开应用，") +
+                    L10n.tp(L10n.t("打开后自动开始"), (title))
             else ->
-                "对方应用在后台，提醒可能没弹出；" +
-                    "请提醒对方打开应用，打开后自动开始$title"
+                L10n.t("对方应用在后台，提醒可能没弹出；") +
+                    L10n.tp(L10n.t("请提醒对方打开应用，打开后自动开始"), (title))
         }
         sendSessionData(
             session,
@@ -4593,13 +4724,13 @@ object InteropSessionManager {
             session.lastViewerSeenMs = System.currentTimeMillis()
             diag(
                 session, DiagStage.COLLECTING,
-                detail = "主人已打开应用，正在自动开始" +
+                detail = L10n.t("主人已打开应用，正在自动开始") +
                     scopeTitle(session.scope),
             )
             audit(
                 session.peerDeviceId, session.scope,
                 AuditAction.STARTED,
-                "主人打开应用，自动开始${scopeTitle(session.scope)}",
+                L10n.tp(L10n.t("主人打开应用，自动开始"), (scopeTitle(session.scope))),
             )
             managerScope.launch {
                 sendSessionData(
@@ -4607,7 +4738,7 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "session.foreground-resumed",
                         sessionKey = session.commandId,
-                        text = "对方已打开应用，正在自动开始" +
+                        text = L10n.t("对方已打开应用，正在自动开始") +
                             scopeTitle(session.scope) + "…",
                     ),
                     quiet = true,
@@ -4635,7 +4766,7 @@ object InteropSessionManager {
             audit(
                 incoming.peerDeviceId, incoming.scope,
                 AuditAction.REJECTED,
-                "拒绝了${scopeTitle(incoming.scope)}请求",
+                L10n.tp(L10n.t("拒绝了"), (scopeTitle(incoming.scope)), L10n.t("请求")),
                 actor = AuditTrail.ACTOR_SELF,
                 reportToPeer = true,
             )
@@ -4643,9 +4774,9 @@ object InteropSessionManager {
                 sendStop(
                     session,
                     if (incoming.scope.isCall) {
-                        "对方已拒绝通话"
+                        L10n.t("对方已拒绝通话")
                     } else {
-                        "对方已拒绝"
+                        L10n.t("对方已拒绝")
                     },
                 )
             }
@@ -4750,14 +4881,14 @@ object InteropSessionManager {
         }
         diag(
             session, DiagStage.COLLECTING,
-            detail = "本机开始采集${scopeTitle(session.scope)}",
+            detail = L10n.tp(L10n.t("本机开始采集"), (scopeTitle(session.scope))),
         )
         when (session.scope) {
             ConsentScope.SCREEN_CAPTURE -> {
                 diag(
                     session, DiagStage.COLLECTING,
                     DiagCode.PERMISSION_PENDING,
-                    "等待本机在系统弹窗中点「立即开始」",
+                    L10n.t("等待本机在系统弹窗中点「立即开始」"),
                 )
                 enqueueSystemAction(session, SystemAction.PROJECTION_CAPTURE)
                 // 不弹应用提示框：直接弹安卓系统截屏确认
@@ -4767,7 +4898,7 @@ object InteropSessionManager {
                 diag(
                     session, DiagStage.COLLECTING,
                     DiagCode.PERMISSION_PENDING,
-                    "等待本机在安卓系统弹窗中点「立即开始」",
+                    L10n.t("等待本机在安卓系统弹窗中点「立即开始」"),
                 )
                 enqueueSystemAction(session, SystemAction.PROJECTION_LIVE)
                 // 同截屏：只弹安卓系统确认，不弹应用提示框。
@@ -4781,7 +4912,7 @@ object InteropSessionManager {
                     diag(
                         session, DiagStage.COLLECTING,
                         DiagCode.PERMISSION_PENDING,
-                        "等待本机允许摄像头权限",
+                        L10n.t("等待本机允许摄像头权限"),
                     )
                     enqueueSystemAction(session, SystemAction.CAMERA_PERMISSION)
                 }
@@ -4793,7 +4924,7 @@ object InteropSessionManager {
                     diag(
                         session, DiagStage.COLLECTING,
                         DiagCode.PERMISSION_PENDING,
-                        "等待本机允许麦克风权限",
+                        L10n.t("等待本机允许麦克风权限"),
                     )
                     enqueueSystemAction(session, SystemAction.MIC_PERMISSION)
                 }
@@ -4804,7 +4935,7 @@ object InteropSessionManager {
                     diag(
                         session, DiagStage.COLLECTING,
                         DiagCode.PERMISSION_PENDING,
-                        "等待本机允许读取照片",
+                        L10n.t("等待本机允许读取照片"),
                     )
                     enqueueSystemAction(session, SystemAction.ALBUM_PERMISSION)
                 } else {
@@ -4821,7 +4952,7 @@ object InteropSessionManager {
                     diag(
                         session, DiagStage.COLLECTING,
                         DiagCode.PERMISSION_PENDING,
-                        "等待本机允许定位权限",
+                        L10n.t("等待本机允许定位权限"),
                     )
                     enqueueSystemAction(session, SystemAction.LOCATION_PERMISSION)
                 }
@@ -4831,7 +4962,7 @@ object InteropSessionManager {
             ConsentScope.FILE_SEND, ConsentScope.VOICE_MESSAGE -> {
                 diag(
                     session, DiagStage.CONSENTED,
-                    detail = "已同意接收${scopeTitle(session.scope)}，等待对方发送",
+                    detail = L10n.tp(L10n.t("已同意接收"), (scopeTitle(session.scope)), L10n.t("，等待对方发送")),
                 )
             }
             ConsentScope.CALL_AUDIO, ConsentScope.CALL_VIDEO -> {
@@ -4848,9 +4979,9 @@ object InteropSessionManager {
                         session, DiagStage.COLLECTING,
                         DiagCode.PERMISSION_PENDING,
                         if (video) {
-                            "等待本机允许麦克风和摄像头权限"
+                            L10n.t("等待本机允许麦克风和摄像头权限")
                         } else {
-                            "等待本机允许麦克风权限"
+                            L10n.t("等待本机允许麦克风权限")
                         },
                     )
                     enqueueSystemAction(
@@ -4883,11 +5014,11 @@ object InteropSessionManager {
             managerScope.launch {
                 diag(
                     session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                    "本机暂未同意系统屏幕捕获授权",
+                    L10n.t("本机暂未同意系统屏幕捕获授权"),
                 )
-                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "暂未同意系统屏幕捕获授权")
-                sendSessionError(session, "对方暂未同意系统屏幕捕获授权，本次未开始")
-                stopSharing(session, "暂未同意系统授权")
+                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("暂未同意系统屏幕捕获授权"))
+                sendSessionError(session, L10n.t("对方暂未同意系统屏幕捕获授权，本次未开始"))
+                stopSharing(session, L10n.t("暂未同意系统授权"))
             }
             return
         }
@@ -4898,7 +5029,7 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "session.foreground-resumed",
                         sessionKey = session.commandId,
-                        text = "对方已在系统弹窗点允许，正在开始" +
+                        text = L10n.t("对方已在系统弹窗点允许，正在开始") +
                             scopeTitle(session.scope) + "…",
                     ),
                     quiet = true,
@@ -4921,7 +5052,7 @@ object InteropSessionManager {
                                     audit(
                                         session.peerDeviceId, session.scope,
                                         AuditAction.CAPTURED,
-                                        "截屏已回传（${capture.quality.label}，敏感内容已打码）",
+                                        L10n.tp(L10n.t("截屏已回传（"), (capture.quality.label), L10n.t("，敏感内容已打码）")),
                                     )
                                     // 先存待确认字节：对方 ready/未 ack 时可重发。
                                     // 旧实现发完立刻 stopSharing 删会话，数据
@@ -4945,19 +5076,19 @@ object InteropSessionManager {
                                             diag(
                                                 session, DiagStage.FAILED,
                                                 DiagCode.ACK_TIMEOUT,
-                                                "截屏已发出但对方 ${SpeedPolicy.SCREENSHOT_ACK_TIMEOUT_MS / 1000} 秒未确认收到",
+                                                L10n.tp(L10n.t("截屏已发出但对方 "), (SpeedPolicy.SCREENSHOT_ACK_TIMEOUT_MS / 1000), L10n.t(" 秒未确认收到")),
                                             )
-                                            notice("截屏已发出，但对方未确认收到，请让对方检查网络后重新请求")
-                                            stopSharing(session, "截屏未确认")
+                                            notice(L10n.t("截屏已发出，但对方未确认收到，请让对方检查网络后重新请求"))
+                                            stopSharing(session, L10n.t("截屏未确认"))
                                         }
                                     }
                                 },
                                 onFailure = { error ->
                                     sendSessionError(
                                         session,
-                                        "截屏失败：${error.message ?: "未知错误"}（未发送任何画面）",
+                                        L10n.tp(L10n.t("截屏失败："), (error.message ?: L10n.t("未知错误")), L10n.t("（未发送任何画面）")),
                                     )
-                                    stopSharing(session, "截屏失败")
+                                    stopSharing(session, L10n.t("截屏失败"))
                                 },
                             )
                         }
@@ -4974,10 +5105,10 @@ object InteropSessionManager {
                         }
                         sendSessionError(
                             session,
-                            "对方截屏启动被系统拒绝（请保持应用在前台后重新请求）",
+                            L10n.t("对方截屏启动被系统拒绝（请保持应用在前台后重新请求）"),
                         )
-                        notice("截屏启动被系统拒绝，请保持应用在前台后让对方重新请求")
-                        stopSharing(session, "截屏启动被系统拒绝")
+                        notice(L10n.t("截屏启动被系统拒绝，请保持应用在前台后让对方重新请求"))
+                        stopSharing(session, L10n.t("截屏启动被系统拒绝"))
                     }
                 } else {
                     val peer = ensureWebRtcPeer(session)
@@ -4996,7 +5127,7 @@ object InteropSessionManager {
                         // 身份守卫：旧会话的迟到停止回调不得误杀新会话
                         // （回调是全局单槽，旧闭包捕获旧 session）。
                         if (!sharing && sessions[session.key] === session) {
-                            managerScope.launch { stopSharing(session, reason ?: "屏幕共享已停止") }
+                            managerScope.launch { stopSharing(session, reason ?: L10n.t("屏幕共享已停止")) }
                         }
                     }
                     val serviceStarted = ScreenShareService.start(
@@ -5004,8 +5135,8 @@ object InteropSessionManager {
                     )
                     if (!serviceStarted) {
                         throw IllegalStateException(
-                            "屏幕共享服务启动被系统拒绝" +
-                                "（请保持应用在前台后重新请求）",
+                            L10n.t("屏幕共享服务启动被系统拒绝") +
+                                L10n.t("（请保持应用在前台后重新请求）"),
                         )
                     }
                     if (sessions[session.key] !== session ||
@@ -5028,7 +5159,7 @@ object InteropSessionManager {
                     // 等待时间不计入心跳失联判定。
                     session.lastViewerSeenMs = System.currentTimeMillis()
                     flushPendingOffer(session)
-                    audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始屏幕共享")
+                    audit(session.peerDeviceId, session.scope, AuditAction.STARTED, L10n.t("开始屏幕共享"))
                 }
             }.onFailure { error ->
                 // 已切后台被系统拒绝：挂起等打开应用后重新
@@ -5036,11 +5167,11 @@ object InteropSessionManager {
                 if (!session.started && parkForForeground(session)) {
                     return@launch
                 }
-                val reason = "屏幕共享启动失败：${error.message ?: "未知错误"}"
+                val reason = L10n.tp(L10n.t("屏幕共享启动失败："), (error.message ?: L10n.t("未知错误")))
                 diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-                notice("$reason（已通知对方）")
-                runCatching { sendSessionError(session, "对方$reason") }
-                stopSharing(session, "启动失败")
+                notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+                runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+                stopSharing(session, L10n.t("启动失败"))
             }
         }
     }
@@ -5139,18 +5270,18 @@ object InteropSessionManager {
                 if (!reallyGranted) {
                     diag(
                         session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                        "本机暂未授予${scopeTitle(session.scope)}所需的系统权限",
+                        L10n.tp(L10n.t("本机暂未授予"), (scopeTitle(session.scope)), L10n.t("所需的系统权限")),
                     )
-                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "暂未授予系统权限")
+                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("暂未授予系统权限"))
                     notice(
-                        "暂未允许${scopeTitle(session.scope)}权限，已通知对方" +
-                            "（可在系统设置里允许后让对方重新请求）",
+                        L10n.tp(L10n.t("暂未允许"), (scopeTitle(session.scope)), L10n.t("权限，已通知对方")) +
+                            L10n.t("（可在系统设置里允许后让对方重新请求）"),
                     )
                     sendSessionError(
                         session,
-                        "对方暂未授予${scopeTitle(session.scope)}所需的系统权限，请等待对方完成系统授权",
+                        L10n.tp(L10n.t("对方暂未授予"), (scopeTitle(session.scope)), L10n.t("所需的系统权限，请等待对方完成系统授权")),
                     )
-                    stopSharing(session, "暂未授予系统权限")
+                    stopSharing(session, L10n.t("暂未授予系统权限"))
                     return@runCatching
                 }
                 when (action) {
@@ -5169,12 +5300,12 @@ object InteropSessionManager {
                 if (!session.started && parkForForeground(session)) {
                     return@launch
                 }
-                val reason = "${scopeTitle(session.scope)}启动失败：" +
-                    (error.message ?: "未知错误")
+                val reason = L10n.tp((scopeTitle(session.scope)), L10n.t("启动失败：")) +
+                    (error.message ?: L10n.t("未知错误"))
                 diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-                notice("$reason（已通知对方，请停止后重新请求）")
-                runCatching { sendSessionError(session, "对方$reason") }
-                runCatching { stopSharing(session, "启动失败") }
+                notice(L10n.tp((reason), L10n.t("（已通知对方，请停止后重新请求）")))
+                runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+                runCatching { stopSharing(session, L10n.t("启动失败")) }
             }
         }
     }
@@ -5191,19 +5322,19 @@ object InteropSessionManager {
         if (!hasPermission(Manifest.permission.CAMERA)) {
             diag(
                 session, DiagStage.COLLECTING, DiagCode.PERMISSION_PENDING,
-                "等待本机允许摄像头权限",
+                L10n.t("等待本机允许摄像头权限"),
             )
             enqueueSystemAction(session, SystemAction.CAMERA_PERMISSION)
-            notice("请允许摄像头权限后自动开始共享")
+            notice(L10n.t("请允许摄像头权限后自动开始共享"))
             return
         }
         val ticket = session.ticket
         if (ticket == null) {
-            val reason = "摄像头授权票据缺失，未开始共享"
+            val reason = L10n.t("摄像头授权票据缺失，未开始共享")
             diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-            notice("$reason（已通知对方，请让对方重新请求）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "票据缺失")
+            notice(L10n.tp((reason), L10n.t("（已通知对方，请让对方重新请求）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("票据缺失"))
             return
         }
         val controller = CameraShareController(context(), auditLog)
@@ -5214,11 +5345,11 @@ object InteropSessionManager {
             // 竞态：门禁时还在前台、启动瞬间切了后台被系统
             // 拒绝——转挂起等待打开应用，不直接失败。
             if (parkForForeground(session)) return
-            val reason = result.exceptionOrNull()?.message ?: "摄像头启动失败"
+            val reason = result.exceptionOrNull()?.message ?: L10n.t("摄像头启动失败")
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "摄像头启动失败")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("摄像头启动失败"))
             return
         }
         cameraControllers[session.key] = controller
@@ -5228,11 +5359,11 @@ object InteropSessionManager {
         CameraShareRuntime.onSharingStateChanged = { sharing, _, reason ->
             if (!sharing && session.started && sessions[session.key] === session) {
                 managerScope.launch {
-                    notice("摄像头共享已停止：${reason ?: "服务被系统停止"}（已通知对方）")
+                    notice(L10n.tp(L10n.t("摄像头共享已停止："), (reason ?: L10n.t("服务被系统停止")), L10n.t("（已通知对方）")))
                     runCatching {
-                        sendSessionError(session, "对方摄像头共享已停止：${reason ?: "服务被系统停止"}")
+                        sendSessionError(session, L10n.tp(L10n.t("对方摄像头共享已停止："), (reason ?: L10n.t("服务被系统停止"))))
                     }
-                    stopSharing(session, reason ?: "摄像头服务停止")
+                    stopSharing(session, reason ?: L10n.t("摄像头服务停止"))
                 }
             }
         }
@@ -5248,7 +5379,7 @@ object InteropSessionManager {
         if (sessions[session.key] !== session || session.stopped.get()) {
             // 等前台服务期间已被停止：停控制器，不再开相机。
             runCatching {
-                cameraControllers.remove(session.key)?.stop("会话已停止")
+                cameraControllers.remove(session.key)?.stop(L10n.t("会话已停止"))
             }
             return
         }
@@ -5256,16 +5387,16 @@ object InteropSessionManager {
             // 先摘控制器再挂起：回前台重试时 startCameraSharing
             // 的防重入守卫才不会把重试挡掉。
             runCatching {
-                cameraControllers.remove(session.key)?.stop("等待打开应用")
+                cameraControllers.remove(session.key)?.stop(L10n.t("等待打开应用"))
             }
             if (parkForForeground(session)) return
-            val reason = "摄像头共享启动被系统拒绝" +
-                "（请保持应用在前台、确认摄像头权限已允许后重新请求）"
-            CrashLog.note("摄像头前台服务未就绪，未开 Camera2")
+            val reason = L10n.t("摄像头共享启动被系统拒绝") +
+                L10n.t("（请保持应用在前台、确认摄像头权限已允许后重新请求）")
+            CrashLog.note(L10n.t("摄像头前台服务未就绪，未开 Camera2"))
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "摄像头前台服务未就绪")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("摄像头前台服务未就绪"))
             return
         }
         runCatching {
@@ -5275,15 +5406,15 @@ object InteropSessionManager {
             session.lastViewerSeenMs = System.currentTimeMillis()
             diag(
                 session, DiagStage.COLLECTING,
-                detail = "本机${facing.displayName}已打开，正在与对方建立画面连接",
+                detail = L10n.tp(L10n.t("本机"), (facing.displayName), L10n.t("已打开，正在与对方建立画面连接")),
             )
             flushPendingOffer(session)
         }.onFailure { error ->
-            val reason = "摄像头画面启动失败：${error.message ?: "未知错误"}"
+            val reason = L10n.tp(L10n.t("摄像头画面启动失败："), (error.message ?: L10n.t("未知错误")))
             diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "摄像头启动失败")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("摄像头启动失败"))
         }
     }
 
@@ -5292,19 +5423,19 @@ object InteropSessionManager {
         if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
             diag(
                 session, DiagStage.COLLECTING, DiagCode.PERMISSION_PENDING,
-                "等待本机允许麦克风权限",
+                L10n.t("等待本机允许麦克风权限"),
             )
             enqueueSystemAction(session, SystemAction.MIC_PERMISSION)
-            notice("请允许麦克风权限后自动开始共享")
+            notice(L10n.t("请允许麦克风权限后自动开始共享"))
             return
         }
         val ticket = session.ticket
         if (ticket == null) {
-            val reason = "麦克风授权票据缺失，未开始共享"
+            val reason = L10n.t("麦克风授权票据缺失，未开始共享")
             diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-            notice("$reason（已通知对方，请让对方重新请求）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "票据缺失")
+            notice(L10n.tp((reason), L10n.t("（已通知对方，请让对方重新请求）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("票据缺失"))
             return
         }
         val controller = MicShareController(context(), auditLog)
@@ -5313,11 +5444,11 @@ object InteropSessionManager {
         }.getOrElse { error -> Result.failure(error) }
         if (result.isFailure) {
             if (parkForForeground(session)) return
-            val reason = result.exceptionOrNull()?.message ?: "麦克风启动失败"
+            val reason = result.exceptionOrNull()?.message ?: L10n.t("麦克风启动失败")
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "麦克风启动失败")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("麦克风启动失败"))
             return
         }
         micControllers[session.key] = controller
@@ -5325,11 +5456,11 @@ object InteropSessionManager {
         MicShareRuntime.onSharingStateChanged = { sharing, _, reason ->
             if (!sharing && session.started && sessions[session.key] === session) {
                 managerScope.launch {
-                    notice("麦克风共享已停止：${reason ?: "服务被系统停止"}（已通知对方）")
+                    notice(L10n.tp(L10n.t("麦克风共享已停止："), (reason ?: L10n.t("服务被系统停止")), L10n.t("（已通知对方）")))
                     runCatching {
-                        sendSessionError(session, "对方麦克风共享已停止：${reason ?: "服务被系统停止"}")
+                        sendSessionError(session, L10n.tp(L10n.t("对方麦克风共享已停止："), (reason ?: L10n.t("服务被系统停止"))))
                     }
-                    stopSharing(session, reason ?: "麦克风服务停止")
+                    stopSharing(session, reason ?: L10n.t("麦克风服务停止"))
                 }
             }
         }
@@ -5342,21 +5473,21 @@ object InteropSessionManager {
         } ?: false
         if (sessions[session.key] !== session || session.stopped.get()) {
             runCatching {
-                micControllers.remove(session.key)?.stop("会话已停止")
+                micControllers.remove(session.key)?.stop(L10n.t("会话已停止"))
             }
             return
         }
         if (!foregroundReady) {
             runCatching {
-                micControllers.remove(session.key)?.stop("等待打开应用")
+                micControllers.remove(session.key)?.stop(L10n.t("等待打开应用"))
             }
             if (parkForForeground(session)) return
-            val reason = "麦克风共享启动被系统拒绝" +
-                "（请保持应用在前台、确认麦克风权限已允许后重新请求）"
+            val reason = L10n.t("麦克风共享启动被系统拒绝") +
+                L10n.t("（请保持应用在前台、确认麦克风权限已允许后重新请求）")
             diag(session, DiagStage.FAILED, DiagCode.SERVICE_START_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "麦克风前台服务未就绪")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("麦克风前台服务未就绪"))
             return
         }
         runCatching {
@@ -5366,15 +5497,15 @@ object InteropSessionManager {
             session.lastViewerSeenMs = System.currentTimeMillis()
             diag(
                 session, DiagStage.COLLECTING,
-                detail = "本机麦克风已打开，正在与对方建立声音连接",
+                detail = L10n.t("本机麦克风已打开，正在与对方建立声音连接"),
             )
             flushPendingOffer(session)
         }.onFailure { error ->
-            val reason = "麦克风音频启动失败：${error.message ?: "未知错误"}"
+            val reason = L10n.tp(L10n.t("麦克风音频启动失败："), (error.message ?: L10n.t("未知错误")))
             diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            stopSharing(session, "麦克风启动失败")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            stopSharing(session, L10n.t("麦克风启动失败"))
         }
     }
 
@@ -5392,12 +5523,12 @@ object InteropSessionManager {
         }
         runCatching { peer.handleOffer(offer) }
             .onFailure { error ->
-                val reason = "与对方建立画面连接失败：" +
-                    (error.message ?: "未知错误")
+                val reason = L10n.t("与对方建立画面连接失败：") +
+                    (error.message ?: L10n.t("未知错误"))
                 diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
-                notice("$reason（已通知对方）")
+                notice(L10n.tp((reason), L10n.t("（已通知对方）")))
                 managerScope.launch {
-                    runCatching { sendSessionError(session, "对方$reason") }
+                    runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
                 }
             }
     }
@@ -5432,19 +5563,19 @@ object InteropSessionManager {
             if (manager.permissionState() == AlbumPermissionState.NONE) {
                 diag(
                     session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                    "本机暂未允许读取相册",
+                    L10n.t("本机暂未允许读取相册"),
                 )
                 sendSessionData(
                     session,
                     SessionDataMessage(
                         kind = "album.error",
                         sessionKey = session.commandId,
-                        text = "对方暂未允许读取相册，请等待对方完成系统授权",
+                        text = L10n.t("对方暂未允许读取相册，请等待对方完成系统授权"),
                     ),
                 )
                 return
             }
-            diag(session, DiagStage.COLLECTING, detail = "本机正在读取相册索引")
+            diag(session, DiagStage.COLLECTING, detail = L10n.t("本机正在读取相册索引"))
             val entries = albumEntriesForPeer(
                 session,
                 withContext(Dispatchers.IO) {
@@ -5466,19 +5597,19 @@ object InteropSessionManager {
             if (!sent) {
                 diag(
                     session, DiagStage.FAILED, DiagCode.SEND_FAILED,
-                    "相册索引没发出去，等待对方就绪通知后重发",
+                    L10n.t("相册索引没发出去，等待对方就绪通知后重发"),
                 )
                 return
             }
             diag(
                 session, DiagStage.SENT,
-                detail = "相册索引 ${entries.size} 项已发出，正在发缩略图",
+                detail = L10n.tp(L10n.t("相册索引 "), (entries.size), L10n.t(" 项已发出，正在发缩略图")),
             )
             audit(
                 session.peerDeviceId, session.scope,
                 AuditAction.VIEWED,
-                "对方查看了你的相册索引（${entries.size} 项）",
-                contentRef = "相册索引 ${entries.size} 项",
+                L10n.tp(L10n.t("对方查看了你的相册索引（"), (entries.size), L10n.t(" 项）")),
+                contentRef = L10n.tp(L10n.t("相册索引 "), (entries.size), L10n.t(" 项")),
                 actor = AuditTrail.ACTOR_PEER,
             )
             sendAlbumThumbs(session, entries)
@@ -5571,7 +5702,7 @@ object InteropSessionManager {
         if ("album.index" !in session.ackedKinds) {
             diag(
                 session, DiagStage.SENT,
-                detail = "相册索引与 $sentCount 张缩略图已发出，等待对方确认",
+                detail = L10n.tp(L10n.t("相册索引与 "), (sentCount), L10n.t(" 张缩略图已发出，等待对方确认")),
             )
         }
     }
@@ -5607,13 +5738,13 @@ object InteropSessionManager {
             // album.photo-error，对方立即显示失败+重试入口。
             diag(
                 session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
-                "相册原图读取失败：${error.message ?: "未知错误"}",
+                L10n.tp(L10n.t("相册原图读取失败："), (error.message ?: L10n.t("未知错误"))),
             )
             if (sessions[session.key] === session) {
                 runCatching {
                     sendAlbumPhotoError(
                         session, photoId,
-                        "照片读取失败：${error.message ?: "未知错误"}",
+                        L10n.tp(L10n.t("照片读取失败："), (error.message ?: L10n.t("未知错误"))),
                     )
                 }
             }
@@ -5639,7 +5770,7 @@ object InteropSessionManager {
         val entry = visible.firstOrNull { it.id == photoId } ?: run {
             sendAlbumPhotoError(
                 session, photoId,
-                "这张照片不在当前可查看范围内（解锁完整功能后可显示全部照片）",
+                L10n.t("这张照片不在当前可查看范围内（解锁完整功能后可显示全部照片）"),
             )
             return false
         }
@@ -5692,16 +5823,16 @@ object InteropSessionManager {
             // 对方立即进入失败态，不再干等满请求周期。
             sendAlbumPhotoError(
                 session, photoId,
-                "照片读取失败或超时，请重试",
+                L10n.t("照片读取失败或超时，请重试"),
             )
             return false
         }
         audit(
             session.peerDeviceId, session.scope, AuditAction.VIEWED,
-            "对方查看了你的相册照片「${entry.name}」",
+            L10n.tp(L10n.t("对方查看了你的相册照片「"), (entry.name), "」"),
             contentRef = sanitizeContentIdentifier(entry.name) +
                 if (entry.takenAt > 0L) {
-                    "（拍摄 ${formatActionTime(entry.takenAt)}）"
+                    L10n.tp(L10n.t("（拍摄 "), (formatActionTime(entry.takenAt)), "）")
                 } else {
                     ""
                 },
@@ -5712,14 +5843,14 @@ object InteropSessionManager {
             session,
             if (sent) DiagStage.SENT else DiagStage.FAILED,
             if (sent) "" else DiagCode.SEND_FAILED,
-            if (sent) "相册原图已发出，等待对方确认" else "相册原图没发出去",
+            if (sent) L10n.t("相册原图已发出，等待对方确认") else L10n.t("相册原图没发出去"),
         )
         if (!sent) {
             // 分片没发全对方必然拼不齐：尽量回错误让对方立即
             // 明示失败+重试（信令已断时这条也发不出，对方靠
             // 请求期限兜底；迟到分片拼齐仍会覆盖失败态）。
             runCatching {
-                sendAlbumPhotoError(session, photoId, "原图发送中断，请重试")
+                sendAlbumPhotoError(session, photoId, L10n.t("原图发送中断，请重试"))
             }
         }
         return sent
@@ -5763,7 +5894,7 @@ object InteropSessionManager {
                     .onFailure { error ->
                         diag(
                             session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
-                            "应用情况读取失败：${error.message ?: "未知错误"}",
+                            L10n.tp(L10n.t("应用情况读取失败："), (error.message ?: L10n.t("未知错误"))),
                         )
                     }
                 delay(15_000)
@@ -5795,14 +5926,14 @@ object InteropSessionManager {
                 SessionDataMessage(
                     kind = "apps.guide",
                     sessionKey = session.commandId,
-                    text = "请开启系统「使用情况访问」",
+                    text = L10n.t("请开启系统「使用情况访问」"),
                 ),
             )
             notice(
                 if (sent) {
-                    "已发送开启引导，对方开启后应用情况自动回传"
+                    L10n.t("已发送开启引导，对方开启后应用情况自动回传")
                 } else {
-                    "开启引导没发出去，请检查网络后重试"
+                    L10n.t("开启引导没发出去，请检查网络后重试")
                 },
             )
         }
@@ -5820,17 +5951,17 @@ object InteropSessionManager {
     private suspend fun sendAppsSnapshotInternal(session: Session) {
         val provider = UsageStatsAppUsageProvider(context(), auditLog)
         val ticket = session.ticket ?: return
-        diag(session, DiagStage.COLLECTING, detail = "本机正在读取应用使用情况")
+        diag(session, DiagStage.COLLECTING, detail = L10n.t("本机正在读取应用使用情况"))
         if (!provider.hasUsageAccessPermission()) {
             diag(
                 session, DiagStage.FAILED, DiagCode.PERMISSION_DENIED,
-                "本机还没开启系统「使用情况访问」，已拉起系统设置引导页",
+                L10n.t("本机还没开启系统「使用情况访问」，已拉起系统设置引导页"),
             )
             if (!session.appsGuideShown) {
                 session.appsGuideShown = true
                 notice(
-                    "查看应用情况需要先开启系统「使用情况访问」：" +
-                        "在打开的设置页找到 My Love 并允许，开启后自动回传",
+                    L10n.t("查看应用情况需要先开启系统「使用情况访问」：") +
+                        L10n.t("在打开的设置页找到 My Love 并允许，开启后自动回传"),
                 )
                 enqueueSystemAction(session, SystemAction.USAGE_ACCESS_SETTINGS)
             }
@@ -5839,8 +5970,8 @@ object InteropSessionManager {
                 SessionDataMessage(
                     kind = "apps.error",
                     sessionKey = session.commandId,
-                    text = "对方手机还没开启系统「使用情况访问」" +
-                        "（已在对方手机打开系统设置引导页，开启后自动回传）",
+                    text = L10n.t("对方手机还没开启系统「使用情况访问」") +
+                        L10n.t("（已在对方手机打开系统设置引导页，开启后自动回传）"),
                 ),
             )
             return
@@ -5850,14 +5981,14 @@ object InteropSessionManager {
         if (begin.isFailure) {
             diag(
                 session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
-                begin.exceptionOrNull()?.message ?: "应用情况会话启动失败",
+                begin.exceptionOrNull()?.message ?: L10n.t("应用情况会话启动失败"),
             )
             sendSessionData(
                 session,
                 SessionDataMessage(
                     kind = "apps.error",
                     sessionKey = session.commandId,
-                    text = begin.exceptionOrNull()?.message ?: "应用情况会话启动失败",
+                    text = begin.exceptionOrNull()?.message ?: L10n.t("应用情况会话启动失败"),
                 ),
             )
             return
@@ -5865,7 +5996,7 @@ object InteropSessionManager {
         val now = System.currentTimeMillis()
         // 近 7 天：24 小时日桶常未落账，只剩本软件一条。
         val snapshot = provider.snapshot(now - 7 * 24 * 3600 * 1000L, now, 50)
-        provider.endSession("快照已回传")
+        provider.endSession(L10n.t("快照已回传"))
         snapshot.fold(
             onSuccess = { data ->
                 val sent = sendSessionData(
@@ -5881,24 +6012,24 @@ object InteropSessionManager {
                     if (sent) DiagStage.SENT else DiagStage.FAILED,
                     if (sent) "" else DiagCode.SEND_FAILED,
                     if (sent) {
-                        "应用情况已发出（其他应用 ${data.recentApps.size} 个" +
-                            "，前台/最近：${data.currentForeground?.appName ?: "无"}）"
+                        L10n.tp(L10n.t("应用情况已发出（其他应用 "), (data.recentApps.size), L10n.t(" 个")) +
+                            L10n.tp(L10n.t("，前台/最近："), (data.currentForeground?.appName ?: L10n.t("无")), "）")
                     } else {
-                        "应用情况没发出去，等待对方就绪通知后重发"
+                        L10n.t("应用情况没发出去，等待对方就绪通知后重发")
                     },
                 )
             },
             onFailure = { error ->
                 diag(
                     session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
-                    error.message ?: "应用情况读取失败",
+                    error.message ?: L10n.t("应用情况读取失败"),
                 )
                 sendSessionData(
                     session,
                     SessionDataMessage(
                         kind = "apps.error",
                         sessionKey = session.commandId,
-                        text = error.message ?: "应用情况读取失败",
+                        text = error.message ?: L10n.t("应用情况读取失败"),
                     ),
                 )
             },
@@ -5919,7 +6050,7 @@ object InteropSessionManager {
         if (manager == null) {
             diag(
                 session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
-                "本机取不到定位服务",
+                L10n.t("本机取不到定位服务"),
             )
             managerScope.launch {
                 sendSessionData(
@@ -5927,13 +6058,13 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "location.unavailable",
                         sessionKey = session.commandId,
-                        text = "对方手机取不到定位服务",
+                        text = L10n.t("对方手机取不到定位服务"),
                     ),
                 )
             }
             return
         }
-        diag(session, DiagStage.COLLECTING, detail = "本机正在定位")
+        diag(session, DiagStage.COLLECTING, detail = L10n.t("本机正在定位"))
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
                 val data = location.toPeerLocationData(session)
@@ -5950,7 +6081,7 @@ object InteropSessionManager {
             override fun onProviderDisabled(provider: String) {
                 diag(
                     session, DiagStage.COLLECTING, DiagCode.NO_FIX,
-                    "本机定位开关或 $provider 已关闭，等待可用位置",
+                    L10n.tp(L10n.t("本机定位开关或 "), (provider), L10n.t(" 已关闭，等待可用位置")),
                 )
             }
         }
@@ -5964,7 +6095,7 @@ object InteropSessionManager {
         if (providers.isEmpty()) {
             diag(
                 session, DiagStage.COLLECTING, DiagCode.NO_FIX,
-                "本机定位开关没打开，打开后自动回传",
+                L10n.t("本机定位开关没打开，打开后自动回传"),
             )
             managerScope.launch {
                 sendSessionData(
@@ -5972,7 +6103,7 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "location.unavailable",
                         sessionKey = session.commandId,
-                        text = "对方手机定位开关没打开，请对方打开定位后等待自动回传",
+                        text = L10n.t("对方手机定位开关没打开，请对方打开定位后等待自动回传"),
                     ),
                 )
             }
@@ -5999,8 +6130,8 @@ object InteropSessionManager {
         if (providers.isNotEmpty() && registeredProviders == 0) {
             diag(
                 session, DiagStage.FAILED, DiagCode.COLLECT_FAILED,
-                "本机定位监听启动失败，实时位置无法更新" +
-                    "（请检查定位权限与定位开关后重新请求）",
+                L10n.t("本机定位监听启动失败，实时位置无法更新") +
+                    L10n.t("（请检查定位权限与定位开关后重新请求）"),
             )
             managerScope.launch {
                 sendSessionData(
@@ -6008,8 +6139,8 @@ object InteropSessionManager {
                     SessionDataMessage(
                         kind = "location.unavailable",
                         sessionKey = session.commandId,
-                        text = "对方手机定位监听启动失败，实时位置" +
-                            "无法更新，请对方检查定位权限与开关",
+                        text = L10n.t("对方手机定位监听启动失败，实时位置") +
+                            L10n.t("无法更新，请对方检查定位权限与开关"),
                     ),
                 )
             }
@@ -6025,14 +6156,14 @@ object InteropSessionManager {
             } else if (providers.isNotEmpty()) {
                 diag(
                     session, DiagStage.COLLECTING, DiagCode.NO_FIX,
-                    "本机正在定位，拿到位置后自动回传",
+                    L10n.t("本机正在定位，拿到位置后自动回传"),
                 )
                 sendSessionData(
                     session,
                     SessionDataMessage(
                         kind = "location.unavailable",
                         sessionKey = session.commandId,
-                        text = "对方手机正在定位，拿到位置后自动显示",
+                        text = L10n.t("对方手机正在定位，拿到位置后自动显示"),
                     ),
                 )
             }
@@ -6053,25 +6184,25 @@ object InteropSessionManager {
                     staleNotifiedForMs = latest.capturedAtMs
                     diag(
                         session, DiagStage.COLLECTING, DiagCode.NO_FIX,
-                        "本机位置已 ${latest.ageSeconds()} 秒没更新" +
-                            "（后台限流或定位信号弱），对方看到的" +
-                            "是最后位置",
+                        L10n.tp(L10n.t("本机位置已 "), (latest.ageSeconds()), L10n.t(" 秒没更新")) +
+                            L10n.t("（后台限流或定位信号弱），对方看到的") +
+                            L10n.t("是最后位置"),
                     )
                     sendSessionData(
                         session,
                         SessionDataMessage(
                             kind = "location.unavailable",
                             sessionKey = session.commandId,
-                            text = "对方位置已超过 2 分钟没更新" +
-                                "（对方可能在后台或定位信号弱），" +
-                                "地图显示的是最后位置",
+                            text = L10n.t("对方位置已超过 2 分钟没更新") +
+                                L10n.t("（对方可能在后台或定位信号弱），") +
+                                L10n.t("地图显示的是最后位置"),
                         ),
                         quiet = true,
                     )
                 }
             }
         }
-        audit(session.peerDeviceId, session.scope, AuditAction.STARTED, "开始位置共享")
+        audit(session.peerDeviceId, session.scope, AuditAction.STARTED, L10n.t("开始位置共享"))
     }
 
     private suspend fun sendLocation(session: Session, data: PeerLocationData) {
@@ -6089,9 +6220,9 @@ object InteropSessionManager {
             if (sent) DiagStage.SENT else DiagStage.FAILED,
             if (sent) "" else DiagCode.SEND_FAILED,
             if (sent) {
-                "位置已发出（${data.ageSeconds()} 秒前的位置）"
+                L10n.tp(L10n.t("位置已发出（"), (data.ageSeconds()), L10n.t(" 秒前的位置）"))
             } else {
-                "位置没发出去，正在重连，下一轮自动重发"
+                L10n.t("位置没发出去，正在重连，下一轮自动重发")
             },
         )
     }
@@ -6162,7 +6293,7 @@ object InteropSessionManager {
             // 拉 TURN 期间会话已被停止：不再建 Peer（建了也
             // 无人关闭，native 对象泄漏+迟到帧推已停会话）。
             if (session.stopped.get()) {
-                throw IllegalStateException("会话已结束")
+                throw IllegalStateException(L10n.t("会话已结束"))
             }
             val peer = factory.createPeer(
             iceServers = iceServers,
@@ -6187,7 +6318,7 @@ object InteropSessionManager {
                         }.onFailure { error ->
                             diag(
                                 session, DiagStage.FAILED, DiagCode.SEND_FAILED,
-                                "连接信息没发出去：${error.message ?: "信令出错"}",
+                                L10n.tp(L10n.t("连接信息没发出去："), (error.message ?: L10n.t("信令出错"))),
                             )
                         }
                     }
@@ -6233,7 +6364,7 @@ object InteropSessionManager {
                         if (!session.outgoing) {
                             diag(
                                 session, DiagStage.DISPLAYED,
-                                detail = "通话已接通",
+                                detail = L10n.t("通话已接通"),
                             )
                         }
                     }
@@ -6246,15 +6377,15 @@ object InteropSessionManager {
                             viewerState = state,
                             detail = when {
                                 state == "connected" &&
-                                    session.scope.isCall -> "通话中"
+                                    session.scope.isCall -> L10n.t("通话中")
                                 state == "connected" ->
-                                    "正在观看（对方同步可见，可随时停止）"
+                                    L10n.t("正在观看（对方同步可见，可随时停止）")
                                 state == "failed" ||
                                     state == "disconnected" ->
-                                    "连接中断（$state），正在自动重连…"
+                                    L10n.tp(L10n.t("连接中断（"), (state), L10n.t("），正在自动重连…"))
                                 state == "closed" ->
-                                    "连接已断开（$state），可停止后重新请求"
-                                else -> "正在建立连接（$state）…"
+                                    L10n.tp(L10n.t("连接已断开（"), (state), L10n.t("），可停止后重新请求"))
+                                else -> L10n.tp(L10n.t("正在建立连接（"), (state), "）…")
                             },
                         )
                     }
@@ -6283,24 +6414,24 @@ object InteropSessionManager {
                 override fun onDataChannelMessage(data: ByteArray) = Unit
 
                 override fun onError(error: Throwable) {
-                    val reason = error.message ?: "连接出错"
+                    val reason = error.message ?: L10n.t("连接出错")
                     diag(session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
                     if (session.outgoing) {
                         updateOutgoing(session.key) {
                             it.copy(
                                 viewerState = "failed",
-                                detail = "连接出错：$reason（可停止后重新请求）",
+                                detail = L10n.tp(L10n.t("连接出错："), (reason), L10n.t("（可停止后重新请求）")),
                             )
                         }
                     } else {
-                        notice("${scopeTitle(session.scope)}共享出错：$reason（已通知对方）")
+                        notice(L10n.tp((scopeTitle(session.scope)), L10n.t("共享出错："), (reason), L10n.t("（已通知对方）")))
                         // 采集端出错必须回传发起方，旧实现只本地弹窗，
                         // 发起方一直停在「正在建立连接」。
                         managerScope.launch {
                             runCatching {
                                 sendSessionError(
                                     session,
-                                    "对方${scopeTitle(session.scope)}出错：$reason",
+                                    L10n.tp(L10n.t("对方"), (scopeTitle(session.scope)), L10n.t("出错："), (reason)),
                                 )
                             }
                         }
@@ -6351,21 +6482,21 @@ object InteropSessionManager {
             updateOutgoing(session.key) {
                 it.copy(
                     detail = if (session.scope.isCall) {
-                        "对方已接听，正在建立通话连接…"
+                        L10n.t("对方已接听，正在建立通话连接…")
                     } else {
-                        "对方已同意，正在建立连接（等待对方系统授权）…"
+                        L10n.t("对方已同意，正在建立连接（等待对方系统授权）…")
                     },
                 )
             }
         }.onFailure { error ->
-            val reason = "连接建立失败：${error.message ?: "视频组件初始化失败"}" +
-                "（请重启应用后重新请求）"
+            val reason = L10n.tp(L10n.t("连接建立失败："), (error.message ?: L10n.t("视频组件初始化失败"))) +
+                L10n.t("（请重启应用后重新请求）")
             setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.WEBRTC_FAILED, reason)
             if (session.scope.isCall) {
                 // 拨打方本地启动失败必须通知接听方挂断，
                 // 否则对方一直停在通话界面等声音。
-                runCatching { sendSessionError(session, "对方$reason") }
-                runCatching { sendStop(session, "拨打方启动失败，通话已结束") }
+                runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+                runCatching { sendStop(session, L10n.t("拨打方启动失败，通话已结束")) }
                 stopCallForegroundService(session)
             }
             failOutgoing(session, reason)
@@ -6390,9 +6521,9 @@ object InteropSessionManager {
         ) {
             throw IllegalStateException(
                 if (video) {
-                    "未授予麦克风/摄像头权限，未开始通话"
+                    L10n.t("未授予麦克风/摄像头权限，未开始通话")
                 } else {
-                    "未授予麦克风权限，未开始通话"
+                    L10n.t("未授予麦克风权限，未开始通话")
                 },
             )
         }
@@ -6400,17 +6531,17 @@ object InteropSessionManager {
             CameraShareService.start(
                 context(), session.peerDeviceId,
                 CameraFacing.FRONT, includeMicrophone = true,
-                notificationTitle = "视频通话中 · 点击挂断",
+                notificationTitle = L10n.t("视频通话中 · 点击挂断"),
             )
         } else {
             MicShareService.start(
                 context(), session.peerDeviceId,
-                notificationTitle = "语音通话中 · 点击挂断",
+                notificationTitle = L10n.t("语音通话中 · 点击挂断"),
             )
         }
         if (!serviceStarted) {
             throw IllegalStateException(
-                "通话服务启动被系统拒绝（请保持应用在前台后重试）",
+                L10n.t("通话服务启动被系统拒绝（请保持应用在前台后重试）"),
             )
         }
         // 服务运行中死亡（被系统杀/权限收回/通知停止）挂断
@@ -6422,17 +6553,17 @@ object InteropSessionManager {
                 ) {
                     managerScope.launch {
                         notice(
-                            "通话已结束：${reason ?: "通话服务被系统停止"}" +
-                                "（已通知对方）",
+                            L10n.tp(L10n.t("通话已结束："), (reason ?: L10n.t("通话服务被系统停止"))) +
+                                L10n.t("（已通知对方）"),
                         )
-                        runCatching { sendStop(session, "对方通话服务已停止") }
+                        runCatching { sendStop(session, L10n.t("对方通话服务已停止")) }
                         if (session.outgoing) {
                             closeOutgoing(
                                 session, OutgoingPhase.STOPPED,
-                                "通话服务被系统停止，已挂断",
+                                L10n.t("通话服务被系统停止，已挂断"),
                             )
                         } else {
-                            stopSharing(session, reason ?: "通话服务停止")
+                            stopSharing(session, reason ?: L10n.t("通话服务停止"))
                         }
                     }
                 }
@@ -6452,13 +6583,13 @@ object InteropSessionManager {
         } ?: false
         if (sessions[session.key] !== session || session.stopped.get()) {
             stopCallForegroundService(session)
-            throw IllegalStateException("通话已结束")
+            throw IllegalStateException(L10n.t("通话已结束"))
         }
         if (!foregroundReady) {
             stopCallForegroundService(session)
             throw IllegalStateException(
-                "通话启动被系统拒绝（请保持应用在前台、" +
-                    "确认权限已允许后重新拨打）",
+                L10n.t("通话启动被系统拒绝（请保持应用在前台、") +
+                    L10n.t("确认权限已允许后重新拨打）"),
             )
         }
         // 本地预览渲染器先就绪时接上（视频通话小窗）。
@@ -6501,7 +6632,7 @@ object InteropSessionManager {
             startCallCapture(session, peer)
             diag(
                 session, DiagStage.COLLECTING,
-                detail = "已接听，正在与对方建立通话连接",
+                detail = L10n.t("已接听，正在与对方建立通话连接"),
             )
             session.viewerHeartbeatJob?.cancel()
             session.viewerHeartbeatJob = managerScope.launch {
@@ -6524,12 +6655,12 @@ object InteropSessionManager {
             flushPendingOffer(session)
         }.onFailure { error ->
             if (session.stopped.get()) return@onFailure
-            val reason = "通话启动失败：${error.message ?: "未知错误"}"
+            val reason = L10n.tp(L10n.t("通话启动失败："), (error.message ?: L10n.t("未知错误")))
             diag(session, DiagStage.FAILED, DiagCode.COLLECT_FAILED, reason)
-            notice("$reason（已通知对方）")
-            runCatching { sendSessionError(session, "对方$reason") }
-            runCatching { sendStop(session, "对方通话启动失败，已挂断") }
-            stopSharing(session, "通话启动失败")
+            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
+            runCatching { sendSessionError(session, L10n.tp(L10n.t("对方"), (reason))) }
+            runCatching { sendStop(session, L10n.t("对方通话启动失败，已挂断")) }
+            stopSharing(session, L10n.t("通话启动失败"))
         }
     }
 
@@ -6624,7 +6755,7 @@ object InteropSessionManager {
             if (!quiet) {
                 diag(
                     session, DiagStage.FAILED, DiagCode.SEND_FAILED,
-                    "会话密钥还没建立，数据未发出",
+                    L10n.t("会话密钥还没建立，数据未发出"),
                 )
             }
             return false
@@ -6641,7 +6772,7 @@ object InteropSessionManager {
         if (!sent && !quiet) {
             diag(
                 session, DiagStage.FAILED, DiagCode.SIGNALING_TIMEOUT,
-                "信令连接未建立，数据未发出，正在重连",
+                L10n.t("信令连接未建立，数据未发出，正在重连"),
             )
             scheduleReconnect(session.peerDeviceId)
         }
@@ -6700,7 +6831,7 @@ object InteropSessionManager {
             session,
             if (sent) DiagStage.SENT else DiagStage.FAILED,
             if (sent) "" else DiagCode.SEND_FAILED,
-            if (sent) "截屏已发出，等待对方确认收到" else "截屏没发出去，等待对方就绪通知后重发",
+            if (sent) L10n.t("截屏已发出，等待对方确认收到") else L10n.t("截屏没发出去，等待对方就绪通知后重发"),
         )
     }
 
@@ -6750,7 +6881,7 @@ object InteropSessionManager {
                 }
                 diag(
                     waiting, DiagStage.RECEIVED, DiagCode.DATA_BEFORE_GRANT,
-                    "数据已先到，等待授权到达后解密显示",
+                    L10n.t("数据已先到，等待授权到达后解密显示"),
                 )
             }
             return
@@ -6758,7 +6889,7 @@ object InteropSessionManager {
         // 可能多个 scope，逐个试解密，GCM 认证决定归属；
         // 单个候选失败不能放弃其余候选（旧实现 return 退出全循环）。
         var lastFailureCode = DiagCode.DECRYPT_FAILED
-        var lastFailureDetail = "收到数据但解密失败（密钥不一致或数据损坏）"
+        var lastFailureDetail = L10n.t("收到数据但解密失败（密钥不一致或数据损坏）")
         for (session in candidates) {
             val plain = runCatching {
                 InteropSessionCrypto.decryptFromBase64(session.sessionKey!!, cipherBase64)
@@ -6768,7 +6899,7 @@ object InteropSessionManager {
             }.getOrNull()
             if (message == null) {
                 lastFailureCode = DiagCode.PARSE_FAILED
-                lastFailureDetail = "数据已解密但内容解析失败"
+                lastFailureDetail = L10n.t("数据已解密但内容解析失败")
                 continue
             }
             // 线缆会话标识 = commandId（两端一致）。兼容旧版对端：
@@ -6782,13 +6913,13 @@ object InteropSessionManager {
             )
             if (message.sessionKey !in acceptedIds) {
                 lastFailureCode = DiagCode.SESSION_ID_MISMATCH
-                lastFailureDetail = "数据会话标识对不上，已丢弃（请两台手机都更新到同一版本）"
+                lastFailureDetail = L10n.t("数据会话标识对不上，已丢弃（请两台手机都更新到同一版本）")
                 continue
             }
             if (session.outgoing && message.kind !in setOf("ack", "ready")) {
                 setOutgoingDiag(
                     session.key, DiagStage.DECRYPTED,
-                    detail = "已收到并解密对方数据（${message.kind}）",
+                    detail = L10n.tp(L10n.t("已收到并解密对方数据（"), (message.kind), "）"),
                 )
             }
             handleSessionMessage(session, message)
@@ -6883,10 +7014,10 @@ object InteropSessionManager {
                         session.ackedKinds.add(message.text)
                         setOutgoingDiag(
                             session.key, DiagStage.DISPLAYED,
-                            detail = "对方已收到（${message.text}）",
+                            detail = L10n.tp(L10n.t("对方已收到（"), (message.text), "）"),
                         )
                         updateOutgoing(session.key) {
-                            it.copy(detail = "对方已收到")
+                            it.copy(detail = L10n.t("对方已收到"))
                         }
                     }
                     return
@@ -6904,13 +7035,13 @@ object InteropSessionManager {
                 }
                 diag(
                     session, DiagStage.DISPLAYED,
-                    detail = "对方已收到并显示（${message.text}）",
+                    detail = L10n.tp(L10n.t("对方已收到并显示（"), (message.text), "）"),
                 )
                 if (message.text == "screenshot") {
                     session.ackTimeoutJob?.cancel()
                     session.pendingScreenshot = null
                     session.pendingScreenshotCipher = null
-                    stopSharing(session, "截屏完成")
+                    stopSharing(session, L10n.t("截屏完成"))
                 }
             }
             "session.waiting-foreground" -> {
@@ -6954,7 +7085,7 @@ object InteropSessionManager {
                     // 通话对方启动失败：本机同步挂断，
                     // 不停在通话界面等声音。
                     if (session.scope.isCall) {
-                        stopSharing(session, "对方通话启动失败")
+                        stopSharing(session, L10n.t("对方通话启动失败"))
                     }
                 }
             }
@@ -6967,7 +7098,7 @@ object InteropSessionManager {
                 if (entries == null) {
                     setOutgoingDiag(
                         session.key, DiagStage.FAILED,
-                        DiagCode.PARSE_FAILED, "相册索引解析失败",
+                        DiagCode.PARSE_FAILED, L10n.t("相册索引解析失败"),
                     )
                     return
                 }
@@ -6984,14 +7115,14 @@ object InteropSessionManager {
                                 .billing.PaidFeatureConfig
                                 .FREE_ALBUM_PHOTO_LIMIT
                         ) {
-                            "对方已同意 · 仅显示授权范围内的照片"
+                            L10n.t("对方已同意 · 仅显示授权范围内的照片")
                         } else {
-                            "对方已同意 · 解锁完整功能后可显示全部照片"
+                            L10n.t("对方已同意 · 解锁完整功能后可显示全部照片")
                         },
                         albumPhotos = entries.map { entry ->
                             AlbumPhotoData(
                                 id = entry.id,
-                                label = entry.name.ifBlank { "照片" },
+                                label = entry.name.ifBlank { L10n.t("照片") },
                                 takenAtText = entry.takenAt.takeIf { t -> t > 0 }?.let { t ->
                                     java.text.SimpleDateFormat(
                                         "yyyy-MM-dd HH:mm",
@@ -7010,13 +7141,13 @@ object InteropSessionManager {
                 }
                 setOutgoingDiag(
                     session.key, DiagStage.DISPLAYED,
-                    detail = "相册索引 ${entries.size} 项已显示，缩略图陆续到达",
+                    detail = L10n.tp(L10n.t("相册索引 "), (entries.size), L10n.t(" 项已显示，缩略图陆续到达")),
                 )
                 audit(
                     session.peerDeviceId, session.scope,
                     AuditAction.VIEWED,
-                    "查看了对方相册索引（${entries.size} 项）",
-                    contentRef = "相册索引 ${entries.size} 项",
+                    L10n.tp(L10n.t("查看了对方相册索引（"), (entries.size), L10n.t(" 项）")),
+                    contentRef = L10n.tp(L10n.t("相册索引 "), (entries.size), L10n.t(" 项")),
                     actor = AuditTrail.ACTOR_SELF,
                     reportToPeer = true,
                 )
@@ -7048,7 +7179,7 @@ object InteropSessionManager {
                 val count = photos.count { it.thumbJpeg != null }
                 setOutgoingDiag(
                     session.key, DiagStage.DISPLAYED,
-                    detail = "缩略图已到达 $count/${photos.size} 张，点开照片看原图",
+                    detail = L10n.tp(L10n.t("缩略图已到达 "), (count), "/", (photos.size), L10n.t(" 张，点开照片看原图")),
                 )
                 sendAck(session, "album.thumbs-done")
                 // 对方说发完了但本地仍缺（分片丢失等）：立刻补发请求，
@@ -7081,7 +7212,7 @@ object InteropSessionManager {
                     diag(
                         session, DiagStage.RECEIVED,
                         DiagCode.CHUNK_INCOMPLETE,
-                        "正在接收${message.kind}分片 $received/${message.chunkTotal}",
+                        L10n.tp(L10n.t("正在接收"), (message.kind), L10n.t("分片 "), (received), "/", (message.chunkTotal)),
                     )
                     return
                 }
@@ -7092,20 +7223,20 @@ object InteropSessionManager {
                                 phase = OutgoingPhase.ACTIVE,
                                 // 阶段45-A：截屏完整显示，
                                 // 敏感内容打码照常。
-                                detail = "截屏已回传（完整显示，敏感内容已打码）",
+                                detail = L10n.t("截屏已回传（完整显示，敏感内容已打码）"),
                                 screenshotJpeg = assembled,
                                 screenshotFullPaid = true,
                             )
                         }
                         setOutgoingDiag(
                             session.key, DiagStage.DISPLAYED,
-                            detail = "截屏已显示（${assembled.size / 1024} KB）",
+                            detail = L10n.tp(L10n.t("截屏已显示（"), (assembled.size / 1024), " KB）"),
                         )
                         audit(
                             session.peerDeviceId, session.scope,
                             AuditAction.CAPTURED,
-                            "查看了对方截屏（${assembled.size / 1024} KB）",
-                            contentRef = "截屏 " + formatActionTime(
+                            L10n.tp(L10n.t("查看了对方截屏（"), (assembled.size / 1024), " KB）"),
+                            contentRef = L10n.t("截屏 ") + formatActionTime(
                                 System.currentTimeMillis(),
                             ),
                             actor = AuditTrail.ACTOR_SELF,
@@ -7142,8 +7273,8 @@ object InteropSessionManager {
                         if (count % 10 == 0 || count >= album.size) {
                             setOutgoingDiag(
                                 session.key, DiagStage.DISPLAYED,
-                                detail = "相册已显示，缩略图已到达 " +
-                                    "$count/${album.size} 张",
+                                detail = L10n.t("相册已显示，缩略图已到达 ") +
+                                    L10n.tp((count), "/", (album.size), L10n.t(" 张")),
                             )
                         }
                     }
@@ -7164,7 +7295,7 @@ object InteropSessionManager {
                         }
                         setOutgoingDiag(
                             session.key, DiagStage.DISPLAYED,
-                            detail = "相册原图已显示",
+                            detail = L10n.t("相册原图已显示"),
                         )
                         // 查看原图逐张留痕（文件名+拍摄时间），
                         // 上报对方：主人能查哪张被看过。
@@ -7174,13 +7305,13 @@ object InteropSessionManager {
                         audit(
                             session.peerDeviceId, session.scope,
                             AuditAction.VIEWED,
-                            "查看了对方相册照片" +
+                            L10n.t("查看了对方相册照片") +
                                 (viewedPhoto?.label
                                     ?.let { "「$it」" } ?: ""),
                             contentRef = sanitizeContentIdentifier(
-                                viewedPhoto?.label ?: "相册照片",
+                                viewedPhoto?.label ?: L10n.t("相册照片"),
                             ) + (viewedPhoto?.takenAtText
-                                ?.let { "（拍摄 $it）" } ?: ""),
+                                ?.let { L10n.tp(L10n.t("（拍摄 "), (it), "）") } ?: ""),
                             actor = AuditTrail.ACTOR_SELF,
                             reportToPeer = true,
                         )
@@ -7202,7 +7333,7 @@ object InteropSessionManager {
             }
             "album.request-photo" -> {
                 if (!session.outgoing) {
-                    diag(session, DiagStage.COLLECTING, detail = "对方点开了照片，本机正在回传原图")
+                    diag(session, DiagStage.COLLECTING, detail = L10n.t("对方点开了照片，本机正在回传原图"))
                     managerScope.launch {
                         runCatching { sendAlbumPhoto(session, message.text) }
                     }
@@ -7226,7 +7357,7 @@ object InteropSessionManager {
             "album.photo-error" -> {
                 if (session.outgoing) {
                     val photoId = message.text.substringBefore("|")
-                    val reason = message.text.substringAfter("|", "照片读取失败")
+                    val reason = message.text.substringAfter("|", L10n.t("照片读取失败"))
                     albumPhotoChunkProgressMs.remove(
                         session.commandId + "|" + photoId,
                     )
@@ -7249,7 +7380,7 @@ object InteropSessionManager {
                     setOutgoingDiag(
                         session.key, DiagStage.FAILED,
                         DiagCode.COLLECT_FAILED,
-                        "原图加载失败：$reason（可点重试）",
+                        L10n.tp(L10n.t("原图加载失败："), (reason), L10n.t("（可点重试）")),
                     )
                 }
             }
@@ -7260,7 +7391,7 @@ object InteropSessionManager {
                 if (snapshot == null) {
                     setOutgoingDiag(
                         session.key, DiagStage.FAILED,
-                        DiagCode.PARSE_FAILED, "应用情况解析失败",
+                        DiagCode.PARSE_FAILED, L10n.t("应用情况解析失败"),
                     )
                     return
                 }
@@ -7268,18 +7399,18 @@ object InteropSessionManager {
                     it.copy(
                         appsSnapshot = snapshot,
                         appsPermissionGranted = true,
-                        detail = "对方应用情况已回传",
+                        detail = L10n.t("对方应用情况已回传"),
                     )
                 }
                 setOutgoingDiag(
                     session.key, DiagStage.DISPLAYED,
-                    detail = "应用情况已显示（${snapshot.recentApps.size} 个应用）",
+                    detail = L10n.tp(L10n.t("应用情况已显示（"), (snapshot.recentApps.size), L10n.t(" 个应用）")),
                 )
                 audit(
                     session.peerDeviceId, session.scope,
                     AuditAction.VIEWED,
-                    "查看了对方应用情况（最近 ${snapshot.recentApps.size} 个）",
-                    contentRef = "应用情况快照",
+                    L10n.tp(L10n.t("查看了对方应用情况（最近 "), (snapshot.recentApps.size), L10n.t(" 个）")),
+                    contentRef = L10n.t("应用情况快照"),
                     actor = AuditTrail.ACTOR_SELF,
                     // 周期回传只上报首帧，防痕迹刷屏；本机审计逐帧。
                     reportToPeer = "apps.snapshot" !in session.ackedKinds,
@@ -7290,8 +7421,8 @@ object InteropSessionManager {
                 if (!session.outgoing) {
                     session.appsGuideShown = true
                     notice(
-                        "对方请你开启系统「使用情况访问」：" +
-                            "在打开的设置页找到 My Love 并允许，开启后自动回传",
+                        L10n.t("对方请你开启系统「使用情况访问」：") +
+                            L10n.t("在打开的设置页找到 My Love 并允许，开启后自动回传"),
                     )
                     enqueueSystemAction(session, SystemAction.USAGE_ACCESS_SETTINGS)
                 }
@@ -7319,20 +7450,20 @@ object InteropSessionManager {
                         it.copy(
                             peerLocation = data,
                             locationText = data.summaryText(),
-                            detail = "对方位置已回传，地图标记已更新",
+                            detail = L10n.t("对方位置已回传，地图标记已更新"),
                         )
                     }
                     setOutgoingDiag(
                         session.key, DiagStage.DISPLAYED,
-                        detail = "位置已显示在地图（${data.ageSeconds()} 秒前，${data.provider ?: "定位"}）",
+                        detail = L10n.tp(L10n.t("位置已显示在地图（"), (data.ageSeconds()), L10n.t(" 秒前，"), (data.provider ?: L10n.t("定位")), "）"),
                     )
                 } else {
                     updateOutgoing(session.key) {
-                        it.copy(locationText = message.text, detail = "对方位置已回传")
+                        it.copy(locationText = message.text, detail = L10n.t("对方位置已回传"))
                     }
                     setOutgoingDiag(
                         session.key, DiagStage.DISPLAYED,
-                        detail = "位置文本已显示（对方为旧版本，无地图标记）",
+                        detail = L10n.t("位置文本已显示（对方为旧版本，无地图标记）"),
                     )
                 }
                 if ("location" !in session.ackedKinds) {
@@ -7341,8 +7472,8 @@ object InteropSessionManager {
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VIEWED,
-                        "开始查看对方位置（会话内持续更新）",
-                        contentRef = "位置共享",
+                        L10n.t("开始查看对方位置（会话内持续更新）"),
+                        contentRef = L10n.t("位置共享"),
                         actor = AuditTrail.ACTOR_SELF,
                         reportToPeer = true,
                     )
@@ -7365,25 +7496,25 @@ object InteropSessionManager {
                 if (snapshot == null) {
                     setOutgoingDiag(
                         session.key, DiagStage.FAILED,
-                        DiagCode.PARSE_FAILED, "设备状态解析失败",
+                        DiagCode.PARSE_FAILED, L10n.t("设备状态解析失败"),
                     )
                     return
                 }
                 updateOutgoing(session.key) {
                     it.copy(
                         deviceStatus = snapshot,
-                        detail = "对方设备状态已回传",
+                        detail = L10n.t("对方设备状态已回传"),
                     )
                 }
                 setOutgoingDiag(
                     session.key, DiagStage.DISPLAYED,
-                    detail = "设备状态已显示（电量 ${snapshot.batteryPercent}%）",
+                    detail = L10n.tp(L10n.t("设备状态已显示（电量 "), (snapshot.batteryPercent), "%）"),
                 )
                 audit(
                     session.peerDeviceId, session.scope,
                     AuditAction.VIEWED,
-                    "查看了对方设备状态（电量 ${snapshot.batteryPercent}%）",
-                    contentRef = "设备状态快照",
+                    L10n.tp(L10n.t("查看了对方设备状态（电量 "), (snapshot.batteryPercent), "%）"),
+                    contentRef = L10n.t("设备状态快照"),
                     actor = AuditTrail.ACTOR_SELF,
                     reportToPeer = "device.status" !in session.ackedKinds,
                 )
@@ -7396,8 +7527,8 @@ object InteropSessionManager {
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VIEWED,
-                        "对方刷新查看了你的设备状态",
-                        contentRef = "设备状态快照",
+                        L10n.t("对方刷新查看了你的设备状态"),
+                        contentRef = L10n.t("设备状态快照"),
                         actor = AuditTrail.ACTOR_PEER,
                     )
                     managerScope.launch {
@@ -7414,8 +7545,8 @@ object InteropSessionManager {
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VIEWED,
-                        "对方刷新查看了你的剪贴板",
-                        contentRef = "剪贴板",
+                        L10n.t("对方刷新查看了你的剪贴板"),
+                        contentRef = L10n.t("剪贴板"),
                         actor = AuditTrail.ACTOR_PEER,
                     )
                     managerScope.launch {
@@ -7446,12 +7577,12 @@ object InteropSessionManager {
                     session.peerDeviceId, session.scope, AuditAction.VIEWED,
                     when (state) {
                         ClipboardPayload.STATE_TEXT ->
-                            "收到剪贴板${if (sensitive) "（含敏感内容，已打码显示）" else ""}"
+                            L10n.tp(L10n.t("收到剪贴板"), (if (sensitive) L10n.t("（含敏感内容，已打码显示）") else ""))
                         ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
-                            "对方剪贴板含敏感内容，未自动发送"
-                        else -> "对方${clipboardStateText(state)}"
+                            L10n.t("对方剪贴板含敏感内容，未自动发送")
+                        else -> L10n.tp(L10n.t("对方"), (clipboardStateText(state)))
                     },
-                    contentRef = "剪贴板",
+                    contentRef = L10n.t("剪贴板"),
                     actor = if (session.outgoing) {
                         AuditTrail.ACTOR_SELF
                     } else {
@@ -7466,10 +7597,10 @@ object InteropSessionManager {
                         it.copy(
                             clipboard = payload,
                             detail = when (state) {
-                                ClipboardPayload.STATE_TEXT -> "对方剪贴板已同步"
+                                ClipboardPayload.STATE_TEXT -> L10n.t("对方剪贴板已同步")
                                 ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
-                                    "对方${clipboardStateText(state)}"
-                                else -> "对方${clipboardStateText(state)}"
+                                    L10n.tp(L10n.t("对方"), (clipboardStateText(state)))
+                                else -> L10n.tp(L10n.t("对方"), (clipboardStateText(state)))
                             },
                         )
                     }
@@ -7477,19 +7608,19 @@ object InteropSessionManager {
                         session.key, DiagStage.DISPLAYED,
                         detail = when (state) {
                             ClipboardPayload.STATE_TEXT ->
-                                "剪贴板已显示${if (sensitive) "（敏感内容打码）" else ""}"
-                            else -> "对方${clipboardStateText(state)}"
+                                L10n.tp(L10n.t("剪贴板已显示"), (if (sensitive) L10n.t("（敏感内容打码）") else ""))
+                            else -> L10n.tp(L10n.t("对方"), (clipboardStateText(state)))
                         },
                     )
                 } else {
                     addInbox(
-                        session, title = "${session.peerName}的剪贴板",
+                        session, title = L10n.tp((session.peerName), L10n.t("的剪贴板")),
                         body = payload.text, sensitive = sensitive,
                         clipboardState = state,
                     )
                     notice(
                         if (state == ClipboardPayload.STATE_TEXT) {
-                            "收到${session.peerName}的剪贴板，在互通面板查看"
+                            L10n.tp(L10n.t("收到"), (session.peerName), L10n.t("的剪贴板，在互通面板查看"))
                         } else {
                             "${session.peerName}${clipboardStateText(state)}"
                         },
@@ -7505,14 +7636,14 @@ object InteropSessionManager {
                     json.decodeFromString<FileMeta>(message.text)
                 }.getOrNull() ?: return
                 if (meta.sizeBytes > ExtrasLimits.FILE_MAX_BYTES) {
-                    notice("对方发的文件超过 10MB 上限，已拒绝接收")
-                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "文件超限拒绝接收")
+                    notice(L10n.t("对方发的文件超过 10MB 上限，已拒绝接收"))
+                    audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("文件超限拒绝接收"))
                     return
                 }
                 pendingFileMeta[session.key] = meta
                 diag(
                     session, DiagStage.RECEIVED,
-                    detail = "正在接收文件 ${meta.fileName}" +
+                    detail = L10n.tp(L10n.t("正在接收文件 "), (meta.fileName)) +
                         "（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
                 )
             }
@@ -7523,7 +7654,7 @@ object InteropSessionManager {
                 if (meta.sizeBytes > ExtrasLimits.VOICE_MAX_BYTES ||
                     meta.durationSeconds > ExtrasLimits.VOICE_MAX_SECONDS
                 ) {
-                    notice("对方语音超过上限，已拒绝接收")
+                    notice(L10n.t("对方语音超过上限，已拒绝接收"))
                     return
                 }
                 pendingVoiceMeta[session.key] = meta
@@ -7547,28 +7678,28 @@ object InteropSessionManager {
                         ?.takeIf { it > 0L }
                         ?: System.currentTimeMillis()
                     val savedAtText = formatActionTime(savedAtMs)
-                    val text = "对方保存了你的${scopeTitle(session.scope)}" +
-                        "内容「$identifier」到其保险库" +
-                        "（功能：${scopeTitle(session.scope)}；" +
-                        "保存时间：$savedAtText）"
+                    val text = L10n.tp(L10n.t("对方保存了你的"), (scopeTitle(session.scope))) +
+                        L10n.tp(L10n.t("内容「"), (identifier), L10n.t("」到其保险库")) +
+                        L10n.tp(L10n.t("（功能："), (scopeTitle(session.scope)), "；") +
+                        L10n.tp(L10n.t("保存时间："), (savedAtText), "）")
                     notice(text)
                     diag(session, DiagStage.DISPLAYED, detail = text)
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VAULT_SAVED, text,
-                        result = "已保存",
+                        result = L10n.t("已保存"),
                         contentRef = identifier,
                         actor = AuditTrail.ACTOR_PEER,
                     )
                     recordPeerAction(
-                        "${session.peerName}保存了「$identifier」" +
+                        L10n.tp((session.peerName), L10n.t("保存了「"), (identifier), "」") +
                             "（${scopeTitle(session.scope)}，" +
                             "$savedAtText）",
                     )
                     runCatching {
                         CategoryNotifiers.notifyPeerSavedContent(
                             context(),
-                            text + "。详情见设置→个人授权信息",
+                            text + L10n.t("。详情见设置→个人授权信息"),
                         )
                     }
                 }
@@ -7583,10 +7714,10 @@ object InteropSessionManager {
                         System.currentTimeMillis(),
                     )
                     val text = when (message.text) {
-                        "start" -> "对方正在录制并保存你的${scopeTitle(session.scope)}画面到其保险库（无声音）"
-                        "saved" -> "对方已把刚才的${scopeTitle(session.scope)}录制保存到其保险库" +
-                            "（功能：${scopeTitle(session.scope)}；保存时间：$nowText）"
-                        else -> "对方已停止录制你的${scopeTitle(session.scope)}画面"
+                        "start" -> L10n.tp(L10n.t("对方正在录制并保存你的"), (scopeTitle(session.scope)), L10n.t("画面到其保险库（无声音）"))
+                        "saved" -> L10n.tp(L10n.t("对方已把刚才的"), (scopeTitle(session.scope)), L10n.t("录制保存到其保险库")) +
+                            L10n.tp(L10n.t("（功能："), (scopeTitle(session.scope)), L10n.t("；保存时间："), (nowText), "）")
+                        else -> L10n.tp(L10n.t("对方已停止录制你的"), (scopeTitle(session.scope)), L10n.t("画面"))
                     }
                     notice(text)
                     diag(session, DiagStage.DISPLAYED, detail = text)
@@ -7598,7 +7729,7 @@ object InteropSessionManager {
                             else -> AuditAction.STOPPED
                         },
                         text,
-                        contentRef = "${scopeTitle(session.scope)}录制 $nowText",
+                        contentRef = L10n.tp((scopeTitle(session.scope)), L10n.t("录制 "), (nowText)),
                         actor = AuditTrail.ACTOR_PEER,
                     )
                     recordPeerAction(
@@ -7608,7 +7739,7 @@ object InteropSessionManager {
                         runCatching {
                             CategoryNotifiers.notifyPeerSavedContent(
                                 context(),
-                                text + "。详情见设置→个人授权信息",
+                                text + L10n.t("。详情见设置→个人授权信息"),
                             )
                         }
                     }
@@ -7645,7 +7776,7 @@ object InteropSessionManager {
                         audit(
                             session.peerDeviceId, session.scope,
                             AuditAction.STARTED,
-                            "对方切换清晰度为${tier.label}，已即时应用",
+                            L10n.tp(L10n.t("对方切换清晰度为"), (tier.label), L10n.t("，已即时应用")),
                         )
                     }
                 }
@@ -7657,21 +7788,21 @@ object InteropSessionManager {
                     if (description == null) {
                         diag(
                             session, DiagStage.FAILED, DiagCode.PARSE_FAILED,
-                            "对方连接请求损坏，已忽略（请让对方重新请求）",
+                            L10n.t("对方连接请求损坏，已忽略（请让对方重新请求）"),
                         )
                     } else if (session.started) {
                         runCatching {
                             ensureWebRtcPeer(session).handleOffer(description)
                         }.onFailure { error ->
-                            val reason = "建立画面连接失败：" +
-                                (error.message ?: "未知错误")
+                            val reason = L10n.t("建立画面连接失败：") +
+                                (error.message ?: L10n.t("未知错误"))
                             diag(
                                 session, DiagStage.FAILED,
                                 DiagCode.WEBRTC_FAILED, reason,
                             )
-                            notice("$reason（已通知对方）")
+                            notice(L10n.tp((reason), L10n.t("（已通知对方）")))
                             runCatching {
-                                sendSessionError(session, "对方$reason")
+                                sendSessionError(session, L10n.tp(L10n.t("对方"), (reason)))
                             }
                         }
                     } else {
@@ -7681,7 +7812,7 @@ object InteropSessionManager {
                         session.pendingOffer = description
                         diag(
                             session, DiagStage.COLLECTING,
-                            detail = "对方已发起连接，等待本机采集就绪后接通",
+                            detail = L10n.t("对方已发起连接，等待本机采集就绪后接通"),
                         )
                     }
                 }
@@ -7693,19 +7824,19 @@ object InteropSessionManager {
                     when {
                         description == null -> setOutgoingDiag(
                             session.key, DiagStage.FAILED, DiagCode.PARSE_FAILED,
-                            "对方连接回应损坏，请停止后重新请求",
+                            L10n.t("对方连接回应损坏，请停止后重新请求"),
                         )
                         peer == null -> setOutgoingDiag(
                             session.key, DiagStage.FAILED, DiagCode.WEBRTC_FAILED,
-                            "连接尚未建立就收到对方回应，请停止后重新请求",
+                            L10n.t("连接尚未建立就收到对方回应，请停止后重新请求"),
                         )
                         else -> runCatching { peer.handleAnswer(description) }
                             .onFailure { error ->
                                 setOutgoingDiag(
                                     session.key, DiagStage.FAILED,
                                     DiagCode.WEBRTC_FAILED,
-                                    "处理对方连接回应失败：" +
-                                        (error.message ?: "未知错误"),
+                                    L10n.t("处理对方连接回应失败：") +
+                                        (error.message ?: L10n.t("未知错误")),
                                 )
                             }
                     }
@@ -7722,8 +7853,8 @@ object InteropSessionManager {
                     }.onFailure { error ->
                         diag(
                             session, DiagStage.FAILED, DiagCode.WEBRTC_FAILED,
-                            "连接组件初始化失败：" +
-                                (error.message ?: "未知错误"),
+                            L10n.t("连接组件初始化失败：") +
+                                (error.message ?: L10n.t("未知错误")),
                         )
                     }
                 }
@@ -7815,7 +7946,7 @@ object InteropSessionManager {
     fun requestAlbumPhoto(peerDeviceId: String, photoId: String) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)]
             ?: run {
-                notice("相册会话已结束，请重新进入相册")
+                notice(L10n.t("相册会话已结束，请重新进入相册"))
                 return
             }
         val albumPhotos = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ)
@@ -7831,7 +7962,7 @@ object InteropSessionManager {
         }
         val position = albumPhotos.indexOfFirst { it.id == photoId }
         if (limit != null && position >= limit) {
-            notice("未付费只显示前${limit}张，完整功能开通后可看更多")
+            notice(L10n.tp(L10n.t("未付费只显示前"), (limit), L10n.t("张，完整功能开通后可看更多")))
             return
         }
         val jobKey = session.commandId + "|" + photoId
@@ -7849,7 +7980,7 @@ object InteropSessionManager {
         }
         setOutgoingDiag(
             session.key, DiagStage.COLLECTING,
-            detail = "已请求原图，等待对方采集回传",
+            detail = L10n.t("已请求原图，等待对方采集回传"),
         )
         albumPhotoRequestJobs[jobKey] = managerScope.launch {
             try {
@@ -7909,7 +8040,7 @@ object InteropSessionManager {
                             setOutgoingDiag(
                                 session.key, DiagStage.FAILED,
                                 DiagCode.SEND_FAILED,
-                                "原图请求没发出去，正在自动重试",
+                                L10n.t("原图请求没发出去，正在自动重试"),
                             )
                         }
                     }
@@ -7939,7 +8070,7 @@ object InteropSessionManager {
                         setOutgoingDiag(
                             session.key, DiagStage.FAILED,
                             DiagCode.SEND_FAILED,
-                            "原图加载超时，请点重试或检查双方网络",
+                            L10n.t("原图加载超时，请点重试或检查双方网络"),
                         )
                     }
                 }
@@ -7958,7 +8089,7 @@ object InteropSessionManager {
     fun requestMissingAlbumThumbs(peerDeviceId: String) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.ALBUM_READ)]
             ?: run {
-                notice("相册会话已结束，请重新进入相册")
+                notice(L10n.t("相册会话已结束，请重新进入相册"))
                 return
             }
         session.albumThumbRequestRounds = 0
@@ -8042,11 +8173,11 @@ object InteropSessionManager {
     fun saveScreenshotToVault(peerDeviceId: String) {
         val ui = outgoingFor(peerDeviceId, ConsentScope.SCREEN_CAPTURE) ?: return
         val jpeg = ui.screenshotJpeg ?: run {
-            notice("还没有截屏图片可保存")
+            notice(L10n.t("还没有截屏图片可保存"))
             return
         }
         if (!ui.saveAllowed) {
-            notice("对方暂未同意保存，只能查看")
+            notice(L10n.t("对方暂未同意保存，只能查看"))
             return
         }
         managerScope.launch {
@@ -8063,7 +8194,7 @@ object InteropSessionManager {
                         createdAt = System.currentTimeMillis(),
                         grantNonce = ui.grantNonce,
                         saveAllowed = true,
-                        title = "${ui.peerName}的截屏",
+                        title = L10n.tp((ui.peerName), L10n.t("的截屏")),
                     ),
                     plainBytes = jpeg,
                     fullImageCipher = ui.screenshotFullCipher,
@@ -8072,28 +8203,28 @@ object InteropSessionManager {
             }.fold(
                 onSuccess = {
                     val savedAtMs = System.currentTimeMillis()
-                    val identifier = "截屏 " +
+                    val identifier = L10n.t("截屏 ") +
                         formatActionTime(savedAtMs) +
                         (ui.screenshotId?.takeIf { it.isNotBlank() }
-                            ?.let { " · 编号尾号${it.takeLast(6)}" }
+                            ?.let { L10n.tp(L10n.t(" · 编号尾号"), (it.takeLast(6))) }
                             ?: "")
                     audit(
                         peerDeviceId, ConsentScope.SCREEN_CAPTURE,
                         AuditAction.VAULT_SAVED,
-                        "截屏已存入保险库「$identifier」" +
-                            "（功能：截屏；保存时间：" +
+                        L10n.tp(L10n.t("截屏已存入保险库「"), (identifier), "」") +
+                            L10n.t("（功能：截屏；保存时间：") +
                             "${formatActionTime(savedAtMs)}）",
-                        result = "已保存",
+                        result = L10n.t("已保存"),
                         contentRef = identifier,
                         actor = AuditTrail.ACTOR_SELF,
                     )
-                    notice("截屏已保存到保险库")
+                    notice(L10n.t("截屏已保存到保险库"))
                     notifyPeerContentSaved(
                         peerDeviceId, ConsentScope.SCREEN_CAPTURE,
                         identifier, savedAtMs,
                     )
                 },
-                onFailure = { error -> notice("保存失败：${error.message}") },
+                onFailure = { error -> notice(L10n.tp(L10n.t("保存失败："), (error.message))) },
             )
         }
     }
@@ -8108,11 +8239,11 @@ object InteropSessionManager {
         val ui = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ) ?: return
         val photo = ui.albumPhotos.firstOrNull { it.id == photoId } ?: return
         val jpeg = photo.fullJpeg ?: run {
-            notice("先点开照片加载原图，再保存")
+            notice(L10n.t("先点开照片加载原图，再保存"))
             return
         }
         if (!ui.saveAllowed) {
-            notice("对方暂未同意保存，只能查看")
+            notice(L10n.t("对方暂未同意保存，只能查看"))
             return
         }
         managerScope.launch {
@@ -8144,24 +8275,24 @@ object InteropSessionManager {
                     val identifier = sanitizeContentIdentifier(
                         photo.label,
                     ) + (photo.takenAtText
-                        ?.let { "（拍摄 $it）" } ?: "")
+                        ?.let { L10n.tp(L10n.t("（拍摄 "), (it), "）") } ?: "")
                     audit(
                         peerDeviceId, ConsentScope.ALBUM_READ,
                         AuditAction.VAULT_SAVED,
-                        "相册照片已存入保险库「$identifier」" +
-                            "（功能：相册；保存时间：" +
+                        L10n.tp(L10n.t("相册照片已存入保险库「"), (identifier), "」") +
+                            L10n.t("（功能：相册；保存时间：") +
                             "${formatActionTime(savedAtMs)}）",
-                        result = "已保存",
+                        result = L10n.t("已保存"),
                         contentRef = identifier,
                         actor = AuditTrail.ACTOR_SELF,
                     )
-                    notice("照片已保存到保险库")
+                    notice(L10n.t("照片已保存到保险库"))
                     notifyPeerContentSaved(
                         peerDeviceId, ConsentScope.ALBUM_READ,
                         identifier, savedAtMs,
                     )
                 },
-                onFailure = { error -> notice("保存失败：${error.message}") },
+                onFailure = { error -> notice(L10n.tp(L10n.t("保存失败："), (error.message))) },
             )
         }
     }
@@ -8187,15 +8318,15 @@ object InteropSessionManager {
             else -> null
         }
         if (session == null || !session.outgoing || type == null) {
-            notice("当前没有可录制的屏幕/摄像头会话")
+            notice(L10n.t("当前没有可录制的屏幕/摄像头会话"))
             return
         }
         if (session.vaultRecorder != null) {
-            notice("已经在录制了")
+            notice(L10n.t("已经在录制了"))
             return
         }
         if (!session.saveAllowed || session.ticket?.nonce.isNullOrBlank()) {
-            notice("对方暂未同意保存，只能观看，不能录制")
+            notice(L10n.t("对方暂未同意保存，只能观看，不能录制"))
             return
         }
         val output = File(
@@ -8224,8 +8355,8 @@ object InteropSessionManager {
                 }
             },
             onLimitReached = {
-                notice("单次录制已满 5 分钟，自动停止并保存到保险库")
-                finishVaultRecording(session, "满 5 分钟自动保存")
+                notice(L10n.t("单次录制已满 5 分钟，自动停止并保存到保险库"))
+                finishVaultRecording(session, L10n.t("满 5 分钟自动保存"))
             },
         )
         session.vaultRecorder = recorder
@@ -8239,16 +8370,16 @@ object InteropSessionManager {
         }
         audit(
             peerDeviceId, scope, AuditAction.STARTED,
-            "开始录制${scopeTitle(scope)}画面到保险库（无声音，对方已同意保存）",
+            L10n.tp(L10n.t("开始录制"), (scopeTitle(scope)), L10n.t("画面到保险库（无声音，对方已同意保存）")),
         )
         notifyPeerRecording(session, "start")
-        notice("正在录制${scopeTitle(scope)}画面（无声音），停止后保存到保险库")
+        notice(L10n.tp(L10n.t("正在录制"), (scopeTitle(scope)), L10n.t("画面（无声音），停止后保存到保险库")))
     }
 
     /** 手动停止录制并保存到保险库（观看页录制按钮）。 */
     fun stopVaultRecording(peerDeviceId: String, scope: ConsentScope) {
         val session = sessions[sessionKey(peerDeviceId, scope)] ?: return
-        finishVaultRecording(session, "手动停止")
+        finishVaultRecording(session, L10n.t("手动停止"))
     }
 
     /**
@@ -8283,7 +8414,7 @@ object InteropSessionManager {
                 runCatching { recorder.stop() }.getOrNull()
             }
             if (result == null) {
-                notice("录制没有录到内容，未保存（画面还没到或录制出错）")
+                notice(L10n.t("录制没有录到内容，未保存（画面还没到或录制出错）"))
                 notifyPeerRecording(session, "stop")
                 return@launch
             }
@@ -8311,7 +8442,7 @@ object InteropSessionManager {
                         durationMs = result.durationMs,
                         grantNonce = grantNonce,
                         saveAllowed = true,
-                        title = "${session.peerName}的${type.labelZh}",
+                        title = L10n.tp((session.peerName), L10n.t("的"), (type.labelZh)),
                         detailJson = "{\"facing\":\"$facing\"," +
                             "\"width\":${result.width}," +
                             "\"height\":${result.height}," +
@@ -8325,20 +8456,20 @@ object InteropSessionManager {
                     audit(
                         session.peerDeviceId, session.scope,
                         AuditAction.VAULT_SAVED,
-                        "${type.labelZh}已存入保险库" +
+                        L10n.tp((type.labelZh), L10n.t("已存入保险库")) +
                             "「${type.labelZh} " +
                             formatActionTime(
                                 startedAtMs.takeIf { it > 0 }
                                     ?: System.currentTimeMillis(),
-                            ) + "」（$reason，功能：" +
+                            ) + L10n.tp("」（", (reason), L10n.t("，功能：")) +
                             "${scopeTitle(session.scope)}；" +
-                            "时长 ${result.durationMs / 1000} 秒，无声音）",
+                            L10n.tp(L10n.t("时长 "), (result.durationMs / 1000), L10n.t(" 秒，无声音）")),
                     )
-                    notice("${type.labelZh}已保存到保险库（设置 → 保险库 → ${type.labelZh}）")
+                    notice(L10n.tp((type.labelZh), L10n.t("已保存到保险库（设置 → 保险库 → "), (type.labelZh), "）"))
                     notifyPeerRecording(session, "saved")
                 },
                 onFailure = { error ->
-                    notice("录制保存失败：${error.message ?: "未知错误"}")
+                    notice(L10n.tp(L10n.t("录制保存失败："), (error.message ?: L10n.t("未知错误"))))
                     notifyPeerRecording(session, "stop")
                 },
             )
@@ -8533,7 +8664,7 @@ object InteropSessionManager {
         if (sent) {
             diag(
                 session, DiagStage.SENT,
-                detail = "设备状态已回传（电量 ${snapshot.batteryPercent}%）",
+                detail = L10n.tp(L10n.t("设备状态已回传（电量 "), (snapshot.batteryPercent), "%）"),
             )
         }
     }
@@ -8574,14 +8705,14 @@ object InteropSessionManager {
 
     /** 无文字状态的人话说明（本机提示/诊断共用，不含剪贴板内容）。 */
     private fun clipboardStateText(state: String): String = when (state) {
-        ClipboardPayload.STATE_EMPTY -> "剪贴板是空的（没有文字）"
-        ClipboardPayload.STATE_NON_TEXT -> "剪贴板里不是文字（图片/文件等）"
+        ClipboardPayload.STATE_EMPTY -> L10n.t("剪贴板是空的（没有文字）")
+        ClipboardPayload.STATE_NON_TEXT -> L10n.t("剪贴板里不是文字（图片/文件等）")
         ClipboardPayload.STATE_UNREADABLE ->
-            "系统不让后台读取剪贴板（安卓 10+ 限制），" +
-                "请把 My Love 打开到前台再同步"
+            L10n.t("系统不让后台读取剪贴板（安卓 10+ 限制），") +
+                L10n.t("请把 My Love 打开到前台再同步")
         ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
-            "剪贴板含敏感内容（疑似验证码/卡号），未自动发送"
-        else -> "剪贴板已同步"
+            L10n.t("剪贴板含敏感内容（疑似验证码/卡号），未自动发送")
+        else -> L10n.t("剪贴板已同步")
     }
 
     /**
@@ -8625,17 +8756,17 @@ object InteropSessionManager {
             ClipboardPayload.STATE_SENSITIVE_BLOCKED -> {
                 diag(
                     session, DiagStage.CONSENTED,
-                    detail = "本机${clipboardStateText(payload.state)}；" +
-                        "已告知对方，请在面板确认后再发",
+                    detail = L10n.tp(L10n.t("本机"), (clipboardStateText(payload.state)), "；") +
+                        L10n.t("已告知对方，请在面板确认后再发"),
                 )
                 // 同一份敏感内容被对方反复刷新时不反复弹窗打扰本机。
                 if (changed) {
-                    notice("你的剪贴板含敏感内容（疑似验证码/卡号），未自动发送")
+                    notice(L10n.t("你的剪贴板含敏感内容（疑似验证码/卡号），未自动发送"))
                 }
             }
             else -> diag(
                 session, DiagStage.SENT,
-                detail = "本机${clipboardStateText(payload.state)}，已告知对方",
+                detail = L10n.tp(L10n.t("本机"), (clipboardStateText(payload.state)), L10n.t("，已告知对方")),
             )
         }
     }
@@ -8658,14 +8789,14 @@ object InteropSessionManager {
                 session.peerDeviceId, session.scope, AuditAction.VIEWED,
                 when (payload.state) {
                     ClipboardPayload.STATE_TEXT ->
-                        "发送剪贴板${if (payload.sensitive) "（敏感内容，已确认）" else ""}"
+                        L10n.tp(L10n.t("发送剪贴板"), (if (payload.sensitive) L10n.t("（敏感内容，已确认）") else ""))
                     ClipboardPayload.STATE_SENSITIVE_BLOCKED ->
-                        "剪贴板含敏感内容，未自动发送"
-                    else -> "回传剪贴板状态：${clipboardStateText(payload.state)}"
+                        L10n.t("剪贴板含敏感内容，未自动发送")
+                    else -> L10n.tp(L10n.t("回传剪贴板状态："), (clipboardStateText(payload.state)))
                 },
             )
             if (payload.state == ClipboardPayload.STATE_TEXT) {
-                diag(session, DiagStage.SENT, detail = "剪贴板已发送，等待对方确认")
+                diag(session, DiagStage.SENT, detail = L10n.t("剪贴板已发送，等待对方确认"))
             }
         }
         return sent
@@ -8679,7 +8810,7 @@ object InteropSessionManager {
     fun requestClipboardRefresh(peerDeviceId: String) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.CLIPBOARD_SHARE)]
             ?: run {
-                notice("剪贴板会话还没建立，请先发起并等对方同意")
+                notice(L10n.t("剪贴板会话还没建立，请先发起并等对方同意"))
                 return
             }
         managerScope.launch {
@@ -8692,7 +8823,7 @@ object InteropSessionManager {
                 quiet = true,
             )
             if (!sent) {
-                notice("刷新请求没发出去，请检查网络后重试")
+                notice(L10n.t("刷新请求没发出去，请检查网络后重试"))
             }
         }
     }
@@ -8869,17 +9000,17 @@ object InteropSessionManager {
             }
         }
         if (targets.isEmpty()) return
-        val peerReason = "对方应用进入后台超过6分钟，已自动关闭共享，需重新申请"
-        val localDetail = "应用进入后台超过6分钟，已自动关闭共享，需重新申请"
+        val peerReason = L10n.t("对方应用进入后台超过6分钟，已自动关闭共享，需重新申请")
+        val localDetail = L10n.t("应用进入后台超过6分钟，已自动关闭共享，需重新申请")
         targets.forEach { session ->
             stopSessionInternal(session, peerReason, localDetail)
         }
         val summary = targets.joinToString("、") { session ->
-            "${session.peerName}的${scopeTitle(session.scope)}"
+            L10n.tp((session.peerName), L10n.t("的"), (scopeTitle(session.scope)))
         }
-        val text = "应用进入后台超过6分钟，已自动关闭共享：" +
-            "$summary。回前台不会自动恢复，需要时重新申请；" +
-            "位置群共享不受影响。"
+        val text = L10n.t("应用进入后台超过6分钟，已自动关闭共享：") +
+            L10n.tp((summary), L10n.t("。回前台不会自动恢复，需要时重新申请；")) +
+            L10n.t("位置群共享不受影响。")
         notice(text)
         runCatching {
             CategoryNotifiers.notifySharingAutoClosed(context(), text)
@@ -8941,16 +9072,16 @@ object InteropSessionManager {
     ) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.CLIPBOARD_SHARE)]
             ?: run {
-                notice("剪贴板会话还没建立，请先发起并等对方同意")
+                notice(L10n.t("剪贴板会话还没建立，请先发起并等对方同意"))
                 return
             }
         val payload = confirmedPayload ?: localClipboardPreview()
         if (payload.state != ClipboardPayload.STATE_TEXT) {
-            notice("本机${clipboardStateText(payload.state)}")
+            notice(L10n.tp(L10n.t("本机"), (clipboardStateText(payload.state))))
             return
         }
         if (payload.sensitive && !confirmedSensitive) {
-            notice("剪贴板含敏感内容（疑似验证码/卡号），请确认后再发送")
+            notice(L10n.t("剪贴板含敏感内容（疑似验证码/卡号），请确认后再发送"))
             return
         }
         managerScope.launch {
@@ -8963,8 +9094,8 @@ object InteropSessionManager {
                 }
             }.onFailure {
                 notice(
-                    "剪贴板发送失败：" +
-                        SpeedPolicy.friendlyError(it, "请检查网络后重试"),
+                    L10n.t("剪贴板发送失败：") +
+                        SpeedPolicy.friendlyError(it, L10n.t("请检查网络后重试")),
                 )
             }
         }
@@ -8973,21 +9104,21 @@ object InteropSessionManager {
     /** 把收到的剪贴板写入本机（接收方手动点，不自动写入）。 */
     fun copyTextToLocalClipboard(text: String) {
         runCatching { ClipboardGuard.writeClipboardText(context(), text) }
-            .onSuccess { notice("已复制到本机剪贴板") }
-            .onFailure { notice("复制失败，请长按文本手动复制") }
+            .onSuccess { notice(L10n.t("已复制到本机剪贴板")) }
+            .onFailure { notice(L10n.t("复制失败，请长按文本手动复制")) }
     }
 
     /** 发送文件（对方已同意接收；≤10MB；先 meta 后分片）。 */
     fun sendFileToPeer(peerDeviceId: String, uri: Uri) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.FILE_SEND)]
             ?: run {
-                notice("文件会话还没建立，请先发起并等对方同意接收")
+                notice(L10n.t("文件会话还没建立，请先发起并等对方同意接收"))
                 return
             }
         managerScope.launch {
             try {
                 val resolver = context().contentResolver
-                val name = queryDisplayName(uri) ?: "文件"
+                val name = queryDisplayName(uri) ?: L10n.t("文件")
                 val mime = resolver.getType(uri) ?: "application/octet-stream"
                 val bytes = withContext(Dispatchers.IO) {
                     resolver.openInputStream(uri)?.use { input ->
@@ -8999,14 +9130,14 @@ object InteropSessionManager {
                             out.write(buffer, 0, read)
                             if (out.size() > ExtrasLimits.FILE_MAX_BYTES) {
                                 throw IllegalStateException(
-                                    "文件超过 10MB 上限，不能发送",
+                                    L10n.t("文件超过 10MB 上限，不能发送"),
                                 )
                             }
                         }
                         out.toByteArray()
-                    } ?: throw IllegalStateException("文件读取失败")
+                    } ?: throw IllegalStateException(L10n.t("文件读取失败"))
                 }
-                require(bytes.isNotEmpty()) { "文件是空的，不能发送" }
+                require(bytes.isNotEmpty()) { L10n.t("文件是空的，不能发送") }
                 val meta = FileMeta(
                     fileName = ExtrasLimits.sanitizeFileName(name),
                     sizeBytes = bytes.size.toLong(),
@@ -9014,7 +9145,7 @@ object InteropSessionManager {
                 )
                 setOutgoingDiag(
                     session.key, DiagStage.COLLECTING,
-                    detail = "正在发送 ${meta.fileName}" +
+                    detail = L10n.tp(L10n.t("正在发送 "), (meta.fileName)) +
                         "（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
                 )
                 val metaSent = sendSessionData(
@@ -9030,8 +9161,8 @@ object InteropSessionManager {
                 )
                 audit(
                     peerDeviceId, session.scope, AuditAction.VIEWED,
-                    "发送文件 ${meta.fileName}（${ExtrasLimits.humanBytes(meta.sizeBytes)}）",
-                    result = if (sent) "已发送" else "失败",
+                    L10n.tp(L10n.t("发送文件 "), (meta.fileName), "（", (ExtrasLimits.humanBytes(meta.sizeBytes)), "）"),
+                    result = if (sent) L10n.t("已发送") else L10n.t("失败"),
                     contentRef = meta.fileName,
                     actor = AuditTrail.ACTOR_SELF,
                     reportToPeer = true,
@@ -9040,13 +9171,13 @@ object InteropSessionManager {
                     session.key,
                     if (sent) DiagStage.SENT else DiagStage.FAILED,
                     if (sent) "" else DiagCode.SEND_FAILED,
-                    if (sent) "文件已发送，等待对方确认收到" else "文件没发出去，请检查网络后重试",
+                    if (sent) L10n.t("文件已发送，等待对方确认收到") else L10n.t("文件没发出去，请检查网络后重试"),
                 )
                 updateOutgoing(session.key) {
-                    it.copy(detail = if (sent) "文件已发送，等待对方确认" else "文件发送失败")
+                    it.copy(detail = if (sent) L10n.t("文件已发送，等待对方确认") else L10n.t("文件发送失败"))
                 }
             } catch (error: Throwable) {
-                val text = SpeedPolicy.friendlyError(error, "文件发送失败，请重试")
+                val text = SpeedPolicy.friendlyError(error, L10n.t("文件发送失败，请重试"))
                 setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.SEND_FAILED, text)
                 notice(text)
             }
@@ -9067,14 +9198,14 @@ object InteropSessionManager {
     fun sendVoiceToPeer(peerDeviceId: String, file: File, durationSeconds: Int) {
         val session = sessions[sessionKey(peerDeviceId, ConsentScope.VOICE_MESSAGE)]
             ?: run {
-                notice("语音会话还没建立，请先发起并等对方同意接收")
+                notice(L10n.t("语音会话还没建立，请先发起并等对方同意接收"))
                 return
             }
         managerScope.launch {
             try {
                 val bytes = withContext(Dispatchers.IO) { file.readBytes() }
                 require(bytes.size <= ExtrasLimits.VOICE_MAX_BYTES) {
-                    "语音文件过大，请缩短后重录"
+                    L10n.t("语音文件过大，请缩短后重录")
                 }
                 val meta = VoiceMeta(
                     durationSeconds = durationSeconds
@@ -9095,9 +9226,9 @@ object InteropSessionManager {
                 )
                 audit(
                     peerDeviceId, session.scope, AuditAction.VIEWED,
-                    "发送语音消息 ${meta.durationSeconds} 秒",
-                    result = if (sent) "已发送" else "失败",
-                    contentRef = "语音消息 ${meta.durationSeconds} 秒",
+                    L10n.tp(L10n.t("发送语音消息 "), (meta.durationSeconds), L10n.t(" 秒")),
+                    result = if (sent) L10n.t("已发送") else L10n.t("失败"),
+                    contentRef = L10n.tp(L10n.t("语音消息 "), (meta.durationSeconds), L10n.t(" 秒")),
                     actor = AuditTrail.ACTOR_SELF,
                     reportToPeer = true,
                 )
@@ -9105,13 +9236,13 @@ object InteropSessionManager {
                     session.key,
                     if (sent) DiagStage.SENT else DiagStage.FAILED,
                     if (sent) "" else DiagCode.SEND_FAILED,
-                    if (sent) "语音已发送，等待对方确认收到" else "语音没发出去，请检查网络后重试",
+                    if (sent) L10n.t("语音已发送，等待对方确认收到") else L10n.t("语音没发出去，请检查网络后重试"),
                 )
                 updateOutgoing(session.key) {
-                    it.copy(detail = if (sent) "语音已发送，等待对方确认" else "语音发送失败")
+                    it.copy(detail = if (sent) L10n.t("语音已发送，等待对方确认") else L10n.t("语音发送失败"))
                 }
             } catch (error: Throwable) {
-                val text = SpeedPolicy.friendlyError(error, "语音发送失败，请重试")
+                val text = SpeedPolicy.friendlyError(error, L10n.t("语音发送失败，请重试"))
                 setOutgoingDiag(session.key, DiagStage.FAILED, DiagCode.SEND_FAILED, text)
                 notice(text)
             } finally {
@@ -9123,20 +9254,20 @@ object InteropSessionManager {
     private fun handleReceivedFile(session: Session, assembled: ByteArray) {
         val meta = pendingFileMeta.remove(session.key)
         if (assembled.size > ExtrasLimits.FILE_MAX_BYTES) {
-            notice("收到的文件超过 10MB 上限，已丢弃")
+            notice(L10n.t("收到的文件超过 10MB 上限，已丢弃"))
             return
         }
-        val name = meta?.fileName ?: "文件"
+        val name = meta?.fileName ?: L10n.t("文件")
         val saved = runCatching {
             ReceivedFileStore.save(context(), name, assembled)
         }.getOrNull() ?: run {
-            notice("文件保存失败")
+            notice(L10n.t("文件保存失败"))
             return
         }
         audit(
             session.peerDeviceId, session.scope, AuditAction.VIEWED,
-            "收到文件 $name（${ExtrasLimits.humanBytes(assembled.size.toLong())}）",
-            result = "已接收",
+            L10n.tp(L10n.t("收到文件 "), (name), "（", (ExtrasLimits.humanBytes(assembled.size.toLong())), "）"),
+            result = L10n.t("已接收"),
             contentRef = name,
             actor = AuditTrail.ACTOR_PEER,
         )
@@ -9145,39 +9276,39 @@ object InteropSessionManager {
                 it.copy(
                     receivedFilePath = saved.absolutePath,
                     receivedFileName = name,
-                    detail = "已收到文件 $name",
+                    detail = L10n.tp(L10n.t("已收到文件 "), (name)),
                 )
             }
         } else {
             addInbox(
-                session, title = "${session.peerName}发来的文件",
+                session, title = L10n.tp((session.peerName), L10n.t("发来的文件")),
                 body = "$name（${ExtrasLimits.humanBytes(assembled.size.toLong())}）",
                 filePath = saved.absolutePath,
             )
-            notice("收到${session.peerName}的文件 $name，在互通面板查看")
+            notice(L10n.tp(L10n.t("收到"), (session.peerName), L10n.t("的文件 "), (name), L10n.t("，在互通面板查看")))
         }
-        diag(session, DiagStage.DISPLAYED, detail = "文件已接收并保存到应用内")
+        diag(session, DiagStage.DISPLAYED, detail = L10n.t("文件已接收并保存到应用内"))
         sendAck(session, "file.data")
     }
 
     private fun handleReceivedVoice(session: Session, assembled: ByteArray) {
         val meta = pendingVoiceMeta.remove(session.key)
         if (assembled.size > ExtrasLimits.VOICE_MAX_BYTES) {
-            notice("收到的语音过大，已丢弃")
+            notice(L10n.t("收到的语音过大，已丢弃"))
             return
         }
         val seconds = meta?.durationSeconds ?: 0
         val saved = runCatching {
             ReceivedFileStore.saveVoice(context(), assembled)
         }.getOrNull() ?: run {
-            notice("语音保存失败")
+            notice(L10n.t("语音保存失败"))
             return
         }
         audit(
             session.peerDeviceId, session.scope, AuditAction.VIEWED,
-            "收到语音消息 $seconds 秒",
-            result = "已接收",
-            contentRef = "语音消息 $seconds 秒",
+            L10n.tp(L10n.t("收到语音消息 "), (seconds), L10n.t(" 秒")),
+            result = L10n.t("已接收"),
+            contentRef = L10n.tp(L10n.t("语音消息 "), (seconds), L10n.t(" 秒")),
             actor = AuditTrail.ACTOR_PEER,
         )
         if (session.outgoing) {
@@ -9185,19 +9316,19 @@ object InteropSessionManager {
                 it.copy(
                     receivedVoicePath = saved.absolutePath,
                     receivedVoiceSeconds = seconds,
-                    detail = "已收到语音 $seconds 秒",
+                    detail = L10n.tp(L10n.t("已收到语音 "), (seconds), L10n.t(" 秒")),
                 )
             }
         } else {
             addInbox(
-                session, title = "${session.peerName}的语音消息",
-                body = "$seconds 秒，点播放收听",
+                session, title = L10n.tp((session.peerName), L10n.t("的语音消息")),
+                body = L10n.tp((seconds), L10n.t(" 秒，点播放收听")),
                 filePath = saved.absolutePath,
                 voiceSeconds = seconds,
             )
-            notice("收到${session.peerName}的语音消息，在互通面板播放")
+            notice(L10n.tp(L10n.t("收到"), (session.peerName), L10n.t("的语音消息，在互通面板播放")))
         }
-        diag(session, DiagStage.DISPLAYED, detail = "语音已接收")
+        diag(session, DiagStage.DISPLAYED, detail = L10n.t("语音已接收"))
         sendAck(session, "voice.data")
     }
 
@@ -9267,7 +9398,7 @@ object InteropSessionManager {
         if (session.scope != ConsentScope.CALL_VIDEO) return
         val peer = session.webRtcPeer
         if (peer == null) {
-            notice("摄像头还没启动，稍后再切换")
+            notice(L10n.t("摄像头还没启动，稍后再切换"))
             return
         }
         peer.switchCamera { message -> notice(message) }
@@ -9297,11 +9428,11 @@ object InteropSessionManager {
         val session = sessions[key] ?: return
         stopSessionInternal(
             session,
-            if (session.scope.isCall) "对方已挂断" else "已停止",
+            if (session.scope.isCall) L10n.t("对方已挂断") else L10n.t("已停止"),
             when {
-                session.scope.isCall -> "已挂断"
-                session.outgoing -> "已停止查看"
-                else -> "本机停止"
+                session.scope.isCall -> L10n.t("已挂断")
+                session.outgoing -> L10n.t("已停止查看")
+                else -> L10n.t("本机停止")
             },
         )
     }
@@ -9332,7 +9463,7 @@ object InteropSessionManager {
             audit(
                 session.peerDeviceId, session.scope,
                 AuditAction.STOPPED,
-                "本机停止${scopeTitle(session.scope)}：$localDetail",
+                L10n.tp(L10n.t("本机停止"), (scopeTitle(session.scope)), "：", (localDetail)),
                 actor = AuditTrail.ACTOR_SELF,
                 reportToPeer = true,
             )
@@ -9395,7 +9526,12 @@ object InteropSessionManager {
                 identityStore.signBase64(unsigned.canonicalBytes())
             }.getOrDefault(""),
         )
-        val payloadJson = json.encodeToString(payload)
+        // 第71阶段：stop 理由加密给对方，relay 只见密文。
+        val payloadJson = encryptForPeer(
+            peerDeviceId,
+            json.encodeToString(payload),
+            "interop-stop\n$commandId",
+        )
         runCatching {
             sendSignaling(peerDeviceId, InteropMessageType.SESSION_STOP, payloadJson)
         }
@@ -9408,8 +9544,11 @@ object InteropSessionManager {
     }
 
     private suspend fun handleRemoteStop(peerDeviceId: String, payloadJson: String) {
-        val payload = runCatching { json.decodeFromString<StopPayload>(payloadJson) }
-            .getOrNull() ?: return
+        val plainStopJson = decryptFromPeer(payloadJson, "interop-stop\n")
+            ?: return
+        val payload = runCatching {
+            json.decodeFromString<StopPayload>(plainStopJson)
+        }.getOrNull() ?: return
         val scope = ConsentScope.fromWireName(payload.scopeWireName) ?: return
         // 按 commandId 找会话：旧会话的迟到 stop 绝不能杀掉同项
         // 新会话（旧实现只按 peer|scope 找，重新进入后被旧 stop
@@ -9430,7 +9569,7 @@ object InteropSessionManager {
         }
         audit(
             peerDeviceId, scope, AuditAction.STOPPED,
-            "对方停止${scopeTitle(scope)}：${payload.reason}",
+            L10n.tp(L10n.t("对方停止"), (scopeTitle(scope)), "：", (payload.reason)),
             actor = AuditTrail.ACTOR_PEER,
         )
         // 申请方在对方点同意前就退出功能：同意弹窗/排队一并撤掉，
@@ -9463,20 +9602,20 @@ object InteropSessionManager {
             // 原因进提示框，回前台/重新发起口径一并明示。
             if (payload.reason.contains("自动关闭")) {
                 notice(
-                    "${session.peerName}的${scopeTitle(scope)}：" +
+                    L10n.tp((session.peerName), L10n.t("的"), (scopeTitle(scope)), "：") +
                         payload.reason +
-                        "。不会自动恢复，需要时重新申请",
+                        L10n.t("。不会自动恢复，需要时重新申请"),
                 )
             }
         } else {
-            stopSharing(session, "对方停止")
+            stopSharing(session, L10n.t("对方停止"))
             notice(
                 if (payload.reason.contains("自动关闭")) {
-                    "${session.peerName}的${scopeTitle(scope)}：" +
+                    L10n.tp((session.peerName), L10n.t("的"), (scopeTitle(scope)), "：") +
                         payload.reason +
-                        "，本机共享已停止，不会自动恢复"
+                        L10n.t("，本机共享已停止，不会自动恢复")
                 } else {
-                    "${session.peerName}已停止${scopeTitle(scope)}"
+                    L10n.tp((session.peerName), L10n.t("已停止"), (scopeTitle(scope)))
                 },
             )
         }
@@ -9489,7 +9628,7 @@ object InteropSessionManager {
         refreshSharingActivityNotification()
         // 停止/失败收尾每步兜底：任一释放抛错都不能阻断会话清理或闪退。
         // 正在录制时先停录入库（已录部分不丢），再关 Peer 摘 sink。
-        runCatching { finishVaultRecording(session, "会话结束自动保存") }
+        runCatching { finishVaultRecording(session, L10n.t("会话结束自动保存")) }
         if (session.scope.isCall) {
             stopCallForegroundService(session)
             resetCallUiState()
@@ -9527,7 +9666,7 @@ object InteropSessionManager {
         if (phase == OutgoingPhase.REJECTED || phase == OutgoingPhase.EXPIRED ||
             phase == OutgoingPhase.FAILED
         ) {
-            notice("${session.peerName}的${scopeTitle(session.scope)}：$detail")
+            notice(L10n.tp((session.peerName), L10n.t("的"), (scopeTitle(session.scope)), "：", (detail)))
         }
     }
 
@@ -9613,7 +9752,7 @@ object InteropSessionManager {
                 },
             )
         }
-        audit(session.peerDeviceId, session.scope, AuditAction.STOPPED, "停止共享${scopeTitle(session.scope)}：$reason")
+        audit(session.peerDeviceId, session.scope, AuditAction.STOPPED, L10n.tp(L10n.t("停止共享"), (scopeTitle(session.scope)), "：", (reason)))
     }
 
     /**
@@ -9691,7 +9830,7 @@ object InteropSessionManager {
             )
             audit(
                 queued.peerDeviceId, queued.scope, AuditAction.REJECTED,
-                "${scopeTitle(queued.scope)}请求排队超时未处理",
+                L10n.tp((scopeTitle(queued.scope)), L10n.t("请求排队超时未处理")),
             )
         }
         // 入coming 弹窗超时：回执 TIMED_OUT（带呈现方式，
@@ -9715,7 +9854,7 @@ object InteropSessionManager {
                 )
                 audit(
                     incoming.peerDeviceId, incoming.scope, AuditAction.REJECTED,
-                    "${scopeTitle(incoming.scope)}请求超时未处理",
+                    L10n.tp((scopeTitle(incoming.scope)), L10n.t("请求超时未处理")),
                 )
             } else {
                 remindIncomingIfUnhandled(incoming, now)
@@ -9728,12 +9867,12 @@ object InteropSessionManager {
                 closeOutgoing(
                     session, OutgoingPhase.EXPIRED,
                     if (session.scope.isCall) {
-                        "对方未接听（响铃超时）"
+                        L10n.t("对方未接听（响铃超时）")
                     } else {
-                        "对方暂未同意，请求已过期（不是对方明确拒绝），请重新发起"
+                        L10n.t("对方暂未同意，请求已过期（不是对方明确拒绝），请重新发起")
                     },
                 )
-                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "请求过期")
+                audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("请求过期"))
                 continue
             }
             // 查命令回执：拒绝/超时/过期如实回传发起方。
@@ -9767,11 +9906,11 @@ object InteropSessionManager {
                             ?.content?.toLongOrNull()
                         updateOutgoing(session.key) {
                             it.copy(
-                                detail = "对方还没收到：对方离线或没打开应用" +
-                                    "（${lastSeenText(lastSeenMs)}），请求在服务器" +
-                                    "排队中，对方暂未同意，请等待；对方打开应用后，已授权的直接开始、" +
-                                    "关闭的不会开始，只有首次才弹窗同意。过期前" +
-                                    "请提醒对方打开应用",
+                                detail = L10n.t("对方还没收到：对方离线或没打开应用") +
+                                    L10n.tp("（", (lastSeenText(lastSeenMs)), L10n.t("），请求在服务器")) +
+                                    L10n.t("排队中，对方暂未同意，请等待；对方打开应用后，已授权的直接开始、") +
+                                    L10n.t("关闭的不会开始，只有首次才弹窗同意。过期前") +
+                                    L10n.t("请提醒对方打开应用"),
                             )
                         }
                     }
@@ -9797,8 +9936,8 @@ object InteropSessionManager {
                 )
                 "EXPIRED" -> closeOutgoing(
                     session, OutgoingPhase.EXPIRED,
-                    "请求已过期：对方可能一直离线/没打开应用，" +
-                        "或暂未同意、没在有效期内处理；这不是对方明确拒绝，请提醒对方后重新发起",
+                    L10n.t("请求已过期：对方可能一直离线/没打开应用，") +
+                        L10n.t("或暂未同意、没在有效期内处理；这不是对方明确拒绝，请提醒对方后重新发起"),
                 )
                 "FAILED" -> closeOutgoing(
                     session, OutgoingPhase.FAILED,
@@ -9808,7 +9947,7 @@ object InteropSessionManager {
                     it.copy(
                         detail = (if (session.timingText.isNotBlank()) {
                             session.timingText +
-                                " · 点发起至对方手机收到约 " +
+                                L10n.t(" · 点发起至对方手机收到约 ") +
                                 "${(now - session.requestSentAtMs).coerceAtLeast(0)}ms。"
                         } else {
                             ""
@@ -9834,21 +9973,21 @@ object InteropSessionManager {
                         setOutgoingDiag(
                             session.key, DiagStage.FAILED,
                             DiagCode.GRANT_NOT_RECEIVED,
-                            "对方已同意，但授权 ${SpeedPolicy.GRANT_WATCHDOG_MS / 1000} 秒未到达" +
-                                "（信令与服务器邮箱都没取到，可能是对方旧版本），请重新进入",
+                            L10n.tp(L10n.t("对方已同意，但授权 "), (SpeedPolicy.GRANT_WATCHDOG_MS / 1000), L10n.t(" 秒未到达")) +
+                                L10n.t("（信令与服务器邮箱都没取到，可能是对方旧版本），请重新进入"),
                         )
                         closeOutgoing(
                             session, OutgoingPhase.FAILED,
-                            "对方已同意，但授权未到达（GRANT_NOT_RECEIVED），请重新进入功能",
+                            L10n.t("对方已同意，但授权未到达（GRANT_NOT_RECEIVED），请重新进入功能"),
                         )
-                        audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, "授权信令未到达")
+                        audit(session.peerDeviceId, session.scope, AuditAction.REJECTED, L10n.t("授权信令未到达"))
                     } else {
                         updateOutgoing(session.key) {
                             it.copy(
-                                detail = "对方已同意，正在建立会话…",
+                                detail = L10n.t("对方已同意，正在建立会话…"),
                                 diagnostics = SessionDiagnostics(
                                     stage = DiagStage.CONSENTED,
-                                    detail = "对方已点同意，等待授权信令到达",
+                                    detail = L10n.t("对方已点同意，等待授权信令到达"),
                                 ),
                             )
                         }
@@ -9863,23 +10002,23 @@ object InteropSessionManager {
         for (session in sessions.values.toList()) {
             if (session.expiresAtMs in 1..now) {
                 managerScope.launch {
-                    sendStop(session, "授权已过期")
+                    sendStop(session, L10n.t("授权已过期"))
                     if (session.outgoing) {
                         closeOutgoing(
                             session, OutgoingPhase.EXPIRED,
                             if (session.scope.isCall) {
-                                "通话已达最长 4 小时，已自动挂断"
+                                L10n.t("通话已达最长 4 小时，已自动挂断")
                             } else {
-                                "授权已过期，查看已自动停止"
+                                L10n.t("授权已过期，查看已自动停止")
                             },
                         )
                     } else {
                         if (session.scope.isCall) {
-                            notice("通话已达最长 4 小时，已自动挂断")
+                            notice(L10n.t("通话已达最长 4 小时，已自动挂断"))
                         }
-                        stopSharing(session, "授权过期")
+                        stopSharing(session, L10n.t("授权过期"))
                     }
-                    audit(session.peerDeviceId, session.scope, AuditAction.STOPPED, "授权过期自动停止")
+                    audit(session.peerDeviceId, session.scope, AuditAction.STOPPED, L10n.t("授权过期自动停止"))
                 }
             }
         }
@@ -9929,16 +10068,16 @@ object InteropSessionManager {
         val api = error as? BillingApiException
         return when (api?.serverCode) {
             "not_peers" ->
-                "请求没发出去：你们不在同一群组，或点的是对方的旧设备记录。" +
-                    "请刷新成员列表，点合并后的成员重新发起"
+                L10n.t("请求没发出去：你们不在同一群组，或点的是对方的旧设备记录。") +
+                    L10n.t("请刷新成员列表，点合并后的成员重新发起")
             "device_mismatch" ->
-                "请求没发出去：本机设备身份与服务器不一致，请到群组页刷新后重试"
-            "network_error" -> "请求没发出去：网络连接失败，请检查网络后重试"
-            "rate_limited" -> "请求没发出去：" + (api?.rateLimitMessage() ?: "操作太频繁，请等约 1 分钟后再试")
-            "unauthorized" -> "请求没发出去：设备登录状态失效，请重新登录后重试"
+                L10n.t("请求没发出去：本机设备身份与服务器不一致，请到群组页刷新后重试")
+            "network_error" -> L10n.t("请求没发出去：网络连接失败，请检查网络后重试")
+            "rate_limited" -> L10n.t("请求没发出去：") + (api?.rateLimitMessage() ?: L10n.t("操作太频繁，请等约 1 分钟后再试"))
+            "unauthorized" -> L10n.t("请求没发出去：设备登录状态失效，请重新登录后重试")
             else -> error.message?.takeIf { it.isNotBlank() }
-                ?.let { "请求发送失败：$it" }
-                ?: "请求发送失败，请检查网络后重试"
+                ?.let { L10n.tp(L10n.t("请求发送失败："), (it)) }
+                ?: L10n.t("请求发送失败，请检查网络后重试")
         }
     }
 
@@ -9954,77 +10093,77 @@ object InteropSessionManager {
         scope: ConsentScope,
     ): Pair<OutgoingPhase, String> = when (detail) {
         "user rejected" ->
-            OutgoingPhase.REJECTED to "对方已拒绝这次请求"
+            OutgoingPhase.REJECTED to L10n.t("对方已拒绝这次请求")
         CallPolicy.REJECT_CALL_BUSY ->
             OutgoingPhase.FAILED to
-                "对方忙线中（正在通话或共享中），通话未接通，稍后再拨"
+                L10n.t("对方忙线中（正在通话或共享中），通话未接通，稍后再拨")
         SharingFeatureSwitches.REJECT_FEATURE_CLOSED ->
             OutgoingPhase.FAILED to
-                ("对方已在共享设置关闭「${scopeTitle(scope)}」，" +
-                    "这次未开始（对方不会弹窗）。" +
-                    "请对方在共享设置打开该项后再试")
+                (L10n.tp(L10n.t("对方已在共享设置关闭「"), (scopeTitle(scope)), "」，") +
+                    L10n.t("这次未开始（对方不会弹窗）。") +
+                    L10n.t("请对方在共享设置打开该项后再试"))
         SharingFeatureSwitches.REJECT_STANDING_REVOKED ->
             OutgoingPhase.FAILED to
-                ("对方已关闭全部共享，这次未开始" +
-                    "（对方不会弹窗）。请对方在共享设置重新打开后再试")
+                (L10n.t("对方已关闭全部共享，这次未开始") +
+                    L10n.t("（对方不会弹窗）。请对方在共享设置重新打开后再试"))
         SharingFeatureSwitches.REJECT_STANDING_EXPIRED ->
             OutgoingPhase.FAILED to
-                ("对方的长期授权已过期，这次未开始" +
-                    "（不是对方明确拒绝）。请对方在共享设置重新打开后再试")
+                (L10n.t("对方的长期授权已过期，这次未开始") +
+                    L10n.t("（不是对方明确拒绝）。请对方在共享设置重新打开后再试"))
         SharingFeatureSwitches.REJECT_OUTSIDE_TIME_WINDOW ->
             OutgoingPhase.FAILED to
-                ("不在对方设置的允许时间段内，这次未开始" +
-                    "（不是对方明确拒绝）。请在允许时间段内再试")
+                (L10n.t("不在对方设置的允许时间段内，这次未开始") +
+                    L10n.t("（不是对方明确拒绝）。请在允许时间段内再试"))
         SharingFeatureSwitches.REJECT_STANDING_INVALID ->
             OutgoingPhase.FAILED to
-                ("对方的授权记录异常，这次未开始" +
-                    "（不是对方明确拒绝）。请对方在长期授权管理重新开通后再试")
+                (L10n.t("对方的授权记录异常，这次未开始") +
+                    L10n.t("（不是对方明确拒绝）。请对方在长期授权管理重新开通后再试"))
         else -> OutgoingPhase.FAILED to
-            "对方暂未同意，这次未开始（不是对方明确拒绝），请重新发起"
+            L10n.t("对方暂未同意，这次未开始（不是对方明确拒绝），请重新发起")
     }
 
     /** 任务 B：对方回执 FAILED 的具体原因中文映射。 */
     private fun receiptFailureDetail(detail: String?): String = when {
-        detail.isNullOrBlank() -> "请求处理失败（对方校验未通过），请重新请求"
+        detail.isNullOrBlank() -> L10n.t("请求处理失败（对方校验未通过），请重新请求")
         detail.contains("signature", ignoreCase = true) ->
-            "对方收到但校验签名失败（对方可能是旧设备记录或刚恢复身份），" +
-                "请双方刷新群组列表后再重新请求"
+            L10n.t("对方收到但校验签名失败（对方可能是旧设备记录或刚恢复身份），") +
+                L10n.t("请双方刷新群组列表后再重新请求")
         detail.contains("mismatch", ignoreCase = true) ->
-            "对方收到但请求内容对不上，请重新请求"
+            L10n.t("对方收到但请求内容对不上，请重新请求")
         detail.contains("decode", ignoreCase = true) ||
             detail.contains("parse", ignoreCase = true) ->
-            "对方收到但解析请求失败（双方版本可能不一致），请更新应用后重试"
-        else -> "请求处理失败（$detail），请重新请求"
+            L10n.t("对方收到但解析请求失败（双方版本可能不一致），请更新应用后重试")
+        else -> L10n.tp(L10n.t("请求处理失败（"), (detail), L10n.t("），请重新请求"))
     }
 
     /** 最后活跃时间的人话说法（送达诊断用）。 */
     private fun lastSeenText(lastSeenMs: Long?): String {
-        if (lastSeenMs == null || lastSeenMs <= 0) return "最后活跃时间未知"
+        if (lastSeenMs == null || lastSeenMs <= 0) return L10n.t("最后活跃时间未知")
         val diffMs = System.currentTimeMillis() - lastSeenMs
         return when {
-            diffMs < 2 * 60 * 1000 -> "刚刚还活跃过"
-            diffMs < 60 * 60 * 1000 -> "最后活跃约 ${diffMs / 60_000} 分钟前"
+            diffMs < 2 * 60 * 1000 -> L10n.t("刚刚还活跃过")
+            diffMs < 60 * 60 * 1000 -> L10n.tp(L10n.t("最后活跃约 "), (diffMs / 60_000), L10n.t(" 分钟前"))
             diffMs < 24 * 60 * 60 * 1000 ->
-                "最后活跃约 ${diffMs / 3_600_000} 小时前"
-            else -> "最后活跃约 ${diffMs / 86_400_000} 天前"
+                L10n.tp(L10n.t("最后活跃约 "), (diffMs / 3_600_000), L10n.t(" 小时前"))
+            else -> L10n.tp(L10n.t("最后活跃约 "), (diffMs / 86_400_000), L10n.t(" 天前"))
         }
     }
 
     fun scopeTitle(scope: ConsentScope): String = when (scope) {
-        ConsentScope.LOCATION_SHARE -> "位置"
-        ConsentScope.ALBUM_READ -> "相册"
-        ConsentScope.SCREEN_LIVE -> "屏幕"
-        ConsentScope.SCREEN_CAPTURE -> "截屏"
-        ConsentScope.CAMERA_FRONT -> "前置摄像头"
-        ConsentScope.CAMERA_BACK -> "后置摄像头"
-        ConsentScope.MIC_LIVE -> "麦克风"
-        ConsentScope.APPS_USAGE -> "应用情况"
-        ConsentScope.DEVICE_STATUS -> "设备状态"
-        ConsentScope.CLIPBOARD_SHARE -> "剪贴板同步"
-        ConsentScope.FILE_SEND -> "文件发送"
-        ConsentScope.VOICE_MESSAGE -> "语音消息"
-        ConsentScope.CALL_AUDIO -> "语音通话"
-        ConsentScope.CALL_VIDEO -> "视频通话"
-        ConsentScope.VAULT_SAVE -> "保存"
+        ConsentScope.LOCATION_SHARE -> L10n.t("位置")
+        ConsentScope.ALBUM_READ -> L10n.t("相册")
+        ConsentScope.SCREEN_LIVE -> L10n.t("屏幕")
+        ConsentScope.SCREEN_CAPTURE -> L10n.t("截屏")
+        ConsentScope.CAMERA_FRONT -> L10n.t("前置摄像头")
+        ConsentScope.CAMERA_BACK -> L10n.t("后置摄像头")
+        ConsentScope.MIC_LIVE -> L10n.t("麦克风")
+        ConsentScope.APPS_USAGE -> L10n.t("应用情况")
+        ConsentScope.DEVICE_STATUS -> L10n.t("设备状态")
+        ConsentScope.CLIPBOARD_SHARE -> L10n.t("剪贴板同步")
+        ConsentScope.FILE_SEND -> L10n.t("文件发送")
+        ConsentScope.VOICE_MESSAGE -> L10n.t("语音消息")
+        ConsentScope.CALL_AUDIO -> L10n.t("语音通话")
+        ConsentScope.CALL_VIDEO -> L10n.t("视频通话")
+        ConsentScope.VAULT_SAVE -> L10n.t("保存")
     }
 }

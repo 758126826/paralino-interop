@@ -1,5 +1,7 @@
 package app.paralino.android.interop.masking
 
+import app.paralino.android.utils.L10n
+
 /**
  * 敏感内容屏蔽核心模型（第五阶段 A 组）。
  *
@@ -27,12 +29,12 @@ data class MaskRect(
 ) {
     init {
         require(left.isFinite() && top.isFinite() && right.isFinite() && bottom.isFinite()) {
-            "MaskRect 坐标必须为有限数"
+            L10n.t("MaskRect 坐标必须为有限数")
         }
         require(left in 0f..1f && top in 0f..1f && right in 0f..1f && bottom in 0f..1f) {
-            "MaskRect 坐标必须归一化到 0..1: ($left,$top,$right,$bottom)"
+            L10n.tp(L10n.t("MaskRect 坐标必须归一化到 0..1: ("), (left), ",", (top), ",", (right), ",", (bottom), ")")
         }
-        require(left <= right && top <= bottom) { "MaskRect 左上不得大于右下" }
+        require(left <= right && top <= bottom) { L10n.t("MaskRect 左上不得大于右下") }
     }
 
     val width: Float get() = right - left

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,7 +56,7 @@ fun VaultEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 shape = RoundedCornerShape(20.dp),
             )
             .clickable(onClick = onClick)
-            .semantics { contentDescription = "保险库入口" }
+            .semantics { contentDescription = L10n.t("保险库入口") }
             .padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -75,15 +77,15 @@ fun VaultEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
         Spacer(modifier = Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "保险库",
+                text = L10n.t("保险库"),
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                 ),
             )
             Spacer(modifier = Modifier.height(2.dp))
             Text(
-                text = "已保存的录制 / 录音 / 截屏 / 相册照片都在这里" +
-                    " · 按类型分文件夹 · 加密存本机，应用锁保护",
+                text = L10n.t("已保存的录制 / 录音 / 截屏 / 相册照片都在这里") +
+                    L10n.t(" · 按类型分文件夹 · 加密存本机，应用锁保护"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.82f),
@@ -92,7 +94,7 @@ fun VaultEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
         }
         Spacer(modifier = Modifier.width(8.dp))
         Text(
-            text = "打开 ›",
+            text = L10n.t("打开 ›"),
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.Bold,
                 color = AppColors.accentDark,
@@ -134,15 +136,15 @@ fun VaultFullScreenDialog(
  * 三条保存成功提示），改那边的文案须同步改这里。
  */
 fun vaultSavedTypeOfNotice(notice: String): VaultItemType? = when {
-    "屏幕录制已保存到保险库" in notice -> VaultItemType.SCREEN_RECORD
-    "摄像头录制已保存到保险库" in notice -> VaultItemType.CAMERA_RECORD
-    "录音已保存到保险库" in notice -> VaultItemType.AUDIO_RECORD
-    "截屏已保存到保险库" in notice -> VaultItemType.SCREENSHOT
-    "照片已保存到保险库" in notice -> VaultItemType.ALBUM_PHOTO
+    L10n.t("屏幕录制已保存到保险库") in notice -> VaultItemType.SCREEN_RECORD
+    L10n.t("摄像头录制已保存到保险库") in notice -> VaultItemType.CAMERA_RECORD
+    L10n.t("录音已保存到保险库") in notice -> VaultItemType.AUDIO_RECORD
+    L10n.t("截屏已保存到保险库") in notice -> VaultItemType.SCREENSHOT
+    L10n.t("照片已保存到保险库") in notice -> VaultItemType.ALBUM_PHOTO
     else -> null
 }
 
 /** 保存成功后明示查看位置（与主页/设置页顶部入口口径一致）。 */
 fun vaultSavedLocationText(type: VaultItemType): String =
-    "查看位置：主页「保险库」或设置页顶部「保险库」→" +
-        "「${type.labelZh}」分类。点「去保险库查看」直达该分类。"
+    L10n.t("查看位置：主页「保险库」或设置页顶部「保险库」→") +
+        L10n.tp("「", (type.labelZh), L10n.t("」分类。点「去保险库查看」直达该分类。"))

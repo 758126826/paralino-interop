@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -129,27 +131,27 @@ internal fun togglePinned(
 
 /** 会话范围的中文名（状态卡/明细共用，未知范围不编造）。 */
 internal fun quickScopeLabel(scope: ConsentScope): String = when (scope) {
-    ConsentScope.LOCATION_SHARE -> "位置"
-    ConsentScope.ALBUM_READ -> "相册"
-    ConsentScope.SCREEN_CAPTURE -> "截屏"
-    ConsentScope.SCREEN_LIVE -> "实时屏幕"
-    ConsentScope.CAMERA_FRONT -> "前置摄像头"
-    ConsentScope.CAMERA_BACK -> "后置摄像头"
-    ConsentScope.MIC_LIVE -> "麦克风"
-    ConsentScope.APPS_USAGE -> "应用情况"
-    ConsentScope.DEVICE_STATUS -> "设备状态"
-    ConsentScope.CLIPBOARD_SHARE -> "剪贴板"
-    ConsentScope.FILE_SEND -> "文件"
-    ConsentScope.VOICE_MESSAGE -> "语音"
-    ConsentScope.CALL_AUDIO -> "语音通话"
-    ConsentScope.CALL_VIDEO -> "视频通话"
-    ConsentScope.VAULT_SAVE -> "保存"
+    ConsentScope.LOCATION_SHARE -> L10n.t("位置")
+    ConsentScope.ALBUM_READ -> L10n.t("相册")
+    ConsentScope.SCREEN_CAPTURE -> L10n.t("截屏")
+    ConsentScope.SCREEN_LIVE -> L10n.t("实时屏幕")
+    ConsentScope.CAMERA_FRONT -> L10n.t("前置摄像头")
+    ConsentScope.CAMERA_BACK -> L10n.t("后置摄像头")
+    ConsentScope.MIC_LIVE -> L10n.t("麦克风")
+    ConsentScope.APPS_USAGE -> L10n.t("应用情况")
+    ConsentScope.DEVICE_STATUS -> L10n.t("设备状态")
+    ConsentScope.CLIPBOARD_SHARE -> L10n.t("剪贴板")
+    ConsentScope.FILE_SEND -> L10n.t("文件")
+    ConsentScope.VOICE_MESSAGE -> L10n.t("语音")
+    ConsentScope.CALL_AUDIO -> L10n.t("语音通话")
+    ConsentScope.CALL_VIDEO -> L10n.t("视频通话")
+    ConsentScope.VAULT_SAVE -> L10n.t("保存")
 }
 
 private fun elapsedText(startedAtMs: Long, nowMs: Long): String {
     if (startedAtMs <= 0L) return ""
     val minutes = ((nowMs - startedAtMs) / 60_000L).coerceAtLeast(0L)
-    return if (minutes < 1L) " · 刚开始" else " · 已 $minutes 分钟"
+    return if (minutes < 1L) L10n.t(" · 刚开始") else L10n.tp(L10n.t(" · 已 "), (minutes), L10n.t(" 分钟"))
 }
 
 /**
@@ -178,13 +180,13 @@ internal data class SharingStatusSnapshot(
 
     val summary: String
         get() = if (total == 0) {
-            "当前无共享/查看"
+            L10n.t("当前无共享/查看")
         } else {
             buildList {
-                if (sharing.isNotEmpty()) add("正在共享 ${sharing.size} 项")
-                if (viewing.isNotEmpty()) add("正在查看 ${viewing.size} 项")
-                if (waiting.isNotEmpty()) add("等待确认 ${waiting.size} 项")
-                if (incoming != null) add("待我确认 1 项")
+                if (sharing.isNotEmpty()) add(L10n.tp(L10n.t("正在共享 "), (sharing.size), L10n.t(" 项")))
+                if (viewing.isNotEmpty()) add(L10n.tp(L10n.t("正在查看 "), (viewing.size), L10n.t(" 项")))
+                if (waiting.isNotEmpty()) add(L10n.tp(L10n.t("等待确认 "), (waiting.size), L10n.t(" 项")))
+                if (incoming != null) add(L10n.t("待我确认 1 项"))
             }.joinToString(" · ")
         }
 }
@@ -273,9 +275,9 @@ internal data class PeerCurrentStatus(
             add(peerName)
             add(
                 when (isMoving) {
-                    true -> "移动中"
-                    false -> "静止"
-                    null -> "移动状态未知"
+                    true -> L10n.t("移动中")
+                    false -> L10n.t("静止")
+                    null -> L10n.t("移动状态未知")
                 },
             )
             behaviorGuessText?.let { add(it) }
@@ -295,9 +297,9 @@ private fun peerDataAgeText(capturedAtMs: Long, nowMs: Long): String? {
     if (capturedAtMs <= 0L) return null
     val ageMs = (nowMs - capturedAtMs).coerceAtLeast(0L)
     return if (ageMs < 60_000L) {
-        "${ageMs / 1_000L} 秒前"
+        L10n.tp((ageMs / 1_000L), L10n.t(" 秒前"))
     } else {
-        "${ageMs / 60_000L} 分钟前"
+        L10n.tp((ageMs / 60_000L), L10n.t(" 分钟前"))
     }
 }
 
@@ -313,26 +315,26 @@ internal fun peerBrandLabel(brand: String, manufacturer: String): String? {
     val raw = brand.trim().ifBlank { manufacturer.trim() }
     if (raw.isBlank()) return null
     return when (raw.lowercase()) {
-        "samsung" -> "三星 Samsung"
-        "xiaomi", "redmi", "poco" -> "小米 Xiaomi"
-        "huawei" -> "华为 HUAWEI"
-        "honor" -> "荣耀 HONOR"
+        "samsung" -> L10n.t("三星 Samsung")
+        "xiaomi", "redmi", "poco" -> L10n.t("小米 Xiaomi")
+        "huawei" -> L10n.t("华为 HUAWEI")
+        "honor" -> L10n.t("荣耀 HONOR")
         "oppo" -> "OPPO"
         "vivo" -> "vivo"
         "iqoo" -> "iQOO"
-        "oneplus" -> "一加 OnePlus"
-        "realme" -> "真我 realme"
-        "meizu" -> "魅族 MEIZU"
-        "google" -> "谷歌 Google"
-        "sony" -> "索尼 Sony"
-        "motorola" -> "摩托罗拉 Motorola"
-        "nubia" -> "努比亚 nubia"
-        "redmagic" -> "红魔 REDMAGIC"
-        "zte" -> "中兴 ZTE"
-        "lenovo" -> "联想 Lenovo"
-        "asus" -> "华硕 ASUS"
-        "nokia" -> "诺基亚 Nokia"
-        "apple" -> "苹果 Apple"
+        "oneplus" -> L10n.t("一加 OnePlus")
+        "realme" -> L10n.t("真我 realme")
+        "meizu" -> L10n.t("魅族 MEIZU")
+        "google" -> L10n.t("谷歌 Google")
+        "sony" -> L10n.t("索尼 Sony")
+        "motorola" -> L10n.t("摩托罗拉 Motorola")
+        "nubia" -> L10n.t("努比亚 nubia")
+        "redmagic" -> L10n.t("红魔 REDMAGIC")
+        "zte" -> L10n.t("中兴 ZTE")
+        "lenovo" -> L10n.t("联想 Lenovo")
+        "asus" -> L10n.t("华硕 ASUS")
+        "nokia" -> L10n.t("诺基亚 Nokia")
+        "apple" -> L10n.t("苹果 Apple")
         else -> raw.take(24)
     }
 }
@@ -390,12 +392,12 @@ internal fun peerCurrentStatus(
     }
     val model = if (deviceAuthorized) input.model.trim() else ""
     val brandText = when {
-        !deviceAuthorized -> "暂未同意查看设备状态，不显示"
+        !deviceAuthorized -> L10n.t("暂未同意查看设备状态，不显示")
         brandLabel != null && model.isNotBlank() ->
-            "$brandLabel · 型号 $model"
+            L10n.tp((brandLabel), L10n.t(" · 型号 "), (model))
         brandLabel != null -> brandLabel
-        model.isNotBlank() -> "品牌未知 · 型号 $model"
-        else -> "对方未提供（旧版未回传或系统未提供）"
+        model.isNotBlank() -> L10n.tp(L10n.t("品牌未知 · 型号 "), (model))
+        else -> L10n.t("对方未提供（旧版未回传或系统未提供）")
     }
 
     // ---- 海拔（位置授权内；过期只作最后已知值明示） ----
@@ -403,18 +405,18 @@ internal fun peerCurrentStatus(
     val poorAccuracy = input.accuracyMeters
         ?.let { !it.isFinite() || it > 100f } == true
     val altitudeText = when {
-        !locationAuthorized -> "暂未同意查看位置，不显示"
-        altitude == null -> "暂无数据（对方定位未提供海拔）"
+        !locationAuthorized -> L10n.t("暂未同意查看位置，不显示")
+        altitude == null -> L10n.t("暂无数据（对方定位未提供海拔）")
         else -> buildString {
-            append("约 ${Math.round(altitude)} 米")
-            if (altitude < 0.0) append("（低于海平面）")
-            if (poorAccuracy) append("，定位精度较差，仅供参考")
+            append(L10n.tp(L10n.t("约 "), (Math.round(altitude)), L10n.t(" 米")))
+            if (altitude < 0.0) append(L10n.t("（低于海平面）"))
+            if (poorAccuracy) append(L10n.t("，定位精度较差，仅供参考"))
             when {
                 locationFresh ->
                     locationAge?.let { append("，$it") }
                 locationAge != null ->
-                    append("，最后已知值（$locationAge，已过期）")
-                else -> append("，采集时间未知")
+                    append(L10n.tp(L10n.t("，最后已知值（"), (locationAge), L10n.t("，已过期）")))
+                else -> append(L10n.t("，采集时间未知"))
             }
         }
     }
@@ -434,15 +436,15 @@ internal fun peerCurrentStatus(
         !movementPoorAccuracy
     val isMoving = if (movementKnown) speedKmh!! >= 2.5f else null
     val movementText = when {
-        !locationAuthorized -> "暂未同意查看位置，无法判断"
+        !locationAuthorized -> L10n.t("暂未同意查看位置，无法判断")
         !locationFresh && locationAge != null ->
-            "位置数据已过期（$locationAge），无法判断当前移动/静止"
-        !locationFresh -> "暂无新鲜位置数据，无法判断"
-        movementPoorAccuracy -> "定位精度较差，无法判断移动/静止"
-        speedKmh == null -> "暂无速度数据，无法判断移动/静止"
+            L10n.tp(L10n.t("位置数据已过期（"), (locationAge), L10n.t("），无法判断当前移动/静止"))
+        !locationFresh -> L10n.t("暂无新鲜位置数据，无法判断")
+        movementPoorAccuracy -> L10n.t("定位精度较差，无法判断移动/静止")
+        speedKmh == null -> L10n.t("暂无速度数据，无法判断移动/静止")
         isMoving == true ->
-            "移动中（速度约 ${"%.1f".format(speedKmh)} km/h）"
-        else -> "静止（速度约 ${"%.1f".format(speedKmh)} km/h）"
+            L10n.tp(L10n.t("移动中（速度约 "), ("%.1f".format(speedKmh)), " km/h）")
+        else -> L10n.tp(L10n.t("静止（速度约 "), ("%.1f".format(speedKmh)), " km/h）")
     }
 
     // ---- 行为推测（明示推测非确定；无授权/过期/证据不足不推测） ----
@@ -452,29 +454,29 @@ internal fun peerCurrentStatus(
         val speed = speedKmh!!
         when {
             speed >= 350f -> {
-                guess = "推测：可能在乘飞机移动"
-                basis = "根据速度约 ${"%.0f".format(speed)} km/h 推测，不是确定"
+                guess = L10n.t("推测：可能在乘飞机移动")
+                basis = L10n.tp(L10n.t("根据速度约 "), ("%.0f".format(speed)), L10n.t(" km/h 推测，不是确定"))
             }
             speed >= 180f -> {
-                guess = "推测：可能在乘高铁/火车移动"
-                basis = "根据速度约 ${"%.0f".format(speed)} km/h 推测，不是确定"
+                guess = L10n.t("推测：可能在乘高铁/火车移动")
+                basis = L10n.tp(L10n.t("根据速度约 "), ("%.0f".format(speed)), L10n.t(" km/h 推测，不是确定"))
             }
             speed >= 35f -> {
-                guess = "推测：可能在坐车移动"
-                basis = "根据速度约 ${"%.0f".format(speed)} km/h 推测，" +
-                    "分不清驾车还是乘车，不是确定"
+                guess = L10n.t("推测：可能在坐车移动")
+                basis = L10n.tp(L10n.t("根据速度约 "), ("%.0f".format(speed)), L10n.t(" km/h 推测，")) +
+                    L10n.t("分不清驾车还是乘车，不是确定")
             }
             speed >= 16f -> {
-                guess = "推测：可能在骑车"
-                basis = "根据速度约 ${"%.1f".format(speed)} km/h 推测，不是确定"
+                guess = L10n.t("推测：可能在骑车")
+                basis = L10n.tp(L10n.t("根据速度约 "), ("%.1f".format(speed)), L10n.t(" km/h 推测，不是确定"))
             }
             speed >= 7f -> {
-                guess = "推测：可能在跑步"
-                basis = "根据速度约 ${"%.1f".format(speed)} km/h 推测，不是确定"
+                guess = L10n.t("推测：可能在跑步")
+                basis = L10n.tp(L10n.t("根据速度约 "), ("%.1f".format(speed)), L10n.t(" km/h 推测，不是确定"))
             }
             speed >= 2.5f -> {
-                guess = "推测：可能在走路"
-                basis = "根据速度约 ${"%.1f".format(speed)} km/h 推测，不是确定"
+                guess = L10n.t("推测：可能在走路")
+                basis = L10n.tp(L10n.t("根据速度约 "), ("%.1f".format(speed)), L10n.t(" km/h 推测，不是确定"))
             }
             else -> {
                 // 静止：结合新鲜设备状态推测用机状态，不推测人的私密状态。
@@ -483,10 +485,10 @@ internal fun peerCurrentStatus(
                 )
                 if (deviceGuess != null) {
                     guess = deviceGuess.first
-                    basis = "根据速度接近 0 且${deviceGuess.second}推测，不是确定"
+                    basis = L10n.tp(L10n.t("根据速度接近 0 且"), (deviceGuess.second), L10n.t("推测，不是确定"))
                 } else {
-                    guess = "推测：可能处于静止状态"
-                    basis = "根据速度约 ${"%.1f".format(speed)} km/h 推测，不是确定"
+                    guess = L10n.t("推测：可能处于静止状态")
+                    basis = L10n.tp(L10n.t("根据速度约 "), ("%.1f".format(speed)), L10n.t(" km/h 推测，不是确定"))
                 }
             }
         }
@@ -498,7 +500,7 @@ internal fun peerCurrentStatus(
         )
         if (deviceGuess != null) {
             guess = deviceGuess.first
-            basis = "根据${deviceGuess.second}推测（未用位置数据），不是确定"
+            basis = L10n.tp(L10n.t("根据"), (deviceGuess.second), L10n.t("推测（未用位置数据），不是确定"))
         }
     }
     val guessUnavailable = if (guess != null) {
@@ -506,10 +508,10 @@ internal fun peerCurrentStatus(
     } else {
         when {
             !locationAuthorized && !deviceAuthorized ->
-                "暂未同意查看位置/设备状态，不推测"
+                L10n.t("暂未同意查看位置/设备状态，不推测")
             locationAuthorized && !locationFresh && !deviceFresh ->
-                "数据已过期或暂无新鲜数据，不推测"
-            else -> "暂无足够数据，不推测"
+                L10n.t("数据已过期或暂无新鲜数据，不推测")
+            else -> L10n.t("暂无足够数据，不推测")
         }
     }
 
@@ -517,9 +519,9 @@ internal fun peerCurrentStatus(
         if (locationAuthorized) {
             add(
                 when {
-                    locationAge == null -> "位置数据时间未知"
-                    locationFresh -> "位置数据 $locationAge"
-                    else -> "位置数据 $locationAge（已过期）"
+                    locationAge == null -> L10n.t("位置数据时间未知")
+                    locationFresh -> L10n.tp(L10n.t("位置数据 "), (locationAge))
+                    else -> L10n.tp(L10n.t("位置数据 "), (locationAge), L10n.t("（已过期）"))
                 },
             )
         }
@@ -527,9 +529,9 @@ internal fun peerCurrentStatus(
             val deviceAge = peerDataAgeText(input.deviceCapturedAtMs, nowMs)
             add(
                 when {
-                    deviceAge == null -> "设备状态时间未知"
-                    deviceFresh -> "设备状态 $deviceAge"
-                    else -> "设备状态 $deviceAge（已过期）"
+                    deviceAge == null -> L10n.t("设备状态时间未知")
+                    deviceFresh -> L10n.tp(L10n.t("设备状态 "), (deviceAge))
+                    else -> L10n.tp(L10n.t("设备状态 "), (deviceAge), L10n.t("（已过期）"))
                 },
             )
         }
@@ -564,15 +566,15 @@ private fun peerDeviceUseGuess(
     if (!deviceFresh) return null
     return when {
         input.screenOn == true && input.keyguardLocked == false -> {
-            val appPart = foregroundApp?.let { "，前台应用近似为$it" }.orEmpty()
-            "推测：可能正在使用手机" to "对方手机亮屏已解锁$appPart"
+            val appPart = foregroundApp?.let { L10n.tp(L10n.t("，前台应用近似为"), (it)) }.orEmpty()
+            L10n.t("推测：可能正在使用手机") to L10n.tp(L10n.t("对方手机亮屏已解锁"), (appPart))
         }
         input.screenOn == true ->
-            "推测：可能未在操作手机" to "对方手机亮屏但已锁屏"
+            L10n.t("推测：可能未在操作手机") to L10n.t("对方手机亮屏但已锁屏")
         input.screenOn == false && input.charging == true ->
-            "推测：可能手机在充电静置" to "对方手机息屏且充电中"
+            L10n.t("推测：可能手机在充电静置") to L10n.t("对方手机息屏且充电中")
         input.screenOn == false ->
-            "推测：可能未在使用手机" to "对方手机息屏"
+            L10n.t("推测：可能未在使用手机") to L10n.t("对方手机息屏")
         else -> null
     }
 }
@@ -694,7 +696,7 @@ internal fun SharingStatusCard(
     val peerStatuses = peerCurrentStatuses(sessionState, nowMs)
     val peerBrief = peerStatuses.firstOrNull()?.let { first ->
         if (peerStatuses.size > 1) {
-            "${first.briefText} 等 ${peerStatuses.size} 人"
+            L10n.tp((first.briefText), L10n.t(" 等 "), (peerStatuses.size), L10n.t(" 人"))
         } else {
             first.briefText
         }
@@ -719,9 +721,9 @@ internal fun SharingStatusCard(
             // clickable 是两个节点，读屏/无障碍点击落到无
             // 动作的描述节点上就是点击无反应。
             .semantics(mergeDescendants = true) {
-                contentDescription = "对方当前状态，$summary" +
+                contentDescription = L10n.tp(L10n.t("对方当前状态，"), (summary)) +
                     (peerBrief?.let { "，$it" } ?: "") +
-                    "，点开选择成员查看"
+                    L10n.t("，点开选择成员查看")
             }
             .clickable(role = Role.Button) {
                 // 点卡直接进选择成员，不弹提示；选好成员后
@@ -733,7 +735,7 @@ internal fun SharingStatusCard(
     ) {
         Column(modifier = Modifier.weight(1f)) {
             Text(
-                text = "对方当前状态",
+                text = L10n.t("对方当前状态"),
                 style = MaterialTheme.typography.subtitle1.copy(
                     fontWeight = FontWeight.Bold,
                 ),
@@ -765,7 +767,7 @@ internal fun SharingStatusCard(
         }
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "选成员 ›",
+            text = L10n.t("选成员 ›"),
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.SemiBold,
             ),
@@ -797,9 +799,9 @@ private fun PeerCurrentStatusDetail(peer: PeerCurrentStatus) {
             text = peer.brandLabel ?: if (
                 ConsentScope.DEVICE_STATUS in peer.authorizedScopes
             ) {
-                "品牌未知"
+                L10n.t("品牌未知")
             } else {
-                "品牌暂未同意查看"
+                L10n.t("品牌暂未同意查看")
             },
             fontSize = 12.sp,
             fontWeight = FontWeight.SemiBold,
@@ -823,14 +825,14 @@ private fun PeerCurrentStatusDetail(peer: PeerCurrentStatus) {
         )
     }
     Spacer(Modifier.height(4.dp))
-    Text("海拔高度：${peer.altitudeText}")
+    Text(L10n.tp(L10n.t("海拔高度："), (peer.altitudeText)))
     Spacer(Modifier.height(4.dp))
-    Text("移动状态：${peer.movementText}")
+    Text(L10n.tp(L10n.t("移动状态："), (peer.movementText)))
     Spacer(Modifier.height(4.dp))
     if (peer.behaviorGuessText != null) {
         Text(
-            "行为推测：${peer.behaviorGuessText.removePrefix("推测：")}" +
-                "（推测，不是确定）",
+            L10n.tp(L10n.t("行为推测："), (peer.behaviorGuessText.removePrefix("推测："))) +
+                L10n.t("（推测，不是确定）"),
         )
         peer.behaviorGuessBasis?.let { basis ->
             Text(
@@ -841,11 +843,11 @@ private fun PeerCurrentStatusDetail(peer: PeerCurrentStatus) {
         }
     } else {
         Text(
-            "行为推测：${peer.behaviorGuessUnavailableText ?: "暂无足够数据，不推测"}",
+            L10n.tp(L10n.t("行为推测："), (peer.behaviorGuessUnavailableText ?: L10n.t("暂无足够数据，不推测"))),
         )
     }
     Spacer(Modifier.height(4.dp))
-    Text("品牌标识：${peer.brandText}")
+    Text(L10n.tp(L10n.t("品牌标识："), (peer.brandText)))
     peer.freshnessText?.let { freshness ->
         Spacer(Modifier.height(4.dp))
         Text(

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.album
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.content.ContentUris
 import android.content.Context
@@ -262,7 +264,7 @@ class AlbumSaveMasker(
     suspend fun maskForSave(bitmap: Bitmap): Bitmap {
         if (!maskingRequired()) return bitmap
         val gate = maskingGate ?: throw IllegalStateException(
-            "屏蔽不可用（MaskingGate 未注入），已取消保存，未存入未打码图片",
+            L10n.t("屏蔽不可用（MaskingGate 未注入），已取消保存，未存入未打码图片"),
         )
         return gate.process(bitmap, MaskSource.ALBUM_SAVE, foregroundPackage = null).bitmap
     }
@@ -275,7 +277,7 @@ class AlbumSaveMasker(
     suspend fun maskBytesForSave(bytes: ByteArray, jpegQuality: Int = 90): ByteArray {
         if (!maskingRequired()) return bytes
         val bitmap = android.graphics.BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
-            ?: throw IllegalStateException("图片解码失败，已取消保存，未存入未打码图片")
+            ?: throw IllegalStateException(L10n.t("图片解码失败，已取消保存，未存入未打码图片"))
         val masked = try {
             maskForSave(bitmap)
         } catch (e: Throwable) {
@@ -286,12 +288,12 @@ class AlbumSaveMasker(
             val encoded = java.io.ByteArrayOutputStream().use { out ->
                 // compress 返回 false/产出空字节时绝不把空图存进保存库冒充成功。
                 if (!masked.compress(Bitmap.CompressFormat.JPEG, jpegQuality, out)) {
-                    throw IllegalStateException("打码图片编码失败，已取消保存，未存入未打码图片")
+                    throw IllegalStateException(L10n.t("打码图片编码失败，已取消保存，未存入未打码图片"))
                 }
                 out.toByteArray()
             }
             if (encoded.isEmpty()) {
-                throw IllegalStateException("打码图片编码为空，已取消保存，未存入未打码图片")
+                throw IllegalStateException(L10n.t("打码图片编码为空，已取消保存，未存入未打码图片"))
             }
             return encoded
         } finally {

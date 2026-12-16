@@ -1,5 +1,7 @@
 package app.paralino.android.interop.notification
 
+import app.paralino.android.utils.L10n
+
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -110,7 +112,7 @@ object CompactShareNotification {
         }
         builder.addAction(
             android.R.drawable.ic_menu_close_clear_cancel,
-            "停止",
+            L10n.t("停止"),
             stopPendingIntent,
         )
         return builder.build()

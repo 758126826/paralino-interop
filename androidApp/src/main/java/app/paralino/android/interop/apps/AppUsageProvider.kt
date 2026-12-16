@@ -1,5 +1,7 @@
 package app.paralino.android.interop.apps
 
+import app.paralino.android.utils.L10n
+
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -50,7 +52,7 @@ interface AppUsageProvider {
     fun beginSession(peerDeviceId: String, grant: ConsentGrant): Result<Unit>
 
     /** 结束会话并记审计 STOPPED；之后所有查询拒绝，直到下一次 [beginSession]。 */
-    fun endSession(reason: String = "用户停止")
+    fun endSession(reason: String = L10n.t("用户停止"))
 
     val isSessionActive: Boolean
 
@@ -163,26 +165,26 @@ class UsageStatsAppUsageProvider(
 
     override fun beginSession(peerDeviceId: String, grant: ConsentGrant): Result<Unit> {
         if (isSessionActive) {
-            return Result.failure(IllegalStateException("应用情况会话已在进行中，先结束再重新开始"))
+            return Result.failure(IllegalStateException(L10n.t("应用情况会话已在进行中，先结束再重新开始")))
         }
         val now = System.currentTimeMillis()
         if (!grant.isValidAt(now, expectedScope = ConsentScope.APPS_USAGE)) {
-            audit(peerDeviceId, AuditAction.REJECTED, "票据无效或已过期，未开始应用情况会话")
-            return Result.failure(SecurityException("授权票据无效或已过期"))
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("票据无效或已过期，未开始应用情况会话"))
+            return Result.failure(SecurityException(L10n.t("授权票据无效或已过期")))
         }
         if (grantVerifier != null && !grantVerifier.verify(grant)) {
-            audit(peerDeviceId, AuditAction.REJECTED, "票据签名校验失败，未开始应用情况会话")
-            return Result.failure(SecurityException("授权票据签名校验失败"))
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("票据签名校验失败，未开始应用情况会话"))
+            return Result.failure(SecurityException(L10n.t("授权票据签名校验失败")))
         }
         if (!hasUsageAccessPermission()) {
-            audit(peerDeviceId, AuditAction.REJECTED, "未授予使用情况访问，未开始应用情况会话")
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("未授予使用情况访问，未开始应用情况会话"))
             return Result.failure(
-                SecurityException("未授予使用情况访问：请引导用户到系统设置手动开启"),
+                SecurityException(L10n.t("未授予使用情况访问：请引导用户到系统设置手动开启")),
             )
         }
         this.peerDeviceId = peerDeviceId
         this.activeGrant = grant
-        audit(peerDeviceId, AuditAction.STARTED, "开始应用情况会话")
+        audit(peerDeviceId, AuditAction.STARTED, L10n.t("开始应用情况会话"))
         return Result.success(Unit)
     }
 
@@ -191,12 +193,12 @@ class UsageStatsAppUsageProvider(
         peerDeviceId = null
         activeGrant = null
         if (peer != null) {
-            audit(peer, AuditAction.STOPPED, "结束应用情况会话：$reason")
+            audit(peer, AuditAction.STOPPED, L10n.tp(L10n.t("结束应用情况会话："), (reason)))
         }
     }
 
     override fun currentForegroundApp(): Result<AppUsageInfo?> {
-        val gate = checkSessionGate("查询当前前台应用")
+        val gate = checkSessionGate(L10n.t("查询当前前台应用"))
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
         val foreground = inferForeground()
         val info = foreground?.let { (packageName, isCurrent) ->
@@ -205,7 +207,7 @@ class UsageStatsAppUsageProvider(
                 .firstOrNull { it.packageName == packageName }
             toAppUsageInfo(packageName, stat, isCurrentForeground = isCurrent)
         }
-        audit(peerDeviceId!!, AuditAction.VIEWED, "查询当前前台应用")
+        audit(peerDeviceId!!, AuditAction.VIEWED, L10n.t("查询当前前台应用"))
         return Result.success(info)
     }
 
@@ -214,7 +216,7 @@ class UsageStatsAppUsageProvider(
         rangeEndMs: Long,
         limit: Int,
     ): Result<List<AppUsageInfo>> {
-        val gate = checkSessionGate("查询最近使用应用")
+        val gate = checkSessionGate(L10n.t("查询最近使用应用"))
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
         val foregroundPackage = inferForeground()?.first
         val apps = queryStats(rangeStartMs, rangeEndMs)
@@ -226,7 +228,7 @@ class UsageStatsAppUsageProvider(
             .map { stat ->
                 toAppUsageInfo(stat.packageName, stat, stat.packageName == foregroundPackage)
             }
-        audit(peerDeviceId!!, AuditAction.VIEWED, "查询最近使用应用（${apps.size} 个）")
+        audit(peerDeviceId!!, AuditAction.VIEWED, L10n.tp(L10n.t("查询最近使用应用（"), (apps.size), L10n.t(" 个）")))
         return Result.success(apps)
     }
 
@@ -235,7 +237,7 @@ class UsageStatsAppUsageProvider(
         rangeEndMs: Long,
         limit: Int,
     ): Result<List<AppUsageInfo>> {
-        val gate = checkSessionGate("查询后台应用近似列表")
+        val gate = checkSessionGate(L10n.t("查询后台应用近似列表"))
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
         val foregroundPackage = inferForeground()?.first
         // 近似定义：区间内用过、且不是当前前台。拿不到真实进程列表，见类注释。
@@ -247,7 +249,7 @@ class UsageStatsAppUsageProvider(
             .sortedByDescending { it.lastTimeUsed }
             .take(limit.coerceAtLeast(0))
             .map { stat -> toAppUsageInfo(stat.packageName, stat, isCurrentForeground = false) }
-        audit(peerDeviceId!!, AuditAction.VIEWED, "查询后台应用近似列表（${apps.size} 个）")
+        audit(peerDeviceId!!, AuditAction.VIEWED, L10n.tp(L10n.t("查询后台应用近似列表（"), (apps.size), L10n.t(" 个）")))
         return Result.success(apps)
     }
 
@@ -256,7 +258,7 @@ class UsageStatsAppUsageProvider(
         rangeEndMs: Long,
         limit: Int,
     ): Result<AppUsageSnapshot> {
-        val gate = checkSessionGate("查询应用情况快照")
+        val gate = checkSessionGate(L10n.t("查询应用情况快照"))
         if (gate.isFailure) return Result.failure(gate.exceptionOrNull()!!)
         val foreground = inferForeground()
         val foregroundPackage = foreground?.first
@@ -283,7 +285,7 @@ class UsageStatsAppUsageProvider(
                 isCurrentForeground = foreground?.second == true,
             )
         }
-        audit(peerDeviceId!!, AuditAction.VIEWED, "查询应用情况快照（最近 ${recent.size} 个）")
+        audit(peerDeviceId!!, AuditAction.VIEWED, L10n.tp(L10n.t("查询应用情况快照（最近 "), (recent.size), L10n.t(" 个）")))
         return Result.success(
             AppUsageSnapshot(
                 queriedAtMs = System.currentTimeMillis(),
@@ -303,17 +305,17 @@ class UsageStatsAppUsageProvider(
      */
     private fun checkSessionGate(actionDescription: String): Result<Unit> {
         val peer = peerDeviceId
-            ?: return Result.failure(IllegalStateException("应用情况会话未开始，拒绝$actionDescription"))
+            ?: return Result.failure(IllegalStateException(L10n.tp(L10n.t("应用情况会话未开始，拒绝"), (actionDescription))))
         val grant = activeGrant
         val now = System.currentTimeMillis()
         if (grant == null || !grant.isValidAt(now, expectedScope = ConsentScope.APPS_USAGE)) {
-            endSession("授权票据已过期")
-            return Result.failure(SecurityException("授权票据已过期，已结束应用情况会话"))
+            endSession(L10n.t("授权票据已过期"))
+            return Result.failure(SecurityException(L10n.t("授权票据已过期，已结束应用情况会话")))
         }
         if (!hasUsageAccessPermission()) {
-            audit(peer, AuditAction.REJECTED, "使用情况访问已被收回，拒绝$actionDescription")
-            endSession("使用情况访问已被收回")
-            return Result.failure(SecurityException("使用情况访问已被收回，已结束应用情况会话"))
+            audit(peer, AuditAction.REJECTED, L10n.tp(L10n.t("使用情况访问已被收回，拒绝"), (actionDescription)))
+            endSession(L10n.t("使用情况访问已被收回"))
+            return Result.failure(SecurityException(L10n.t("使用情况访问已被收回，已结束应用情况会话")))
         }
         return Result.success(Unit)
     }

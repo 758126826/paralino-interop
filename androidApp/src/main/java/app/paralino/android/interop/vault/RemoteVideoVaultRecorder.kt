@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import android.media.MediaCodec
 import android.media.MediaCodecInfo
 import android.media.MediaFormat
@@ -108,7 +110,7 @@ class RemoteVideoVaultRecorder(
                 drainEncoderLocked(endOfStream = false)
             } catch (error: Throwable) {
                 failed = true
-                pendingError = "录制失败：${error.message ?: error.javaClass.simpleName}"
+                pendingError = L10n.tp(L10n.t("录制失败："), (error.message ?: error.javaClass.simpleName))
                 releaseLocked(deleteOutput = true)
             }
         }
@@ -170,7 +172,7 @@ class RemoteVideoVaultRecorder(
         encoderWidth = rawWidth - rawWidth % 2
         encoderHeight = rawHeight - rawHeight % 2
         check(encoderWidth >= 16 && encoderHeight >= 16) {
-            "画面尺寸异常 ${rawWidth}x$rawHeight，不能录制"
+            L10n.tp(L10n.t("画面尺寸异常 "), (rawWidth), "x", (rawHeight), L10n.t("，不能录制"))
         }
         val pixels = encoderWidth.toLong() * encoderHeight
         // 码率随分辨率走并封顶：720p 约 1.2Mbps，封顶 1.6Mbps
@@ -281,7 +283,7 @@ class RemoteVideoVaultRecorder(
                 }
                 outputIndex == MediaCodec.INFO_OUTPUT_FORMAT_CHANGED -> {
                     val activeMuxer = muxer ?: return
-                    check(!muxerStarted) { "编码器输出格式重复变化" }
+                    check(!muxerStarted) { L10n.t("编码器输出格式重复变化") }
                     muxerTrackIndex = activeMuxer.addTrack(activeCodec.outputFormat)
                     activeMuxer.start()
                     muxerStarted = true

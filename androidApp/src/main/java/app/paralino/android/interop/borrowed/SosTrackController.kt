@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -217,7 +219,7 @@ object SosTrackController {
                 val targetGroupId = track.targetGroupId
                     ?.takeIf { it.isNotBlank() }
                 val targetName = track.targetGroupName
-                    ?.takeIf { it.isNotBlank() } ?: "所选群组"
+                    ?.takeIf { it.isNotBlank() } ?: L10n.t("所选群组")
                 when (val r = client.listGroups()) {
                     is GroupEventResult.Success -> {
                         val allGroupIds = r.data.map { it.groupId }
@@ -242,9 +244,9 @@ object SosTrackController {
                             }
                             track = track.copy(
                                 groupIds = emptyList(),
-                                lastError = "指定群组「$targetName」已不在" +
-                                    "你的群组里，轨迹先存本机，重新加入" +
-                                    "该群后自动同步，不会改投其它群组",
+                                lastError = L10n.tp(L10n.t("指定群组「"), (targetName), L10n.t("」已不在")) +
+                                    L10n.t("你的群组里，轨迹先存本机，重新加入") +
+                                    L10n.t("该群后自动同步，不会改投其它群组"),
                             )
                             persist(store, track)
                             return@withLock false
@@ -264,8 +266,8 @@ object SosTrackController {
                         }
                         if (allGroupIds.isEmpty()) {
                             track = track.copy(
-                                lastError = "还没加入群组，轨迹先存本机，" +
-                                    "加入群组后自动同步",
+                                lastError = L10n.t("还没加入群组，轨迹先存本机，") +
+                                    L10n.t("加入群组后自动同步"),
                             )
                             persist(store, track)
                             return@withLock false
@@ -307,8 +309,8 @@ object SosTrackController {
                         }
                         if (track.groupIds.isEmpty()) {
                             track = track.copy(
-                                lastError = "还没找到要同步的群组，" +
-                                    "轨迹先存本机，联网后自动重试",
+                                lastError = L10n.t("还没找到要同步的群组，") +
+                                    L10n.t("轨迹先存本机，联网后自动重试"),
                             )
                             persist(store, track)
                             return@withLock false
@@ -348,7 +350,7 @@ object SosTrackController {
                 }
                 if (accepted <= 0) {
                     track = track.copy(
-                        lastError = "服务器没有接收轨迹点，稍后自动重试",
+                        lastError = L10n.t("服务器没有接收轨迹点，稍后自动重试"),
                     )
                     persist(store, track)
                     return@withLock false

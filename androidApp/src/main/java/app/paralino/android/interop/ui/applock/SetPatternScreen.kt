@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.applock
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
@@ -95,15 +97,15 @@ fun SetPatternScreen(
     }
 
     val title = when (step) {
-        SetPatternStep.VERIFY_OLD -> "先画出旧图案"
+        SetPatternStep.VERIFY_OLD -> L10n.t("先画出旧图案")
         SetPatternStep.DRAW_NEW ->
-            if (mode == CredentialSetupMode.CHANGE) "绘制新图案" else "设置手势图案"
-        SetPatternStep.CONFIRM_NEW -> "再画一次确认"
+            if (mode == CredentialSetupMode.CHANGE) L10n.t("绘制新图案") else L10n.t("设置手势图案")
+        SetPatternStep.CONFIRM_NEW -> L10n.t("再画一次确认")
     }
     val subtitle = when (step) {
-        SetPatternStep.VERIFY_OLD -> "修改前先确认是你本人在操作。"
-        SetPatternStep.DRAW_NEW -> "连接至少 $MIN_PATTERN_NODES 个点，点越多越难猜。"
-        SetPatternStep.CONFIRM_NEW -> "两次图案一致才能保存，防止记错。"
+        SetPatternStep.VERIFY_OLD -> L10n.t("修改前先确认是你本人在操作。")
+        SetPatternStep.DRAW_NEW -> L10n.tp(L10n.t("连接至少 "), (MIN_PATTERN_NODES), L10n.t(" 个点，点越多越难猜。"))
+        SetPatternStep.CONFIRM_NEW -> L10n.t("两次图案一致才能保存，防止记错。")
     }
     val stepCount = if (mode == CredentialSetupMode.CHANGE) 3 else 2
     val displayStep = if (mode == CredentialSetupMode.CHANGE) {
@@ -117,7 +119,7 @@ fun SetPatternScreen(
         when (step) {
             SetPatternStep.VERIFY_OLD -> {
                 if (!isPatternValid(nodes)) {
-                    localError = "图案至少连接 $MIN_PATTERN_NODES 个点。"
+                    localError = L10n.tp(L10n.t("图案至少连接 "), (MIN_PATTERN_NODES), L10n.t(" 个点。"))
                     errorTrigger += 1
                 } else {
                     localError = null
@@ -128,11 +130,11 @@ fun SetPatternScreen(
             SetPatternStep.DRAW_NEW -> {
                 when {
                     !isPatternValid(nodes) -> {
-                        localError = "图案至少连接 $MIN_PATTERN_NODES 个点，再试一次。"
+                        localError = L10n.tp(L10n.t("图案至少连接 "), (MIN_PATTERN_NODES), L10n.t(" 个点，再试一次。"))
                         errorTrigger += 1
                     }
                     mode == CredentialSetupMode.CHANGE && nodes == oldPattern -> {
-                        localError = "新图案不能和旧的一样，换一个吧。"
+                        localError = L10n.t("新图案不能和旧的一样，换一个吧。")
                         errorTrigger += 1
                     }
                     else -> {
@@ -150,7 +152,7 @@ fun SetPatternScreen(
                     successFlash = true
                     callbacks.onSavePattern(nodes)
                 } else {
-                    localError = "两次图案不一致，再画一次确认图案。"
+                    localError = L10n.t("两次图案不一致，再画一次确认图案。")
                     successFlash = false
                     errorTrigger += 1
                 }
@@ -171,7 +173,7 @@ fun SetPatternScreen(
             if (onBack != null) AppLockBackButton(onBack = onBack)
             Spacer(Modifier.weight(1f))
             Text(
-                text = "第 $displayStep / $stepCount 步",
+                text = L10n.tp(L10n.t("第 "), (displayStep), " / ", (stepCount), L10n.t(" 步")),
                 style = MaterialTheme.typography.caption.copy(
                     fontWeight = FontWeight.SemiBold,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -211,7 +213,7 @@ fun SetPatternScreen(
             Spacer(Modifier.height(16.dp))
         } else if (step == SetPatternStep.CONFIRM_NEW) {
             AppLockBanner(
-                text = "第一遍已记录（${firstPattern.size} 个点），请再画一次同样的图案。",
+                text = L10n.tp(L10n.t("第一遍已记录（"), (firstPattern.size), L10n.t(" 个点），请再画一次同样的图案。")),
                 kind = AppLockBannerKind.SUCCESS,
             )
             Spacer(Modifier.height(16.dp))
@@ -232,7 +234,7 @@ fun SetPatternScreen(
 
         if (step == SetPatternStep.CONFIRM_NEW) {
             InteropSecondaryButton(
-                text = "重新绘制",
+                text = L10n.t("重新绘制"),
                 onClick = {
                     firstPattern = emptyList()
                     localError = null
@@ -255,7 +257,7 @@ fun SetPatternScreen(
                 )
                 Spacer(Modifier.width(9.dp))
                 Text(
-                    text = "正在保存…",
+                    text = L10n.t("正在保存…"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -265,8 +267,8 @@ fun SetPatternScreen(
         }
 
         Text(
-            text = "忘记图案将无法打开保存库，应用里没有找回入口。" +
-                "建议同时设置密码 / PIN 作为备用解锁方式。",
+            text = L10n.t("忘记图案将无法打开保存库，应用里没有找回入口。") +
+                L10n.t("建议同时设置密码 / PIN 作为备用解锁方式。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
@@ -286,7 +288,7 @@ private val previewPatternCallbacks = object : AppLockCredentialCallbacks {
     override fun onSavePattern(nodes: List<Int>) = Unit
 }
 
-@Preview(name = "设置手势 · 浅色", showBackground = true, heightDp = 860)
+@Preview(name = L10n.t("设置手势 · 浅色"), showBackground = true, heightDp = 860)
 @Composable
 private fun SetPatternPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -301,7 +303,7 @@ private fun SetPatternPreviewLight() {
 }
 
 @Preview(
-    name = "修改手势 · 深色（验旧图案）",
+    name = L10n.t("修改手势 · 深色（验旧图案）"),
     showBackground = true,
     heightDp = 860,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -313,7 +315,7 @@ private fun SetPatternPreviewDark() {
             SetPatternScreen(
                 mode = CredentialSetupMode.CHANGE,
                 callbacks = previewPatternCallbacks,
-                oldVerifyError = "旧图案不正确，再试一次。",
+                oldVerifyError = L10n.t("旧图案不正确，再试一次。"),
                 onBack = {},
             )
         }

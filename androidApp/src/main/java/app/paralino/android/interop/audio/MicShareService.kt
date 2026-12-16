@@ -1,5 +1,7 @@
 package app.paralino.android.interop.audio
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationManager
@@ -64,8 +66,8 @@ class MicShareService : Service() {
                 MicShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "麦克风共享启动失败：${error.message ?: "系统拒绝启动"}" +
-                        "（请保持应用在前台、确认麦克风权限已允许后重试）",
+                    L10n.tp(L10n.t("麦克风共享启动失败："), (error.message ?: L10n.t("系统拒绝启动"))) +
+                        L10n.t("（请保持应用在前台、确认麦克风权限已允许后重试）"),
                 )
             }
             MicShareRuntime.signalForeground(false)
@@ -77,7 +79,7 @@ class MicShareService : Service() {
     private fun handleStartCommand(intent: Intent?): Int {
         when (intent?.action) {
             ACTION_STOP -> {
-                stopSharing("用户点击通知停止")
+                stopSharing(L10n.t("用户点击通知停止"))
                 return START_NOT_STICKY
             }
             ACTION_SET_MUTED -> {
@@ -112,7 +114,7 @@ class MicShareService : Service() {
                 MicShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "缺少麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）",
+                    L10n.t("缺少麦克风系统权限，未开始共享（请在系统设置里允许后重新请求）"),
                 )
             }
             MicShareRuntime.signalForeground(false)
@@ -124,30 +126,30 @@ class MicShareService : Service() {
             CompactShareNotification.ensureChannel(
                 context = this,
                 channelId = CHANNEL_ID,
-                channelName = "麦克风共享",
-                description = "互通麦克风共享进行中时显示，可随时停止",
+                channelName = L10n.t("麦克风共享"),
+                description = L10n.t("互通麦克风共享进行中时显示，可随时停止"),
                 legacyChannelId = LEGACY_CHANNEL_ID,
             )
         }
         // 先进入前台（常驻通知）再开始采集；API 34+ 还要求 Manifest 已声明
         // FOREGROUND_SERVICE_MICROPHONE 类型权限。
         val notification = buildNotification()
-        CrashLog.breadcrumb("麦克风前台服务进入前台")
+        CrashLog.breadcrumb(L10n.t("麦克风前台服务进入前台"))
         if (!enterForeground(notification)) {
-            CrashLog.note("麦克风前台服务进入前台被系统拒绝")
+            CrashLog.note(L10n.t("麦克风前台服务进入前台被系统拒绝"))
             runCatching {
                 MicShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "麦克风共享启动被系统拒绝（请保持应用在前台、" +
-                        "确认麦克风权限已允许后重新请求）",
+                    L10n.t("麦克风共享启动被系统拒绝（请保持应用在前台、") +
+                        L10n.t("确认麦克风权限已允许后重新请求）"),
                 )
             }
             MicShareRuntime.signalForeground(false)
             stopSelf()
             return
         }
-        CrashLog.stageDone("麦克风前台服务进入前台")
+        CrashLog.stageDone(L10n.t("麦克风前台服务进入前台"))
         // 前台（microphone 类型）已真正进入，上层现在才可开
         // WebRTC 音频轨。旧顺序服务异步启动、上层立刻开轨，
         // Android 14+ 后台/常设授权时 ADM 在 microphone
@@ -163,7 +165,7 @@ class MicShareService : Service() {
                 source.start(MicShareRuntime.captureConfig, sink)
             }.onFailure { error ->
                 runCatching { sink.onError(error) }
-                stopSharing("麦克风采集启动失败：${error.message ?: "麦克风不可用"}")
+                stopSharing(L10n.tp(L10n.t("麦克风采集启动失败："), (error.message ?: L10n.t("麦克风不可用"))))
                 return
             }
         }
@@ -219,12 +221,12 @@ class MicShareService : Service() {
         runCatching { MicShareRuntime.audioSource?.stop() }
         if (!stopping) {
             stopping = true
-            runCatching { MicShareRuntime.frameSink?.onStopped("麦克风共享已停止") }
+            runCatching { MicShareRuntime.frameSink?.onStopped(L10n.t("麦克风共享已停止")) }
             runCatching {
                 MicShareRuntime.onSharingStateChanged?.invoke(
                     false,
                     peerDeviceId,
-                    "麦克风共享已停止",
+                    L10n.t("麦克风共享已停止"),
                 )
             }
         }
@@ -259,13 +261,13 @@ class MicShareService : Service() {
             context = this,
             channelId = CHANNEL_ID,
             smallIconRes = android.R.drawable.ic_btn_speak_now,
-            title = notificationTitle ?: "麦克风共享中 · 点击停止",
-            subText = if (muted) "已静音" else null,
+            title = notificationTitle ?: L10n.t("麦克风共享中 · 点击停止"),
+            subText = if (muted) L10n.t("已静音") else null,
             stopPendingIntent = stopPendingIntent,
             extraActions = listOf(
                 CompactShareNotification.Action(
                     iconRes = android.R.drawable.ic_lock_silent_mode,
-                    title = if (muted) "取消静音" else "静音",
+                    title = if (muted) L10n.t("取消静音") else L10n.t("静音"),
                     pendingIntent = mutePendingIntent,
                 ),
             ),

@@ -1,5 +1,7 @@
 package app.paralino.android.utils.extensions
 
+import app.paralino.android.utils.L10n
+
 import android.app.NotificationManager
 import android.app.Service
 import android.content.ClipData
@@ -59,7 +61,7 @@ fun Context.share(data: String) {
     val intent = Intent(Intent.ACTION_SEND)
     intent.type = "text/plain"
     intent.putExtra(Intent.EXTRA_TEXT, myLoveShareText(data));
-    startActivity(Intent.createChooser(intent, "分享 My Love"))
+    startActivity(Intent.createChooser(intent, L10n.t("分享 My Love")))
 }
 
 fun Context.copy(data: String, copyKey: String = app.paralino.android.BuildConfig.APPLICATION_ID + "_copyKey") {
@@ -72,7 +74,7 @@ fun Context.contactSupport() {
     copy(BackendResourceIDs.supportContact)
     android.widget.Toast.makeText(
         this,
-        "作者微信已复制：JL39023",
+        L10n.t("作者微信已复制：JL39023"),
         android.widget.Toast.LENGTH_SHORT
     ).show()
 }

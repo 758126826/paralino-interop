@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.ServerConfig
 import java.io.IOException
 import java.net.URLEncoder
@@ -70,14 +72,14 @@ data class BillingServerConfig(
     init {
         val trimmed = baseUrl.trim()
         require(trimmed.isNotEmpty()) {
-            "服务器地址还没配置好：请在 interop/ServerConfig.RELAY_BASE_URL 填入 https 域名"
+            L10n.t("服务器地址还没配置好：请在 interop/ServerConfig.RELAY_BASE_URL 填入 https 域名")
         }
         require(
             trimmed.startsWith("https://") ||
                 (allowInsecureHttpForDebug && trimmed.startsWith("http://")),
         ) {
-            "付费服务器必须用 https（激活码与权益令牌不能明文传输）；" +
-                "本地调试请显式设置 allowInsecureHttpForDebug"
+            L10n.t("付费服务器必须用 https（激活码与权益令牌不能明文传输）；") +
+                L10n.t("本地调试请显式设置 allowInsecureHttpForDebug")
         }
     }
 
@@ -96,16 +98,16 @@ class BillingApiException(
 ) : Exception(message, cause) {
 
     /** 限流文案明示等待时长，不再只说稍后再试。 */
-    fun rateLimitMessage(action: String = "操作"): String {
+    fun rateLimitMessage(action: String = L10n.t("操作")): String {
         val wait = retryAfterSeconds?.takeIf { it > 0 }
         return if (wait != null) {
-            "${action}太频繁，请等 ${wait} 秒后再试"
+            L10n.tp((action), L10n.t("太频繁，请等 "), (wait), L10n.t(" 秒后再试"))
         } else {
-            "${action}太频繁，请等约 1 分钟后再试"
+            L10n.tp((action), L10n.t("太频繁，请等约 1 分钟后再试"))
         }
     }
     val userMessage: String
-        get() = message ?: "请求失败，请稍后重试"
+        get() = message ?: L10n.t("请求失败，请稍后重试")
 
     /** 是否限速（HTTP 429 或服务器限速错误码），客户端据此退避。 */
     val isRateLimited: Boolean
@@ -175,7 +177,7 @@ internal class BillingHttp(
                 throw BillingApiException(
                     httpCode = 429,
                     serverCode = "rate_limited",
-                    message = "操作太频繁，请等 $waitSeconds 秒后再试",
+                    message = L10n.tp(L10n.t("操作太频繁，请等 "), (waitSeconds), L10n.t(" 秒后再试")),
                     retryAfterSeconds = waitSeconds,
                 )
             }
@@ -200,7 +202,7 @@ internal class BillingHttp(
                             BillingApiException(
                                 httpCode = -1,
                                 serverCode = "network_error",
-                                message = "网络连接失败，请检查网络后重试",
+                                message = L10n.t("网络连接失败，请检查网络后重试"),
                                 cause = error,
                             ),
                         ),
@@ -233,7 +235,7 @@ internal class BillingHttp(
                                         ?: if (resp.code == 429 &&
                                             retryAfter != null
                                         ) {
-                                            "操作太频繁，请等 $retryAfter 秒后再试"
+                                            L10n.tp(L10n.t("操作太频繁，请等 "), (retryAfter), L10n.t(" 秒后再试"))
                                         } else {
                                             defaultMessageFor(resp.code)
                                         },
@@ -243,7 +245,7 @@ internal class BillingHttp(
                             parsed ?: throw BillingApiException(
                                 httpCode = resp.code,
                                 serverCode = "bad_response",
-                                message = "服务器响应异常，请稍后重试",
+                                message = L10n.t("服务器响应异常，请稍后重试"),
                             )
                         }
                     }
@@ -259,7 +261,7 @@ internal class BillingHttp(
                                         httpCode = -1,
                                         serverCode = "network_error",
                                         message =
-                                            "网络连接失败，请检查网络后重试",
+                                            L10n.t("网络连接失败，请检查网络后重试"),
                                         cause = error,
                                     ),
                                 )
@@ -272,13 +274,13 @@ internal class BillingHttp(
     }
 
     private fun defaultMessageFor(httpCode: Int): String = when (httpCode) {
-        400 -> "请求参数错误，请检查后重试"
-        401, 403 -> "登录状态已失效，请重新登录后重试"
-        404 -> "未找到相关记录"
-        409 -> "状态冲突，请刷新后重试"
-        429 -> "操作太频繁，请等约 1 分钟后再试"
-        in 500..599 -> "服务器繁忙，请稍后重试"
-        else -> "请求失败（$httpCode），请稍后重试"
+        400 -> L10n.t("请求参数错误，请检查后重试")
+        401, 403 -> L10n.t("登录状态已失效，请重新登录后重试")
+        404 -> L10n.t("未找到相关记录")
+        409 -> L10n.t("状态冲突，请刷新后重试")
+        429 -> L10n.t("操作太频繁，请等约 1 分钟后再试")
+        in 500..599 -> L10n.t("服务器繁忙，请稍后重试")
+        else -> L10n.tp(L10n.t("请求失败（"), (httpCode), L10n.t("），请稍后重试"))
     }
 
     companion object {
@@ -450,7 +452,7 @@ class OrderClient(
         product: Product = billingConfig.product,
     ): OrderState {
         check(billingConfig.officialPaymentEnabled) {
-            "官方支付暂未开通，请使用激活码兑换"
+            L10n.t("官方支付暂未开通，请使用激活码兑换")
         }
         val response = http.postJson(
             "/order/create",
@@ -466,14 +468,14 @@ class OrderClient(
             throw BillingApiException(
                 httpCode = -1,
                 serverCode = "amount_mismatch",
-                message = "订单金额异常，已停止支付，请联系客服",
+                message = L10n.t("订单金额异常，已停止支付，请联系客服"),
             )
         }
         if (order.provider != provider) {
             throw BillingApiException(
                 httpCode = -1,
                 serverCode = "provider_mismatch",
-                message = "订单渠道异常，已停止支付，请联系客服",
+                message = L10n.t("订单渠道异常，已停止支付，请联系客服"),
             )
         }
         return order
@@ -549,7 +551,7 @@ class OrderClient(
             ?: throw BillingApiException(
                 httpCode = -1,
                 serverCode = "bad_response",
-                message = "服务器未返回验签公钥，请稍后重试",
+                message = L10n.t("服务器未返回验签公钥，请稍后重试"),
             )
     }
 
@@ -611,7 +613,7 @@ class OrderClient(
         return when (status.kind) {
             EntitlementServerStatus.Kind.ACTIVE -> {
                 val token = status.entitlementToken
-                    ?: return RestoreResult.Failed("服务器未返回权益令牌，请稍后重试或联系客服")
+                    ?: return RestoreResult.Failed(L10n.t("服务器未返回权益令牌，请稍后重试或联系客服"))
                 saveTokenFromServer(token, status.source, deviceId, accountId, store)
             }
             EntitlementServerStatus.Kind.NONE -> RestoreResult.NotPurchased
@@ -620,9 +622,9 @@ class OrderClient(
                 RestoreResult.Revoked
             }
             EntitlementServerStatus.Kind.EXPIRED ->
-                RestoreResult.Failed("权益已过期，请重新购买")
+                RestoreResult.Failed(L10n.t("权益已过期，请重新购买"))
             EntitlementServerStatus.Kind.UNKNOWN ->
-                RestoreResult.Failed("服务器权益状态未知，请稍后重试")
+                RestoreResult.Failed(L10n.t("服务器权益状态未知，请稍后重试"))
         }
     }
 
@@ -663,7 +665,7 @@ class OrderClient(
         val order = when (poll) {
             is OrderPollResult.Final -> poll.order
             is OrderPollResult.TimedOut ->
-                return RestoreResult.Failed("订单状态确认超时，如已付款请稍后点「恢复购买」")
+                return RestoreResult.Failed(L10n.t("订单状态确认超时，如已付款请稍后点「恢复购买」"))
         }
         return when (order.status) {
             OrderStatus.PAID -> {
@@ -671,15 +673,15 @@ class OrderClient(
                     ?: runCatching {
                         fetchEntitlementStatus(deviceId, accountId).entitlementToken
                     }.getOrNull()
-                    ?: return RestoreResult.Failed("已付款但权益未下发，请稍后点「恢复购买」")
+                    ?: return RestoreResult.Failed(L10n.t("已付款但权益未下发，请稍后点「恢复购买」"))
                 saveTokenFromServer(token, EntitlementSource.ORDER, deviceId, accountId, store)
             }
             OrderStatus.REFUNDED, OrderStatus.REVOKED -> {
                 store.recordServerStatus(revoked = true)
                 RestoreResult.Revoked
             }
-            OrderStatus.EXPIRED -> RestoreResult.Failed("订单已过期，请重新下单")
-            else -> RestoreResult.Failed("订单状态异常，请稍后重试")
+            OrderStatus.EXPIRED -> RestoreResult.Failed(L10n.t("订单已过期，请重新下单"))
+            else -> RestoreResult.Failed(L10n.t("订单状态异常，请稍后重试"))
         }
     }
 
@@ -698,7 +700,7 @@ class OrderClient(
             return RestoreResult.Failed(error.userMessage)
         }
         val publicKey = store.resolvePublicKey(encodedKey)
-            ?: return RestoreResult.Failed("服务器验签公钥异常，请更新 App 或联系客服")
+            ?: return RestoreResult.Failed(L10n.t("服务器验签公钥异常，请更新 App 或联系客服"))
         return when (
             val result = store.saveVerifiedToken(
                 token = token,
@@ -710,7 +712,7 @@ class OrderClient(
         ) {
             is EntitlementTokenResult.Valid -> RestoreResult.Restored(result.entitlement)
             is EntitlementTokenResult.Invalid ->
-                RestoreResult.Failed("权益令牌无效（${result.reason.label}），请联系客服")
+                RestoreResult.Failed(L10n.tp(L10n.t("权益令牌无效（"), (result.reason.label), L10n.t("），请联系客服")))
         }
     }
 
@@ -723,14 +725,14 @@ class OrderClient(
             ?: throw BillingApiException(
                 httpCode = -1,
                 serverCode = "bad_response",
-                message = "服务器未返回订单号，请稍后重试",
+                message = L10n.t("服务器未返回订单号，请稍后重试"),
             )
         val provider = PayProvider.fromWireName(response.stringOrNull("provider"))
             ?: fallbackProvider
             ?: throw BillingApiException(
                 httpCode = -1,
                 serverCode = "bad_response",
-                message = "服务器订单渠道异常，请联系客服",
+                message = L10n.t("服务器订单渠道异常，请联系客服"),
             )
         val payParamsElement = response["payParams"]
         val payParams = (payParamsElement as? JsonObject)?.let { params ->

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.standing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.util.Base64
 import app.paralino.android.interop.billing.ParasodiumEntitlementVerifier
@@ -55,7 +57,7 @@ class StandingIdentityStore(context: Context) {
         when {
             storedPublic != null && hasSecret -> storedPublic
             storedPublic != null -> throw StandingIdentityCorruptException(
-                "长期授权身份只剩公钥、私钥丢失，请重新开通长期授权",
+                L10n.t("长期授权身份只剩公钥、私钥丢失，请重新开通长期授权"),
             )
             hasSecret -> {
                 // libsodium secret key = seed(32) || public key(32)，可恢复公钥。
@@ -70,7 +72,7 @@ class StandingIdentityStore(context: Context) {
                             KEY_PUBLIC_KEY,
                             Base64.encodeToString(recovered, Base64.NO_WRAP),
                         ).commit(),
-                    ) { "长期授权身份保存失败，请重试" }
+                    ) { L10n.t("长期授权身份保存失败，请重试") }
                     recovered
                 } finally {
                     secretKey.fill(0)
@@ -88,7 +90,7 @@ class StandingIdentityStore(context: Context) {
     fun resetIdentity() {
         synchronized(LOCK) {
             check(prefs.edit().clear().commit()) {
-                "长期授权身份重置失败，请重试"
+                L10n.t("长期授权身份重置失败，请重试")
             }
             runCatching { wrapper.deleteKey() }
         }
@@ -109,7 +111,7 @@ class StandingIdentityStore(context: Context) {
                 messageLen = canonicalBytes.size.toLong(),
                 secretKey = secretKey,
             )
-            check(ok) { "长期授权签名失败，请重启应用后再试" }
+            check(ok) { L10n.t("长期授权签名失败，请重启应用后再试") }
             return Base64.encodeToString(
                 signedMessage.copyOfRange(0, Sign.BYTES),
                 Base64.NO_WRAP,
@@ -144,9 +146,9 @@ class StandingIdentityStore(context: Context) {
             signature = signature,
             publicKeyRaw = publicKeyRaw(),
         )
-        if (ok) null else "签名后验签不过，长期授权身份可能已损坏"
+        if (ok) null else L10n.t("签名后验签不过，长期授权身份可能已损坏")
     }.getOrElse { error ->
-        "签名失败：${error.message ?: error.javaClass.simpleName}"
+        L10n.tp(L10n.t("签名失败："), (error.message ?: error.javaClass.simpleName))
     }
 
     /** 调用方必须已持 [LOCK]。 */
@@ -154,7 +156,7 @@ class StandingIdentityStore(context: Context) {
         if (prefs.getString(KEY_WRAPPED_SECRET, null) == null) {
             if (prefs.getString(KEY_PUBLIC_KEY, null) != null) {
                 throw StandingIdentityCorruptException(
-                    "长期授权身份只剩公钥、私钥丢失，请重新开通长期授权",
+                    L10n.t("长期授权身份只剩公钥、私钥丢失，请重新开通长期授权"),
                 )
             }
             // 还没有身份：先生成（公钥与私钥同批同步落盘），再走解包路径。
@@ -164,7 +166,7 @@ class StandingIdentityStore(context: Context) {
             Base64.decode(
                 prefs.getString(KEY_WRAPPED_SECRET, null)
                     ?: throw StandingIdentityCorruptException(
-                        "长期授权身份不可用，请重新开通长期授权",
+                        L10n.t("长期授权身份不可用，请重新开通长期授权"),
                     ),
                 Base64.DEFAULT,
             )
@@ -172,7 +174,7 @@ class StandingIdentityStore(context: Context) {
             throw error
         } catch (error: Exception) {
             throw StandingIdentityCorruptException(
-                "长期授权身份已损坏，请重新开通长期授权", error,
+                L10n.t("长期授权身份已损坏，请重新开通长期授权"), error,
             )
         }
         val secretKey = try {
@@ -181,13 +183,13 @@ class StandingIdentityStore(context: Context) {
             // 包裹密钥失效（清数据/备份恢复到新机等）：明确报损坏，
             // 由主人重新保存时重置身份重签，不在此静默换钥。
             throw StandingIdentityCorruptException(
-                "长期授权身份已损坏，请重新开通长期授权", error,
+                L10n.t("长期授权身份已损坏，请重新开通长期授权"), error,
             )
         }
         if (secretKey.size != Sign.SECRETKEYBYTES) {
             secretKey.fill(0)
             throw StandingIdentityCorruptException(
-                "长期授权身份已损坏，请重新开通长期授权",
+                L10n.t("长期授权身份已损坏，请重新开通长期授权"),
             )
         }
         return secretKey
@@ -199,8 +201,8 @@ class StandingIdentityStore(context: Context) {
         val publicKey = keyPair.publicKey.getAsBytes().copyOf()
         val secretKey = keyPair.secretKey.getAsBytes().copyOf()
         try {
-            check(publicKey.size == Sign.PUBLICKEYBYTES) { "长期授权身份生成失败" }
-            check(secretKey.size == Sign.SECRETKEYBYTES) { "长期授权身份生成失败" }
+            check(publicKey.size == Sign.PUBLICKEYBYTES) { L10n.t("长期授权身份生成失败") }
+            check(secretKey.size == Sign.SECRETKEYBYTES) { L10n.t("长期授权身份生成失败") }
             val wrapped = wrapper.encrypt(secretKey)
             // commit 同步落盘并读回校验：apply 异步写在进程被杀时会丢
             // 身份、留下验不过的授权文件，是「未保存成功」根因之一。
@@ -218,7 +220,7 @@ class StandingIdentityStore(context: Context) {
                 committed &&
                     prefs.getString(KEY_WRAPPED_SECRET, null) != null &&
                     prefs.getString(KEY_PUBLIC_KEY, null) != null,
-            ) { "长期授权身份保存失败，请重试" }
+            ) { L10n.t("长期授权身份保存失败，请重试") }
             return publicKey to Unit
         } finally {
             secretKey.fill(0)

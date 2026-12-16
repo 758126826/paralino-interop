@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import java.security.KeyStore
@@ -47,13 +49,13 @@ class KeystoreVaultCrypto(
         // 解密时传 IV 是允许的，旧密文格式 IV||密文 完全兼容。
         cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
         val iv = cipher.iv
-        require(iv != null && iv.size == IV_LENGTH_BYTES) { "系统未生成有效 IV" }
+        require(iv != null && iv.size == IV_LENGTH_BYTES) { L10n.t("系统未生成有效 IV") }
         val encrypted = cipher.doFinal(plain)
         return iv + encrypted
     }
 
     override fun decrypt(cipherBytes: ByteArray): ByteArray {
-        require(cipherBytes.size > IV_LENGTH_BYTES) { "密文过短，文件可能已损坏" }
+        require(cipherBytes.size > IV_LENGTH_BYTES) { L10n.t("密文过短，文件可能已损坏") }
         val iv = cipherBytes.copyOfRange(0, IV_LENGTH_BYTES)
         val encrypted = cipherBytes.copyOfRange(IV_LENGTH_BYTES, cipherBytes.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -96,7 +98,7 @@ class KeystoreVaultCrypto(
 
     private fun getExistingKey(): SecretKey =
         loadKey() ?: throw IllegalStateException(
-            "vault 密钥不存在（可能已清除应用数据），已保存内容无法解密",
+            L10n.t("vault 密钥不存在（可能已清除应用数据），已保存内容无法解密"),
         )
 
     private fun loadKey(): SecretKey? {

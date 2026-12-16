@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
@@ -141,19 +143,19 @@ private fun ConsentPromptContent(onClose: () -> Unit) {
                 Text(
                     text = when {
                         pendingAction != null ->
-                            "请在系统弹窗中点允许\n" +
-                                "点允许后自动开始，不用重新请求"
+                            L10n.t("请在系统弹窗中点允许\n") +
+                                L10n.t("点允许后自动开始，不用重新请求")
                         state.consentProcessing ->
-                            "已同意，正在开始…\n" +
-                                "请保持本页打开，系统弹窗出现时点允许"
+                            L10n.t("已同意，正在开始…\n") +
+                                L10n.t("请保持本页打开，系统弹窗出现时点允许")
                         state.sharing.isNotEmpty() ->
-                            "共享处理中/已开始\n" +
-                                "可关闭本页，关闭不停止已开始的共享；" +
-                                "共享状态在通知栏和应用内常驻条明示"
+                            L10n.t("共享处理中/已开始\n") +
+                                L10n.t("可关闭本页，关闭不停止已开始的共享；") +
+                                L10n.t("共享状态在通知栏和应用内常驻条明示")
                         waitedTooLong && !seenAny ->
-                            "没有待确认的互通请求\n" +
-                                "（可能已处理，或对方暂未同意、请求已过期）"
-                        else -> "互通请求 · 正在打开确认…"
+                            L10n.t("没有待确认的互通请求\n") +
+                                L10n.t("（可能已处理，或对方暂未同意、请求已过期）")
+                        else -> L10n.t("互通请求 · 正在打开确认…")
                     },
                     fontSize = 16.sp,
                     textAlign = TextAlign.Center,
@@ -162,7 +164,7 @@ private fun ConsentPromptContent(onClose: () -> Unit) {
                     (waitedTooLong && !seenAny)
                 ) {
                     Spacer(modifier = Modifier.height(16.dp))
-                    TextButton(onClick = onClose) { Text("关闭") }
+                    TextButton(onClick = onClose) { Text(L10n.t("关闭")) }
                 }
             }
         }

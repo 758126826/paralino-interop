@@ -1,5 +1,7 @@
 package app.paralino.android.interop.account
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.bind.BindClient
 import app.paralino.android.interop.vault.KeystoreVaultCrypto
@@ -188,7 +190,7 @@ class RememberedPasswordStore(
 
     private fun commit(encoded: String) {
         check(prefs.edit().putString(KEY_REMEMBERED_PASSWORD, encoded).commit()) {
-            "本地存储写入失败"
+            L10n.t("本地存储写入失败")
         }
     }
 

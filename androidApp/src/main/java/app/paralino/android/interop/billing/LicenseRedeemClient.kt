@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -62,14 +64,14 @@ class LicenseRedeemClient(
         if (!isWellFormed(code)) {
             return RedeemResult.Failed(
                 kind = RedeemFailureKind.INVALID_FORMAT,
-                message = "激活码格式不对，请检查后重新输入（可带连字符和空格）",
+                message = L10n.t("激活码格式不对，请检查后重新输入（可带连字符和空格）"),
             )
         }
         val waitMs = remainingBackoffMs()
         if (waitMs > 0) {
             return RedeemResult.Failed(
                 kind = RedeemFailureKind.RATE_LIMITED,
-                message = "尝试太多次，请等 ${ceilSeconds(waitMs)} 秒后再试",
+                message = L10n.tp(L10n.t("尝试太多次，请等 "), (ceilSeconds(waitMs)), L10n.t(" 秒后再试")),
                 retryAfterMs = waitMs,
             )
         }
@@ -91,7 +93,7 @@ class LicenseRedeemClient(
                 recordFailure()
                 return RedeemResult.Failed(
                     kind = RedeemFailureKind.SERVER_ERROR,
-                    message = "服务器未返回权益，请稍后重试或联系客服",
+                    message = L10n.t("服务器未返回权益，请稍后重试或联系客服"),
                 )
             }
         return when (
@@ -117,7 +119,7 @@ class LicenseRedeemClient(
             RestoreResult.NotPurchased, RestoreResult.Revoked ->
                 RedeemResult.Failed(
                     kind = RedeemFailureKind.SERVER_ERROR,
-                    message = "兑换状态异常，请联系客服",
+                    message = L10n.t("兑换状态异常，请联系客服"),
                 )
         }
     }
@@ -188,19 +190,19 @@ class LicenseRedeemClient(
         }
         val message = when (kind) {
             RedeemFailureKind.NOT_FOUND ->
-                "激活码不存在，请检查是否输错；确认无误请联系发码人核对"
+                L10n.t("激活码不存在，请检查是否输错；确认无误请联系发码人核对")
             RedeemFailureKind.ALREADY_REDEEMED ->
-                "这个激活码已被兑换。如是本人换手机，请用原账号恢复购买，或联系客服重发"
+                L10n.t("这个激活码已被兑换。如是本人换手机，请用原账号恢复购买，或联系客服重发")
             RedeemFailureKind.VOIDED ->
-                "这个激活码已作废，请联系客服处理"
+                L10n.t("这个激活码已作废，请联系客服处理")
             RedeemFailureKind.EXPIRED ->
-                "这个激活码已过期，请联系客服重新发放"
+                L10n.t("这个激活码已过期，请联系客服重新发放")
             RedeemFailureKind.RATE_LIMITED ->
-                "尝试太多次，已暂时锁定，请稍后再试"
+                L10n.t("尝试太多次，已暂时锁定，请稍后再试")
             RedeemFailureKind.INVALID_FORMAT ->
-                "激活码格式不对，请检查后重新输入"
+                L10n.t("激活码格式不对，请检查后重新输入")
             RedeemFailureKind.NETWORK ->
-                "网络连接失败，请检查网络后重试"
+                L10n.t("网络连接失败，请检查网络后重试")
             RedeemFailureKind.SERVER_ERROR ->
                 error.userMessage
         }

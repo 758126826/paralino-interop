@@ -1,5 +1,7 @@
 package app.paralino.android.interop.vault
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.model.ConsentScope
 import kotlinx.serialization.Serializable
 
@@ -28,29 +30,29 @@ enum class VaultItemType(
     val folderName: String,
 ) {
     /** 定位快照（坐标等结构化数据存 detailJson，通常无文件）。 */
-    LOCATION("定位快照", ConsentScope.LOCATION_SHARE, "location"),
+    LOCATION(L10n.t("定位快照"), ConsentScope.LOCATION_SHARE, "location"),
 
     /** 相册原图（对方同意保存后落盘的原图文件）。 */
-    ALBUM_PHOTO("相册照片", ConsentScope.ALBUM_READ, "album"),
+    ALBUM_PHOTO(L10n.t("相册照片"), ConsentScope.ALBUM_READ, "album"),
 
     /** 单帧截屏图片。 */
-    SCREENSHOT("截屏", ConsentScope.SCREEN_CAPTURE, "screenshot"),
+    SCREENSHOT(L10n.t("截屏"), ConsentScope.SCREEN_CAPTURE, "screenshot"),
 
     /** 屏幕录制视频（MP4）。 */
-    SCREEN_RECORD("屏幕录制", ConsentScope.SCREEN_LIVE, "screen-record"),
+    SCREEN_RECORD(L10n.t("屏幕录制"), ConsentScope.SCREEN_LIVE, "screen-record"),
 
     /**
      * 摄像头录制视频（MP4）。前置/后置朝向写在 detailJson（如 {"facing":"front"}）；
      * 审计 scope 默认映射后置，朝向为前置时调用方可在 detail 中注明，
      * 待模型组扩展审计枚举时再细分。
      */
-    CAMERA_RECORD("摄像头录制", ConsentScope.CAMERA_BACK, "camera-record"),
+    CAMERA_RECORD(L10n.t("摄像头录制"), ConsentScope.CAMERA_BACK, "camera-record"),
 
     /** 麦克风录音（M4A / AAC）。 */
-    AUDIO_RECORD("录音", ConsentScope.MIC_LIVE, "audio"),
+    AUDIO_RECORD(L10n.t("录音"), ConsentScope.MIC_LIVE, "audio"),
 
     /** 应用使用情况快照（结构化数据存 detailJson，通常无文件）。 */
-    APP_USAGE("应用使用情况", ConsentScope.APPS_USAGE, "app-usage"),
+    APP_USAGE(L10n.t("应用使用情况"), ConsentScope.APPS_USAGE, "app-usage"),
     ;
 
     companion object {
@@ -81,9 +83,9 @@ enum class VaultItemType(
  */
 @Serializable
 enum class ScreenshotKeyState(val labelZh: String) {
-    NONE("无完整图"),
-    ESCROWED("完整图已加密保存"),
-    UNLOCKED("已完整打开"),
+    NONE(L10n.t("无完整图")),
+    ESCROWED(L10n.t("完整图已加密保存")),
+    UNLOCKED(L10n.t("已完整打开")),
 }
 
 /**
@@ -148,7 +150,7 @@ data class RetentionPolicy(
     val autoCleanup: Boolean = true,
 ) {
     init {
-        require(maxTotalBytes > 0) { "maxTotalBytes 必须为正数" }
+        require(maxTotalBytes > 0) { L10n.t("maxTotalBytes 必须为正数") }
     }
 
     companion object {

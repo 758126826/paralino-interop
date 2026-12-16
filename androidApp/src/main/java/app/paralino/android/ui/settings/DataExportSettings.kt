@@ -1,5 +1,7 @@
 package app.paralino.android.ui.settings
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -75,7 +77,7 @@ fun DataExportSettingsCard() {
         val json = pendingJson
         pendingJson = null
         if (uri == null || json == null) {
-            if (uri == null) statusText = "已取消，没有导出文件。"
+            if (uri == null) statusText = L10n.t("已取消，没有导出文件。")
             busy = false
             return@rememberLauncherForActivityResult
         }
@@ -89,9 +91,9 @@ fun DataExportSettingsCard() {
             }
             busy = false
             statusText = if (ok) {
-                "导出完成：文件已保存到你选的位置，请妥善保管，不要发给陌生人。"
+                L10n.t("导出完成：文件已保存到你选的位置，请妥善保管，不要发给陌生人。")
             } else {
-                "写入文件失败：换个保存位置再试一次。"
+                L10n.t("写入文件失败：换个保存位置再试一次。")
             }
         }
     }
@@ -107,15 +109,15 @@ fun DataExportSettingsCard() {
         Row(verticalAlignment = Alignment.CenterVertically) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "个人数据导出",
+                    text = L10n.t("个人数据导出"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                     ),
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "把账号、群组、好友和本机记录导出成一个文件，" +
-                        "自己选保存位置。不含密码和登录令牌。",
+                    text = L10n.t("把账号、群组、好友和本机记录导出成一个文件，") +
+                        L10n.t("自己选保存位置。不含密码和登录令牌。"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
                     ),
@@ -126,7 +128,7 @@ fun DataExportSettingsCard() {
                 enabled = !busy,
                 onClick = { showConfirm = true },
             ) {
-                Text(text = if (busy) "导出中…" else "导出")
+                Text(text = if (busy) L10n.t("导出中…") else L10n.t("导出"))
             }
         }
         statusText?.let { message ->
@@ -143,12 +145,12 @@ fun DataExportSettingsCard() {
     if (showConfirm) {
         AlertDialog(
             onDismissRequest = { showConfirm = false },
-            title = { Text(text = "导出个人数据？") },
+            title = { Text(text = L10n.t("导出个人数据？")) },
             text = {
                 Text(
-                    text = "文件里有你的账号标识、群组与成员、好友和本机记录，" +
-                        "保存后脱离本软件保护，拿到文件的人都能打开。" +
-                        "不含密码、不含登录令牌。请确认保存位置安全。",
+                    text = L10n.t("文件里有你的账号标识、群组与成员、好友和本机记录，") +
+                        L10n.t("保存后脱离本软件保护，拿到文件的人都能打开。") +
+                        L10n.t("不含密码、不含登录令牌。请确认保存位置安全。"),
                 )
             },
             confirmButton = {
@@ -174,12 +176,12 @@ fun DataExportSettingsCard() {
                         }
                     }
                 }) {
-                    Text(text = "仍要导出")
+                    Text(text = L10n.t("仍要导出"))
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showConfirm = false }) {
-                    Text(text = "取消")
+                    Text(text = L10n.t("取消"))
                 }
             },
         )
@@ -197,7 +199,7 @@ private suspend fun buildPersonalDataExportJson(
     val appContext = context.applicationContext
     val session = AccountSessionStore(appContext).load()
         ?: return@withContext ExportBuildResult.Blocked(
-            "还没登录账号：先登录后再导出，游客没有可导出的账号数据。",
+            L10n.t("还没登录账号：先登录后再导出，游客没有可导出的账号数据。"),
         )
 
     val errors = mutableListOf<String>()
@@ -224,7 +226,7 @@ private suspend fun buildPersonalDataExportJson(
                         }
                     }
                     is GroupResult.Failed -> {
-                        errors += "群组「${group.name}」成员拉取失败：${membersResult.message}"
+                        errors += L10n.tp(L10n.t("群组「"), (group.name), L10n.t("」成员拉取失败："), (membersResult.message))
                         JsonArray(emptyList())
                     }
                 }
@@ -241,7 +243,7 @@ private suspend fun buildPersonalDataExportJson(
             }
         }
         is GroupResult.Failed -> {
-            errors += "群组拉取失败：${groupsResult.message}"
+            errors += L10n.tp(L10n.t("群组拉取失败："), (groupsResult.message))
             JsonArray(emptyList())
         }
     }
@@ -269,7 +271,7 @@ private suspend fun buildPersonalDataExportJson(
             put("outgoingRequestCount", friendResult.data.outgoingRequests.size)
         }
         is FriendResult.Failed -> {
-            errors += "好友拉取失败：${friendResult.message}"
+            errors += L10n.tp(L10n.t("好友拉取失败："), (friendResult.message))
             buildJsonObject { put("friends", JsonArray(emptyList())) }
         }
     }
@@ -291,7 +293,7 @@ private suspend fun buildPersonalDataExportJson(
             }
         }
     }.getOrElse {
-        errors += "本机记录读取失败"
+        errors += L10n.t("本机记录读取失败")
         JsonArray(emptyList())
     }
 
@@ -308,7 +310,7 @@ private suspend fun buildPersonalDataExportJson(
                     "emailVerified",
                     session.emailVerified?.let(::JsonPrimitive) ?: JsonNull,
                 )
-                put("note", "不含密码与登录令牌")
+                put("note", L10n.t("不含密码与登录令牌"))
             },
         )
         put("groups", groupsJson)

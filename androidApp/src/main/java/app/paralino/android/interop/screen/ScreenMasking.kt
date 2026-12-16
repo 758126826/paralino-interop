@@ -1,5 +1,7 @@
 package app.paralino.android.interop.screen
 
+import app.paralino.android.utils.L10n
+
 import android.app.AppOpsManager
 import android.app.usage.UsageEvents
 import android.app.usage.UsageStatsManager
@@ -203,7 +205,7 @@ suspend fun prepareScreenshotBitmaps(
         bitmap
     } else {
         val activeGate = gate ?: throw IllegalStateException(
-            "屏蔽不可用（MaskingGate 未注入），截屏已取消，未发送任何画面",
+            L10n.t("屏蔽不可用（MaskingGate 未注入），截屏已取消，未发送任何画面"),
         )
         activeGate.process(bitmap, MaskSource.SCREENSHOT, foregroundPackage).bitmap
     }

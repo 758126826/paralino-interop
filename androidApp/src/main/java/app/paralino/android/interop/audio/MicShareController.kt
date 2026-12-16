@@ -1,5 +1,7 @@
 package app.paralino.android.interop.audio
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
@@ -83,16 +85,16 @@ class MicShareController(
         val check = validateGrantAndPermission(peerDeviceId, grant)
         if (check.isFailure) return check
         if (!MicShareService.start(appContext, peerDeviceId)) {
-            audit(peerDeviceId, AuditAction.REJECTED, "麦克风共享服务启动被系统拒绝，未开始共享")
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("麦克风共享服务启动被系统拒绝，未开始共享"))
             return Result.failure(
                 IllegalStateException(
-                    "麦克风共享启动被系统拒绝（请保持应用在前台、" +
-                        "确认麦克风权限已允许后重新请求）",
+                    L10n.t("麦克风共享启动被系统拒绝（请保持应用在前台、") +
+                        L10n.t("确认麦克风权限已允许后重新请求）"),
                 ),
             )
         }
         registerSession(peerDeviceId, grant, attachedToCamera = false)
-        audit(peerDeviceId, AuditAction.STARTED, "开始共享麦克风")
+        audit(peerDeviceId, AuditAction.STARTED, L10n.t("开始共享麦克风"))
         runCatching { onStateChanged(state, peerDeviceId) }
         return Result.success(Unit)
     }
@@ -107,7 +109,7 @@ class MicShareController(
         val check = validateGrantAndPermission(peerDeviceId, grant)
         if (check.isFailure) return check
         registerSession(peerDeviceId, grant, attachedToCamera = true)
-        audit(peerDeviceId, AuditAction.STARTED, "开始共享麦克风（与摄像头同会话）")
+        audit(peerDeviceId, AuditAction.STARTED, L10n.t("开始共享麦克风（与摄像头同会话）"))
         runCatching { onStateChanged(state, peerDeviceId) }
         return Result.success(Unit)
     }
@@ -117,23 +119,23 @@ class MicShareController(
         grant: ConsentGrant,
     ): Result<Unit> {
         if (isSharing) {
-            return Result.failure(IllegalStateException("麦克风共享已在进行中，先停止再重新开始"))
+            return Result.failure(IllegalStateException(L10n.t("麦克风共享已在进行中，先停止再重新开始")))
         }
         val now = System.currentTimeMillis()
         if (!grant.isValidAt(now, expectedScope = ConsentScope.MIC_LIVE)) {
-            audit(peerDeviceId, AuditAction.REJECTED, "票据无效或已过期，未启动麦克风")
-            return Result.failure(SecurityException("授权票据无效或已过期"))
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("票据无效或已过期，未启动麦克风"))
+            return Result.failure(SecurityException(L10n.t("授权票据无效或已过期")))
         }
         val verifier = grantVerifier
         if (verifier != null &&
             !runCatching { verifier.verify(grant) }.getOrDefault(false)
         ) {
-            audit(peerDeviceId, AuditAction.REJECTED, "票据签名校验失败，未启动麦克风")
-            return Result.failure(SecurityException("授权票据签名校验失败"))
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("票据签名校验失败，未启动麦克风"))
+            return Result.failure(SecurityException(L10n.t("授权票据签名校验失败")))
         }
         if (!hasRecordAudioPermission(appContext)) {
-            audit(peerDeviceId, AuditAction.REJECTED, "未授予 RECORD_AUDIO 权限，未启动麦克风")
-            return Result.failure(SecurityException("未授予 RECORD_AUDIO 权限"))
+            audit(peerDeviceId, AuditAction.REJECTED, L10n.t("未授予 RECORD_AUDIO 权限，未启动麦克风"))
+            return Result.failure(SecurityException(L10n.t("未授予 RECORD_AUDIO 权限")))
         }
         return Result.success(Unit)
     }
@@ -160,7 +162,7 @@ class MicShareController(
         peerDeviceId?.let { peer ->
             // TODO(模型扩展)：AuditAction 暂无 MUTED/UNMUTED，先用 VIEWED + detail 承载，
             // 模型任务新增枚举后改用专用动作，避免审计语义混淆。
-            audit(peer, AuditAction.VIEWED, if (muted) "麦克风已静音" else "麦克风已取消静音")
+            audit(peer, AuditAction.VIEWED, if (muted) L10n.t("麦克风已静音") else L10n.t("麦克风已取消静音"))
         }
         runCatching { onStateChanged(state, peerDeviceId) }
     }
@@ -191,14 +193,14 @@ class MicShareController(
      * 若摄像头会话仍在继续，上层须同步更新其通知文案去掉「含麦克风」。
      * 重复调用无副作用；无论服务是否还在，都写审计 STOPPED。
      */
-    fun stop(reason: String = "用户停止") {
+    fun stop(reason: String = L10n.t("用户停止")) {
         val peer = peerDeviceId
         runCatching { MicShareRuntime.audioSource?.stop() }
         if (!attachedToCameraSession) {
             runCatching { MicShareService.stop(appContext) }
         }
         if (state == MicShareState.ACTIVE && peer != null) {
-            audit(peer, AuditAction.STOPPED, "停止共享麦克风：$reason")
+            audit(peer, AuditAction.STOPPED, L10n.tp(L10n.t("停止共享麦克风："), (reason)))
         }
         state = MicShareState.IDLE
         isMuted = false

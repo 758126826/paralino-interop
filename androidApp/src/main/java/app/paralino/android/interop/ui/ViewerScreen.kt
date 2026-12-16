@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -71,17 +73,17 @@ import kotlinx.coroutines.delay
 /** 观看页连接状态。REJECTED / EXPIRED / STOPPED 为终态，整屏展示。 */
 enum class ViewerConnectionState(val label: String) {
     /** 请求已发出，等对方在弹窗中确认。 */
-    WAITING_CONSENT("暂未同意，请等待"),
+    WAITING_CONSENT(L10n.t("暂未同意，请等待")),
 
     /** 对方已同意，正在建立连接。 */
-    CONNECTING("连接中"),
+    CONNECTING(L10n.t("连接中")),
 
     /** 正在观看。 */
-    LIVE("共享中"),
+    LIVE(L10n.t("共享中")),
 
-    REJECTED("对方已拒绝"),
-    EXPIRED("授权已过期"),
-    STOPPED("已停止"),
+    REJECTED(L10n.t("对方已拒绝")),
+    EXPIRED(L10n.t("授权已过期")),
+    STOPPED(L10n.t("已停止")),
 }
 
 private val ViewerControlBarColor = AppColors.darkSurface.copy(alpha = 0.70f) // 半透明深色控制栏
@@ -244,7 +246,7 @@ fun ViewerScreen(
                 ) {
                     Icon(
                         painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                        contentDescription = "返回",
+                        contentDescription = L10n.t("返回"),
                         modifier = Modifier.size(22.dp),
                         tint = Color.White,
                     )
@@ -284,12 +286,12 @@ fun ViewerScreen(
                 Text(
                     text = when {
                         isMasked ->
-                            "敏感内容已屏蔽 ${formatInteropDuration(displayElapsedSeconds)} · 对方同步可见"
+                            L10n.tp(L10n.t("敏感内容已屏蔽 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 对方同步可见"))
                         connectionState == ViewerConnectionState.LIVE && isRecording ->
-                            "共享中 ${formatInteropDuration(displayElapsedSeconds)} · 正在录制画面（无声音）" +
-                                " ${formatInteropDuration(displayRecordingElapsedSeconds)} · 对方同步可见"
+                            L10n.tp(L10n.t("共享中 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 正在录制画面（无声音）")) +
+                                L10n.tp(" ", (formatInteropDuration(displayRecordingElapsedSeconds)), L10n.t(" · 对方同步可见"))
                         connectionState == ViewerConnectionState.LIVE ->
-                            "共享中 ${formatInteropDuration(displayElapsedSeconds)} · 对方同步可见"
+                            L10n.tp(L10n.t("共享中 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 对方同步可见"))
                         else -> connectionState.label
                     },
                     style = MaterialTheme.typography.caption.copy(
@@ -321,7 +323,7 @@ fun ViewerScreen(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "已屏蔽",
+                        text = L10n.t("已屏蔽"),
                         style = MaterialTheme.typography.caption.copy(
                             color = Color.Black.copy(alpha = 0.78f),
                             fontWeight = FontWeight.Bold,
@@ -395,7 +397,7 @@ fun ViewerScreen(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Text(
-                    text = "清晰度",
+                    text = L10n.t("清晰度"),
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White.copy(alpha = 0.72f),
                         fontSize = 11.sp,
@@ -470,7 +472,7 @@ fun ViewerScreen(
                 if (isCamera && onSwitchCamera != null) {
                     ViewerControlButton(
                         icon = CoreAppIcons.Refresh.asPainterResource(),
-                        label = "切换",
+                        label = L10n.t("切换"),
                         onClick = onSwitchCamera,
                     )
                 }
@@ -482,7 +484,7 @@ fun ViewerScreen(
                         } else {
                             CoreAppIcons.Communication.asPainterResource()
                         },
-                        label = if (isMuted) "已静音" else "静音",
+                        label = if (isMuted) L10n.t("已静音") else L10n.t("静音"),
                         highlighted = isMuted,
                         onClick = onToggleMute,
                     )
@@ -499,14 +501,14 @@ fun ViewerScreen(
                     ) {
                         Icon(
                             painter = CoreAppIcons.StopCircle.asPainterResource(),
-                            contentDescription = "停止",
+                            contentDescription = L10n.t("停止"),
                             modifier = Modifier.size(30.dp),
                             tint = Color.White,
                         )
                     }
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        text = "停止",
+                        text = L10n.t("停止"),
                         style = MaterialTheme.typography.caption.copy(
                             color = Color.White,
                             fontWeight = FontWeight.Bold,
@@ -516,7 +518,7 @@ fun ViewerScreen(
                 if (onScreenshot != null) {
                     ViewerControlButton(
                         icon = CoreAppIcons.Visibility.asPainterResource(),
-                        label = "截屏",
+                        label = L10n.t("截屏"),
                         onClick = onScreenshot,
                     )
                 }
@@ -563,9 +565,9 @@ fun ViewerScreen(
                         Spacer(Modifier.height(5.dp))
                         Text(
                             text = if (isRecording) {
-                                "停录 ${formatInteropDuration(displayRecordingElapsedSeconds)}"
+                                L10n.tp(L10n.t("停录 "), (formatInteropDuration(displayRecordingElapsedSeconds)))
                             } else {
-                                "录制"
+                                L10n.t("录制")
                             },
                             style = MaterialTheme.typography.caption.copy(
                                 color = Color.White,
@@ -587,7 +589,7 @@ fun ViewerScreen(
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 InteropPrimaryButton(
-                    text = "返回",
+                    text = L10n.t("返回"),
                     onClick = onBack ?: onStop,
                     modifier = Modifier.fillMaxWidth(),
                 )
@@ -644,17 +646,17 @@ private fun ViewerPlaceholder(
         connectionState == ViewerConnectionState.EXPIRED
     val (title, subtitle) = when (connectionState) {
         ViewerConnectionState.WAITING_CONSENT ->
-            "等待${memberName}确认" to "请求已发送，对方点「同意」后画面才会出现"
+            L10n.tp(L10n.t("等待"), (memberName), L10n.t("确认")) to L10n.t("请求已发送，对方点「同意」后画面才会出现")
         ViewerConnectionState.CONNECTING ->
-            "正在连接" to "对方已同意，正在建立${feature.title}连接…"
+            L10n.t("正在连接") to L10n.tp(L10n.t("对方已同意，正在建立"), (feature.title), L10n.t("连接…"))
         ViewerConnectionState.LIVE ->
-            "${feature.title}画面" to "视频画面将显示在这里"
+            L10n.tp((feature.title), L10n.t("画面")) to L10n.t("视频画面将显示在这里")
         ViewerConnectionState.REJECTED ->
-            "${memberName}拒绝了请求" to "对方已明确拒绝，这次没有看到任何内容"
+            L10n.tp((memberName), L10n.t("拒绝了请求")) to L10n.t("对方已明确拒绝，这次没有看到任何内容")
         ViewerConnectionState.EXPIRED ->
-            "授权已过期" to "查看已自动停止，需要的话重新发起请求"
+            L10n.t("授权已过期") to L10n.t("查看已自动停止，需要的话重新发起请求")
         ViewerConnectionState.STOPPED ->
-            "已停止" to "本次${feature.title}共享已结束"
+            L10n.t("已停止") to L10n.tp(L10n.t("本次"), (feature.title), L10n.t("共享已结束"))
     }
     Box(
         modifier = Modifier
@@ -734,13 +736,13 @@ private fun ViewerPlaceholder(
     }
 }
 
-@Preview(name = "观看页 · 共享中", showBackground = true, heightDp = 760)
+@Preview(name = L10n.t("观看页 · 共享中"), showBackground = true, heightDp = 760)
 @Composable
 private fun ViewerPreviewLive() {
     AppTheme(useDarkTheme = true) {
         ViewerScreen(
             feature = InteropFeature.CAMERA_FRONT,
-            memberName = "妈妈",
+            memberName = L10n.t("妈妈"),
             connectionState = ViewerConnectionState.LIVE,
             elapsedSeconds = 754,
             onStop = {},
@@ -753,7 +755,7 @@ private fun ViewerPreviewLive() {
 }
 
 @Preview(
-    name = "观看页 · 被拒绝",
+    name = L10n.t("观看页 · 被拒绝"),
     showBackground = true,
     heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -763,7 +765,7 @@ private fun ViewerPreviewRejected() {
     AppTheme(useDarkTheme = false) {
         ViewerScreen(
             feature = InteropFeature.SCREEN_LIVE,
-            memberName = "妈妈",
+            memberName = L10n.t("妈妈"),
             connectionState = ViewerConnectionState.REJECTED,
             elapsedSeconds = 0,
             onStop = {},
@@ -772,13 +774,13 @@ private fun ViewerPreviewRejected() {
     }
 }
 
-@Preview(name = "观看页 · 敏感内容已屏蔽", showBackground = true, heightDp = 760)
+@Preview(name = L10n.t("观看页 · 敏感内容已屏蔽"), showBackground = true, heightDp = 760)
 @Composable
 private fun ViewerPreviewMasked() {
     AppTheme(useDarkTheme = true) {
         ViewerScreen(
             feature = InteropFeature.SCREEN_LIVE,
-            memberName = "妈妈",
+            memberName = L10n.t("妈妈"),
             connectionState = ViewerConnectionState.LIVE,
             elapsedSeconds = 754,
             onStop = {},

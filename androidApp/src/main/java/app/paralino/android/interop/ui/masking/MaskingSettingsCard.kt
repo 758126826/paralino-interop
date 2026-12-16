@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.masking
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -112,7 +114,7 @@ fun MaskingSettingsCard(
             )
             Spacer(Modifier.width(9.dp))
             Text(
-                text = "敏感内容屏蔽",
+                text = L10n.t("敏感内容屏蔽"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
                 modifier = Modifier.weight(1f),
             )
@@ -132,7 +134,7 @@ fun MaskingSettingsCard(
                     )
                     Spacer(Modifier.width(5.dp))
                     Text(
-                        text = "保护中",
+                        text = L10n.t("保护中"),
                         style = MaterialTheme.typography.caption.copy(
                             fontSize = 11.sp,
                             fontWeight = FontWeight.SemiBold,
@@ -145,8 +147,8 @@ fun MaskingSettingsCard(
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "共享屏幕 / 相册时，验证码、银行卡、身份证、密码等敏感内容" +
-                "在离开这台手机之前就被打码，对方看到的是打码后的画面。",
+            text = L10n.t("共享屏幕 / 相册时，验证码、银行卡、身份证、密码等敏感内容") +
+                L10n.t("在离开这台手机之前就被打码，对方看到的是打码后的画面。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -158,11 +160,11 @@ fun MaskingSettingsCard(
         // 总开关：关闭需二次确认，不直接生效
         MaskingSwitchRow(
             icon = CoreAppIcons.VisibilityOff.asPainterResource(),
-            title = "自动屏蔽敏感内容",
+            title = L10n.t("自动屏蔽敏感内容"),
             subtitle = if (settings.enabled) {
-                "共享时自动打码，默认打开，建议一直开着"
+                L10n.t("共享时自动打码，默认打开，建议一直开着")
             } else {
-                "已关闭：验证码等可能被对方看到或保存"
+                L10n.t("已关闭：验证码等可能被对方看到或保存")
             },
             checked = settings.enabled,
             enabled = canEdit,
@@ -179,15 +181,15 @@ fun MaskingSettingsCard(
         if (!settings.enabled) {
             Spacer(Modifier.height(14.dp))
             MaskingBanner(
-                text = "屏蔽已关闭。共享时验证码、银行卡、密码等内容可能被对方" +
-                    "直接看到，对方获准保存时还可能被存进其保存库。",
+                text = L10n.t("屏蔽已关闭。共享时验证码、银行卡、密码等内容可能被对方") +
+                    L10n.t("直接看到，对方获准保存时还可能被存进其保存库。"),
                 danger = true,
             )
         }
         if (!canEdit) {
             Spacer(Modifier.height(14.dp))
             MaskingBanner(
-                text = "只有这台手机的主人能调整屏蔽设置，观看的一方不能关闭屏蔽。",
+                text = L10n.t("只有这台手机的主人能调整屏蔽设置，观看的一方不能关闭屏蔽。"),
                 danger = false,
             )
         }
@@ -198,8 +200,8 @@ fun MaskingSettingsCard(
 
         MaskingSwitchRow(
             icon = CoreAppIcons.Lock.asPainterResource(),
-            title = "敏感应用整屏屏蔽",
-            subtitle = "打开银行、支付、密码管理等敏感应用时，整屏不给对方看",
+            title = L10n.t("敏感应用整屏屏蔽"),
+            subtitle = L10n.t("打开银行、支付、密码管理等敏感应用时，整屏不给对方看"),
             checked = settings.maskSensitiveApps,
             enabled = subEnabled,
             onCheckedChange = {
@@ -210,8 +212,8 @@ fun MaskingSettingsCard(
         Spacer(Modifier.height(16.dp))
         MaskingSwitchRow(
             icon = CoreAppIcons.Search.asPainterResource(),
-            title = "识别验证码等数字",
-            subtitle = "自动认出画面里的验证码、卡号、身份证号并局部打码",
+            title = L10n.t("识别验证码等数字"),
+            subtitle = L10n.t("自动认出画面里的验证码、卡号、身份证号并局部打码"),
             checked = settings.ocrEnabled,
             enabled = subEnabled,
             onCheckedChange = {
@@ -222,8 +224,8 @@ fun MaskingSettingsCard(
         Spacer(Modifier.height(16.dp))
         MaskingSwitchRow(
             icon = CoreAppIcons.LibraryBooks.asPainterResource(),
-            title = "相册保存时打码",
-            subtitle = "对方保存照片到其保存库前，先把照片里的敏感内容打码",
+            title = L10n.t("相册保存时打码"),
+            subtitle = L10n.t("对方保存照片到其保存库前，先把照片里的敏感内容打码"),
             checked = settings.maskAlbumOnSave,
             enabled = subEnabled,
             onCheckedChange = {
@@ -238,9 +240,9 @@ fun MaskingSettingsCard(
 
         // 诚实说明：识别非 100% + 不确定默认屏蔽 + 只能主人调整
         Text(
-            text = "说明：自动识别不是百分之百准确，认不准时默认整屏屏蔽（宁可多挡，" +
-                "不冒险漏放）。屏蔽只能由这台手机的主人在这里调整，对方改不了；" +
-                "关闭总开关需要主人二次确认并会留下记录。",
+            text = L10n.t("说明：自动识别不是百分之百准确，认不准时默认整屏屏蔽（宁可多挡，") +
+                L10n.t("不冒险漏放）。屏蔽只能由这台手机的主人在这里调整，对方改不了；") +
+                L10n.t("关闭总开关需要主人二次确认并会留下记录。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -277,7 +279,7 @@ fun MaskingSettingsCard(
                 Spacer(Modifier.width(11.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "为什么要屏蔽？安全说明",
+                        text = L10n.t("为什么要屏蔽？安全说明"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.SemiBold,
                         ),
@@ -285,7 +287,7 @@ fun MaskingSettingsCard(
                         overflow = TextOverflow.Ellipsis,
                     )
                     Text(
-                        text = "系统弹窗、验证码打码、谁能看到什么、如何撤销",
+                        text = L10n.t("系统弹窗、验证码打码、谁能看到什么、如何撤销"),
                         style = MaterialTheme.typography.body2.copy(
                             fontSize = 12.5.sp,
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -348,15 +350,15 @@ private fun MaskingDisableConfirmDialog(
                 }
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    text = "关闭敏感内容屏蔽？",
+                    text = L10n.t("关闭敏感内容屏蔽？"),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(8.dp))
                 Text(
-                    text = "关闭后，共享屏幕 / 相册时验证码、银行卡号、身份证号、" +
-                        "密码等内容不再打码，可能被对方直接看到；对方获准保存时，" +
-                        "还可能把这些内容保存到其手机中随时查看。\n\n" +
-                        "这次关闭会留下记录。之后可随时在本页重新打开。",
+                    text = L10n.t("关闭后，共享屏幕 / 相册时验证码、银行卡号、身份证号、") +
+                        L10n.t("密码等内容不再打码，可能被对方直接看到；对方获准保存时，") +
+                        L10n.t("还可能把这些内容保存到其手机中随时查看。\n\n") +
+                        L10n.t("这次关闭会留下记录。之后可随时在本页重新打开。"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                         lineHeight = 20.sp,
@@ -365,7 +367,7 @@ private fun MaskingDisableConfirmDialog(
                 Spacer(Modifier.height(20.dp))
                 Row(modifier = Modifier.fillMaxWidth()) {
                     InteropPrimaryButton(
-                        text = "保持屏蔽",
+                        text = L10n.t("保持屏蔽"),
                         onClick = onDismiss,
                         modifier = Modifier.weight(1f),
                     )
@@ -380,7 +382,7 @@ private fun MaskingDisableConfirmDialog(
                         contentAlignment = Alignment.Center,
                     ) {
                         Text(
-                            text = "仍要关闭",
+                            text = L10n.t("仍要关闭"),
                             style = MaterialTheme.typography.button.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
@@ -530,7 +532,7 @@ private fun MaskingDivider() {
     )
 }
 
-@Preview(name = "屏蔽设置卡 · 浅色（全开）", showBackground = true, heightDp = 860)
+@Preview(name = L10n.t("屏蔽设置卡 · 浅色（全开）"), showBackground = true, heightDp = 860)
 @Composable
 private fun MaskingSettingsPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -551,7 +553,7 @@ private fun MaskingSettingsPreviewLight() {
 }
 
 @Preview(
-    name = "屏蔽设置卡 · 深色（已关闭）",
+    name = L10n.t("屏蔽设置卡 · 深色（已关闭）"),
     showBackground = true,
     heightDp = 860,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

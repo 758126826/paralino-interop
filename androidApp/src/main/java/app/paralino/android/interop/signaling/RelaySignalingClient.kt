@@ -1,5 +1,7 @@
 package app.paralino.android.interop.signaling
 
+import app.paralino.android.utils.L10n
+
 import android.os.Handler
 import android.os.Looper
 import app.paralino.android.interop.billing.BillingHttp
@@ -207,7 +209,7 @@ class RelaySignalingClient(
             // 服务器错误（如 peer not in room）要让业务层知道，不能静默吞。
             if (wire.type == "error") {
                 listener?.onError(
-                    IllegalStateException(wire.error ?: "信令服务器返回错误"),
+                    IllegalStateException(wire.error ?: L10n.t("信令服务器返回错误")),
                 )
                 return
             }

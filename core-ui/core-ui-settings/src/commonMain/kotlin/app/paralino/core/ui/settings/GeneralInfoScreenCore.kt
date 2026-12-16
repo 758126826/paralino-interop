@@ -1,5 +1,7 @@
 package app.paralino.core.ui.settings
 
+import androidx.compose.ui.text.intl.Locale
+
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.interaction.MutableInteractionSource
@@ -81,7 +83,7 @@ fun GeneralInfoScreenCore(
         SettingsActionItem(
             name = stringResource(MR.strings.setting_title_contactSupport),
             icon = CoreAppIcons.Email.asPainterResource(),
-            tag = "微信 " + BackendResourceIDs.supportContact
+            tag = (if (Locale.current.language == "zh") "微信 " else "WeChat ") + BackendResourceIDs.supportContact
         ) {
             onContactSupport()
         }
@@ -106,8 +108,8 @@ fun GeneralInfoScreenCore(
             onShowOnboarding()
         }
         SettingsActionItem(
-            name = "法律告知",
-            description = "重看使用前法律告知",
+            name = if (Locale.current.language == "zh") "法律告知" else "Legal notice",
+            description = if (Locale.current.language == "zh") "重看使用前法律告知" else "Review the legal notice",
             icon = CoreAppIcons.LibraryBooks.asPainterResource(),
         ) {
             onShowLegalConsent()

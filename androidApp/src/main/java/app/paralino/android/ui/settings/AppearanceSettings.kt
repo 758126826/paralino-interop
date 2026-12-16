@@ -1,5 +1,7 @@
 package app.paralino.android.ui.settings
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -49,10 +51,10 @@ import kotlinx.coroutines.flow.asStateFlow
  * 主题口径不变），选「跟随系统」后随手机深色开关自动切换。
  */
 enum class FontScaleOption(val label: String, val scale: Float) {
-    SMALL("小", 0.85f),
-    STANDARD("标准", 1.0f),
-    LARGE("大", 1.15f),
-    EXTRA_LARGE("特大", 1.3f);
+    SMALL(L10n.t("小"), 0.85f),
+    STANDARD(L10n.t("标准"), 1.0f),
+    LARGE(L10n.t("大"), 1.15f),
+    EXTRA_LARGE(L10n.t("特大"), 1.3f);
 
     companion object {
         fun fromName(name: String?): FontScaleOption =
@@ -104,14 +106,14 @@ fun AppearanceSettingsCard() {
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Text(
-            text = "外观",
+            text = L10n.t("外观"),
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
             ),
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "字体大小",
+            text = L10n.t("字体大小"),
             style = MaterialTheme.typography.body1.copy(
                 fontWeight = FontWeight.Bold,
             ),
@@ -130,15 +132,15 @@ fun AppearanceSettingsCard() {
         }
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "示例：家人位置共享中，点这里查看。当前「${fontOption.label}」档，" +
-                "全应用文字立即变大小，重启后仍记住。",
+            text = L10n.tp(L10n.t("示例：家人位置共享中，点这里查看。当前「"), (fontOption.label), L10n.t("」档，")) +
+                L10n.t("全应用文字立即变大小，重启后仍记住。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
             ),
         )
         Spacer(modifier = Modifier.height(14.dp))
         Text(
-            text = "深色模式",
+            text = L10n.t("深色模式"),
             style = MaterialTheme.typography.body1.copy(
                 fontWeight = FontWeight.Bold,
             ),
@@ -146,9 +148,9 @@ fun AppearanceSettingsCard() {
         Spacer(modifier = Modifier.height(6.dp))
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             listOf(
-                AppThemeType.SYSTEM to "跟随系统",
-                AppThemeType.LIGHT to "浅色",
-                AppThemeType.DARK to "深色",
+                AppThemeType.SYSTEM to L10n.t("跟随系统"),
+                AppThemeType.LIGHT to L10n.t("浅色"),
+                AppThemeType.DARK to L10n.t("深色"),
             ).forEach { (type, label) ->
                 AppearanceChip(
                     label = label,
@@ -165,11 +167,11 @@ fun AppearanceSettingsCard() {
         Text(
             text = when (themeType) {
                 AppThemeType.SYSTEM ->
-                    "正在跟随手机系统：手机开深色模式，本软件自动变深色；关掉自动变浅色。"
+                    L10n.t("正在跟随手机系统：手机开深色模式，本软件自动变深色；关掉自动变浅色。")
                 AppThemeType.LIGHT ->
-                    "固定浅色（白玉嫩粉），不随手机系统变化。"
+                    L10n.t("固定浅色（白玉嫩粉），不随手机系统变化。")
                 AppThemeType.DARK ->
-                    "固定深色，晚上看不刺眼，不随手机系统变化。"
+                    L10n.t("固定深色，晚上看不刺眼，不随手机系统变化。")
             },
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),

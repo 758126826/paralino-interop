@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -108,7 +110,7 @@ fun AppUsageScreen(
                 ) {
                     Icon(
                         painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                        contentDescription = "返回",
+                        contentDescription = L10n.t("返回"),
                         modifier = Modifier.size(22.dp),
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
@@ -117,13 +119,13 @@ fun AppUsageScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${memberName}的应用情况",
+                    text = L10n.tp((memberName), L10n.t("的应用情况")),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = if (hasUsagePermission) "对方已授权 · 同步可见" else "等待对方开启系统权限",
+                    text = if (hasUsagePermission) L10n.t("对方已授权 · 同步可见") else L10n.t("等待对方开启系统权限"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -163,7 +165,7 @@ fun AppUsageScreen(
             Spacer(Modifier.width(10.dp))
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${memberName}已同意共享应用情况",
+                    text = L10n.tp((memberName), L10n.t("已同意共享应用情况")),
                     style = MaterialTheme.typography.body2.copy(
                         fontWeight = FontWeight.SemiBold,
                         color = interopAccentContent(),
@@ -188,7 +190,7 @@ fun AppUsageScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "停止查看",
+                    text = L10n.t("停止查看"),
                     style = MaterialTheme.typography.button.copy(
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
@@ -201,7 +203,7 @@ fun AppUsageScreen(
 
         // 当前前台应用大卡片
         Text(
-            text = if (currentApp?.isCurrentForeground == true) "正在使用" else "当前 / 最近应用",
+            text = if (currentApp?.isCurrentForeground == true) L10n.t("正在使用") else L10n.t("当前 / 最近应用"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(10.dp))
@@ -217,7 +219,7 @@ fun AppUsageScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "当前没有前台应用（对方可能已锁屏）",
+                    text = L10n.t("当前没有前台应用（对方可能已锁屏）"),
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                     ),
@@ -227,13 +229,13 @@ fun AppUsageScreen(
         Spacer(Modifier.height(22.dp))
 
         Text(
-            text = "最近使用",
+            text = L10n.t("最近使用"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(10.dp))
         if (recentApps.isEmpty()) {
             Text(
-                text = "暂无最近使用记录",
+                text = L10n.t("暂无最近使用记录"),
                 style = MaterialTheme.typography.body2.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                 ),
@@ -262,7 +264,7 @@ fun AppUsageScreen(
         }
         Spacer(Modifier.height(16.dp))
         Text(
-            text = "应用情况只包含应用名与使用时长，不包含聊天内容等应用内数据",
+            text = L10n.t("应用情况只包含应用名与使用时长，不包含聊天内容等应用内数据"),
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             ),
@@ -297,7 +299,7 @@ private fun CurrentAppCard(app: AppUsageItem) {
                 )
                 Spacer(Modifier.width(7.dp))
                 Text(
-                    text = if (app.isCurrentForeground) "当前前台应用" else "最近使用的其他应用",
+                    text = if (app.isCurrentForeground) L10n.t("当前前台应用") else L10n.t("最近使用的其他应用"),
                     style = MaterialTheme.typography.caption.copy(
                         color = Color.White.copy(alpha = 0.85f),
                         fontWeight = FontWeight.SemiBold,
@@ -466,7 +468,7 @@ private fun UsagePermissionGuideCard(
         }
         Spacer(Modifier.height(18.dp))
         Text(
-            text = "还差一步：开启系统权限",
+            text = L10n.t("还差一步：开启系统权限"),
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
                 fontSize = 17.sp,
@@ -474,8 +476,8 @@ private fun UsagePermissionGuideCard(
         )
         Spacer(Modifier.height(8.dp))
         Text(
-            text = "查看应用情况需要${memberName}在自己的手机上开启系统的" +
-                "「使用情况访问」权限。这个权限只能由本人手动开启，无法远程代开。",
+            text = L10n.tp(L10n.t("查看应用情况需要"), (memberName), L10n.t("在自己的手机上开启系统的")) +
+                L10n.t("「使用情况访问」权限。这个权限只能由本人手动开启，无法远程代开。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.68f),
                 lineHeight = 20.sp,
@@ -490,15 +492,15 @@ private fun UsagePermissionGuideCard(
                 .padding(16.dp),
             verticalArrangement = Arrangement.spacedBy(10.dp),
         ) {
-            GuideStep(number = "1", text = "请${memberName}打开手机「设置」")
-            GuideStep(number = "2", text = "搜索并进入「使用情况访问」")
-            GuideStep(number = "3", text = "找到 My Love，打开「允许使用情况访问」")
-            GuideStep(number = "4", text = "回到这里，重新发起请求并等对方同意")
+            GuideStep(number = "1", text = L10n.tp(L10n.t("请"), (memberName), L10n.t("打开手机「设置」")))
+            GuideStep(number = "2", text = L10n.t("搜索并进入「使用情况访问」"))
+            GuideStep(number = "3", text = L10n.t("找到 My Love，打开「允许使用情况访问」"))
+            GuideStep(number = "4", text = L10n.t("回到这里，重新发起请求并等对方同意"))
         }
         if (onRequestPermission != null) {
             Spacer(Modifier.height(20.dp))
             InteropPrimaryButton(
-                text = "发送开启引导给${memberName}",
+                text = L10n.tp(L10n.t("发送开启引导给"), (memberName)),
                 onClick = onRequestPermission,
                 modifier = Modifier.fillMaxWidth(),
             )
@@ -535,24 +537,24 @@ private fun GuideStep(number: String, text: String) {
 }
 
 private fun previewRecentApps(): List<AppUsageItem> = listOf(
-    AppUsageItem("微信", "com.tencent.mm", "5 分钟前", "1 小时 20 分", 1f),
-    AppUsageItem("抖音", "com.ss.android.ugc.aweme", "32 分钟前", "46 分钟", 0.58f),
-    AppUsageItem("高德地图", "com.autonavi.minimap", "1 小时前", "18 分钟", 0.23f),
-    AppUsageItem("相机", "com.android.camera", "今天 09:41", "6 分钟", 0.08f),
+    AppUsageItem(L10n.t("微信"), "com.tencent.mm", L10n.t("5 分钟前"), L10n.t("1 小时 20 分"), 1f),
+    AppUsageItem(L10n.t("抖音"), "com.ss.android.ugc.aweme", L10n.t("32 分钟前"), L10n.t("46 分钟"), 0.58f),
+    AppUsageItem(L10n.t("高德地图"), "com.autonavi.minimap", L10n.t("1 小时前"), L10n.t("18 分钟"), 0.23f),
+    AppUsageItem(L10n.t("相机"), "com.android.camera", L10n.t("今天 09:41"), L10n.t("6 分钟"), 0.08f),
 )
 
-@Preview(name = "应用情况 · 浅色", showBackground = true, heightDp = 820)
+@Preview(name = L10n.t("应用情况 · 浅色"), showBackground = true, heightDp = 820)
 @Composable
 private fun AppUsagePreviewLight() {
     AppTheme(useDarkTheme = false) {
         Surface(color = MaterialTheme.colors.background) {
             AppUsageScreen(
-                memberName = "妈妈",
+                memberName = L10n.t("妈妈"),
                 hasUsagePermission = true,
-                currentApp = AppUsageItem("微信", "com.tencent.mm", "正在使用", "今天 1 小时 20 分", 1f),
+                currentApp = AppUsageItem(L10n.t("微信"), "com.tencent.mm", L10n.t("正在使用"), L10n.t("今天 1 小时 20 分"), 1f),
                 recentApps = previewRecentApps(),
                 onStopViewing = {},
-                expiresText = "授权还剩 52 分钟",
+                expiresText = L10n.t("授权还剩 52 分钟"),
                 onBack = {},
             )
         }
@@ -560,7 +562,7 @@ private fun AppUsagePreviewLight() {
 }
 
 @Preview(
-    name = "应用情况 · 未授权引导（深色）",
+    name = L10n.t("应用情况 · 未授权引导（深色）"),
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -570,7 +572,7 @@ private fun AppUsagePreviewDarkGuide() {
     AppTheme(useDarkTheme = true) {
         Surface(color = MaterialTheme.colors.background) {
             AppUsageScreen(
-                memberName = "妈妈",
+                memberName = L10n.t("妈妈"),
                 hasUsagePermission = false,
                 currentApp = null,
                 recentApps = emptyList(),

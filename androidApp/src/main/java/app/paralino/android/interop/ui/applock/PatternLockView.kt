@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.applock
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.tween
@@ -133,7 +135,7 @@ fun PatternLockView(
             .aspectRatio(1f)
             .offset { IntOffset(shakeOffset.value.roundToInt(), 0) }
             .semantics {
-                contentDescription = "手势图案绘制区，在九个点上滑动连成图案"
+                contentDescription = L10n.t("手势图案绘制区，在九个点上滑动连成图案")
             }
             .pointerInput(enabled) {
                 if (!enabled) return@pointerInput
@@ -268,7 +270,7 @@ internal fun patternNodesBetween(from: Int, to: Int): List<Int> {
     return listOf(middleRow * 3 + middleCol)
 }
 
-@Preview(name = "手势绘制 · 浅色", showBackground = true, heightDp = 420)
+@Preview(name = L10n.t("手势绘制 · 浅色"), showBackground = true, heightDp = 420)
 @Composable
 private fun PatternLockPreviewLight() {
     var lastPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
@@ -281,7 +283,7 @@ private fun PatternLockPreviewLight() {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "画出手势图案",
+                    text = L10n.t("画出手势图案"),
                     style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
                 )
                 Spacer(Modifier.height(16.dp))
@@ -289,9 +291,9 @@ private fun PatternLockPreviewLight() {
                 Spacer(Modifier.height(12.dp))
                 Text(
                     text = if (lastPattern.isEmpty()) {
-                        "至少连接 $MIN_PATTERN_NODES 个点"
+                        L10n.tp(L10n.t("至少连接 "), (MIN_PATTERN_NODES), L10n.t(" 个点"))
                     } else {
-                        "已绘制 ${lastPattern.size} 个点"
+                        L10n.tp(L10n.t("已绘制 "), (lastPattern.size), L10n.t(" 个点"))
                     },
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 13.sp,
@@ -304,7 +306,7 @@ private fun PatternLockPreviewLight() {
 }
 
 @Preview(
-    name = "手势绘制 · 深色（错误态）",
+    name = L10n.t("手势绘制 · 深色（错误态）"),
     showBackground = true,
     heightDp = 420,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -320,7 +322,7 @@ private fun PatternLockPreviewDark() {
                 horizontalAlignment = Alignment.CenterHorizontally,
             ) {
                 Text(
-                    text = "图案不正确，再试一次",
+                    text = L10n.t("图案不正确，再试一次"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.Bold,
                         color = AppColors.redMain,
@@ -333,7 +335,7 @@ private fun PatternLockPreviewDark() {
                 )
                 Spacer(Modifier.height(12.dp))
                 Text(
-                    text = "错误时轨迹变红并抖动，随后自动清空",
+                    text = L10n.t("错误时轨迹变红并抖动，随后自动清空"),
                     style = MaterialTheme.typography.body2.copy(
                         fontSize = 13.sp,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),

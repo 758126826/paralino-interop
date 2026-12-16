@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.account
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -134,7 +136,7 @@ fun OwnMainShellScreen(
                         .padding(horizontal = 12.dp, vertical = 5.dp),
                 ) {
                     Text(
-                        text = "游客模式",
+                        text = L10n.t("游客模式"),
                         style = MaterialTheme.typography.body2.copy(
                             fontWeight = FontWeight.Bold,
                         ),
@@ -142,7 +144,7 @@ fun OwnMainShellScreen(
                 }
                 Spacer(Modifier.width(10.dp))
                 Text(
-                    text = "未注册 · 只浏览，不上传任何信息",
+                    text = L10n.t("未注册 · 只浏览，不上传任何信息"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                 )
@@ -150,19 +152,19 @@ fun OwnMainShellScreen(
             Spacer(Modifier.height(20.dp))
 
             ClickableShellCard(
-                title = "群组",
-                body = "创建群组、邀请家人加入。游客模式不能使用群组，" +
-                    "点这里会提示先注册/登录。",
-                actionHint = "点这里进入",
-                onClick = { guestBlockedFeature = "群组" },
+                title = L10n.t("群组"),
+                body = L10n.t("创建群组、邀请家人加入。游客模式不能使用群组，") +
+                    L10n.t("点这里会提示先注册/登录。"),
+                actionHint = L10n.t("点这里进入"),
+                onClick = { guestBlockedFeature = L10n.t("群组") },
             )
             Spacer(Modifier.height(12.dp))
             ClickableShellCard(
-                title = "位置共享",
-                body = "真实高德地图，默认显示中国范围，可自由浏览。" +
-                    "游客模式只看地图，不上传你的位置；注册并与家人" +
-                    "互相确认后，对方位置才会显示在地图上。",
-                actionHint = "点这里看地图",
+                title = L10n.t("位置共享"),
+                body = L10n.t("真实高德地图，默认显示中国范围，可自由浏览。") +
+                    L10n.t("游客模式只看地图，不上传你的位置；注册并与家人") +
+                    L10n.t("互相确认后，对方位置才会显示在地图上。"),
+                actionHint = L10n.t("点这里看地图"),
                 onClick = onMapClick,
             )
             Spacer(Modifier.height(12.dp))
@@ -178,19 +180,19 @@ fun OwnMainShellScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .clickable { guestBlockedFeature = "互通" }
+                            .clickable { guestBlockedFeature = L10n.t("互通") }
                             .padding(vertical = 4.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(
-                            text = "互通",
+                            text = L10n.t("互通"),
                             style = MaterialTheme.typography.subtitle1.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
                             modifier = Modifier.weight(1f),
                         )
                         Text(
-                            text = "点这里进入 ›",
+                            text = L10n.t("点这里进入 ›"),
                             style = MaterialTheme.typography.body2.copy(
                                 fontWeight = FontWeight.SemiBold,
                             ),
@@ -199,8 +201,8 @@ fun OwnMainShellScreen(
                     }
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "绑定对方设备后，在对方同意下使用。游客可先看" +
-                            "有哪些功能；绑定、邀请、付费和互通请求需先注册/登录。",
+                        text = L10n.t("绑定对方设备后，在对方同意下使用。游客可先看") +
+                            L10n.t("有哪些功能；绑定、邀请、付费和互通请求需先注册/登录。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.75f),
                     )
@@ -257,20 +259,20 @@ fun OwnMainShellScreen(
             Spacer(Modifier.height(12.dp))
             // 功能说明重看（第二十五阶段）：游客也可直接看，不拦截。
             ClickableShellCard(
-                title = "法律告知",
-                body = "详细图文讲清注册、建群、位置、互通同意、" +
-                    "SOS、围栏、保险库与隐私打码，随时可重看。",
-                actionHint = "点这里查看",
+                title = L10n.t("法律告知"),
+                body = L10n.t("详细图文讲清注册、建群、位置、互通同意、") +
+                    L10n.t("SOS、围栏、保险库与隐私打码，随时可重看。"),
+                actionHint = L10n.t("点这里查看"),
                 onClick = onOnboardingClick,
             )
             Spacer(Modifier.height(12.dp))
             ClickableShellCard(
-                title = "更多功能",
-                body = "位置历史、地点围栏、隐私区、假位置修正、电量提醒、" +
-                    "设备状态、个人空间、通知与共享设置。游客模式不能使用，" +
-                    "点这里会提示先注册/登录。",
-                actionHint = "点这里进入",
-                onClick = { guestBlockedFeature = "更多功能" },
+                title = L10n.t("更多功能"),
+                body = L10n.t("位置历史、地点围栏、隐私区、假位置修正、电量提醒、") +
+                    L10n.t("设备状态、个人空间、通知与共享设置。游客模式不能使用，") +
+                    L10n.t("点这里会提示先注册/登录。"),
+                actionHint = L10n.t("点这里进入"),
+                onClick = { guestBlockedFeature = L10n.t("更多功能") },
             )
             Spacer(Modifier.height(24.dp))
             Button(
@@ -284,7 +286,7 @@ fun OwnMainShellScreen(
                     contentColor = Color.White,
                 ),
             ) {
-                Text(text = "注册/登录", fontSize = 15.sp)
+                Text(text = L10n.t("注册/登录"), fontSize = 15.sp)
             }
             Spacer(Modifier.height(12.dp))
             OutlinedButton(
@@ -294,11 +296,11 @@ fun OwnMainShellScreen(
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text(text = "退出游客模式", fontSize = 15.sp)
+                Text(text = L10n.t("退出游客模式"), fontSize = 15.sp)
             }
         } else {
             Text(
-                text = "已登录：$maskedIdentifier",
+                text = L10n.tp(L10n.t("已登录："), (maskedIdentifier)),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
             )
@@ -312,44 +314,44 @@ fun OwnMainShellScreen(
             Spacer(Modifier.height(12.dp))
 
             ClickableShellCard(
-                title = "群组",
-                body = "创建群组、把邀请码发给家人，或输入邀请码加入。" +
-                    "群组与成员都在自己的服务器上。",
-                actionHint = "点这里进入",
+                title = L10n.t("群组"),
+                body = L10n.t("创建群组、把邀请码发给家人，或输入邀请码加入。") +
+                    L10n.t("群组与成员都在自己的服务器上。"),
+                actionHint = L10n.t("点这里进入"),
                 onClick = onGroupsClick,
             )
             Spacer(Modifier.height(12.dp))
             ClickableShellCard(
-                title = "位置共享",
-                body = "真实高德地图，默认显示中国范围，可查看本机位置；" +
-                    "互相确认的家人位置接通后会显示在地图上。",
-                actionHint = "点这里看地图",
+                title = L10n.t("位置共享"),
+                body = L10n.t("真实高德地图，默认显示中国范围，可查看本机位置；") +
+                    L10n.t("互相确认的家人位置接通后会显示在地图上。"),
+                actionHint = L10n.t("点这里看地图"),
                 onClick = onMapClick,
             )
             Spacer(Modifier.height(12.dp))
             ClickableShellCard(
-                title = "互通",
-                body = "选一位群组成员或好友，在对方同意下查看" +
-                    "相册、屏幕、摄像头等；收费只在点开需要的付费服务时提示。",
-                actionHint = "点这里进入",
+                title = L10n.t("互通"),
+                body = L10n.t("选一位群组成员或好友，在对方同意下查看") +
+                    L10n.t("相册、屏幕、摄像头等；收费只在点开需要的付费服务时提示。"),
+                actionHint = L10n.t("点这里进入"),
                 onClick = onInteropClick,
             )
             Spacer(Modifier.height(12.dp))
             // 功能说明重看（第二十五阶段）：登录用户随时可重看。
             ClickableShellCard(
-                title = "法律告知",
-                body = "详细图文讲清注册、建群、位置、互通同意、" +
-                    "SOS、围栏、保险库与隐私打码，随时可重看。",
-                actionHint = "点这里查看",
+                title = L10n.t("法律告知"),
+                body = L10n.t("详细图文讲清注册、建群、位置、互通同意、") +
+                    L10n.t("SOS、围栏、保险库与隐私打码，随时可重看。"),
+                actionHint = L10n.t("点这里查看"),
                 onClick = onOnboardingClick,
             )
             Spacer(Modifier.height(12.dp))
             ClickableShellCard(
-                title = "更多功能",
-                body = "位置历史、地点围栏（到达/离开提醒）、隐私区、" +
-                    "假位置修正、电量提醒、设备状态、个人空间、通知设置、" +
-                    "共享时长/精度、群管理与头像昵称，都在自己的服务器上。",
-                actionHint = "点这里进入",
+                title = L10n.t("更多功能"),
+                body = L10n.t("位置历史、地点围栏（到达/离开提醒）、隐私区、") +
+                    L10n.t("假位置修正、电量提醒、设备状态、个人空间、通知设置、") +
+                    L10n.t("共享时长/精度、群管理与头像昵称，都在自己的服务器上。"),
+                actionHint = L10n.t("点这里进入"),
                 onClick = { showParity = true },
             )
             Spacer(Modifier.height(24.dp))
@@ -360,7 +362,7 @@ fun OwnMainShellScreen(
                     .heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
             ) {
-                Text(text = "退出登录", fontSize = 15.sp)
+                Text(text = L10n.t("退出登录"), fontSize = 15.sp)
             }
         }
     }
@@ -368,13 +370,13 @@ fun OwnMainShellScreen(
     guestBlockedFeature?.let { featureTitle ->
         AlertDialog(
             onDismissRequest = { guestBlockedFeature = null },
-            title = { Text("先注册/登录") },
+            title = { Text(L10n.t("先注册/登录")) },
             text = {
                 Text(
-                    "游客模式不能使用「$featureTitle」。群组、绑定对方设备、" +
-                        "邀请好友、付费开通和互通请求都需要先注册/登录；" +
-                        "注册后第一次申请时对方弹窗授权，同意一次开通全部功能，之后申请直接进入。地图可直接浏览，" +
-                        "游客浏览不会创建账号，也不会上传任何信息。",
+                    L10n.tp(L10n.t("游客模式不能使用「"), (featureTitle), L10n.t("」。群组、绑定对方设备、")) +
+                        L10n.t("邀请好友、付费开通和互通请求都需要先注册/登录；") +
+                        L10n.t("注册后第一次申请时对方弹窗授权，同意一次开通全部功能，之后申请直接进入。地图可直接浏览，") +
+                        L10n.t("游客浏览不会创建账号，也不会上传任何信息。"),
                 )
             },
             confirmButton = {
@@ -383,11 +385,11 @@ fun OwnMainShellScreen(
                         guestBlockedFeature = null
                         onRegisterLoginClick()
                     },
-                ) { Text("去注册/登录") }
+                ) { Text(L10n.t("去注册/登录")) }
             },
             dismissButton = {
                 TextButton(onClick = { guestBlockedFeature = null }) {
-                    Text("先看看")
+                    Text(L10n.t("先看看"))
                 }
             },
         )

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.group
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
@@ -149,7 +151,7 @@ class DeviceIdentityStore(context: Context) {
             Base64.encodeToString(publicKey.encoded, Base64.NO_WRAP)
         } catch (error: Exception) {
             throw DeviceIdentityException(
-                "本机设备身份生成失败，请重启应用后再试",
+                L10n.t("本机设备身份生成失败，请重启应用后再试"),
                 error,
             )
         }
@@ -167,7 +169,7 @@ class DeviceIdentityStore(context: Context) {
         return try {
             val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
             val privateKey = keyStore.getKey(KEY_ALIAS, null) as? PrivateKey
-                ?: throw DeviceIdentityException("本机设备身份不可用，请重启应用后再试")
+                ?: throw DeviceIdentityException(L10n.t("本机设备身份不可用，请重启应用后再试"))
             val signature = Signature.getInstance("SHA256withECDSA").apply {
                 initSign(privateKey)
                 update(bytes)
@@ -176,7 +178,7 @@ class DeviceIdentityStore(context: Context) {
         } catch (error: DeviceIdentityException) {
             throw error
         } catch (error: Exception) {
-            throw DeviceIdentityException("本机设备签名失败，请重启应用后再试", error)
+            throw DeviceIdentityException(L10n.t("本机设备签名失败，请重启应用后再试"), error)
         }
     }
 

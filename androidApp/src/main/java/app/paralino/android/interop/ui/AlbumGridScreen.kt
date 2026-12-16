@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -131,7 +133,7 @@ fun AlbumGridScreen(
                 ) {
                     Icon(
                         painter = CoreAppIcons.ChevronLeft.asPainterResource(),
-                        contentDescription = "返回",
+                        contentDescription = L10n.t("返回"),
                         modifier = Modifier.size(22.dp),
                         tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
                     )
@@ -140,7 +142,7 @@ fun AlbumGridScreen(
             }
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "${memberName}的相册",
+                    text = L10n.tp((memberName), L10n.t("的相册")),
                     style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
@@ -153,16 +155,16 @@ fun AlbumGridScreen(
                         // 未付费只回传前6张时不写「共6项」，
                         // 避免误读为对方相册只有6张。
                         val countText = if (freeLimitReached) {
-                            "已显示 ${photos.size} 项"
+                            L10n.tp(L10n.t("已显示 "), (photos.size), L10n.t(" 项"))
                         } else {
-                            "共 ${photos.size} 项"
+                            L10n.tp(L10n.t("共 "), (photos.size), L10n.t(" 项"))
                         }
-                        "$countText · 缩略图已加载 " +
-                            "$loadedThumbs/${photos.size} · 仅授权范围内"
+                        L10n.tp((countText), L10n.t(" · 缩略图已加载 ")) +
+                            L10n.tp((loadedThumbs), "/", (photos.size), L10n.t(" · 仅授权范围内"))
                     } else if (freeLimitReached) {
-                        "已显示 ${photos.size} 项"
+                        L10n.tp(L10n.t("已显示 "), (photos.size), L10n.t(" 项"))
                     } else {
-                        "共 ${photos.size} 项 · 仅授权范围内"
+                        L10n.tp(L10n.t("共 "), (photos.size), L10n.t(" 项 · 仅授权范围内"))
                     },
                     style = MaterialTheme.typography.body2.copy(
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -218,7 +220,7 @@ fun AlbumGridScreen(
                 contentAlignment = Alignment.Center,
             ) {
                 Text(
-                    text = "停止查看",
+                    text = L10n.t("停止查看"),
                     style = MaterialTheme.typography.button.copy(
                         color = Color.White,
                         fontWeight = FontWeight.SemiBold,
@@ -241,7 +243,7 @@ fun AlbumGridScreen(
                         CircularProgressIndicator(color = AppColors.accent, strokeWidth = 3.dp)
                         Spacer(Modifier.height(14.dp))
                         Text(
-                            text = "正在加载授权范围内的照片…",
+                            text = L10n.t("正在加载授权范围内的照片…"),
                             style = MaterialTheme.typography.body2.copy(
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                             ),
@@ -271,13 +273,13 @@ fun AlbumGridScreen(
                         }
                         Spacer(Modifier.height(18.dp))
                         Text(
-                            text = "授权范围内暂无照片",
+                            text = L10n.t("授权范围内暂无照片"),
                             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
                             textAlign = TextAlign.Center,
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "对方授权的范围内目前没有可查看的照片",
+                            text = L10n.t("对方授权的范围内目前没有可查看的照片"),
                             style = MaterialTheme.typography.body2.copy(
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                             ),
@@ -321,8 +323,8 @@ fun AlbumGridScreen(
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(
-                                    text = "继续加载未显示的缩略图" +
-                                        "（还剩 $missingThumbs 张）",
+                                    text = L10n.t("继续加载未显示的缩略图") +
+                                        L10n.tp(L10n.t("（还剩 "), (missingThumbs), L10n.t(" 张）")),
                                     style = MaterialTheme.typography.button
                                         .copy(
                                             color = Color.White,
@@ -380,7 +382,7 @@ fun AlbumGridScreen(
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text(
-                                        text = "解锁后可显示全部照片 · 点此查看",
+                                        text = L10n.t("解锁后可显示全部照片 · 点此查看"),
                                         style = MaterialTheme.typography.body2
                                             .copy(
                                                 color = if (
@@ -401,7 +403,7 @@ fun AlbumGridScreen(
                     }
                     item(span = { GridItemSpan(maxLineSpan) }) {
                         Text(
-                            text = "每次打开照片都会留下查看记录，对方可以随时收回授权",
+                            text = L10n.t("每次打开照片都会留下查看记录，对方可以随时收回授权"),
                             style = MaterialTheme.typography.caption.copy(
                                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
                             ),
@@ -439,14 +441,14 @@ private fun AlbumThumbnailTile(
                 ) {
                     if (photo.thumbnailFailed) {
                         Text(
-                            text = "加载失败",
+                            text = L10n.t("加载失败"),
                             style = MaterialTheme.typography.caption.copy(
                                 color = Color.White,
                                 fontWeight = FontWeight.SemiBold,
                             ),
                         )
                         Text(
-                            text = "点开可看原图",
+                            text = L10n.t("点开可看原图"),
                             style = MaterialTheme.typography.caption.copy(
                                 color = Color.White.copy(alpha = 0.85f),
                                 fontSize = 10.sp,
@@ -460,7 +462,7 @@ private fun AlbumThumbnailTile(
                         )
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = "加载中…",
+                            text = L10n.t("加载中…"),
                             style = MaterialTheme.typography.caption.copy(
                                 color = Color.White,
                                 fontSize = 10.sp,
@@ -550,27 +552,27 @@ private fun placeholderBrush(id: String): Brush {
 }
 
 private fun previewPhotos(): List<AlbumPhotoItem> = listOf(
-    AlbumPhotoItem("1", "IMG_2041.jpg", "今天 09:41"),
-    AlbumPhotoItem("2", "IMG_2040.jpg", "今天 09:38"),
-    AlbumPhotoItem("3", "VID_1032.mp4", "昨天 18:20", isVideo = true, durationText = "0:42"),
-    AlbumPhotoItem("4", "IMG_2036.jpg", "昨天 17:05"),
-    AlbumPhotoItem("5", "IMG_2031.jpg", "昨天 12:44"),
-    AlbumPhotoItem("6", "IMG_2028.jpg", "周一 20:16"),
-    AlbumPhotoItem("7", "IMG_2020.jpg", "周一 08:02"),
-    AlbumPhotoItem("8", "VID_1027.mp4", "周日 19:30", isVideo = true, durationText = "1:15"),
-    AlbumPhotoItem("9", "IMG_2015.jpg", "周日 15:47"),
+    AlbumPhotoItem("1", "IMG_2041.jpg", L10n.t("今天 09:41")),
+    AlbumPhotoItem("2", "IMG_2040.jpg", L10n.t("今天 09:38")),
+    AlbumPhotoItem("3", "VID_1032.mp4", L10n.t("昨天 18:20"), isVideo = true, durationText = "0:42"),
+    AlbumPhotoItem("4", "IMG_2036.jpg", L10n.t("昨天 17:05")),
+    AlbumPhotoItem("5", "IMG_2031.jpg", L10n.t("昨天 12:44")),
+    AlbumPhotoItem("6", "IMG_2028.jpg", L10n.t("周一 20:16")),
+    AlbumPhotoItem("7", "IMG_2020.jpg", L10n.t("周一 08:02")),
+    AlbumPhotoItem("8", "VID_1027.mp4", L10n.t("周日 19:30"), isVideo = true, durationText = "1:15"),
+    AlbumPhotoItem("9", "IMG_2015.jpg", L10n.t("周日 15:47")),
 )
 
-@Preview(name = "相册网格 · 浅色", showBackground = true, heightDp = 760)
+@Preview(name = L10n.t("相册网格 · 浅色"), showBackground = true, heightDp = 760)
 @Composable
 private fun AlbumGridPreviewLight() {
     AppTheme(useDarkTheme = false) {
         Surface(color = MaterialTheme.colors.background) {
             AlbumGridScreen(
-                memberName = "妈妈",
+                memberName = L10n.t("妈妈"),
                 photos = previewPhotos(),
-                scopeText = "妈妈授权了最近 30 天的照片",
-                expiresText = "授权还剩 52 分钟",
+                scopeText = L10n.t("妈妈授权了最近 30 天的照片"),
+                expiresText = L10n.t("授权还剩 52 分钟"),
                 onPhotoClick = {},
                 onStopViewing = {},
                 onBack = {},
@@ -580,7 +582,7 @@ private fun AlbumGridPreviewLight() {
 }
 
 @Preview(
-    name = "相册网格 · 深色",
+    name = L10n.t("相册网格 · 深色"),
     showBackground = true,
     heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -590,10 +592,10 @@ private fun AlbumGridPreviewDark() {
     AppTheme(useDarkTheme = true) {
         Surface(color = MaterialTheme.colors.background) {
             AlbumGridScreen(
-                memberName = "妈妈",
+                memberName = L10n.t("妈妈"),
                 photos = previewPhotos(),
-                scopeText = "妈妈授权了最近 30 天的照片",
-                expiresText = "授权还剩 52 分钟",
+                scopeText = L10n.t("妈妈授权了最近 30 天的照片"),
+                expiresText = L10n.t("授权还剩 52 分钟"),
                 onPhotoClick = {},
                 onStopViewing = {},
                 onBack = {},

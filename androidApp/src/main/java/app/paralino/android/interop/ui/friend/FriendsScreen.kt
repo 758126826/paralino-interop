@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.friend
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -154,15 +156,15 @@ fun FriendsScreen(
             when {
                 !granted -> showMessage(
                     if (video) {
-                        "未允许麦克风/摄像头权限，未拨打视频通话"
+                        L10n.t("未允许麦克风/摄像头权限，未拨打视频通话")
                     } else {
-                        "未允许麦克风权限，未拨打语音通话"
+                        L10n.t("未允许麦克风权限，未拨打语音通话")
                     },
                     isError = true,
                 )
                 deviceId == null -> showMessage(
-                    "「${friendDisplayName(friend)}」还没有在这台手机" +
-                        "登录过（账号下暂无设备），暂时不能拨打通话",
+                    L10n.tp("「", (friendDisplayName(friend)), L10n.t("」还没有在这台手机")) +
+                        L10n.t("登录过（账号下暂无设备），暂时不能拨打通话"),
                     isError = true,
                 )
                 else -> InteropSessionManager.startCall(
@@ -176,9 +178,9 @@ fun FriendsScreen(
     fun dialFriend(friend: FriendPeer, video: Boolean) {
         if (friend.deviceId == null) {
             showMessage(
-                "「${friendDisplayName(friend)}」还没有在这台手机" +
-                    "登录过（账号下暂无设备），暂时不能拨打通话。" +
-                    "让对方先打开软件登录一次。",
+                L10n.tp("「", (friendDisplayName(friend)), L10n.t("」还没有在这台手机")) +
+                    L10n.t("登录过（账号下暂无设备），暂时不能拨打通话。") +
+                    L10n.t("让对方先打开软件登录一次。"),
                 isError = true,
             )
             return
@@ -233,27 +235,27 @@ fun FriendsScreen(
             .padding(horizontal = 20.dp, vertical = 16.dp),
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            TextButton(onClick = onBack) { Text("← 返回", fontSize = 15.sp) }
+            TextButton(onClick = onBack) { Text(L10n.t("← 返回"), fontSize = 15.sp) }
             Spacer(Modifier.width(4.dp))
             Text(
-                text = "好友",
+                text = L10n.t("好友"),
                 style = MaterialTheme.typography.h6.copy(fontWeight = FontWeight.Bold),
             )
             Spacer(Modifier.weight(1f))
             TextButton(
                 onClick = { scope.launch { refresh(showLoading = false) } },
                 enabled = !busy && !loading,
-            ) { Text("刷新") }
+            ) { Text(L10n.t("刷新")) }
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "输入对方注册时用的手机号或邮箱搜索添加，对方同意后成为好友。" +
-                "点好友就能进互通面板申请共享（位置/相册/屏幕等）。" +
-                "第一次使用、首次申请时弹窗授权，对方点「同意」一次开通全部" +
-                "12 项功能和保存；之后申请直接进入功能、不再逐项弹应用同意窗。" +
-                "逐项关闭或撤销后，该项需重新授权；截屏/实时屏幕仍每次弹安卓" +
-                "系统确认。好友行可直接拨打语音/视频通话，每次都要对方亲手" +
-                "接听才接通。",
+            text = L10n.t("输入对方注册时用的手机号或邮箱搜索添加，对方同意后成为好友。") +
+                L10n.t("点好友就能进互通面板申请共享（位置/相册/屏幕等）。") +
+                L10n.t("第一次使用、首次申请时弹窗授权，对方点「同意」一次开通全部") +
+                L10n.t("12 项功能和保存；之后申请直接进入功能、不再逐项弹应用同意窗。") +
+                L10n.t("逐项关闭或撤销后，该项需重新授权；截屏/实时屏幕仍每次弹安卓") +
+                L10n.t("系统确认。好友行可直接拨打语音/视频通话，每次都要对方亲手") +
+                L10n.t("接听才接通。"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )
@@ -284,7 +286,7 @@ fun FriendsScreen(
         }
 
         // ---- 搜索添加 ----
-        FriendSectionCard(title = "搜索添加好友") {
+        FriendSectionCard(title = L10n.t("搜索添加好友")) {
             OutlinedTextField(
                 value = searchInput,
                 onValueChange = {
@@ -292,8 +294,8 @@ fun FriendsScreen(
                     searched = false
                     searchHit = null
                 },
-                label = { Text("对方手机号或邮箱") },
-                placeholder = { Text("注册时用的 11 位手机号或完整邮箱") },
+                label = { Text(L10n.t("对方手机号或邮箱")) },
+                placeholder = { Text(L10n.t("注册时用的 11 位手机号或完整邮箱")) },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Text),
                 modifier = Modifier.fillMaxWidth(),
@@ -311,10 +313,10 @@ fun FriendsScreen(
                                 searchHit = result.data.firstOrNull()
                                 if (searchHit == null) {
                                     showMessage(
-                                        "没搜到这个账号。可能对方还没注册、" +
-                                            "手机号/邮箱填错了（一个账号只有" +
-                                            "手机号或邮箱一种，要填注册的那种），" +
-                                            "或你们之间有拉黑关系。",
+                                        L10n.t("没搜到这个账号。可能对方还没注册、") +
+                                            L10n.t("手机号/邮箱填错了（一个账号只有") +
+                                            L10n.t("手机号或邮箱一种，要填注册的那种），") +
+                                            L10n.t("或你们之间有拉黑关系。"),
                                         isError = true,
                                     )
                                 }
@@ -333,7 +335,7 @@ fun FriendsScreen(
                     contentColor = Color.White,
                 ),
             ) {
-                Text(if (busy) "处理中…" else "搜索", fontSize = 15.sp)
+                Text(if (busy) L10n.t("处理中…") else L10n.t("搜索"), fontSize = 15.sp)
             }
             val hit = searchHit
             if (searched && hit != null) {
@@ -347,15 +349,15 @@ fun FriendsScreen(
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when (hit.relationship) {
-                        FriendRelationship.SELF -> "这是你自己的账号，不能添加自己。"
+                        FriendRelationship.SELF -> L10n.t("这是你自己的账号，不能添加自己。")
                         FriendRelationship.FRIEND ->
-                            "你们已经是好友了，在下方好友列表点他就能申请共享。"
+                            L10n.t("你们已经是好友了，在下方好友列表点他就能申请共享。")
                         FriendRelationship.OUTGOING_PENDING ->
-                            "申请已发出，等对方同意；可在下方撤回。"
+                            L10n.t("申请已发出，等对方同意；可在下方撤回。")
                         FriendRelationship.INCOMING_PENDING ->
-                            "对方已经向你发送了好友申请，请在下方申请列表处理。"
+                            L10n.t("对方已经向你发送了好友申请，请在下方申请列表处理。")
                         FriendRelationship.NONE ->
-                            "确认是对方本人后点「添加好友」，对方同意后才成为好友。"
+                            L10n.t("确认是对方本人后点「添加好友」，对方同意后才成为好友。")
                     },
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
@@ -365,15 +367,15 @@ fun FriendsScreen(
                     OutlinedTextField(
                         value = searchNote,
                         onValueChange = { if (it.length <= 60) searchNote = it },
-                        label = { Text("验证消息（可选，最多 60 字）") },
-                        placeholder = { Text("例如：我是妈妈") },
+                        label = { Text(L10n.t("验证消息（可选，最多 60 字）")) },
+                        placeholder = { Text(L10n.t("例如：我是妈妈")) },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth(),
                     )
                     Spacer(Modifier.height(10.dp))
                     Button(
                         onClick = {
-                            runAction("好友申请已发出，等对方同意") {
+                            runAction(L10n.t("好友申请已发出，等对方同意")) {
                                 val result = client.requestFriend(
                                     hit.accountId,
                                     searchNote,
@@ -397,7 +399,7 @@ fun FriendsScreen(
                             contentColor = Color.White,
                         ),
                     ) {
-                        Text("添加好友", fontSize = 15.sp)
+                        Text(L10n.t("添加好友"), fontSize = 15.sp)
                     }
                 }
             }
@@ -406,18 +408,18 @@ fun FriendsScreen(
 
         // ---- 好友申请 ----
         FriendSectionCard(
-            title = "好友申请" +
+            title = L10n.t("好友申请") +
                 if (list.incomingRequests.isNotEmpty()) {
-                    "（${list.incomingRequests.size} 条待处理）"
+                    L10n.tp("（", (list.incomingRequests.size), L10n.t(" 条待处理）"))
                 } else {
                     ""
                 },
         ) {
             when {
-                loading -> FriendHint("正在加载…")
+                loading -> FriendHint(L10n.t("正在加载…"))
                 list.incomingRequests.isEmpty() &&
                     list.outgoingRequests.isEmpty() ->
-                    FriendHint("暂无好友申请。搜到对方账号后点「添加好友」，或等对方申请你。")
+                    FriendHint(L10n.t("暂无好友申请。搜到对方账号后点「添加好友」，或等对方申请你。"))
                 else -> {
                     list.incomingRequests.forEach { request ->
                         IncomingRequestRow(
@@ -425,12 +427,12 @@ fun FriendsScreen(
                             displayName = friendDisplayName(request.peer),
                             busy = busy,
                             onAccept = {
-                                runAction("已添加好友，点下方好友就能申请共享") {
+                                runAction(L10n.t("已添加好友，点下方好友就能申请共享")) {
                                     client.respond(request.requestId, accept = true)
                                 }
                             },
                             onReject = {
-                                runAction("已拒绝这条好友申请") {
+                                runAction(L10n.t("已拒绝这条好友申请")) {
                                     client.respond(request.requestId, accept = false)
                                 }
                             },
@@ -450,7 +452,7 @@ fun FriendsScreen(
                                     ),
                                 )
                                 Text(
-                                    text = "申请已发出，等对方同意",
+                                    text = L10n.t("申请已发出，等对方同意"),
                                     style = MaterialTheme.typography.body2,
                                     color = MaterialTheme.colors.onSurface
                                         .copy(alpha = 0.7f),
@@ -458,13 +460,13 @@ fun FriendsScreen(
                             }
                             OutlinedButton(
                                 onClick = {
-                                    runAction("已撤回好友申请") {
+                                    runAction(L10n.t("已撤回好友申请")) {
                                         client.cancelRequest(request.requestId)
                                     }
                                 },
                                 enabled = !busy,
                                 shape = RoundedCornerShape(10.dp),
-                            ) { Text("撤回") }
+                            ) { Text(L10n.t("撤回")) }
                         }
                         Spacer(Modifier.height(10.dp))
                     }
@@ -474,11 +476,11 @@ fun FriendsScreen(
         Spacer(Modifier.height(14.dp))
 
         // ---- 好友列表 ----
-        FriendSectionCard(title = "好友列表（${list.friends.size}）") {
+        FriendSectionCard(title = L10n.tp(L10n.t("好友列表（"), (list.friends.size), "）")) {
             when {
-                loading -> FriendHint("正在加载…")
+                loading -> FriendHint(L10n.t("正在加载…"))
                 list.friends.isEmpty() ->
-                    FriendHint("还没有好友。先在上方搜索对方手机号/邮箱添加，对方同意后出现在这里。")
+                    FriendHint(L10n.t("还没有好友。先在上方搜索对方手机号/邮箱添加，对方同意后出现在这里。"))
                 else -> ChatPinning.pinnedFirst(
                     list.friends, pinnedFriends,
                 ) { it.accountId }.forEach { friend ->
@@ -493,9 +495,9 @@ fun FriendsScreen(
                         onClick = {
                             when {
                                 friend.deviceId == null -> showMessage(
-                                    "「${friendDisplayName(friend)}」还没有在这台手机" +
-                                        "登录过（账号下暂无设备），暂时不能" +
-                                        "发起共享。让对方先打开软件登录一次。",
+                                    L10n.tp("「", (friendDisplayName(friend)), L10n.t("」还没有在这台手机")) +
+                                        L10n.t("登录过（账号下暂无设备），暂时不能") +
+                                        L10n.t("发起共享。让对方先打开软件登录一次。"),
                                     isError = true,
                                 )
                                 onFriendClick != null -> onFriendClick(
@@ -503,7 +505,7 @@ fun FriendsScreen(
                                     friendDisplayName(friend),
                                 )
                                 else -> showMessage(
-                                    "从互通选人页点好友即可申请共享。",
+                                    L10n.t("从互通选人页点好友即可申请共享。"),
                                     isError = false,
                                 )
                             }
@@ -526,7 +528,7 @@ fun FriendsScreen(
         // ---- 已拉黑 ----
         if (list.blocked.isNotEmpty()) {
             Spacer(Modifier.height(14.dp))
-            FriendSectionCard(title = "已拉黑（${list.blocked.size}）") {
+            FriendSectionCard(title = L10n.tp(L10n.t("已拉黑（"), (list.blocked.size), "）")) {
                 list.blocked.forEach { peer ->
                     Row(
                         modifier = Modifier.fillMaxWidth(),
@@ -541,7 +543,7 @@ fun FriendsScreen(
                             )
                             Text(
                                 text = peer.maskedIdentifier +
-                                    " · 对方搜不到你，也发不了申请",
+                                    L10n.t(" · 对方搜不到你，也发不了申请"),
                                 style = MaterialTheme.typography.body2,
                                 color = MaterialTheme.colors.onSurface
                                     .copy(alpha = 0.7f),
@@ -550,13 +552,13 @@ fun FriendsScreen(
                         OutlinedButton(
                             onClick = {
                                 runAction(
-                                    "已取消拉黑。好友关系不会自动恢复，" +
-                                        "需要重新申请并经对方同意",
+                                    L10n.t("已取消拉黑。好友关系不会自动恢复，") +
+                                        L10n.t("需要重新申请并经对方同意"),
                                 ) { client.unblock(peer.accountId) }
                             },
                             enabled = !busy,
                             shape = RoundedCornerShape(10.dp),
-                        ) { Text("取消拉黑") }
+                        ) { Text(L10n.t("取消拉黑")) }
                     }
                     Spacer(Modifier.height(10.dp))
                 }
@@ -579,54 +581,54 @@ fun FriendsScreen(
     removeTarget?.let { friend ->
         AlertDialog(
             onDismissRequest = { removeTarget = null },
-            title = { Text("删除好友") },
+            title = { Text(L10n.t("删除好友")) },
             text = {
                 Text(
-                    "删除「${friendDisplayName(friend)}」后，你们不能再互相申请共享" +
-                        "（同群组时仍可按群成员申请）。删除不是拉黑，之后" +
-                        "可以重新申请。注意：对方手机里已有的长期授权记录" +
-                        "删不掉，日后重新加回好友时可能重新生效；要彻底" +
-                        "关闭请让对方在共享设置里逐项关掉或撤销授权；关掉/撤销后该项需重新授权。",
+                    L10n.tp(L10n.t("删除「"), (friendDisplayName(friend)), L10n.t("」后，你们不能再互相申请共享")) +
+                        L10n.t("（同群组时仍可按群成员申请）。删除不是拉黑，之后") +
+                        L10n.t("可以重新申请。注意：对方手机里已有的长期授权记录") +
+                        L10n.t("删不掉，日后重新加回好友时可能重新生效；要彻底") +
+                        L10n.t("关闭请让对方在共享设置里逐项关掉或撤销授权；关掉/撤销后该项需重新授权。"),
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         removeTarget = null
-                        runAction("已删除好友") {
+                        runAction(L10n.t("已删除好友")) {
                             client.removeFriend(friend.accountId)
                         }
                     },
-                ) { Text("删除") }
+                ) { Text(L10n.t("删除")) }
             },
             dismissButton = {
-                TextButton(onClick = { removeTarget = null }) { Text("取消") }
+                TextButton(onClick = { removeTarget = null }) { Text(L10n.t("取消")) }
             },
         )
     }
     blockTarget?.let { friend ->
         AlertDialog(
             onDismissRequest = { blockTarget = null },
-            title = { Text("拉黑好友") },
+            title = { Text(L10n.t("拉黑好友")) },
             text = {
                 Text(
-                    "拉黑「${friendDisplayName(friend)}」后好友关系删除，对方搜不到" +
-                        "你、发不了好友申请，也不能再向你申请共享（同群组" +
-                        "也不行）。注意：对方手机里已有的长期授权记录删不" +
-                        "掉，取消拉黑并重新加回好友后可能重新生效；要彻底" +
-                        "关闭请让对方在共享设置里逐项关掉或撤销授权；关掉/撤销后该项需重新授权。",
+                    L10n.tp(L10n.t("拉黑「"), (friendDisplayName(friend)), L10n.t("」后好友关系删除，对方搜不到")) +
+                        L10n.t("你、发不了好友申请，也不能再向你申请共享（同群组") +
+                        L10n.t("也不行）。注意：对方手机里已有的长期授权记录删不") +
+                        L10n.t("掉，取消拉黑并重新加回好友后可能重新生效；要彻底") +
+                        L10n.t("关闭请让对方在共享设置里逐项关掉或撤销授权；关掉/撤销后该项需重新授权。"),
                 )
             },
             confirmButton = {
                 TextButton(
                     onClick = {
                         blockTarget = null
-                        runAction("已拉黑") { client.block(friend.accountId) }
+                        runAction(L10n.t("已拉黑")) { client.block(friend.accountId) }
                     },
-                ) { Text("拉黑") }
+                ) { Text(L10n.t("拉黑")) }
             },
             dismissButton = {
-                TextButton(onClick = { blockTarget = null }) { Text("取消") }
+                TextButton(onClick = { blockTarget = null }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -680,7 +682,7 @@ private fun IncomingRequestRow(
             ),
         )
         Text(
-            text = request.peer.maskedIdentifier + " 申请添加你为好友" +
+            text = request.peer.maskedIdentifier + L10n.t(" 申请添加你为好友") +
                 (request.note?.takeIf { it.isNotBlank() }
                     ?.let { "：「$it」" } ?: ""),
             style = MaterialTheme.typography.body2,
@@ -697,14 +699,14 @@ private fun IncomingRequestRow(
                     backgroundColor = AppColors.accentDark,
                     contentColor = Color.White,
                 ),
-            ) { Text("同意") }
+            ) { Text(L10n.t("同意")) }
             Spacer(Modifier.width(10.dp))
             OutlinedButton(
                 onClick = onReject,
                 enabled = !busy,
                 modifier = Modifier.weight(1f).heightIn(min = 44.dp),
                 shape = RoundedCornerShape(10.dp),
-            ) { Text("拒绝") }
+            ) { Text(L10n.t("拒绝")) }
         }
     }
 }
@@ -745,14 +747,14 @@ private fun FriendRow(
                 )
                 Text(
                     text = (if (displayName != friend.displayTitle) {
-                        "原名 ${friend.displayTitle} · "
+                        L10n.tp(L10n.t("原名 "), (friend.displayTitle), " · ")
                     } else {
                         ""
                     }) + friend.maskedIdentifier +
-                        (if (pinned) " · 已置顶" else "") + " · " + when {
-                        friend.deviceId == null -> "暂无登录设备"
-                        friend.online -> "在线"
-                        else -> "离线（申请会先送到服务器，对方上线后收到）"
+                        (if (pinned) L10n.t(" · 已置顶") else "") + " · " + when {
+                        friend.deviceId == null -> L10n.t("暂无登录设备")
+                        friend.online -> L10n.t("在线")
+                        else -> L10n.t("离线（申请会先送到服务器，对方上线后收到）")
                     },
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
@@ -766,24 +768,24 @@ private fun FriendRow(
                     backgroundColor = AppColors.accentDark,
                     contentColor = Color.White,
                 ),
-            ) { Text("申请共享") }
+            ) { Text(L10n.t("申请共享")) }
         }
         Spacer(Modifier.height(6.dp))
         Row {
             TextButton(onClick = onVoiceCall, enabled = !busy) {
-                Text("语音通话")
+                Text(L10n.t("语音通话"))
             }
             TextButton(onClick = onVideoCall, enabled = !busy) {
-                Text("视频通话")
+                Text(L10n.t("视频通话"))
             }
             TextButton(onClick = onTogglePin, enabled = !busy) {
-                Text(if (pinned) "取消置顶" else "置顶")
+                Text(if (pinned) L10n.t("取消置顶") else L10n.t("置顶"))
             }
             TextButton(onClick = onEditProfile, enabled = !busy) {
-                Text("备注/头像")
+                Text(L10n.t("备注/头像"))
             }
-            TextButton(onClick = onRemove, enabled = !busy) { Text("删除好友") }
-            TextButton(onClick = onBlock, enabled = !busy) { Text("拉黑") }
+            TextButton(onClick = onRemove, enabled = !busy) { Text(L10n.t("删除好友")) }
+            TextButton(onClick = onBlock, enabled = !busy) { Text(L10n.t("拉黑")) }
         }
     }
 }

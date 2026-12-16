@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.utils.L10n
+
 import android.app.Activity
 
 /**
@@ -49,20 +51,20 @@ class AlipayProvider(
     ): PayLaunchResult {
         if (!billingConfig.officialPaymentEnabled) {
             return PayLaunchResult.NotConfigured(
-                "支付宝官方支付暂未开通，请使用激活码兑换",
+                L10n.t("支付宝官方支付暂未开通，请使用激活码兑换"),
             )
         }
         if (order.provider != PayProvider.ALIPAY) {
-            return PayLaunchResult.InvalidParams("订单渠道不是支付宝")
+            return PayLaunchResult.InvalidParams(L10n.t("订单渠道不是支付宝"))
         }
         val params = order.payParams as? AlipayPayParams
             ?: return PayLaunchResult.NotConfigured(
-                "服务器未下发支付宝支付参数，官方支付可能未配置",
+                L10n.t("服务器未下发支付宝支付参数，官方支付可能未配置"),
             )
         params.validate()?.let { return PayLaunchResult.InvalidParams(it) }
         val launcher = sdkLauncher
             ?: return PayLaunchResult.NotConfigured(
-                "支付宝 SDK 未接入，请使用激活码兑换",
+                L10n.t("支付宝 SDK 未接入，请使用激活码兑换"),
             )
         BillingCallbackRegistry.register(order.orderId, onResult)
         val result = runCatching {
@@ -70,7 +72,7 @@ class AlipayProvider(
                 BillingCallbackRegistry.dispatch(callbackResult)
             }
         }.getOrElse { error ->
-            PayLaunchResult.Failed("sdk_exception", error.message ?: "支付宝调起异常")
+            PayLaunchResult.Failed("sdk_exception", error.message ?: L10n.t("支付宝调起异常"))
         }
         if (result !is PayLaunchResult.Launched) {
             BillingCallbackRegistry.clear()
@@ -90,7 +92,7 @@ class AlipayProvider(
                 "8000" -> PayCallbackResult.Failed(
                     provider = PayProvider.ALIPAY,
                     code = "8000",
-                    message = "支付宝处理中，正在确认订单状态",
+                    message = L10n.t("支付宝处理中，正在确认订单状态"),
                     processing = true,
                 )
                 "6001" -> PayCallbackResult.Cancelled(PayProvider.ALIPAY)
@@ -98,7 +100,7 @@ class AlipayProvider(
                     provider = PayProvider.ALIPAY,
                     code = resultStatus ?: "unknown",
                     message = memo?.takeIf { it.isNotBlank() }
-                        ?: "支付宝支付失败（${resultStatus ?: "未知"}）",
+                        ?: L10n.tp(L10n.t("支付宝支付失败（"), (resultStatus ?: L10n.t("未知")), "）"),
                 )
             }
     }

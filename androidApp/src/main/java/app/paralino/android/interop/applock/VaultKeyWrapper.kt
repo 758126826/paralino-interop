@@ -1,5 +1,7 @@
 package app.paralino.android.interop.applock
 
+import app.paralino.android.utils.L10n
+
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyPermanentlyInvalidatedException
@@ -118,10 +120,10 @@ class WrappedKey(
         fun fromStorageString(value: String): WrappedKey {
             val parts = value.split("|")
             require(parts.size == 6 && parts[0] == STORAGE_VERSION) {
-                "包裹密钥存储串格式不受支持"
+                L10n.t("包裹密钥存储串格式不受支持")
             }
             val method = WrapMethod.entries.firstOrNull { it.name == parts[1] }
-                ?: throw IllegalArgumentException("包裹方式不受支持：${parts[1]}")
+                ?: throw IllegalArgumentException(L10n.tp(L10n.t("包裹方式不受支持："), (parts[1])))
             return WrappedKey(
                 method = method,
                 algo = parts[2],
@@ -227,9 +229,9 @@ class DefaultVaultKeyWrapper : VaultKeyWrapper {
 
     override fun unwrapWithPassword(wrapped: WrappedKey, password: CharArray): ByteArray {
         try {
-            require(wrapped.method == WrapMethod.PASSWORD) { "不是密码包裹" }
-            require(wrapped.algo == Pbkdf2.ALGO_ID) { "包裹算法不受支持：${wrapped.algo}" }
-            val salt = requireNotNull(wrapped.salt) { "密码包裹缺少盐" }
+            require(wrapped.method == WrapMethod.PASSWORD) { L10n.t("不是密码包裹") }
+            require(wrapped.algo == Pbkdf2.ALGO_ID) { L10n.tp(L10n.t("包裹算法不受支持："), (wrapped.algo)) }
+            val salt = requireNotNull(wrapped.salt) { L10n.t("密码包裹缺少盐") }
             // 迭代次数与 CredentialStore 新记录一致；若将来调整默认值，
             // 须把迭代数写入 WrappedKey（新增字段并升存储串版本），
             // 否则旧包裹将解不开——调整前先做这一步。
@@ -276,7 +278,7 @@ class DefaultVaultKeyWrapper : VaultKeyWrapper {
     }
 
     override fun wrapWithBiometric(dataKey: ByteArray, cipher: Cipher): WrappedKey {
-        val iv = cipher.iv ?: throw IllegalStateException("包裹 Cipher 无 IV")
+        val iv = cipher.iv ?: throw IllegalStateException(L10n.t("包裹 Cipher 无 IV"))
         return WrappedKey(
             method = WrapMethod.BIOMETRIC,
             algo = BIOMETRIC_ALGO_ID,
@@ -287,7 +289,7 @@ class DefaultVaultKeyWrapper : VaultKeyWrapper {
     }
 
     override fun biometricUnwrapCipher(wrapped: WrappedKey): Cipher {
-        require(wrapped.method == WrapMethod.BIOMETRIC) { "不是生物识别包裹" }
+        require(wrapped.method == WrapMethod.BIOMETRIC) { L10n.t("不是生物识别包裹") }
         val cipher = Cipher.getInstance(TRANSFORMATION)
         cipher.init(
             Cipher.DECRYPT_MODE,
@@ -298,7 +300,7 @@ class DefaultVaultKeyWrapper : VaultKeyWrapper {
     }
 
     override fun unwrapWithBiometric(wrapped: WrappedKey, cipher: Cipher): ByteArray {
-        require(wrapped.method == WrapMethod.BIOMETRIC) { "不是生物识别包裹" }
+        require(wrapped.method == WrapMethod.BIOMETRIC) { L10n.t("不是生物识别包裹") }
         return cipher.doFinal(wrapped.ciphertext)
     }
 
@@ -350,7 +352,7 @@ class DefaultVaultKeyWrapper : VaultKeyWrapper {
 
     private fun getExistingBiometricKey(): SecretKey =
         loadBiometricKey() ?: throw IllegalStateException(
-            "生物识别包裹密钥不存在，请改用密码解锁后重新设置",
+            L10n.t("生物识别包裹密钥不存在，请改用密码解锁后重新设置"),
         )
 
     private fun loadBiometricKey(): SecretKey? {

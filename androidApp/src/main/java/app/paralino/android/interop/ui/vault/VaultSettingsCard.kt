@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.vault
 
+import app.paralino.android.utils.L10n
+
 import android.content.res.Configuration
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -115,13 +117,13 @@ fun VaultSettingsCard(
             )
             Spacer(Modifier.width(9.dp))
             Text(
-                text = "保存库设置",
+                text = L10n.t("保存库设置"),
                 style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
             )
         }
         Spacer(Modifier.height(6.dp))
         Text(
-            text = "保存需对方事先同意；这里只管理已保存内容的保留与清理。",
+            text = L10n.t("保存需对方事先同意；这里只管理已保存内容的保留与清理。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
@@ -132,11 +134,11 @@ fun VaultSettingsCard(
         // 保留天数
         VaultSettingsSectionTitle(
             icon = CoreAppIcons.AccessTime.asPainterResource(),
-            title = "保留天数",
+            title = L10n.t("保留天数"),
             subtitle = if (policy.retentionDays > 0) {
-                "保存超过 ${policy.retentionDays} 天的内容会被清理"
+                L10n.tp(L10n.t("保存超过 "), (policy.retentionDays), L10n.t(" 天的内容会被清理"))
             } else {
-                "不按天数过期，只受容量上限约束"
+                L10n.t("不按天数过期，只受容量上限约束")
             },
         )
         Spacer(Modifier.height(10.dp))
@@ -149,7 +151,7 @@ fun VaultSettingsCard(
             ) {
                 rowOptions.forEach { days ->
                     VaultFilterChip(
-                        label = if (days == 0) "不限" else "$days 天",
+                        label = if (days == 0) L10n.t("不限") else L10n.tp((days), L10n.t(" 天")),
                         selected = policy.retentionDays == days,
                         onClick = { onPolicyChange(policy.copy(retentionDays = days)) },
                         modifier = Modifier.weight(1f),
@@ -163,8 +165,8 @@ fun VaultSettingsCard(
         // 容量上限
         VaultSettingsSectionTitle(
             icon = CoreAppIcons.Save.asPainterResource(),
-            title = "容量上限",
-            subtitle = "当前上限 ${formatVaultBytes(policy.maxTotalBytes)}，超限时按清理规则处理",
+            title = L10n.t("容量上限"),
+            subtitle = L10n.tp(L10n.t("当前上限 "), (formatVaultBytes(policy.maxTotalBytes)), L10n.t("，超限时按清理规则处理")),
         )
         Spacer(Modifier.height(10.dp))
         CapacityOptions.chunked(3).forEachIndexed { rowIndex, rowOptions ->
@@ -189,8 +191,8 @@ fun VaultSettingsCard(
         // 自动清理
         VaultSwitchRow(
             icon = CoreAppIcons.Delete.asPainterResource(),
-            title = "自动清理",
-            subtitle = "过期内容自动删除；超过容量上限时先删最旧的。关闭后需手动清理。",
+            title = L10n.t("自动清理"),
+            subtitle = L10n.t("过期内容自动删除；超过容量上限时先删最旧的。关闭后需手动清理。"),
             checked = policy.autoCleanup,
             onCheckedChange = { onPolicyChange(policy.copy(autoCleanup = it)) },
         )
@@ -201,8 +203,8 @@ fun VaultSettingsCard(
         // 应用锁
         VaultSwitchRow(
             icon = CoreAppIcons.Lock.asPainterResource(),
-            title = "应用锁",
-            subtitle = "打开保存库前先验证指纹 / 面容 / 锁屏密码。",
+            title = L10n.t("应用锁"),
+            subtitle = L10n.t("打开保存库前先验证指纹 / 面容 / 锁屏密码。"),
             checked = appLockEnabled,
             onCheckedChange = onAppLockChange,
         )
@@ -214,8 +216,8 @@ fun VaultSettingsCard(
             Spacer(Modifier.height(16.dp))
             VaultSettingsSectionTitle(
                 icon = CoreAppIcons.Person.asPainterResource(),
-                title = "按人清空",
-                subtitle = "删除某个成员的全部保存内容",
+                title = L10n.t("按人清空"),
+                subtitle = L10n.t("删除某个成员的全部保存内容"),
             )
             Spacer(Modifier.height(8.dp))
             peerClearOptions.forEach { option ->
@@ -236,8 +238,8 @@ fun VaultSettingsCard(
             Spacer(Modifier.height(16.dp))
             VaultSettingsSectionTitle(
                 icon = CoreAppIcons.FilterTune.asPainterResource(),
-                title = "按类型清空",
-                subtitle = "删除某一类的全部保存内容",
+                title = L10n.t("按类型清空"),
+                subtitle = L10n.t("删除某一类的全部保存内容"),
             )
             Spacer(Modifier.height(8.dp))
             clearableTypes.forEach { type ->
@@ -254,10 +256,10 @@ fun VaultSettingsCard(
     peerToClear?.let { option ->
         VaultConfirmDialog(
             icon = CoreAppIcons.DeleteForever.asPainterResource(),
-            title = "清空${option.peerName}的保存？",
-            message = "${option.peerName}的 ${option.itemCount} 项保存内容将被删除，" +
-                "加密文件一并清除，删除后无法恢复。",
-            confirmText = "清空",
+            title = L10n.tp(L10n.t("清空"), (option.peerName), L10n.t("的保存？")),
+            message = L10n.tp((option.peerName), L10n.t("的 "), (option.itemCount), L10n.t(" 项保存内容将被删除，")) +
+                L10n.t("加密文件一并清除，删除后无法恢复。"),
+            confirmText = L10n.t("清空"),
             danger = true,
             onConfirm = {
                 peerToClear = null
@@ -269,10 +271,10 @@ fun VaultSettingsCard(
     typeToClear?.let { type ->
         VaultConfirmDialog(
             icon = CoreAppIcons.DeleteForever.asPainterResource(),
-            title = "清空全部${type.labelZh}？",
-            message = "保存库里的 ${typeClearCounts[type] ?: 0} 项${type.labelZh}将被删除，" +
-                "加密文件一并清除，删除后无法恢复。",
-            confirmText = "清空",
+            title = L10n.tp(L10n.t("清空全部"), (type.labelZh), "？"),
+            message = L10n.tp(L10n.t("保存库里的 "), (typeClearCounts[type] ?: 0), L10n.t(" 项"), (type.labelZh), L10n.t("将被删除，")) +
+                L10n.t("加密文件一并清除，删除后无法恢复。"),
+            confirmText = L10n.t("清空"),
             danger = true,
             onConfirm = {
                 typeToClear = null
@@ -366,14 +368,14 @@ private fun VaultClearRow(
             modifier = Modifier.weight(1f),
         )
         Text(
-            text = "$count 项",
+            text = L10n.tp((count), L10n.t(" 项")),
             style = MaterialTheme.typography.caption.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
             ),
         )
         Spacer(Modifier.width(10.dp))
         Text(
-            text = "清空",
+            text = L10n.t("清空"),
             style = MaterialTheme.typography.body2.copy(
                 fontWeight = FontWeight.Bold,
                 color = AppColors.redMain.copy(alpha = if (enabled) 1f else 0.4f),
@@ -393,7 +395,7 @@ private fun VaultSettingsDivider() {
     )
 }
 
-@Preview(name = "保存库设置卡 · 浅色", showBackground = true, heightDp = 980)
+@Preview(name = L10n.t("保存库设置卡 · 浅色"), showBackground = true, heightDp = 980)
 @Composable
 private fun VaultSettingsPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -413,8 +415,8 @@ private fun VaultSettingsPreviewLight() {
                     appLockEnabled = true,
                     onAppLockChange = {},
                     peerClearOptions = listOf(
-                        VaultPeerClearOption("device-mom", "妈妈", 4),
-                        VaultPeerClearOption("device-dad", "爸爸", 3),
+                        VaultPeerClearOption("device-mom", L10n.t("妈妈"), 4),
+                        VaultPeerClearOption("device-dad", L10n.t("爸爸"), 3),
                     ),
                     typeClearCounts = mapOf(
                         VaultItemType.SCREEN_RECORD to 1,
@@ -431,7 +433,7 @@ private fun VaultSettingsPreviewLight() {
 }
 
 @Preview(
-    name = "保存库设置卡 · 深色",
+    name = L10n.t("保存库设置卡 · 深色"),
     showBackground = true,
     heightDp = 980,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -455,7 +457,7 @@ private fun VaultSettingsPreviewDark() {
                     appLockEnabled = false,
                     onAppLockChange = {},
                     peerClearOptions = listOf(
-                        VaultPeerClearOption("device-mom", "妈妈", 4),
+                        VaultPeerClearOption("device-mom", L10n.t("妈妈"), 4),
                     ),
                     typeClearCounts = mapOf(VaultItemType.SCREENSHOT to 2),
                     onClearByPeer = {},

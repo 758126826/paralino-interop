@@ -1,5 +1,7 @@
 package app.paralino.android.interop.camera
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.model.ConsentScope
 import kotlinx.serialization.Serializable
 
@@ -23,8 +25,8 @@ enum class CameraFacing {
     /** 给用户看的中文名，用于确认弹窗、常驻通知与审计 detail。 */
     val displayName: String
         get() = when (this) {
-            FRONT -> "前置摄像头"
-            BACK -> "后置摄像头"
+            FRONT -> L10n.t("前置摄像头")
+            BACK -> L10n.t("后置摄像头")
         }
 
     fun opposite(): CameraFacing = when (this) {

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.standing
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -36,9 +38,9 @@ data class StandingSelfCheckReport(
             val time = java.text.SimpleDateFormat("HH:mm", java.util.Locale.CHINA)
                 .format(java.util.Date(checkedAtMs))
             return if (failed.isEmpty()) {
-                "自检全部通过（${items.size} 项）· $time"
+                L10n.tp(L10n.t("自检全部通过（"), (items.size), L10n.t(" 项）· "), (time))
             } else {
-                "自检未通过：${failed.joinToString("、")} · $time"
+                L10n.tp(L10n.t("自检未通过："), (failed.joinToString("、")), " · ", (time))
             }
         }
 

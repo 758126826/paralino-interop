@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.borrowed
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Column
@@ -98,7 +100,7 @@ fun MessageSosHistoryEntry(modifier: Modifier = Modifier) {
         ) {
             Column(modifier = Modifier.weight(1f)) {
                 Text(
-                    text = "消息与 SOS 记录",
+                    text = L10n.t("消息与 SOS 记录"),
                     style = MaterialTheme.typography.subtitle1.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -106,17 +108,17 @@ fun MessageSosHistoryEntry(modifier: Modifier = Modifier) {
                 Spacer(Modifier.height(2.dp))
                 Text(
                     text = if (counts > 0) {
-                        "已处理 SOS $counts 条，点这里重新查看详情与轨迹；" +
-                            "已读消息也可回看"
+                        L10n.tp(L10n.t("已处理 SOS "), (counts), L10n.t(" 条，点这里重新查看详情与轨迹；")) +
+                            L10n.t("已读消息也可回看")
                     } else {
-                        "处理过的 SOS 与已读消息在这里重新查看"
+                        L10n.t("处理过的 SOS 与已读消息在这里重新查看")
                     },
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.75f),
                 )
             }
             Text(
-                text = "点这里进入 ›",
+                text = L10n.t("点这里进入 ›"),
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                 ),
@@ -195,7 +197,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                         message.state == ChatSendState.SENT) ->
                         rows += HistoryChatRow(
                             groupName = groupNames[groupId]
-                                ?: "群组 ${groupId.takeLast(6)}",
+                                ?: L10n.tp(L10n.t("群组 "), (groupId.takeLast(6))),
                             message = message,
                             mine = mine,
                         )
@@ -238,9 +240,9 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                 TextButton(
                     onClick = onClose,
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("← 返回", fontSize = 15.sp) }
+                ) { Text(L10n.t("← 返回"), fontSize = 15.sp) }
                 Text(
-                    text = "消息与 SOS 记录",
+                    text = L10n.t("消息与 SOS 记录"),
                     style = MaterialTheme.typography.h6.copy(
                         fontWeight = FontWeight.Bold,
                     ),
@@ -248,27 +250,27 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                 )
             }
             Text(
-                text = "已处理 SOS 的弹窗已消失，内容保存在这里可重新查看；" +
-                    "在这里查看不会让提醒再次弹出。",
+                text = L10n.t("已处理 SOS 的弹窗已消失，内容保存在这里可重新查看；") +
+                    L10n.t("在这里查看不会让提醒再次弹出。"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
 
             Spacer(Modifier.height(16.dp))
-            HistorySectionTitle("已处理 SOS（${handled.size} 条）")
+            HistorySectionTitle(L10n.tp(L10n.t("已处理 SOS（"), (handled.size), L10n.t(" 条）")))
             if (handled.isEmpty()) {
                 HistoryEmptyText(
-                    "还没有已处理的 SOS。主页 SOS 详情里点「已处理，" +
-                        "不再显示」后，那条求助会出现在这里。",
+                    L10n.t("还没有已处理的 SOS。主页 SOS 详情里点「已处理，") +
+                        L10n.t("不再显示」后，那条求助会出现在这里。"),
                 )
             } else {
                 handled.forEach { record ->
                     HistorySosRow(
                         event = record.event,
                         statusText = if (record.handledAtMs > 0L) {
-                            "已处理 · ${formatSosTime(record.handledAtMs)}"
+                            L10n.tp(L10n.t("已处理 · "), (formatSosTime(record.handledAtMs)))
                         } else {
-                            "已处理 · 旧记录，处理时间未知"
+                            L10n.t("已处理 · 旧记录，处理时间未知")
                         },
                         groupText = record.groupNames
                             .takeIf { it.isNotEmpty() }
@@ -284,17 +286,17 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
 
             if (readUnhandled.isNotEmpty()) {
                 Spacer(Modifier.height(16.dp))
-                HistorySectionTitle("已读但未处理 SOS（${readUnhandled.size} 条）")
+                HistorySectionTitle(L10n.tp(L10n.t("已读但未处理 SOS（"), (readUnhandled.size), L10n.t(" 条）")))
                 Text(
-                    text = "这些求助你看过但还没确认关闭/处理，主页红卡仍在提醒；" +
-                        "点开确认后移到已处理记录，下次登录不再提醒。",
+                    text = L10n.t("这些求助你看过但还没确认关闭/处理，主页红卡仍在提醒；") +
+                        L10n.t("点开确认后移到已处理记录，下次登录不再提醒。"),
                     style = MaterialTheme.typography.body2,
                     color = AppColors.roseStrong,
                 )
                 readUnhandled.forEach { event ->
                     HistorySosRow(
                         event = event,
-                        statusText = "已读未处理",
+                        statusText = L10n.t("已读未处理"),
                         groupText = event.groupName
                             ?.takeIf { it.isNotBlank() }
                             ?.let { "「$it」" },
@@ -313,18 +315,18 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
             }
 
             Spacer(Modifier.height(16.dp))
-            HistorySectionTitle("已读消息记录（最近 ${chatRows.size} 条）")
+            HistorySectionTitle(L10n.tp(L10n.t("已读消息记录（最近 "), (chatRows.size), L10n.t(" 条）")))
             if (unreadChatCount > 0) {
                 Text(
-                    text = "另有 $unreadChatCount 条未读消息不在这里展开，" +
-                        "请到群聊里查看，查看后未读数字清零。",
+                    text = L10n.tp(L10n.t("另有 "), (unreadChatCount), L10n.t(" 条未读消息不在这里展开，")) +
+                        L10n.t("请到群聊里查看，查看后未读数字清零。"),
                     style = MaterialTheme.typography.body2,
                     color = AppColors.roseStrong,
                 )
                 Spacer(Modifier.height(4.dp))
             }
             if (chatRows.isEmpty()) {
-                HistoryEmptyText("还没有已读的群聊消息记录。")
+                HistoryEmptyText(L10n.t("还没有已读的群聊消息记录。"))
             } else {
                 chatRows.forEach { row ->
                     Column(
@@ -335,7 +337,7 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                         Text(
                             text = "${row.groupName} · " +
                                 if (row.mine) {
-                                    "我"
+                                    L10n.t("我")
                                 } else {
                                     row.message.senderName
                                 } +
@@ -358,11 +360,11 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
     deleting?.let { event ->
         androidx.compose.material.AlertDialog(
             onDismissRequest = { deleting = null },
-            title = { Text("删除这条 SOS 记录？") },
+            title = { Text(L10n.t("删除这条 SOS 记录？")) },
             text = {
                 Text(
-                    "将删除本机这条 SOS 记录与历史归档，删后不能恢复；" +
-                        "不会撤回对方已经发出的求助，也不会让提醒再次弹出。",
+                    L10n.t("将删除本机这条 SOS 记录与历史归档，删后不能恢复；") +
+                        L10n.t("不会撤回对方已经发出的求助，也不会让提醒再次弹出。"),
                 )
             },
             confirmButton = {
@@ -375,11 +377,11 @@ private fun MessageSosHistoryDialog(onClose: () -> Unit) {
                     if (selected?.event?.id == event.id) selected = null
                     reload()
                 }) {
-                    Text("确定删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("确定删除"), color = MaterialTheme.colors.error)
                 }
             },
             dismissButton = {
-                TextButton(onClick = { deleting = null }) { Text("取消") }
+                TextButton(onClick = { deleting = null }) { Text(L10n.t("取消")) }
             },
         )
     }
@@ -454,7 +456,7 @@ private fun HistorySosRow(
         Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Text(
-                    text = "${sosSenderName(event)} 发出求助",
+                    text = L10n.tp((sosSenderName(event)), L10n.t(" 发出求助")),
                     style = MaterialTheme.typography.body1.copy(
                         fontWeight = FontWeight.SemiBold,
                     ),
@@ -463,34 +465,34 @@ private fun HistorySosRow(
                 TextButton(
                     onClick = onClick,
                     modifier = Modifier.heightIn(min = 48.dp),
-                ) { Text("查看") }
+                ) { Text(L10n.t("查看")) }
                 TextButton(
                     onClick = onDelete,
                     modifier = Modifier.heightIn(min = 48.dp),
                 ) {
-                    Text("删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("删除"), color = MaterialTheme.colors.error)
                 }
             }
             Text(
-                text = "求助时间 ${formatSosTime(event.createdAtMs)} · $statusText" +
-                    (groupText?.let { " · 来自群组$it" } ?: ""),
+                text = L10n.tp(L10n.t("求助时间 "), (formatSosTime(event.createdAtMs)), " · ", (statusText)) +
+                    (groupText?.let { L10n.tp(L10n.t(" · 来自群组"), (it)) } ?: ""),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
             // 历史 SOS 坐标长按复制纯坐标；没带位置时不复制文案。
             CopyableText(
-                text = "位置：" + if (event.lat != null && event.lng != null) {
+                text = L10n.t("位置：") + if (event.lat != null && event.lng != null) {
                     formatCoords(event.lat, event.lng)
                 } else {
-                    "求助时没带位置"
-                } + " · 电量：" +
-                    (event.batteryPercent?.let { "$it%" } ?: "未知"),
+                    L10n.t("求助时没带位置")
+                } + L10n.t(" · 电量：") +
+                    (event.batteryPercent?.let { "$it%" } ?: L10n.t("未知")),
                 copyText = if (event.lat != null && event.lng != null) {
                     formatCoords(event.lat, event.lng)
                 } else {
                     ""
                 },
-                copyLabel = "经纬度",
+                copyLabel = L10n.t("经纬度"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -586,14 +588,14 @@ internal fun SosHistoryDetail(
             val lat = latestPoint?.lat ?: event.lat
             val lng = latestPoint?.lng ?: event.lng
             navMessage = if (lat == null || lng == null) {
-                "这条 SOS 没有位置，暂时没法导航。"
+                L10n.t("这条 SOS 没有位置，暂时没法导航。")
             } else {
                 val result = navigateToPeerInAmap(
                     context = context,
                     marker = PeerMapMarker(
                         markerId = "sos-history-${event.sosKey()}",
                         deviceId = event.senderDeviceId ?: "",
-                        title = "${sosSenderName(event)} SOS位置",
+                        title = L10n.tp((sosSenderName(event)), L10n.t(" SOS位置")),
                         lat = lat,
                         lng = lng,
                         accuracyMeters = latestPoint?.accuracyMeters
@@ -605,15 +607,15 @@ internal fun SosHistoryDetail(
                 )
                 when (result) {
                     AmapNavResult.AMAP_NAVI ->
-                        "已打开高德导航，终点是这条 SOS 的最新位置。"
+                        L10n.t("已打开高德导航，终点是这条 SOS 的最新位置。")
                     AmapNavResult.AMAP_ROUTE ->
-                        "已打开高德路线规划，终点是这条 SOS 的最新位置。"
+                        L10n.t("已打开高德路线规划，终点是这条 SOS 的最新位置。")
                     AmapNavResult.AMAP_WEB ->
-                        "没装高德 App，已打开高德网页导航。"
+                        L10n.t("没装高德 App，已打开高德网页导航。")
                     AmapNavResult.SYSTEM_CHOOSER ->
-                        "已打开系统地图选择，请选一个地图导航。"
+                        L10n.t("已打开系统地图选择，请选一个地图导航。")
                     AmapNavResult.FAILED ->
-                        "没能打开地图导航，请检查手机里有没有地图 App。"
+                        L10n.t("没能打开地图导航，请检查手机里有没有地图 App。")
                 }
             }
         },

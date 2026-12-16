@@ -1,5 +1,7 @@
 package app.paralino.android.ui.settings
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.content.Intent
 import android.content.pm.ShortcutInfo
@@ -67,15 +69,15 @@ object ShortcutRequestStore {
 
 private fun pinShortcut(context: Context, target: String): String {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) {
-        return "这台手机系统较旧，不支持钉到桌面；长按桌面图标也能用快捷方式。"
+        return L10n.t("这台手机系统较旧，不支持钉到桌面；长按桌面图标也能用快捷方式。")
     }
     val manager = context.getSystemService(ShortcutManager::class.java)
-        ?: return "这台手机不支持桌面快捷方式；长按桌面图标试试。"
+        ?: return L10n.t("这台手机不支持桌面快捷方式；长按桌面图标试试。")
     if (!manager.isRequestPinShortcutSupported) {
-        return "当前桌面不支持钉快捷方式；长按桌面图标也能用。"
+        return L10n.t("当前桌面不支持钉快捷方式；长按桌面图标也能用。")
     }
     val isSos = target == ShortcutRequestStore.TARGET_SOS
-    val label = if (isSos) "SOS 求助" else "打开好友"
+    val label = if (isSos) L10n.t("SOS 求助") else L10n.t("打开好友")
     val intent = Intent(context, MainActivity::class.java).apply {
         action = Intent.ACTION_VIEW
         putExtra(ShortcutRequestStore.EXTRA_TARGET, target)
@@ -83,7 +85,7 @@ private fun pinShortcut(context: Context, target: String): String {
     }
     val info = ShortcutInfo.Builder(context, "pin-$target")
         .setShortLabel(label)
-        .setLongLabel(if (isSos) "打开 SOS 求助页（确认后才发送）" else "打开好友列表")
+        .setLongLabel(if (isSos) L10n.t("打开 SOS 求助页（确认后才发送）") else L10n.t("打开好友列表"))
         .setIcon(
             Icon.createWithResource(
                 context,
@@ -96,9 +98,9 @@ private fun pinShortcut(context: Context, target: String): String {
         manager.requestPinShortcut(info, null)
     }.getOrDefault(false)
     return if (requested) {
-        "已请求把「$label」放到桌面，桌面弹确认时点添加。"
+        L10n.tp(L10n.t("已请求把「"), (label), L10n.t("」放到桌面，桌面弹确认时点添加。"))
     } else {
-        "没能钉到桌面；长按桌面图标也能用快捷方式。"
+        L10n.t("没能钉到桌面；长按桌面图标也能用快捷方式。")
     }
 }
 
@@ -116,16 +118,16 @@ fun ShortcutSettingsCard() {
             .padding(horizontal = 16.dp, vertical = 14.dp),
     ) {
         Text(
-            text = "桌面快捷方式",
+            text = L10n.t("桌面快捷方式"),
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
             ),
         )
         Spacer(modifier = Modifier.height(4.dp))
         Text(
-            text = "长按桌面上的软件图标，有「SOS 求助」和「打开好友」；" +
-                "也可以把它们单独放到桌面。SOS 快捷方式只打开求助页，" +
-                "确认后才发送，不会误触直接发。",
+            text = L10n.t("长按桌面上的软件图标，有「SOS 求助」和「打开好友」；") +
+                L10n.t("也可以把它们单独放到桌面。SOS 快捷方式只打开求助页，") +
+                L10n.t("确认后才发送，不会误触直接发。"),
             style = MaterialTheme.typography.body2.copy(
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.82f),
             ),
@@ -137,7 +139,7 @@ fun ShortcutSettingsCard() {
                     ShortcutRequestStore.TARGET_SOS,
                 )
             }) {
-                Text(text = "SOS 放到桌面")
+                Text(text = L10n.t("SOS 放到桌面"))
             }
             TextButton(onClick = {
                 statusText = pinShortcut(
@@ -145,7 +147,7 @@ fun ShortcutSettingsCard() {
                     ShortcutRequestStore.TARGET_FRIENDS,
                 )
             }) {
-                Text(text = "好友放到桌面")
+                Text(text = L10n.t("好友放到桌面"))
             }
         }
         statusText?.let { message ->

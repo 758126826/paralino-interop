@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -41,7 +43,7 @@ fun BoxScope.GenericMapLoadingStatePlaceholder(modifier: Modifier = Modifier) {
         )
         Spacer(Modifier.height(12.dp))
         Text(
-            text = "地图加载中…",
+            text = L10n.t("地图加载中…"),
             style = MaterialTheme.typography.body2,
             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
         )

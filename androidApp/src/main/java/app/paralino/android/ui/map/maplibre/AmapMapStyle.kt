@@ -1,5 +1,7 @@
 package app.paralino.android.ui.map.maplibre
 
+import app.paralino.android.utils.L10n
+
 /**
  * 地图瓦片样式（均为 GCJ-02 坐标系，展示坐标先经 Gcj02 转换）。
  *
@@ -63,10 +65,10 @@ package app.paralino.android.ui.map.maplibre
 
 /** 地图可选图层：标准 / 卫星（高德，默认） / 谷歌（可选） / 路况。 */
 enum class MapLayer(val label: String, val storageValue: String) {
-    STANDARD("标准", "standard"),
-    SATELLITE("卫星", "satellite"),
-    GOOGLE_SATELLITE("谷歌", "google_satellite"),
-    TRAFFIC("路况", "traffic"),
+    STANDARD(L10n.t("标准"), "standard"),
+    SATELLITE(L10n.t("卫星"), "satellite"),
+    GOOGLE_SATELLITE(L10n.t("谷歌"), "google_satellite"),
+    TRAFFIC(L10n.t("路况"), "traffic"),
     ;
 
     /** 卫星类图层（标记样式、失败落标准图的判断口径）。 */
@@ -108,16 +110,16 @@ object AmapMapStyle {
     fun sourceLabel(layer: MapLayer, source: TileSource): String =
         when (layer) {
             MapLayer.SATELLITE -> when (source) {
-                TileSource.PRIMARY -> "高德卫星图"
-                TileSource.BACKUP -> "谷歌卫星图"
+                TileSource.PRIMARY -> L10n.t("高德卫星图")
+                TileSource.BACKUP -> L10n.t("谷歌卫星图")
             }
             MapLayer.GOOGLE_SATELLITE -> when (source) {
-                TileSource.PRIMARY -> "谷歌卫星图"
-                TileSource.BACKUP -> "高德卫星图"
+                TileSource.PRIMARY -> L10n.t("谷歌卫星图")
+                TileSource.BACKUP -> L10n.t("高德卫星图")
             }
             MapLayer.STANDARD, MapLayer.TRAFFIC -> when (source) {
-                TileSource.PRIMARY -> "高德标准图"
-                TileSource.BACKUP -> "高德备用标准图"
+                TileSource.PRIMARY -> L10n.t("高德标准图")
+                TileSource.BACKUP -> L10n.t("高德备用标准图")
             }
         }
 
@@ -160,7 +162,7 @@ object AmapMapStyle {
             {"version":8,"name":"MyLove Google Satellite",
              "sources":{
                "google-sat":{"type":"raster","tiles":[$GOOGLE_SATELLITE_TILE],"tileSize":512,"minzoom":0,"maxzoom":19,
-                 "attribution":"© Google 地图数据"}},
+                 "attribution":"${L10n.t("© Google 地图数据")}"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
                {"id":"sat","type":"raster","source":"google-sat","paint":{$paint}}]}
@@ -170,9 +172,9 @@ object AmapMapStyle {
             {"version":8,"name":"MyLove Amap Satellite",
              "sources":{
                "amap-sat":{"type":"raster","tiles":[${amapSatelliteTiles()}],"tileSize":256,"minzoom":0,"maxzoom":18,
-                 "attribution":"© 高德地图 AutoNavi"},
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi")}"},
                "amap-label":{"type":"raster","tiles":[${amapLabelTiles()}],"tileSize":256,"minzoom":0,"maxzoom":18,
-                 "attribution":"© 高德地图 AutoNavi"}},
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi")}"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
                {"id":"sat","type":"raster","source":"amap-sat","paint":{$paint}},
@@ -216,7 +218,7 @@ object AmapMapStyle {
             {"version":8,"name":"MyLove Amap",
              "sources":{
                "amap-road":{"type":"raster","tiles":[${roadTiles(source)}],"tileSize":256,"minzoom":0,"maxzoom":18,
-                 "attribution":"© 高德地图 AutoNavi"}},
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi")}"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
                {"id":"road","type":"raster","source":"amap-road","paint":{$paint}}]}
@@ -226,9 +228,9 @@ object AmapMapStyle {
             {"version":8,"name":"MyLove Amap Traffic",
              "sources":{
                "amap-road":{"type":"raster","tiles":[${roadTiles(source)}],"tileSize":256,"minzoom":0,"maxzoom":18,
-                 "attribution":"© 高德地图 AutoNavi"},
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi")}"},
                "amap-traffic":{"type":"raster","tiles":[${trafficTiles(trafficTimestampMs)}],"tileSize":256,"minzoom":6,"maxzoom":18,
-                 "attribution":"© 高德地图 AutoNavi 实时路况"}},
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi 实时路况")}"}},
              "layers":[
                {"id":"bg","type":"background","paint":{"background-color":"$background"}},
                {"id":"road","type":"raster","source":"amap-road","paint":{$paint}},

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -158,9 +160,9 @@ fun UnifiedRedIcon(
  * 审计、敏感打码都不受影响）。
  */
 enum class FeatureIconState(val label: String) {
-    NORMAL("未授权，未使用"),
-    AUTHORIZED("已授权，未使用"),
-    ACTIVE("使用中"),
+    NORMAL(L10n.t("未授权，未使用")),
+    AUTHORIZED(L10n.t("已授权，未使用")),
+    ACTIVE(L10n.t("使用中")),
 }
 
 @Composable

@@ -1,5 +1,7 @@
 package app.paralino.android.interop.masking
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import android.content.SharedPreferences
 
@@ -99,11 +101,11 @@ object MaskingSettingsPolicy {
      * 只写开关名，不写任何画面内容。
      */
     fun weakenedItems(old: MaskingSettings, new: MaskingSettings): List<String> = buildList {
-        if (old.enabled && !new.enabled) add("关闭敏感内容屏蔽总开关")
-        if (old.maskSensitiveApps && !new.maskSensitiveApps) add("关闭敏感应用整屏屏蔽")
-        if (old.ocrEnabled && !new.ocrEnabled) add("关闭验证码/卡号 OCR 打码")
-        if (old.maskAlbumOnSave && !new.maskAlbumOnSave) add("关闭相册存库前打码")
-        if (old.failClosed && !new.failClosed) add("关闭识别失败时整帧屏蔽")
+        if (old.enabled && !new.enabled) add(L10n.t("关闭敏感内容屏蔽总开关"))
+        if (old.maskSensitiveApps && !new.maskSensitiveApps) add(L10n.t("关闭敏感应用整屏屏蔽"))
+        if (old.ocrEnabled && !new.ocrEnabled) add(L10n.t("关闭验证码/卡号 OCR 打码"))
+        if (old.maskAlbumOnSave && !new.maskAlbumOnSave) add(L10n.t("关闭相册存库前打码"))
+        if (old.failClosed && !new.failClosed) add(L10n.t("关闭识别失败时整帧屏蔽"))
     }
 }
 

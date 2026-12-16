@@ -1,5 +1,7 @@
 package app.paralino.android.interop.screen
 
+import app.paralino.android.utils.L10n
+
 import app.paralino.android.interop.billing.CaptureQuality
 import app.paralino.android.interop.vault.ScreenshotKeyState
 import java.security.SecureRandom
@@ -95,7 +97,7 @@ object ScreenshotFullImageCrypto {
     )
 
     fun encrypt(screenshotId: String, fullImageJpeg: ByteArray): EncryptedFullImage {
-        require(screenshotId.isNotBlank()) { "screenshotId 不能为空" }
+        require(screenshotId.isNotBlank()) { L10n.t("screenshotId 不能为空") }
         val key = ByteArray(KEY_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
         val iv = ByteArray(IV_LENGTH_BYTES).also { secureRandom.nextBytes(it) }
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -116,9 +118,9 @@ object ScreenshotFullImageCrypto {
      * （AEADBadTagException 等），调用方保留半屏、可重试，不崩溃。
      */
     fun decrypt(screenshotId: String, ciphertext: ByteArray, key: ByteArray): ByteArray {
-        require(screenshotId.isNotBlank()) { "screenshotId 不能为空" }
-        require(key.size == KEY_LENGTH_BYTES) { "完整图密钥长度不对" }
-        require(ciphertext.size > IV_LENGTH_BYTES) { "完整图密文过短，文件可能已损坏" }
+        require(screenshotId.isNotBlank()) { L10n.t("screenshotId 不能为空") }
+        require(key.size == KEY_LENGTH_BYTES) { L10n.t("完整图密钥长度不对") }
+        require(ciphertext.size > IV_LENGTH_BYTES) { L10n.t("完整图密文过短，文件可能已损坏") }
         val iv = ciphertext.copyOfRange(0, IV_LENGTH_BYTES)
         val encrypted = ciphertext.copyOfRange(IV_LENGTH_BYTES, ciphertext.size)
         val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -142,24 +144,24 @@ object ScreenshotEscrowCopy {
      * 被截方同意保存文案（截屏场景追加句）：完整显示、敏感
      * 屏蔽永久；同意保存才可保存，不同意只能查看。
      */
-    const val CONSENT_SAVE_SCREENSHOT: String =
-        "截屏特别说明：截屏完整显示；验证码等敏感内容会自动打码，" +
-            "打码部分不会恢复。如果你同意保存，对方可以把这张截屏" +
-            "保存在保险库里；暂未同意保存时只能查看、不能保存。"
+    val CONSENT_SAVE_SCREENSHOT: String get() =
+        L10n.t("截屏特别说明：截屏完整显示；验证码等敏感内容会自动打码，") +
+            L10n.t("打码部分不会恢复。如果你同意保存，对方可以把这张截屏") +
+            L10n.t("保存在保险库里；暂未同意保存时只能查看、不能保存。")
 
     /** 旧半屏截图说明（不再作为付费卖点）。 */
-    const val PAYWALL_SELLING_POINT: String =
-        "之前保存的旧版半屏截图也可完整打开"
+    val PAYWALL_SELLING_POINT: String get() =
+        L10n.t("之前保存的旧版半屏截图也可完整打开")
 
     /** 打开已保存旧版半屏截图时的提示。 */
-    const val LOCKED_HINT: String =
-        "这是旧版半屏截图，左半边已马赛克。点下方解锁完整图即可完整打开，敏感打码部分不会恢复。"
+    val LOCKED_HINT: String get() =
+        L10n.t("这是旧版半屏截图，左半边已马赛克。点下方解锁完整图即可完整打开，敏感打码部分不会恢复。")
 
     /** 完整图尚未解锁（待自动解锁/可手动重试）时的提示。 */
-    const val UNLOCK_PENDING_HINT: String =
-        "完整图已加密保存在本机，解锁后可完整打开。"
+    val UNLOCK_PENDING_HINT: String get() =
+        L10n.t("完整图已加密保存在本机，解锁后可完整打开。")
 
     /** 解锁失败保留半屏时的提示（可重试，不崩溃）。 */
-    const val UNLOCK_FAILED_HINT: String =
-        "完整图解锁没成功，已保留半屏图，可稍后重试。"
+    val UNLOCK_FAILED_HINT: String get() =
+        L10n.t("完整图解锁没成功，已保留半屏图，可稍后重试。")
 }

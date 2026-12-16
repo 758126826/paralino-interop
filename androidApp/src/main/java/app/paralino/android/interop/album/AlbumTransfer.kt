@@ -1,5 +1,7 @@
 package app.paralino.android.interop.album
 
+import app.paralino.android.utils.L10n
+
 import java.io.File
 import java.io.InputStream
 import java.io.RandomAccessFile
@@ -77,7 +79,7 @@ class AlbumChunkSender(private val cipher: InteropCipher) {
         resumeFromOffset: Long = 0,
         onChunk: suspend (AlbumChunk) -> Unit,
     ): Long = withContext(Dispatchers.IO) {
-        require(resumeFromOffset in 0..totalSize) { "resumeFromOffset 超出范围" }
+        require(resumeFromOffset in 0..totalSize) { L10n.t("resumeFromOffset 超出范围") }
         var offset = 0L
         // 跳过已确认部分（断点续传）。
         var toSkip = resumeFromOffset
@@ -137,7 +139,7 @@ class AlbumChunkReceiver(
         withContext(Dispatchers.IO) {
             val actualSha = AlbumTransferDefaults.sha256Hex(chunk.data)
             require(actualSha == chunk.sha256Hex) {
-                "分片 ${chunk.index} SHA-256 校验失败，要求重传"
+                L10n.tp(L10n.t("分片 "), (chunk.index), L10n.t(" SHA-256 校验失败，要求重传"))
             }
             val plain = cipher.decrypt(chunk.data)
             targetFile.parentFile?.mkdirs()

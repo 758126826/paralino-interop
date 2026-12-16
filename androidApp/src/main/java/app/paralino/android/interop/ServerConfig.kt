@@ -1,5 +1,7 @@
 package app.paralino.android.interop
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.account.AccountClient
 import app.paralino.android.interop.account.AccountSessionStore
@@ -63,8 +65,8 @@ object ServerConfig {
      */
     fun requireBaseUrl(): String {
         check(isConfigured) {
-            "服务器地址还没配置好：请在 interop/ServerConfig.RELAY_BASE_URL " +
-                "填入 https 域名，正式版禁止明文 http"
+            L10n.t("服务器地址还没配置好：请在 interop/ServerConfig.RELAY_BASE_URL ") +
+                L10n.t("填入 https 域名，正式版禁止明文 http")
         }
         return RELAY_BASE_URL.trim().trimEnd('/')
     }

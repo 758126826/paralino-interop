@@ -1,5 +1,7 @@
 package app.paralino.android.interop.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.billing.BillingApiException
@@ -8,12 +10,17 @@ import app.paralino.android.interop.billing.longOrNull
 import app.paralino.android.interop.billing.stringOrNull
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.group.GroupResult
+import android.util.Base64
+import app.paralino.android.interop.crypto.DeviceEncryptionKey
+import app.paralino.android.interop.crypto.E2eEnvelope
+import app.paralino.android.interop.crypto.E2eLocalStore
 import app.paralino.android.interop.group.OwnGroup
 import java.net.URLEncoder
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -76,7 +83,7 @@ data class ReceivedGroupEvent(
 ) {
     /** 来源成员显示名：没设昵称时用「家人」，不展示 deviceId。 */
     val senderName: String
-        get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: "家人"
+        get() = senderDisplayName?.takeIf { it.isNotBlank() } ?: L10n.t("家人")
 
     fun toBorrowedEvent(): BorrowedEvent = BorrowedEvent(
         id = eventId,
@@ -158,8 +165,30 @@ class GroupEventClient(context: Context) {
     suspend fun sendEvent(
         event: BorrowedEvent,
     ): GroupEventResult<EventDeliveryReport> {
+        // 第71阶段三层加密：目标群组每台设备都有加密公钥时，
+        // 地点名/坐标/电量/sosInfo 在本机加密成信封上送，SOS
+        // 另生成会话钥（随信封包裹给收件人，轨迹/照片共用）。
+        // 任一设备没钥或成员表拉不到时暂发明文保投递——SOS
+        // 绝不能因加密失败发不出去；relay 开 E2E 门禁后明文
+        // 会被拒，须全员升级。信封按 eventId 缓存保幂等重试。
+        val envelope = buildEventEnvelope(event)
         val result = request { http ->
-            val body = buildJsonObject {
+            val body = if (envelope != null) {
+                buildJsonObject {
+                    put("eventId", event.id)
+                    event.targetGroupId?.takeIf { it.isNotBlank() }?.let {
+                        put("groupId", it)
+                    }
+                    put("kind", event.kind.toWire())
+                    if (event.kind == BorrowedEventKind.SOS) {
+                        event.sosId?.takeIf { it.isNotBlank() }?.let {
+                            put("sosId", it)
+                        }
+                    }
+                    put("ciphertext", envelope)
+                    put("createdAt", event.createdAtMs)
+                }
+            } else buildJsonObject {
                 put("eventId", event.id)
                 // 指定群组才带 groupId（只投该群）；省略 =
                 // relay 扇出全部已加入群组（默认全部）。
@@ -200,7 +229,7 @@ class GroupEventClient(context: Context) {
                 throw BillingApiException(
                     httpCode = -1,
                     serverCode = "bad_response",
-                    message = "服务器回执对不上，事件留在发件箱重试",
+                    message = L10n.t("服务器回执对不上，事件留在发件箱重试"),
                 )
             }
             parseDeliveryReport(response)
@@ -221,6 +250,87 @@ class GroupEventClient(context: Context) {
         }
         return result
     }
+
+    /**
+     * 生成事件 E2E 信封；条件不齐（旧版设备没加密钥/成员表
+     * 拉不到/无收件人）返回 null 走明文兼容路径。
+     */
+    private suspend fun buildEventEnvelope(
+        event: BorrowedEvent,
+    ): String? = runCatching {
+        val store = E2eLocalStore(appContext)
+        store.cachedEnvelope("event:${event.id}")?.let { return@runCatching it }
+        val groupIds = event.targetGroupId?.takeIf { it.isNotBlank() }
+            ?.let { listOf(it) }
+            ?: when (val r = groupClient.listGroups()) {
+                is GroupResult.Success -> r.data.map { it.groupId }
+                is GroupResult.Failed -> return@runCatching null
+            }
+        if (groupIds.isEmpty()) return@runCatching null
+        val recipients = mutableListOf<E2eEnvelope.Recipient>()
+        for (groupId in groupIds) {
+            val members = when (val r = groupClient.members(groupId)) {
+                is GroupResult.Success -> r.data
+                is GroupResult.Failed -> return@runCatching null
+            }
+            for (member in members) {
+                for (deviceId in member.deviceIds) {
+                    val encKey = member.deviceEncPublicKeys[deviceId]
+                        ?: if (deviceId == member.deviceId) {
+                            member.encPublicKeyBase64
+                        } else {
+                            null
+                        }
+                        ?: return@runCatching null
+                    recipients += E2eEnvelope.Recipient(deviceId, encKey)
+                }
+            }
+        }
+        if (recipients.isEmpty()) return@runCatching null
+        // SOS 会话钥：已有（重发/补发）复用，没有才生成并落盘，
+        // 轨迹点与证据照片随后用同一把钥加密。
+        val sosId = event.sosId?.takeIf { it.isNotBlank() }
+        val sosKey = if (event.kind == BorrowedEventKind.SOS &&
+            sosId != null
+        ) {
+            store.sosSessionKey(sosId)
+                ?: E2eEnvelope.randomContentKey().also {
+                    store.putSosSessionKey(sosId, it)
+                }
+        } else {
+            null
+        }
+        val plain = buildJsonObject {
+            event.placeName?.takeIf { it.isNotBlank() }?.let {
+                put("placeName", it.take(64))
+            }
+            if (event.kind == BorrowedEventKind.SOS) {
+                if (event.lat != null && event.lng != null) {
+                    put("lat", event.lat)
+                    put("lng", event.lng)
+                    event.accuracyMeters?.takeIf { it > 0f }?.let {
+                        put("accuracyMeters", it.toDouble())
+                    }
+                }
+                event.sosInfo?.let { put("sosInfo", it.toWireJson()) }
+                sosKey?.let {
+                    put(
+                        "sosSessionKey",
+                        Base64.encodeToString(it, Base64.NO_WRAP),
+                    )
+                }
+            }
+            event.batteryPercent?.takeIf { it in 0..100 }?.let {
+                put("batteryPercent", it)
+            }
+        }
+        E2eEnvelope.encrypt(
+            plain = plain.toString().toByteArray(Charsets.UTF_8),
+            recipients = recipients,
+            context = "group-event\n${event.id}",
+            contentKey = sosKey ?: E2eEnvelope.randomContentKey(),
+        ).also { store.cacheEnvelope("event:${event.id}", it) }
+    }.getOrNull()
 
     private fun parseDeliveryReport(
         response: JsonObject,
@@ -270,6 +380,10 @@ class GroupEventClient(context: Context) {
         // relay 定版每批 1..50 点，超批整批 400；调用方分批，
         // 这里再截断兜底，确认数按实际送出批计算。
         val batch = points.take(MAX_TRACK_POINTS_PER_BATCH)
+        // 第71阶段：有 SOS 会话钥就逐点加密（坐标等只在密文里，
+        // capturedAt/clientPointId 是服务器去重/排序元数据）；
+        // 没有钥（明文 SOS）保持旧明文点兼容。
+        val sosKey = E2eLocalStore(appContext).sosSessionKey(sosId)
         return request { http ->
             val body = buildJsonObject {
                 put("groupId", groupId)
@@ -277,7 +391,37 @@ class GroupEventClient(context: Context) {
                 put(
                     "points",
                     JsonArray(batch.map { point ->
-                        buildJsonObject {
+                        if (sosKey != null) {
+                            val pointId = clientPointId(point)
+                            val plain = buildJsonObject {
+                                put("lat", point.lat)
+                                put("lng", point.lng)
+                                point.accuracyMeters.takeIf { it > 0f }
+                                    ?.let { put("accuracyMeters", it.toDouble()) }
+                                point.speedMps?.takeIf { it in 0f..500f }
+                                    ?.let { put("speedMps", it.toDouble()) }
+                                point.batteryPercent
+                                    ?.takeIf { it in 0..100 }?.let {
+                                        put("batteryPercent", it)
+                                    }
+                            }
+                            buildJsonObject {
+                                put(
+                                    "ciphertext",
+                                    Base64.encodeToString(
+                                        E2eEnvelope.encryptWithKey(
+                                            sosKey,
+                                            plain.toString()
+                                                .toByteArray(Charsets.UTF_8),
+                                            "sos-track\n$sosId\n$pointId",
+                                        ),
+                                        Base64.NO_WRAP,
+                                    ),
+                                )
+                                put("capturedAt", point.capturedAtMs)
+                                put("clientPointId", pointId)
+                            }
+                        } else buildJsonObject {
                             // 定版字段：lat/lng/capturedAt 必填，
                             // accuracyMeters/batteryPercent/
                             // speedMps 可选（无 headingDeg 来源
@@ -334,7 +478,7 @@ class GroupEventClient(context: Context) {
             throw BillingApiException(
                 httpCode = -1,
                 serverCode = "bad_response",
-                message = "服务器没确认 SOS 结束，稍后重试",
+                message = L10n.t("服务器没确认 SOS 结束，稍后重试"),
             )
         }
         true
@@ -402,13 +546,13 @@ class GroupEventClient(context: Context) {
                 } catch (e2: BillingApiException) {
                     GroupEventResult.Failed(mapError(e2))
                 } catch (e2: Exception) {
-                    GroupEventResult.Failed("请求失败，请检查网络后重试")
+                    GroupEventResult.Failed(L10n.t("请求失败，请检查网络后重试"))
                 }
             } else {
                 GroupEventResult.Failed(mapError(e))
             }
         } catch (e: Exception) {
-            GroupEventResult.Failed("请求失败，请检查网络后重试")
+            GroupEventResult.Failed(L10n.t("请求失败，请检查网络后重试"))
         }
     }
 
@@ -420,6 +564,38 @@ class GroupEventClient(context: Context) {
         val eventId = obj.stringOrNull("eventId") ?: return null
         val kind = kindFromWire(obj.stringOrNull("kind")) ?: return null
         val senderDeviceId = obj.stringOrNull("senderDeviceId") ?: return null
+        // 第71阶段：E2E 信封本机解密后覆盖明文字段；SOS 会话钥
+        // 顺带落盘，轨迹/照片随后用它解密。解不开保持明文字段
+        // （为空）不编造，界面按无位置/无信息包口径显示。
+        val decrypted = obj.stringOrNull("ciphertext")
+            ?.takeIf { it.isNotBlank() }
+            ?.let { envelope ->
+                runCatching {
+                    val plain = E2eEnvelope.decrypt(
+                        envelopeBase64 = envelope,
+                        context = "group-event\n$eventId",
+                        myDeviceId = myDeviceId(),
+                        myPrivateKey = DeviceEncryptionKey(appContext)
+                            .privateKey(),
+                    ) ?: return@runCatching null
+                    Json.parseToJsonElement(
+                        String(plain, Charsets.UTF_8),
+                    ) as? JsonObject
+                }.getOrNull()
+            }
+        if (decrypted != null) {
+            val sosId = obj.stringOrNull("sosId")
+            val keyB64 = decrypted.stringOrNull("sosSessionKey")
+            if (!sosId.isNullOrBlank() && !keyB64.isNullOrBlank()) {
+                runCatching {
+                    val key = Base64.decode(keyB64, Base64.NO_WRAP)
+                    if (key.size == 32) {
+                        E2eLocalStore(appContext)
+                            .putSosSessionKey(sosId, key)
+                    }
+                }
+            }
+        }
         return ReceivedGroupEvent(
             eventId = eventId,
             seq = obj.longOrNull("seq") ?: 0L,
@@ -429,40 +605,49 @@ class GroupEventClient(context: Context) {
             senderDisplayName = obj.stringOrNull("senderDisplayName"),
             groupName = obj.stringOrNull("groupName")
                 ?.takeIf { it.isNotBlank() },
-            placeName = obj.stringOrNull("placeName"),
-            lat = (obj["lat"] as? JsonPrimitive)?.doubleOrNull,
-            lng = (obj["lng"] as? JsonPrimitive)?.doubleOrNull,
-            accuracyMeters = (obj["accuracyMeters"] as? JsonPrimitive)
-                ?.doubleOrNull?.toFloat(),
-            batteryPercent = (obj["batteryPercent"] as? JsonPrimitive)?.intOrNull,
+            placeName = decrypted?.stringOrNull("placeName")
+                ?: obj.stringOrNull("placeName"),
+            lat = (decrypted?.get("lat") as? JsonPrimitive)?.doubleOrNull
+                ?: (obj["lat"] as? JsonPrimitive)?.doubleOrNull,
+            lng = (decrypted?.get("lng") as? JsonPrimitive)?.doubleOrNull
+                ?: (obj["lng"] as? JsonPrimitive)?.doubleOrNull,
+            accuracyMeters = (decrypted?.get("accuracyMeters")
+                as? JsonPrimitive)?.doubleOrNull?.toFloat()
+                ?: (obj["accuracyMeters"] as? JsonPrimitive)
+                    ?.doubleOrNull?.toFloat(),
+            batteryPercent = (decrypted?.get("batteryPercent")
+                as? JsonPrimitive)?.intOrNull
+                ?: (obj["batteryPercent"] as? JsonPrimitive)?.intOrNull,
             // 主页 24 小时窗口按服务器收到时间算：发送方时钟
             // 偏慢时只认 createdAt 会把刚到的 SOS 误判过期藏掉。
             createdAtMs = obj.longOrNull("receivedAt")
                 ?: obj.longOrNull("createdAt")
                 ?: System.currentTimeMillis(),
             sosId = obj.stringOrNull("sosId"),
-            sosInfo = parseSosInfo(obj["sosInfo"] as? JsonObject),
+            sosInfo = parseSosInfo(decrypted?.get("sosInfo") as? JsonObject)
+                ?: parseSosInfo(obj["sosInfo"] as? JsonObject),
         )
     }
 
     private fun mapError(error: BillingApiException): String =
         when (error.serverCode) {
-            "not_group_member" -> "你不在这个群组里了，事件没能投递"
-            "group_not_found" -> "这个群组不存在了，事件没能投递"
-            "rate_limited" -> error.rateLimitMessage("发送")
-            "group_event_mailbox_full" -> "群组信箱满了，请稍后再试"
+            "not_group_member" -> L10n.t("你不在这个群组里了，事件没能投递")
+            "group_not_found" -> L10n.t("这个群组不存在了，事件没能投递")
+            "rate_limited" -> error.rateLimitMessage(L10n.t("发送"))
+            "group_event_mailbox_full" -> L10n.t("群组信箱满了，请稍后再试")
             "no_group_membership" -> NO_GROUP_MESSAGE
+            "e2e_required" -> L10n.t("服务器已开启加密要求，请升级应用后再发")
             "duplicate_event_id", "sos_id_mismatch" ->
-                "这条事件编号与服务器已有记录冲突，已停止重试这条"
-            "sos_not_found" -> "服务器还没收到这次 SOS，轨迹先存本机稍后重试"
-            "sos_ended" -> "这次 SOS 在服务器上已结束"
-            "network_error" -> "网络连接失败，事件留在本机发件箱，联网后自动重试"
-            "bad_response" -> "服务器回执对不上，事件留在发件箱重试"
+                L10n.t("这条事件编号与服务器已有记录冲突，已停止重试这条")
+            "sos_not_found" -> L10n.t("服务器还没收到这次 SOS，轨迹先存本机稍后重试")
+            "sos_ended" -> L10n.t("这次 SOS 在服务器上已结束")
+            "network_error" -> L10n.t("网络连接失败，事件留在本机发件箱，联网后自动重试")
+            "bad_response" -> L10n.t("服务器回执对不上，事件留在发件箱重试")
             else -> when {
-                error.httpCode == 401 -> "设备登录状态失效，请重试"
+                error.httpCode == 401 -> L10n.t("设备登录状态失效，请重试")
                 error.httpCode == 429 -> error.rateLimitMessage()
-                error.httpCode in 500..599 -> "服务器繁忙，事件留在发件箱稍后重试"
-                else -> "投递失败，事件留在本机发件箱，稍后自动重试"
+                error.httpCode in 500..599 -> L10n.t("服务器繁忙，事件留在发件箱稍后重试")
+                else -> L10n.t("投递失败，事件留在本机发件箱，稍后自动重试")
             }
         }
 
@@ -472,8 +657,8 @@ class GroupEventClient(context: Context) {
         /** relay 定版：SOS 轨迹每批最多 50 点。 */
         const val MAX_TRACK_POINTS_PER_BATCH = 50
 
-        internal const val NO_GROUP_MESSAGE =
-            "还没加入任何群组，事件没处可投"
+        internal val NO_GROUP_MESSAGE: String get() =
+            L10n.t("还没加入任何群组，事件没处可投")
 
         /**
          * 稳定 clientPointId：同一点重试/多群组重发同 id，

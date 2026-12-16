@@ -1,5 +1,7 @@
 package app.paralino.android.interop.group
 
+import app.paralino.android.utils.L10n
+
 import android.content.Context
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.account.AccountSessionStore
@@ -49,6 +51,10 @@ data class OwnGroupMember(
     val lastSeenAtMs: Long? = null,
     /** 各设备自己的公钥：验签必须用实际发送设备的那把，不能用代表设备代替。 */
     val devicePublicKeys: Map<String, String> = emptyMap(),
+    /** 代表设备加密公钥（第71阶段第二层）：E2E 包裹内容钥用，旧版为 null。 */
+    val encPublicKeyBase64: String? = null,
+    /** 各设备自己的加密公钥：逐设备包裹，缺一把该设备就解不开。 */
+    val deviceEncPublicKeys: Map<String, String> = emptyMap(),
 )
 
 /** 我的账号下的一台设备（/account/devices，旧设备清理用）。 */
@@ -160,7 +166,7 @@ class GroupClient(
         }
         val token = deviceToken
         return if (token.isNullOrBlank()) {
-            GroupResult.Failed("设备登录状态失效，请重试")
+            GroupResult.Failed(L10n.t("设备登录状态失效，请重试"))
         } else {
             GroupResult.Success(token)
         }
@@ -177,7 +183,7 @@ class GroupClient(
         }
         val token = deviceToken
         return if (token.isNullOrBlank()) {
-            GroupResult.Failed("设备登录状态失效，请重试")
+            GroupResult.Failed(L10n.t("设备登录状态失效，请重试"))
         } else {
             GroupResult.Success(token)
         }
@@ -186,7 +192,7 @@ class GroupClient(
     suspend fun createGroup(name: String): GroupResult<CreatedOwnGroup> {
         val trimmed = name.trim()
         if (trimmed.isEmpty() || trimmed.length > 64) {
-            return GroupResult.Failed("群组名称要填 1–64 个字")
+            return GroupResult.Failed(L10n.t("群组名称要填 1–64 个字"))
         }
         return createGroupRequest(trimmed)
     }
@@ -199,20 +205,20 @@ class GroupClient(
             parse = { response ->
                 val group = parseGroup(response)
                 if (group == null) {
-                    GroupResult.Failed("服务器返回的群组信息不完整，请刷新列表确认")
+                    GroupResult.Failed(L10n.t("服务器返回的群组信息不完整，请刷新列表确认"))
                 } else {
                     GroupResult.Success(
                         CreatedOwnGroup(group, response.stringOrNull("inviteCode")),
                     )
                 }
             },
-            fallback = "创建群组失败，请稍后重试",
+            fallback = L10n.t("创建群组失败，请稍后重试"),
         )
 
     suspend fun joinGroup(inviteCode: String): GroupResult<OwnGroup> {
         val code = inviteCode.trim().uppercase().replace("-", "").replace(" ", "")
         if (code.length != 8) {
-            return GroupResult.Failed("邀请码是 8 位，请检查后重新输入")
+            return GroupResult.Failed(L10n.t("邀请码是 8 位，请检查后重新输入"))
         }
         return request(
             block = {
@@ -220,9 +226,9 @@ class GroupClient(
             },
             parse = { response ->
                 parseGroup(response)?.let { GroupResult.Success(it) }
-                    ?: GroupResult.Failed("加入结果不完整，请刷新群组列表确认")
+                    ?: GroupResult.Failed(L10n.t("加入结果不完整，请刷新群组列表确认"))
             },
-            fallback = "加入群组失败，请稍后重试",
+            fallback = L10n.t("加入群组失败，请稍后重试"),
         )
     }
 
@@ -234,7 +240,7 @@ class GroupClient(
                 ?: emptyList()
             GroupResult.Success(groups)
         },
-        fallback = "群组列表加载失败，请稍后重试",
+        fallback = L10n.t("群组列表加载失败，请稍后重试"),
     )
 
     suspend fun members(groupId: String): GroupResult<List<OwnGroupMember>> = request(
@@ -264,6 +270,16 @@ class GroupClient(
                                 ?: return@mapNotNull null
                             devId to devKey
                         }?.toMap() ?: emptyMap()
+                    val deviceEncPublicKeys = (obj["devices"] as? JsonArray)
+                        ?.mapNotNull { devElement ->
+                            val dev = devElement as? JsonObject
+                                ?: return@mapNotNull null
+                            val devId = dev.stringOrNull("deviceId")
+                                ?: return@mapNotNull null
+                            val devKey = dev.stringOrNull("encPublicKey")
+                                ?: return@mapNotNull null
+                            devId to devKey
+                        }?.toMap() ?: emptyMap()
                     OwnGroupMember(
                         deviceId = deviceId,
                         displayName = obj.stringOrNull("displayName"),
@@ -278,12 +294,14 @@ class GroupClient(
                         online = obj.booleanOrNull("online") ?: false,
                         lastSeenAtMs = obj.longOrNull("lastSeenAt"),
                         devicePublicKeys = devicePublicKeys,
+                        encPublicKeyBase64 = obj.stringOrNull("encPublicKey"),
+                        deviceEncPublicKeys = deviceEncPublicKeys,
                     )
                 }
                 ?: emptyList()
             GroupResult.Success(members)
         },
-        fallback = "成员列表加载失败，请稍后重试",
+        fallback = L10n.t("成员列表加载失败，请稍后重试"),
     )
 
     /** 账号令牌 HTTP（/account/devices 等只认账号令牌，不认设备令牌）。 */
@@ -300,7 +318,7 @@ class GroupClient(
      */
     suspend fun myAccountDevices(): GroupResult<List<OwnAccountDevice>> {
         if (sessionStore.load()?.token.isNullOrBlank()) {
-            return GroupResult.Failed("登录账号后才能查看和清理旧设备")
+            return GroupResult.Failed(L10n.t("登录账号后才能查看和清理旧设备"))
         }
         // 先确保本机设备已登记绑回账号，列表里才有本机且标「本机」准。
         ensureDeviceToken(forceRefresh = false)?.let {
@@ -337,9 +355,9 @@ class GroupClient(
                 ),
             )
         } catch (error: BillingApiException) {
-            GroupResult.Failed(mapError(error, "设备列表加载失败，请稍后重试"))
+            GroupResult.Failed(mapError(error, L10n.t("设备列表加载失败，请稍后重试")))
         } catch (error: Exception) {
-            GroupResult.Failed("设备列表加载失败，请检查网络后重试")
+            GroupResult.Failed(L10n.t("设备列表加载失败，请检查网络后重试"))
         }
     }
 
@@ -350,10 +368,10 @@ class GroupClient(
      */
     suspend fun removeAccountDevice(deviceId: String): GroupResult<Int> {
         if (deviceId == runCatching { identityStore.deviceId() }.getOrNull()) {
-            return GroupResult.Failed("这是本机设备，不能在这里移除")
+            return GroupResult.Failed(L10n.t("这是本机设备，不能在这里移除"))
         }
         if (sessionStore.load()?.token.isNullOrBlank()) {
-            return GroupResult.Failed("登录账号后才能清理旧设备")
+            return GroupResult.Failed(L10n.t("登录账号后才能清理旧设备"))
         }
         return try {
             val response = accountHttp().postJson(
@@ -366,12 +384,12 @@ class GroupClient(
         } catch (error: BillingApiException) {
             GroupResult.Failed(
                 when (error.serverCode) {
-                    "device_not_bound" -> "这台设备不在你的账号下，可能已被移除，请刷新"
-                    else -> mapError(error, "移除旧设备失败，请稍后重试")
+                    "device_not_bound" -> L10n.t("这台设备不在你的账号下，可能已被移除，请刷新")
+                    else -> mapError(error, L10n.t("移除旧设备失败，请稍后重试"))
                 },
             )
         } catch (error: Exception) {
-            GroupResult.Failed("移除旧设备失败，请检查网络后重试")
+            GroupResult.Failed(L10n.t("移除旧设备失败，请检查网络后重试"))
         }
     }
 
@@ -383,7 +401,7 @@ class GroupClient(
         parse = { response ->
             GroupResult.Success(response.booleanOrNull("dissolved") ?: false)
         },
-        fallback = "退出群组失败，请稍后重试",
+        fallback = L10n.t("退出群组失败，请稍后重试"),
     )
 
     /**
@@ -459,7 +477,7 @@ class GroupClient(
                 (FORCE_REFRESH_MIN_INTERVAL_MS -
                     (now - lastForceRefreshAtMs) + 999L) / 1000L
                 ).toInt().coerceAtLeast(1)
-            return "设备登录状态异常，请等 $waitSeconds 秒后再试"
+            return L10n.tp(L10n.t("设备登录状态异常，请等 "), (waitSeconds), L10n.t(" 秒后再试"))
         }
         // 注册失败负缓存：冷却期内直接回上次失败、不发网络。
         // 旧实现无负缓存，注册一被限速/断网，1~4s 轮询每轮
@@ -468,13 +486,13 @@ class GroupClient(
         if (now < nextRegisterAttemptAtMs &&
             lastRegisterFailureAccountId == currentAccountId
         ) {
-            return lastRegisterFailure ?: "设备注册失败，请稍后重试"
+            return lastRegisterFailure ?: L10n.t("设备注册失败，请稍后重试")
         }
         if (forceRefresh) lastForceRefreshAtMs = now
         val identity = try {
             identityStore.deviceId() to identityStore.publicKeyBase64()
         } catch (error: DeviceIdentityException) {
-            return error.message ?: "本机设备身份不可用，请重启应用后再试"
+            return error.message ?: L10n.t("本机设备身份不可用，请重启应用后再试")
         }
         val session = runCatching { sessionStore.load() }.getOrNull()
         // 已登录且有 accountId：注册时顺带绑定设备到账号；
@@ -536,14 +554,14 @@ class GroupClient(
                             session?.maskedIdentifier,
                         )
                     } else {
-                        mapError(retryError, "设备注册失败，请稍后重试")
+                        mapError(retryError, L10n.t("设备注册失败，请稍后重试"))
                     }
                 }
             } else {
-                mapError(error, "设备注册失败，请稍后重试")
+                mapError(error, L10n.t("设备注册失败，请稍后重试"))
             }
         } catch (error: Exception) {
-            "设备注册失败，请检查网络后重试"
+            L10n.t("设备注册失败，请检查网络后重试")
         }
         if (outcome == null) {
             if (currentAccountId != null &&
@@ -595,7 +613,7 @@ class GroupClient(
         val newDeviceId = try {
             identityStore.rotateDeviceId()
         } catch (error: Exception) {
-            return "本机设备身份恢复失败，请到群组页清理旧设备后重新加入"
+            return L10n.t("本机设备身份恢复失败，请到群组页清理旧设备后重新加入")
         }
         return try {
             registerDevice(
@@ -606,25 +624,25 @@ class GroupClient(
                 displayName,
             )
             lastIdentityRecoveryMessage = if (accountId != null) {
-                "本机设备身份已自动恢复并合并到你的账号，群组已按账号找回" +
+                L10n.t("本机设备身份已自动恢复并合并到你的账号，群组已按账号找回") +
                     if (lastRestoredGroupCount > 0) {
-                        "（恢复 $lastRestoredGroupCount 个群组）"
+                        L10n.tp(L10n.t("（恢复 "), (lastRestoredGroupCount), L10n.t(" 个群组）"))
                     } else {
                         ""
                     } +
-                    "。旧设备记录可在下方「我的设备」里移除。"
+                    L10n.t("。旧设备记录可在下方「我的设备」里移除。")
             } else {
-                "本机设备身份已自动恢复为新设备。未登录时旧群组找不回，" +
-                    "请登录原账号自动恢复，或重新输入邀请码加入。"
+                L10n.t("本机设备身份已自动恢复为新设备。未登录时旧群组找不回，") +
+                    L10n.t("请登录原账号自动恢复，或重新输入邀请码加入。")
             }
             lastIdentityRecoveryMessage?.let { message ->
                 runCatching { identityStore.rememberRecoveryMessage(message) }
             }
             null
         } catch (error: BillingApiException) {
-            mapError(error, "设备身份恢复失败，请登录账号后重试")
+            mapError(error, L10n.t("设备身份恢复失败，请登录账号后重试"))
         } catch (error: Exception) {
-            "设备身份恢复失败，请检查网络后重试"
+            L10n.t("设备身份恢复失败，请检查网络后重试")
         }
     }
 
@@ -649,7 +667,15 @@ class GroupClient(
             buildJsonObject {
                 put("deviceId", deviceId)
                 put("publicKey", publicKeyBase64)
-                put("displayName", displayName?.takeIf { it.isNotBlank() } ?: "我的手机")
+                // 第71阶段第二层：登记本机加密公钥（私钥永不出
+                // 本机）。生成失败不挡注册——旧口径先能用，E2E
+                // 对本机暂不可用，下次注册再补登记。
+                runCatching {
+                    app.paralino.android.interop.crypto
+                        .DeviceEncryptionKey(appContext)
+                        .publicKeyBase64()
+                }.getOrNull()?.let { put("encPublicKey", it) }
+                put("displayName", displayName?.takeIf { it.isNotBlank() } ?: L10n.t("我的手机"))
                 if (accountId != null && !accountToken.isNullOrBlank()) {
                     put("accountId", accountId)
                     put("accountToken", accountToken)
@@ -680,8 +706,8 @@ class GroupClient(
         // relay 按账号在原 deviceId 上换钥恢复（任务 B）：明示一次。
         if (response.booleanOrNull("recoveredViaAccount") == true) {
             lastIdentityRecoveryMessage =
-                "本机设备身份与服务器记录冲突，已按你的账号自动恢复并合并" +
-                    "旧设备记录，群组和成员都不受影响，无需重启应用。"
+                L10n.t("本机设备身份与服务器记录冲突，已按你的账号自动恢复并合并") +
+                    L10n.t("旧设备记录，群组和成员都不受影响，无需重启应用。")
             lastIdentityRecoveryMessage?.let { message ->
                 runCatching { identityStore.rememberRecoveryMessage(message) }
             }
@@ -713,7 +739,7 @@ class GroupClient(
             ?: throw BillingApiException(
                 httpCode = -1,
                 serverCode = "bad_response",
-                message = "服务器返回的设备验证信息不完整，请重试",
+                message = L10n.t("服务器返回的设备验证信息不完整，请重试"),
             )
         val canonical = "mylove-device-register-v1\n$deviceId\n" +
             "$publicKeyBase64\n$nonce"
@@ -727,7 +753,7 @@ class GroupClient(
         val groupId = obj.stringOrNull("groupId") ?: return null
         return OwnGroup(
             groupId = groupId,
-            name = obj.stringOrNull("name") ?: "未命名群组",
+            name = obj.stringOrNull("name") ?: L10n.t("未命名群组"),
             role = obj.stringOrNull("role"),
             memberCount = obj.longOrNull("memberCount")?.toInt() ?: 0,
             createdAtMs = obj.longOrNull("createdAt"),
@@ -736,24 +762,24 @@ class GroupClient(
 
     private fun mapError(error: BillingApiException, fallback: String): String =
         when (error.serverCode) {
-            "invalid_invite_code" -> "邀请码不对，请核对后重新输入"
-            "locked" -> "邀请码输错太多次，已暂时锁定，请过一会儿再试"
-            "group_full" -> "这个群组人满了，暂时加不进去"
-            "group_limit_reached" -> "你加入的群组太多了，先退出不用的群组再试"
-            "invalid_group_name" -> "群组名称要填 1–64 个字"
-            "not_group_member" -> "你不在这个群组里了，请刷新列表"
-            "group_not_found" -> "这个群组不存在了，请刷新列表"
+            "invalid_invite_code" -> L10n.t("邀请码不对，请核对后重新输入")
+            "locked" -> L10n.t("邀请码输错太多次，已暂时锁定，请过一会儿再试")
+            "group_full" -> L10n.t("这个群组人满了，暂时加不进去")
+            "group_limit_reached" -> L10n.t("你加入的群组太多了，先退出不用的群组再试")
+            "invalid_group_name" -> L10n.t("群组名称要填 1–64 个字")
+            "not_group_member" -> L10n.t("你不在这个群组里了，请刷新列表")
+            "group_not_found" -> L10n.t("这个群组不存在了，请刷新列表")
             "device_public_key_conflict" ->
-                "本机设备身份与服务器记录冲突：请登录原账号自动恢复，" +
-                    "或到群组页清理旧设备后重新加入（重启应用解决不了）"
-            "account_device_limit" -> "这个账号近期活跃的设备太多了，请在设置里移除不用的旧设备后再试"
-            "device_key_proof_invalid" -> "设备身份验证失败，请重试"
-            "device_key_proof_required" -> "应用版本太旧，请更新应用后再试"
-            "network_error" -> "网络连接失败，请检查网络后重试"
+                L10n.t("本机设备身份与服务器记录冲突：请登录原账号自动恢复，") +
+                    L10n.t("或到群组页清理旧设备后重新加入（重启应用解决不了）")
+            "account_device_limit" -> L10n.t("这个账号近期活跃的设备太多了，请在设置里移除不用的旧设备后再试")
+            "device_key_proof_invalid" -> L10n.t("设备身份验证失败，请重试")
+            "device_key_proof_required" -> L10n.t("应用版本太旧，请更新应用后再试")
+            "network_error" -> L10n.t("网络连接失败，请检查网络后重试")
             else -> when {
-                error.httpCode == 401 -> "设备登录状态失效，请重试"
+                error.httpCode == 401 -> L10n.t("设备登录状态失效，请重试")
                 error.httpCode == 429 -> error.rateLimitMessage()
-                error.httpCode in 500..599 -> "服务器繁忙，请稍后重试"
+                error.httpCode in 500..599 -> L10n.t("服务器繁忙，请稍后重试")
                 else -> fallback
             }
         }

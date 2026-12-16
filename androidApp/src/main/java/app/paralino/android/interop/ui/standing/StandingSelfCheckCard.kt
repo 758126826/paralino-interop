@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.standing
 
+import app.paralino.android.utils.L10n
+
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -44,7 +46,7 @@ internal fun StandingSelfCheckCard(
             .padding(18.dp),
     ) {
         Text(
-            text = "长期授权状态",
+            text = L10n.t("长期授权状态"),
             style = MaterialTheme.typography.subtitle1.copy(
                 fontWeight = FontWeight.Bold,
             ),
@@ -61,7 +63,7 @@ internal fun StandingSelfCheckCard(
         if (lastSyncText != null) {
             Spacer(Modifier.height(4.dp))
             Text(
-                text = "同步：" + lastSyncText,
+                text = L10n.t("同步：") + lastSyncText,
                 style = MaterialTheme.typography.body2.copy(
                     fontSize = 13.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -71,7 +73,7 @@ internal fun StandingSelfCheckCard(
         }
         Spacer(Modifier.height(4.dp))
         Text(
-            text = "最近自检：" + (lastReport?.summaryText ?: "还没自检过"),
+            text = L10n.t("最近自检：") + (lastReport?.summaryText ?: L10n.t("还没自检过")),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 13.sp,
                 fontWeight = FontWeight.SemiBold,
@@ -93,14 +95,14 @@ internal fun StandingSelfCheckCard(
         Spacer(Modifier.height(12.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             InteropSecondaryButton(
-                text = if (checking) "自检中…" else "立即自检",
+                text = if (checking) L10n.t("自检中…") else L10n.t("立即自检"),
                 onClick = onSelfCheck,
                 enabled = !checking,
                 modifier = Modifier.weight(1f),
             )
             Spacer(Modifier.width(10.dp))
             Text(
-                text = "查签名、落盘、免弹判定、服务器同步",
+                text = L10n.t("查签名、落盘、免弹判定、服务器同步"),
                 style = MaterialTheme.typography.caption.copy(
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
                 ),

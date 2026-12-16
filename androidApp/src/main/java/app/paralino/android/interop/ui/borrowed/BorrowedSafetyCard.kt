@@ -1,5 +1,7 @@
 package app.paralino.android.interop.ui.borrowed
 
+import app.paralino.android.utils.L10n
+
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.Activity
@@ -180,13 +182,13 @@ fun BorrowedSafetyCard(
             SosEvidenceRecorder.attachScreenshotConsent(
                 context.applicationContext, sosId, result.resultCode, data,
             )
-            message = "截图已授权：SOS 没结束期间每 5 分钟截一张屏幕" +
-                "（先按本机屏蔽设置打码）随警方信息包发送；" +
-                "点「结束 SOS」或通知栏停止按钮即停。"
+            message = L10n.t("截图已授权：SOS 没结束期间每 5 分钟截一张屏幕") +
+                L10n.t("（先按本机屏蔽设置打码）随警方信息包发送；") +
+                L10n.t("点「结束 SOS」或通知栏停止按钮即停。")
         } else if (sosId != null) {
             SosEvidenceRecorder.noteScreenshotDenied(sosId)
-            message = "截图没授权：本次 SOS 只拍前置、后置照片，" +
-                "不影响 SOS 本身。"
+            message = L10n.t("截图没授权：本次 SOS 只拍前置、后置照片，") +
+                L10n.t("不影响 SOS 本身。")
         }
     }
 
@@ -204,7 +206,7 @@ fun BorrowedSafetyCard(
             )
         }.onFailure {
             SosEvidenceRecorder.noteScreenshotDenied(sosId)
-            message = "截图授权没拉起来：本次 SOS 只拍照片，不影响 SOS 本身。"
+            message = L10n.t("截图授权没拉起来：本次 SOS 只拍照片，不影响 SOS 本身。")
         }
     }
 
@@ -219,13 +221,13 @@ fun BorrowedSafetyCard(
                 SosEvidenceRecorder.startImmediatePhotos(
                     context.applicationContext, sosId,
                 )
-                message = "摄像头已授权，正在拍发送时的前置、后置照片；" +
-                    "SOS 已经发出。"
+                message = L10n.t("摄像头已授权，正在拍发送时的前置、后置照片；") +
+                    L10n.t("SOS 已经发出。")
             } else {
                 SosEvidenceRecorder.noteCameraPermissionDenied(sosId)
-                message = "没给摄像头权限：发送时照片没拍成，" +
-                    "但 SOS 已经发出，不影响求助；" +
-                    "之后在系统设置里允许摄像头，下一轮周期拍照会自动恢复。"
+                message = L10n.t("没给摄像头权限：发送时照片没拍成，") +
+                    L10n.t("但 SOS 已经发出，不影响求助；") +
+                    L10n.t("之后在系统设置里允许摄像头，下一轮周期拍照会自动恢复。")
             }
             requestScreenshotConsent(sosId)
         }
@@ -247,14 +249,14 @@ fun BorrowedSafetyCard(
             val result = runCatching {
                 GroupEventClient(context.applicationContext).listGroups()
             }.getOrElse {
-                groupsError = "群组列表加载失败，请检查网络后点「重新加载群组」。"
+                groupsError = L10n.t("群组列表加载失败，请检查网络后点「重新加载群组」。")
                 return
             }
             when (result) {
                 is GroupEventResult.Failed -> {
                     // 加载失败不能一直显示「读取中」：明示原因并给重试。
                     groupsError = result.message +
-                        "。点「重新加载群组」再试。"
+                        L10n.t("。点「重新加载群组」再试。")
                 }
                 is GroupEventResult.Success -> {
                     val groups = result.data
@@ -268,12 +270,12 @@ fun BorrowedSafetyCard(
                         groups.none { it.groupId == current.groupId }
                     ) {
                         chooseUploadTarget(SafetyUploadTarget.ALL)
-                        message = "上次选的上传目标群组「" +
+                        message = L10n.t("上次选的上传目标群组「") +
                             displayGroupName(
                                 current.groupName,
                                 current.groupId,
-                            ) + "」已不在你的群组里，上传目标已改回全部群组；" +
-                            "需要指定群组请点 SOS 或上报设备状态时重新选。"
+                            ) + L10n.t("」已不在你的群组里，上传目标已改回全部群组；") +
+                            L10n.t("需要指定群组请点 SOS 或上报设备状态时重新选。")
                     } else if (!current.isAllGroups) {
                         val freshName = groups
                             .firstOrNull { it.groupId == current.groupId }
@@ -340,7 +342,7 @@ fun BorrowedSafetyCard(
                 app.paralino.android.interop.borrowed.OutboxReport(
                     groupsKnown = false,
                     totalGroups = 0,
-                    failureMessage = "投递时出错，请检查网络后重试",
+                    failureMessage = L10n.t("投递时出错，请检查网络后重试"),
                 )
             }
             runCatching {
@@ -415,11 +417,11 @@ fun BorrowedSafetyCard(
         presence = nextPresence
         if (newEvents > 0) {
             events = store.loadEvents()
-            message = "检测到 $newEvents 条到达/离开事件，" +
-                "正在上传到${uploadTarget.text()}…"
+            message = L10n.tp(L10n.t("检测到 "), (newEvents), L10n.t(" 条到达/离开事件，")) +
+                L10n.tp(L10n.t("正在上传到"), (uploadTarget.text()), "…")
             syncMailbox { report ->
                 val firstId = newEventIds.firstOrNull().orEmpty()
-                message = report.userMessage(firstId, "到达/离开事件")
+                message = report.userMessage(firstId, L10n.t("到达/离开事件"))
             }
         }
     }
@@ -430,10 +432,10 @@ fun BorrowedSafetyCard(
             return
         }
         if (TrackRecorder.startManual(context.applicationContext)) {
-            message = "正在手动记录我的轨迹（只存本机），" +
-                "通知栏会常驻显示；点「停止手动记录」即停。"
+            message = L10n.t("正在手动记录我的轨迹（只存本机），") +
+                L10n.t("通知栏会常驻显示；点「停止手动记录」即停。")
         } else {
-            message = "轨迹没有开始记录：请确认定位权限与定位开关。"
+            message = L10n.t("轨迹没有开始记录：请确认定位权限与定位开关。")
         }
         refreshLocal()
     }
@@ -445,16 +447,16 @@ fun BorrowedSafetyCard(
         }
         val point = lastKnownPoint()
         if (point == null) {
-            message = "暂时取不到本机位置：请确认定位开关已打开，到窗边再试。"
+            message = L10n.t("暂时取不到本机位置：请确认定位开关已打开，到窗边再试。")
             return
         }
         evaluateFences(point)
         refreshLocal()
         if (fences.isEmpty()) {
-            message = "还没有可检测的地点：先在上面「地点围栏」里添加家/公司等地点。"
+            message = L10n.t("还没有可检测的地点：先在上面「地点围栏」里添加家/公司等地点。")
         } else if (message == null || message!!.startsWith("暂时")) {
-            message = "已按当前位置检测 ${fences.count { !it.isWatchingMember }} 个地点" +
-                if (fences.any { it.isWatchingMember }) "（成员围栏由监测自动判定）" else "。"
+            message = L10n.tp(L10n.t("已按当前位置检测 "), (fences.count { !it.isWatchingMember }), L10n.t(" 个地点")) +
+                if (fences.any { it.isWatchingMember }) L10n.t("（成员围栏由监测自动判定）") else "。"
         }
     }
 
@@ -538,21 +540,21 @@ fun BorrowedSafetyCard(
         }
         events = store.loadEvents()
         message = if (point == null) {
-            "SOS 已记录在本机（没取到位置），正在上传到${target.text()}；" +
-                "实时轨迹记录已开启，取到位置后自动同步到同一目标。" +
-                "请同时用电话或微信联系家人，不要只等这个按钮。"
+            L10n.tp(L10n.t("SOS 已记录在本机（没取到位置），正在上传到"), (target.text()), "；") +
+                L10n.t("实时轨迹记录已开启，取到位置后自动同步到同一目标。") +
+                L10n.t("请同时用电话或微信联系家人，不要只等这个按钮。")
         } else {
-            "SOS 已记录在本机（含当前位置），正在上传到${target.text()}；" +
-                "实时轨迹记录已开启并同步到同一目标，点下方「结束 SOS」停止。" +
-                "请同时用电话或微信联系家人，不要只等这个按钮。"
+            L10n.tp(L10n.t("SOS 已记录在本机（含当前位置），正在上传到"), (target.text()), "；") +
+                L10n.t("实时轨迹记录已开启并同步到同一目标，点下方「结束 SOS」停止。") +
+                L10n.t("请同时用电话或微信联系家人，不要只等这个按钮。")
         }
         syncMailbox { report ->
             val alreadyDelivered = store.loadEvents()
                 .firstOrNull { it.id == event.id }?.delivered == true
             message = report.userMessage(
                 event.id, "SOS", alreadyDelivered,
-            ) + "实时轨迹同步中，点下方「结束 SOS」停止记录与同步。" +
-                "紧急情况请同时打电话或发微信给家人。"
+            ) + L10n.t("实时轨迹同步中，点下方「结束 SOS」停止记录与同步。") +
+                L10n.t("紧急情况请同时打电话或发微信给家人。")
         }
     }
 
@@ -571,8 +573,8 @@ fun BorrowedSafetyCard(
                 }
             }
         } else {
-            message = "没有定位权限就不能记录轨迹/检测围栏；" +
-                "不允许也可以继续用其他功能。"
+            message = L10n.t("没有定位权限就不能记录轨迹/检测围栏；") +
+                L10n.t("不允许也可以继续用其他功能。")
             if (action == "sos") {
                 reloadGroups()
                 showSosConfirm = true
@@ -642,7 +644,7 @@ fun BorrowedSafetyCard(
     if (showSosConfirm) {
         AlertDialog(
             onDismissRequest = { showSosConfirm = false },
-            title = { Text("发出 SOS 求助？") },
+            title = { Text(L10n.t("发出 SOS 求助？")) },
             text = {
                 Column(
                     modifier = Modifier
@@ -650,8 +652,8 @@ fun BorrowedSafetyCard(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        "先选发到哪个群组（默认全部群组，会记住这次选择，" +
-                            "下次打开还是这个）：",
+                        L10n.t("先选发到哪个群组（默认全部群组，会记住这次选择，") +
+                            L10n.t("下次打开还是这个）："),
                     )
                     UploadTargetSelector(
                         groups = joinedGroups,
@@ -665,25 +667,25 @@ fun BorrowedSafetyCard(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         if (uploadTarget.isAllGroups) {
-                            "会把你当前的位置和电量发到你加入的全部群组" +
+                            L10n.t("会把你当前的位置和电量发到你加入的全部群组") +
                                 allGroupsNamesSuffix(joinedGroups) +
-                                "的信箱，通知全部群组成员。"
+                                L10n.t("的信箱，通知全部群组成员。")
                         } else {
-                            "会把你当前的位置和电量只发到指定群组" +
-                                "「${uploadTarget.groupName ?: "所选群组"}」" +
-                                "的信箱，只通知这个群的成员，" +
-                                "其它群组不会收到。"
+                            L10n.t("会把你当前的位置和电量只发到指定群组") +
+                                "「${uploadTarget.groupName ?: L10n.t("所选群组")}」" +
+                                L10n.t("的信箱，只通知这个群的成员，") +
+                                L10n.t("其它群组不会收到。")
                         } +
-                            "确认发出即表示同意：从现在起自动记录你的实时轨迹" +
-                            "（位置、速度、海拔、电量）并同步到同一目标" +
+                            L10n.t("确认发出即表示同意：从现在起自动记录你的实时轨迹") +
+                            L10n.t("（位置、速度、海拔、电量）并同步到同一目标") +
                             "（${uploadTarget.text()}），" +
-                            "直到你点「结束 SOS」才停止记录和同步；" +
-                            "已同步出去的轨迹对方已经能看到，结束不会撤回。",
+                            L10n.t("直到你点「结束 SOS」才停止记录和同步；") +
+                            L10n.t("已同步出去的轨迹对方已经能看到，结束不会撤回。"),
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
                         SosEvidenceText.disclosureText(uploadTarget.text()) +
-                            "紧急情况请同时打电话或发微信给家人，不要只等这个按钮。",
+                            L10n.t("紧急情况请同时打电话或发微信给家人，不要只等这个按钮。"),
                     )
                 }
             },
@@ -693,14 +695,14 @@ fun BorrowedSafetyCard(
                     sendSos()
                 }) {
                     Text(
-                        "确认发出 SOS 到${uploadTarget.text()}",
+                        L10n.tp(L10n.t("确认发出 SOS 到"), (uploadTarget.text())),
                         color = AppColors.roseStrong,
                     )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showSosConfirm = false }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -709,7 +711,7 @@ fun BorrowedSafetyCard(
     if (showDeviceStatusConfirm) {
         AlertDialog(
             onDismissRequest = { showDeviceStatusConfirm = false },
-            title = { Text("上报设备状态到哪个群组？") },
+            title = { Text(L10n.t("上报设备状态到哪个群组？")) },
             text = {
                 Column(
                     modifier = Modifier
@@ -717,8 +719,8 @@ fun BorrowedSafetyCard(
                         .verticalScroll(rememberScrollState()),
                 ) {
                     Text(
-                        "先选上报到哪个群组（默认全部群组，会记住这次选择，" +
-                            "下次打开还是这个；与 SOS 共用同一个目标选择）：",
+                        L10n.t("先选上报到哪个群组（默认全部群组，会记住这次选择，") +
+                            L10n.t("下次打开还是这个；与 SOS 共用同一个目标选择）："),
                     )
                     UploadTargetSelector(
                         groups = joinedGroups,
@@ -733,14 +735,14 @@ fun BorrowedSafetyCard(
                     Text(
                         (deviceStatus?.summaryText() ?: "") + "\n" +
                             if (uploadTarget.isAllGroups) {
-                                "确认后把电量和网络上报到自己的服务器，" +
-                                    "全部已加入群组" +
+                                L10n.t("确认后把电量和网络上报到自己的服务器，") +
+                                    L10n.t("全部已加入群组") +
                                     allGroupsNamesSuffix(joinedGroups) +
-                                    "的成员都能看到。"
+                                    L10n.t("的成员都能看到。")
                             } else {
-                                "确认后把电量和网络上报到自己的服务器，" +
-                                    "只指定群组「${uploadTarget.groupName ?: "所选群组"}」" +
-                                    "的成员能看到，其它群组看不到。"
+                                L10n.t("确认后把电量和网络上报到自己的服务器，") +
+                                    L10n.tp(L10n.t("只指定群组「"), (uploadTarget.groupName ?: L10n.t("所选群组")), "」") +
+                                    L10n.t("的成员能看到，其它群组看不到。")
                             },
                     )
                 }
@@ -751,7 +753,7 @@ fun BorrowedSafetyCard(
                     val snapshot = deviceStatus
                     val target = uploadTarget
                     if (snapshot == null) {
-                        message = "还没读到本机状态，请先点「刷新本机状态」。"
+                        message = L10n.t("还没读到本机状态，请先点「刷新本机状态」。")
                     } else {
                         scope.launch {
                             when (
@@ -766,14 +768,14 @@ fun BorrowedSafetyCard(
                             ) {
                                 is ParityResult.Success ->
                                     message = if (target.isAllGroups) {
-                                        "设备状态已上报到全部群组" +
+                                        L10n.t("设备状态已上报到全部群组") +
                                             allGroupsNamesSuffix(joinedGroups) +
-                                            "，这些群的成员都能看到电量和网络。"
+                                            L10n.t("，这些群的成员都能看到电量和网络。")
                                     } else {
-                                        "设备状态已上报到指定群组" +
-                                            "「${target.groupName ?: "所选群组"}」" +
-                                            "，只这个群的成员能看到电量和网络，" +
-                                            "其它群组看不到。"
+                                        L10n.t("设备状态已上报到指定群组") +
+                                            "「${target.groupName ?: L10n.t("所选群组")}」" +
+                                            L10n.t("，只这个群的成员能看到电量和网络，") +
+                                            L10n.t("其它群组看不到。")
                                     }
                                 is ParityResult.Failed ->
                                     message = result.message
@@ -782,14 +784,14 @@ fun BorrowedSafetyCard(
                     }
                 }) {
                     Text(
-                        "确认上报到${uploadTarget.text()}",
+                        L10n.tp(L10n.t("确认上报到"), (uploadTarget.text())),
                         color = AppColors.roseStrong,
                     )
                 }
             },
             dismissButton = {
                 TextButton(onClick = { showDeviceStatusConfirm = false }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -808,11 +810,11 @@ fun BorrowedSafetyCard(
     deletingSession?.let { session ->
         AlertDialog(
             onDismissRequest = { deletingSession = null },
-            title = { Text("删除这段轨迹？") },
+            title = { Text(L10n.t("删除这段轨迹？")) },
             text = {
                 Text(
-                    "将删除 ${formatTime(session.startedAtMs)} 的一段轨迹" +
-                        "（${session.points.size} 个点），删后不能恢复。",
+                    L10n.tp(L10n.t("将删除 "), (formatTime(session.startedAtMs)), L10n.t(" 的一段轨迹")) +
+                        L10n.tp("（", (session.points.size), L10n.t(" 个点），删后不能恢复。")),
                 )
             },
             confirmButton = {
@@ -823,14 +825,14 @@ fun BorrowedSafetyCard(
                     )
                     deletingSession = null
                     refreshLocal()
-                    message = "这段轨迹已删除。"
+                    message = L10n.t("这段轨迹已删除。")
                 }) {
-                    Text("确定删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("确定删除"), color = MaterialTheme.colors.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingSession = null }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -838,11 +840,11 @@ fun BorrowedSafetyCard(
     if (confirmClearAllTracks) {
         AlertDialog(
             onDismissRequest = { confirmClearAllTracks = false },
-            title = { Text("删除全部轨迹？") },
+            title = { Text(L10n.t("删除全部轨迹？")) },
             text = {
                 Text(
-                    "将删除本机全部 ${sessions.size} 段轨迹，删后不能恢复。" +
-                        "正在记录的段也会一并清除。",
+                    L10n.tp(L10n.t("将删除本机全部 "), (sessions.size), L10n.t(" 段轨迹，删后不能恢复。")) +
+                        L10n.t("正在记录的段也会一并清除。"),
                 )
             },
             confirmButton = {
@@ -854,14 +856,14 @@ fun BorrowedSafetyCard(
                     )
                     confirmClearAllTracks = false
                     refreshLocal()
-                    message = "本机全部轨迹已删除。"
+                    message = L10n.t("本机全部轨迹已删除。")
                 }) {
-                    Text("确定全部删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("确定全部删除"), color = MaterialTheme.colors.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { confirmClearAllTracks = false }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -877,9 +879,9 @@ fun BorrowedSafetyCard(
                         .heightIn(max = 420.dp)
                         .verticalScroll(rememberScrollState()),
                 ) {
-                    Text("时间：${formatTime(event.createdAtMs)}")
+                    Text(L10n.tp(L10n.t("时间："), (formatTime(event.createdAtMs))))
                     event.senderDisplayName?.takeIf { it.isNotBlank() }
-                        ?.let { Text("发送人：$it") }
+                        ?.let { Text(L10n.tp(L10n.t("发送人："), (it))) }
                     val groupLabel = displayGroupName(
                         event.groupName ?: joinedGroups.firstOrNull {
                             it.groupId == event.groupId
@@ -887,41 +889,41 @@ fun BorrowedSafetyCard(
                         event.groupId,
                     )
                     if (event.groupId != null || event.groupName != null) {
-                        Text("来源群组：$groupLabel")
+                        Text(L10n.tp(L10n.t("来源群组："), (groupLabel)))
                     }
                     event.placeName?.takeIf { it.isNotBlank() }
                         ?.let {
                             CopyableText(
-                                text = "地点：$it",
+                                text = L10n.tp(L10n.t("地点："), (it)),
                                 copyText = it,
-                                copyLabel = "地点",
+                                copyLabel = L10n.t("地点"),
                             )
                         }
                     if (event.lat != null && event.lng != null) {
                         // 长按复制纯坐标，不带「位置：」前缀。
                         CopyableText(
-                            text = "位置：${"%.6f".format(event.lat)}, " +
+                            text = L10n.tp(L10n.t("位置："), ("%.6f".format(event.lat)), ", ") +
                                 "%.6f".format(event.lng),
                             copyText = "%.6f, %.6f".format(
                                 event.lat,
                                 event.lng,
                             ),
-                            copyLabel = "经纬度",
+                            copyLabel = L10n.t("经纬度"),
                         )
                     }
-                    event.batteryPercent?.let { Text("电量：$it%") }
+                    event.batteryPercent?.let { Text(L10n.tp(L10n.t("电量："), (it), "%")) }
                     Text(
                         when {
-                            event.isReceived -> "状态：家人发来的记录"
-                            event.delivered -> "状态：已上传到目标群组"
-                            else -> "状态：待上传，联网后自动重试"
+                            event.isReceived -> L10n.t("状态：家人发来的记录")
+                            event.delivered -> L10n.t("状态：已上传到目标群组")
+                            else -> L10n.t("状态：待上传，联网后自动重试")
                         },
                     )
                 }
             },
             confirmButton = {
                 TextButton(onClick = { viewingEvent = null }) {
-                    Text("关闭")
+                    Text(L10n.t("关闭"))
                 }
             },
         )
@@ -960,12 +962,12 @@ fun BorrowedSafetyCard(
     deletingEvent?.let { event ->
         AlertDialog(
             onDismissRequest = { deletingEvent = null },
-            title = { Text("删除这条记录？") },
+            title = { Text(L10n.t("删除这条记录？")) },
             text = {
                 Text(
-                    "将删除本机这条「${event.titleText()}」记录，删后不能恢复；" +
-                        "已经发到群组的内容不会撤回，" +
-                        "正在进行的 SOS 也不会因此结束。",
+                    L10n.tp(L10n.t("将删除本机这条「"), (event.titleText()), L10n.t("」记录，删后不能恢复；")) +
+                        L10n.t("已经发到群组的内容不会撤回，") +
+                        L10n.t("正在进行的 SOS 也不会因此结束。"),
                 )
             },
             confirmButton = {
@@ -985,14 +987,14 @@ fun BorrowedSafetyCard(
                     }
                     deletingEvent = null
                     refreshLocal()
-                    message = "这条记录已删除。"
+                    message = L10n.t("这条记录已删除。")
                 }) {
-                    Text("确定删除", color = MaterialTheme.colors.error)
+                    Text(L10n.t("确定删除"), color = MaterialTheme.colors.error)
                 }
             },
             dismissButton = {
                 TextButton(onClick = { deletingEvent = null }) {
-                    Text("取消")
+                    Text(L10n.t("取消"))
                 }
             },
         )
@@ -1010,21 +1012,21 @@ fun BorrowedSafetyCard(
                 .padding(16.dp),
         ) {
             Text(
-                "安全与轨迹",
+                L10n.t("安全与轨迹"),
                 style = MaterialTheme.typography.subtitle1
                     .copy(fontWeight = FontWeight.Bold),
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "轨迹记录与回放、到达/离开提醒、设备状态和 SOS。" +
-                    "只用你自己的位置：位置共享开启时自动记录轨迹" +
-                    "（默认开，下面可关；记录时通知栏常驻明示），" +
-                    "轨迹只存本机，唯一例外是 SOS：确认发出后实时轨迹" +
-                    "同步到发送前选的目标群组，点「结束 SOS」才停。" +
-                    "到达/SOS 事件经群组信箱通知成员；点 SOS 或上报设备状态时" +
-                    "才弹出选择目标群组（默认全部、记住上次选择），" +
-                    "上传后会明示上传到了哪个群；" +
-                    "还没上传成功的会如实显示「待上传」。",
+                L10n.t("轨迹记录与回放、到达/离开提醒、设备状态和 SOS。") +
+                    L10n.t("只用你自己的位置：位置共享开启时自动记录轨迹") +
+                    L10n.t("（默认开，下面可关；记录时通知栏常驻明示），") +
+                    L10n.t("轨迹只存本机，唯一例外是 SOS：确认发出后实时轨迹") +
+                    L10n.t("同步到发送前选的目标群组，点「结束 SOS」才停。") +
+                    L10n.t("到达/SOS 事件经群组信箱通知成员；点 SOS 或上报设备状态时") +
+                    L10n.t("才弹出选择目标群组（默认全部、记住上次选择），") +
+                    L10n.t("上传后会明示上传到了哪个群；") +
+                    L10n.t("还没上传成功的会如实显示「待上传」。"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -1039,18 +1041,18 @@ fun BorrowedSafetyCard(
 
             // ---------------- 设备状态 ----------------
             Spacer(Modifier.height(12.dp))
-            SectionTitle("设备状态（电量 / 网络）")
+            SectionTitle(L10n.t("设备状态（电量 / 网络）"))
             Text(
-                deviceStatus?.summaryText() ?: "正在读取本机状态…",
+                deviceStatus?.summaryText() ?: L10n.t("正在读取本机状态…"),
                 style = MaterialTheme.typography.body2,
             )
             groupStatuses.forEach { status ->
                 Text(
-                    "· 成员 ${status.deviceId.take(12)}：" +
-                        "电量 ${status.batteryLevel?.let { "$it%" } ?: "未知"}" +
-                        (if (status.isCharging == true) " · 充电中" else "") +
-                        " · 网络 ${status.network ?: "未知"}" +
-                        (if (status.lowBattery) " · 电量低" else ""),
+                    L10n.tp(L10n.t("· 成员 "), (status.deviceId.take(12)), "：") +
+                        L10n.tp(L10n.t("电量 "), (status.batteryLevel?.let { "$it%" } ?: L10n.t("未知"))) +
+                        (if (status.isCharging == true) L10n.t(" · 充电中") else "") +
+                        L10n.tp(L10n.t(" · 网络 "), (status.network ?: L10n.t("未知"))) +
+                        (if (status.lowBattery) L10n.t(" · 电量低") else ""),
                     style = MaterialTheme.typography.body2,
                 )
             }
@@ -1065,14 +1067,14 @@ fun BorrowedSafetyCard(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("刷新本机状态") }
+                ) { Text(L10n.t("刷新本机状态")) }
                 Spacer(Modifier.padding(horizontal = 4.dp))
                 OutlinedButton(
                     onClick = {
                         // 与 SOS 一致：点击上报才弹出选择目标群组，
                         // 页面上方不再常驻显示群组选择。
                         if (deviceStatus == null) {
-                            message = "还没读到本机状态，请先点「刷新本机状态」。"
+                            message = L10n.t("还没读到本机状态，请先点「刷新本机状态」。")
                         } else {
                             reloadGroups()
                             showDeviceStatusConfirm = true
@@ -1080,12 +1082,12 @@ fun BorrowedSafetyCard(
                     },
                     modifier = Modifier.heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("上报设备状态") }
+                ) { Text(L10n.t("上报设备状态")) }
             }
 
             // ---------------- 轨迹记录 ----------------
             Spacer(Modifier.height(12.dp))
-            SectionTitle("我的轨迹记录")
+            SectionTitle(L10n.t("我的轨迹记录"))
             // 正在记录必须明示：状态行 + 常驻通知，绝不静默。
             Text(
                 recorderState.statusText(),
@@ -1103,7 +1105,7 @@ fun BorrowedSafetyCard(
             )
             Row(verticalAlignment = androidx.compose.ui.Alignment.CenterVertically) {
                 Text(
-                    "位置共享时自动记录轨迹（默认开）",
+                    L10n.t("位置共享时自动记录轨迹（默认开）"),
                     style = MaterialTheme.typography.body2,
                     modifier = Modifier.weight(1f),
                 )
@@ -1116,18 +1118,18 @@ fun BorrowedSafetyCard(
                             context.applicationContext,
                         )
                         message = if (enabled) {
-                            "已开启：位置共享开启时自动记录轨迹，" +
-                                "记录时通知栏常驻明示，只存本机。"
+                            L10n.t("已开启：位置共享开启时自动记录轨迹，") +
+                                L10n.t("记录时通知栏常驻明示，只存本机。")
                         } else {
-                            "已关闭自动记录：位置共享时也不再记录轨迹；" +
-                                "手动记录仍可点开。"
+                            L10n.t("已关闭自动记录：位置共享时也不再记录轨迹；") +
+                                L10n.t("手动记录仍可点开。")
                         }
                         refreshLocal()
                     },
                 )
             }
             Text(
-                "采样间隔（越短越细、越耗电）",
+                L10n.t("采样间隔（越短越细、越耗电）"),
                 style = MaterialTheme.typography.body2,
             )
             Row {
@@ -1137,8 +1139,8 @@ fun BorrowedSafetyCard(
                         onClick = {
                             sampleIntervalSec = seconds
                             store.setTrackSampleIntervalSec(seconds)
-                            message = "采样间隔已改为 $seconds 秒" +
-                                "（下次开始记录时生效）。"
+                            message = L10n.tp(L10n.t("采样间隔已改为 "), (seconds), L10n.t(" 秒")) +
+                                L10n.t("（下次开始记录时生效）。")
                         },
                         modifier = Modifier
                             .weight(1f)
@@ -1153,14 +1155,14 @@ fun BorrowedSafetyCard(
                                     Color.Transparent
                                 },
                             ),
-                    ) { Text("$seconds 秒") }
+                    ) { Text(L10n.tp((seconds), L10n.t(" 秒"))) }
                 }
             }
             Spacer(Modifier.height(8.dp))
             if (sessions.isEmpty()) {
                 Text(
-                    "还没有轨迹。开启位置共享后会自动记录；" +
-                        "也可以点下面「开始手动记录」走一段。轨迹只存本机。",
+                    L10n.t("还没有轨迹。开启位置共享后会自动记录；") +
+                        L10n.t("也可以点下面「开始手动记录」走一段。轨迹只存本机。"),
                     style = MaterialTheme.typography.body2,
                 )
             } else {
@@ -1175,27 +1177,27 @@ fun BorrowedSafetyCard(
                                 Text(
                                     "${formatTime(session.startedAtMs)} · " +
                                         session.sourceText() +
-                                        if (session.isOpen) " · 正在记录" else "",
+                                        if (session.isOpen) L10n.t(" · 正在记录") else "",
                                     style = MaterialTheme.typography.body2
                                         .copy(fontWeight = FontWeight.Bold),
                                 )
                                 Text(
-                                    "里程 " + GeoTrack.humanDistance(
+                                    L10n.t("里程 ") + GeoTrack.humanDistance(
                                         session.distanceMeters,
-                                    ) + " · 时长 " + GeoTrack.humanDuration(
+                                    ) + L10n.t(" · 时长 ") + GeoTrack.humanDuration(
                                         session.durationMs,
-                                    ) + " · ${session.points.size} 个点",
+                                    ) + L10n.tp(" · ", (session.points.size), L10n.t(" 个点")),
                                     style = MaterialTheme.typography.body2,
                                 )
                             }
                             TextButton(
                                 onClick = { viewingSession = session },
-                            ) { Text("看地图") }
+                            ) { Text(L10n.t("看地图")) }
                             TextButton(
                                 onClick = { deletingSession = session },
                             ) {
                                 Text(
-                                    "删除",
+                                    L10n.t("删除"),
                                     color = MaterialTheme.colors.error,
                                 )
                             }
@@ -1203,14 +1205,14 @@ fun BorrowedSafetyCard(
                     }
                 if (sessions.size > 20) {
                     Text(
-                        "只显示最近 20 段，共 ${sessions.size} 段" +
-                            "（最多保留 60 段，超限自动删最旧）。",
+                        L10n.tp(L10n.t("只显示最近 20 段，共 "), (sessions.size), L10n.t(" 段")) +
+                            L10n.t("（最多保留 60 段，超限自动删最旧）。"),
                         style = MaterialTheme.typography.body2,
                     )
                 }
                 TextButton(onClick = { confirmClearAllTracks = true }) {
                     Text(
-                        "删除全部轨迹",
+                        L10n.t("删除全部轨迹"),
                         color = MaterialTheme.colors.error,
                     )
                 }
@@ -1225,7 +1227,7 @@ fun BorrowedSafetyCard(
                 onClick = {
                     if (manualRecording) {
                         TrackRecorder.stopManual()
-                        message = "已停止手动记录轨迹。"
+                        message = L10n.t("已停止手动记录轨迹。")
                         refreshLocal()
                     } else if (hasLocationPermission()) {
                         startRecording()
@@ -1242,36 +1244,36 @@ fun BorrowedSafetyCard(
             ) {
                 Text(
                     when {
-                        sosRecording -> "SOS 实时轨迹记录中（下方可结束）"
-                        manualRecording -> "停止手动记录"
-                        else -> "开始手动记录我的轨迹"
+                        sosRecording -> L10n.t("SOS 实时轨迹记录中（下方可结束）")
+                        manualRecording -> L10n.t("停止手动记录")
+                        else -> L10n.t("开始手动记录我的轨迹")
                     },
                 )
             }
 
             // ---------------- 围栏 / 到达提醒 ----------------
             Spacer(Modifier.height(12.dp))
-            SectionTitle("到达 / 离开提醒")
+            SectionTitle(L10n.t("到达 / 离开提醒"))
             if (fences.isEmpty()) {
                 Text(
-                    "还没有可检测的地点。先在上面「地点围栏」在地图上" +
-                        "标记或手画家、公司等地点，再回来点「立即检测」；" +
-                        "位置共享/记录轨迹期间会自动检测进出。",
+                    L10n.t("还没有可检测的地点。先在上面「地点围栏」在地图上") +
+                        L10n.t("标记或手画家、公司等地点，再回来点「立即检测」；") +
+                        L10n.t("位置共享/记录轨迹期间会自动检测进出。"),
                     style = MaterialTheme.typography.body2,
                 )
             } else {
                 fences.forEach { fence ->
                     val stateText = when (presence[fence.recordId]) {
-                        GeofenceEngine.Presence.INSIDE -> "在范围内"
-                        GeofenceEngine.Presence.OUTSIDE -> "不在范围内"
-                        else -> "还没检测"
+                        GeofenceEngine.Presence.INSIDE -> L10n.t("在范围内")
+                        GeofenceEngine.Presence.OUTSIDE -> L10n.t("不在范围内")
+                        else -> L10n.t("还没检测")
                     }
                     Text(
                         "· ${fence.name}（${fence.shapeText()}）$stateText" +
-                            (if (fence.isArrivalPlace) " · 到达提醒地点" else "") +
-                            (if (!fence.enabled) " · 已关闭" else "") +
+                            (if (fence.isArrivalPlace) L10n.t(" · 到达提醒地点") else "") +
+                            (if (!fence.enabled) L10n.t(" · 已关闭") else "") +
                             (if (fence.pendingSync) {
-                                " · 待同步到服务器"
+                                L10n.t(" · 待同步到服务器")
                             } else {
                                 ""
                             }),
@@ -1290,21 +1292,21 @@ fun BorrowedSafetyCard(
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("立即检测我是否到达") }
+            ) { Text(L10n.t("立即检测我是否到达")) }
 
             // ---------------- SOS ----------------
             Spacer(Modifier.height(12.dp))
-            SectionTitle("SOS 求助")
+            SectionTitle(L10n.t("SOS 求助"))
             val activeSos = sosTrack
             if (activeSos == null) {
                 Text(
-                    "遇到紧急情况点下面按钮，发送前先选发到哪个群组" +
-                        "（默认全部群组、记住上次选择；选指定群组则只" +
-                        "通知那个群），确认后把当前位置和电量发到目标" +
-                        "群组信箱，并自动开启实时轨迹记录、同步到同一" +
-                        "目标，直到你点「结束 SOS」才停止记录和同步；" +
-                        "已同步的轨迹结束不会撤回。" +
-                        "紧急情况请同时打电话或发微信给家人。",
+                    L10n.t("遇到紧急情况点下面按钮，发送前先选发到哪个群组") +
+                        L10n.t("（默认全部群组、记住上次选择；选指定群组则只") +
+                        L10n.t("通知那个群），确认后把当前位置和电量发到目标") +
+                        L10n.t("群组信箱，并自动开启实时轨迹记录、同步到同一") +
+                        L10n.t("目标，直到你点「结束 SOS」才停止记录和同步；") +
+                        L10n.t("已同步的轨迹结束不会撤回。") +
+                        L10n.t("紧急情况请同时打电话或发微信给家人。"),
                     style = MaterialTheme.typography.body2,
                 )
                 Text(
@@ -1312,11 +1314,11 @@ fun BorrowedSafetyCard(
                     style = MaterialTheme.typography.body2,
                 )
                 Text(
-                    "当前 SOS 发送目标：" + uploadTarget.text() +
+                    L10n.t("当前 SOS 发送目标：") + uploadTarget.text() +
                         if (uploadTarget.isAllGroups) {
                             allGroupsNamesSuffix(joinedGroups)
                         } else {
-                            "（只这个群能收到）"
+                            L10n.t("（只这个群能收到）")
                         },
                     style = MaterialTheme.typography.body2
                         .copy(fontWeight = FontWeight.Bold),
@@ -1337,18 +1339,18 @@ fun BorrowedSafetyCard(
                     ) {
                         Text(
                             if (groupsLoading) {
-                                "正在加载群组…"
+                                L10n.t("正在加载群组…")
                             } else {
-                                "重新加载群组"
+                                L10n.t("重新加载群组")
                             },
                         )
                     }
                 } else if (!groupsLoaded) {
                     Text(
                         if (groupsLoading) {
-                            "群组列表加载中，加载完点 SOS 可选指定群组。"
+                            L10n.t("群组列表加载中，加载完点 SOS 可选指定群组。")
                         } else {
-                            "群组列表还没加载，点 SOS 时会自动加载。"
+                            L10n.t("群组列表还没加载，点 SOS 时会自动加载。")
                         },
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface
@@ -1377,7 +1379,7 @@ fun BorrowedSafetyCard(
                     ),
                 ) {
                     Text(
-                        "SOS 求助",
+                        L10n.t("SOS 求助"),
                         fontSize = 18.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -1385,7 +1387,7 @@ fun BorrowedSafetyCard(
             } else if (!activeSos.pendingEnd) {
                 // SOS 进行中：状态、已同步点数、结束按钮必须明示。
                 Text(
-                    "SOS 进行中 · 开始于 ${formatTime(activeSos.startedAtMs)}",
+                    L10n.tp(L10n.t("SOS 进行中 · 开始于 "), (formatTime(activeSos.startedAtMs))),
                     style = MaterialTheme.typography.body1
                         .copy(fontWeight = FontWeight.Bold),
                     color = AppColors.roseStrong,
@@ -1399,16 +1401,16 @@ fun BorrowedSafetyCard(
                     0
                 }
                 Text(
-                    "同步目标：" + sosTargetText(activeSos, joinedGroups),
+                    L10n.t("同步目标：") + sosTargetText(activeSos, joinedGroups),
                     style = MaterialTheme.typography.body2
                         .copy(fontWeight = FontWeight.Bold),
                     color = AppColors.roseStrong,
                 )
                 Text(
-                    "实时轨迹记录中：本段已记录 $sosSegmentPoints 个点，" +
-                        "已同步 ${activeSos.syncedPointCount} 个点到" +
+                    L10n.tp(L10n.t("实时轨迹记录中：本段已记录 "), (sosSegmentPoints), L10n.t(" 个点，")) +
+                        L10n.tp(L10n.t("已同步 "), (activeSos.syncedPointCount), L10n.t(" 个点到")) +
                         sosTargetText(activeSos, joinedGroups) +
-                        if (sosUiState?.syncing == true) "（正在同步…）" else "。",
+                        if (sosUiState?.syncing == true) L10n.t("（正在同步…）") else "。",
                     style = MaterialTheme.typography.body2,
                 )
                 if (!recorderState.recording ||
@@ -1416,15 +1418,15 @@ fun BorrowedSafetyCard(
                     app.paralino.android.interop.borrowed.TrackSource.SOS
                 ) {
                     Text(
-                        "轨迹还没有开始记录：请确认定位权限与定位开关，" +
-                            "授权后会自动开始记录并同步。",
+                        L10n.t("轨迹还没有开始记录：请确认定位权限与定位开关，") +
+                            L10n.t("授权后会自动开始记录并同步。"),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.roseStrong,
                     )
                 }
                 activeSos.lastError?.let { error ->
                     Text(
-                        "同步暂未成功：$error。轨迹先存本机，联网后自动补传。",
+                        L10n.tp(L10n.t("同步暂未成功："), (error), L10n.t("。轨迹先存本机，联网后自动补传。")),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.roseStrong,
                     )
@@ -1437,19 +1439,19 @@ fun BorrowedSafetyCard(
                     )
                 }
                 Text(
-                    "危险解除后要亲手点下面「结束 SOS」关闭，不然 SOS " +
-                        "不关闭期间每隔 5 分钟会继续发送前置、后置照片、" +
-                        "屏幕截图和位置等信息，用于家人/警方找人。" +
-                        "发送 SOS 时已立即发前置、后置照片各一张（不录视频）。",
+                    L10n.t("危险解除后要亲手点下面「结束 SOS」关闭，不然 SOS ") +
+                        L10n.t("不关闭期间每隔 5 分钟会继续发送前置、后置照片、") +
+                        L10n.t("屏幕截图和位置等信息，用于家人/警方找人。") +
+                        L10n.t("发送 SOS 时已立即发前置、后置照片各一张（不录视频）。"),
                     style = MaterialTheme.typography.body2
                         .copy(fontWeight = FontWeight.Bold),
                     color = AppColors.roseStrong,
                 )
                 Text(
-                    "停止规则：点下面「结束 SOS」立即停止记录、拍照和截图；" +
-                        "剩余轨迹点同步完后通知" +
-                        sosTargetText(activeSos, joinedGroups) + "结束。" +
-                        "已同步出去的轨迹和照片对方已经能看到，结束不会撤回。",
+                    L10n.t("停止规则：点下面「结束 SOS」立即停止记录、拍照和截图；") +
+                        L10n.t("剩余轨迹点同步完后通知") +
+                        sosTargetText(activeSos, joinedGroups) + L10n.t("结束。") +
+                        L10n.t("已同步出去的轨迹和照片对方已经能看到，结束不会撤回。"),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface
                         .copy(alpha = 0.72f),
@@ -1464,10 +1466,10 @@ fun BorrowedSafetyCard(
                         SosTrackController.end(
                             context.applicationContext,
                         )
-                        message = "已停止 SOS 实时轨迹记录，正在把剩余" +
-                            "轨迹同步完并通知" +
+                        message = L10n.t("已停止 SOS 实时轨迹记录，正在把剩余") +
+                            L10n.t("轨迹同步完并通知") +
                             sosTargetText(activeSos, joinedGroups) +
-                            "结束…"
+                            L10n.t("结束…")
                         refreshLocal()
                     },
                     modifier = Modifier
@@ -1482,7 +1484,7 @@ fun BorrowedSafetyCard(
                     ),
                 ) {
                     Text(
-                        "结束 SOS（停止记录与同步）",
+                        L10n.t("结束 SOS（停止记录与同步）"),
                         fontSize = 16.sp,
                         fontWeight = FontWeight.Bold,
                     )
@@ -1490,28 +1492,28 @@ fun BorrowedSafetyCard(
             } else {
                 // 已点结束：记录已停，补传与结束通知确认前如实展示。
                 Text(
-                    "SOS 已停止记录，正在收尾同步",
+                    L10n.t("SOS 已停止记录，正在收尾同步"),
                     style = MaterialTheme.typography.body1
                         .copy(fontWeight = FontWeight.Bold),
                     color = AppColors.accentDark,
                 )
                 Text(
-                    "同步目标：" + sosTargetText(activeSos, joinedGroups),
+                    L10n.t("同步目标：") + sosTargetText(activeSos, joinedGroups),
                     style = MaterialTheme.typography.body2
                         .copy(fontWeight = FontWeight.Bold),
                     color = AppColors.accentDark,
                 )
                 Text(
-                    "已同步 ${activeSos.syncedPointCount} 个轨迹点到" +
+                    L10n.tp(L10n.t("已同步 "), (activeSos.syncedPointCount), L10n.t(" 个轨迹点到")) +
                         sosTargetText(activeSos, joinedGroups) +
-                        "（共记录约 ${activeSos.recordedPointCount} 个点）；" +
-                        "剩余点补传完并通知目标群组结束后，这里自动恢复。" +
-                        if (sosUiState?.syncing == true) "正在同步…" else "",
+                        L10n.tp(L10n.t("（共记录约 "), (activeSos.recordedPointCount), L10n.t(" 个点）；")) +
+                        L10n.t("剩余点补传完并通知目标群组结束后，这里自动恢复。") +
+                        if (sosUiState?.syncing == true) L10n.t("正在同步…") else "",
                     style = MaterialTheme.typography.body2,
                 )
                 activeSos.lastError?.let { error ->
                     Text(
-                        "收尾暂未成功：$error。会自动重试，也可以点下面立即重试。",
+                        L10n.tp(L10n.t("收尾暂未成功："), (error), L10n.t("。会自动重试，也可以点下面立即重试。")),
                         style = MaterialTheme.typography.body2,
                         color = AppColors.roseStrong,
                     )
@@ -1529,27 +1531,27 @@ fun BorrowedSafetyCard(
                         SosTrackController.retryNow(
                             context.applicationContext,
                         )
-                        message = "正在重试 SOS 收尾同步…"
+                        message = L10n.t("正在重试 SOS 收尾同步…")
                     },
                     modifier = Modifier.fillMaxWidth()
                         .heightIn(min = 48.dp),
                     shape = RoundedCornerShape(12.dp),
-                ) { Text("立即重试结束同步") }
+                ) { Text(L10n.t("立即重试结束同步")) }
             }
 
             // ---------------- 家人动态 ----------------
             Spacer(Modifier.height(12.dp))
-            SectionTitle("家人动态")
+            SectionTitle(L10n.t("家人动态"))
             if (receivedEvents.isEmpty()) {
                 Text(
-                    "还没收到家人的到达/SOS 动态。成员发出后，" +
-                        "联网时会自动收到并弹通知。",
+                    L10n.t("还没收到家人的到达/SOS 动态。成员发出后，") +
+                        L10n.t("联网时会自动收到并弹通知。"),
                     style = MaterialTheme.typography.body2,
                 )
             } else {
                 receivedEvents.take(10).forEach { event ->
                     val sender = event.senderDisplayName
-                        ?.takeIf { it.isNotBlank() } ?: "家人"
+                        ?.takeIf { it.isNotBlank() } ?: L10n.t("家人")
                     val sourceGroup = displayGroupName(
                         event.groupName ?: joinedGroups.firstOrNull {
                             it.groupId == event.groupId
@@ -1573,7 +1575,7 @@ fun BorrowedSafetyCard(
                         Text(
                             "· ${formatTime(event.createdAtMs)} $sender " +
                                 event.titleText() +
-                                "（来自群组「$sourceGroup」）",
+                                L10n.tp(L10n.t("（来自群组「"), (sourceGroup), "」）"),
                             style = MaterialTheme.typography.body2,
                             modifier = Modifier.weight(1f),
                         )
@@ -1583,13 +1585,13 @@ fun BorrowedSafetyCard(
                             } else {
                                 viewingEvent = event
                             }
-                        }) { Text("查看") }
+                        }) { Text(L10n.t("查看")) }
                         TextButton(onClick = {
                             deletingReceived = true
                             deletingEvent = event
                         }) {
                             Text(
-                                "删除",
+                                L10n.t("删除"),
                                 color = MaterialTheme.colors.error,
                             )
                         }
@@ -1598,20 +1600,20 @@ fun BorrowedSafetyCard(
             }
             OutlinedButton(
                 onClick = {
-                    message = "正在收取家人动态并上传发件箱事件…"
+                    message = L10n.t("正在收取家人动态并上传发件箱事件…")
                     syncMailbox {
-                        message = "已同步：家人动态收完了，待上传事件" +
-                            "已按各自目标群组处理（结果看下面事件记录）。"
+                        message = L10n.t("已同步：家人动态收完了，待上传事件") +
+                            L10n.t("已按各自目标群组处理（结果看下面事件记录）。")
                     }
                 },
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("立即收取家人动态") }
+            ) { Text(L10n.t("立即收取家人动态")) }
 
             // ---------------- 事件记录 ----------------
             if (events.isNotEmpty()) {
                 Spacer(Modifier.height(12.dp))
-                SectionTitle("事件记录")
+                SectionTitle(L10n.t("事件记录"))
                 events.take(10).forEach { event ->
                     // 上传后明示群名：优先落盘的已确认群名，
                     // 旧事件按当前群组列表映射 id。
@@ -1639,30 +1641,30 @@ fun BorrowedSafetyCard(
                         "· ${formatTime(event.createdAtMs)} ${event.titleText()}" +
                             when {
                                 event.isReceived ->
-                                    "（本机监测提醒，不上传群组）"
+                                    L10n.t("（本机监测提醒，不上传群组）")
                                 event.recipientCount == 0 ->
-                                    "（已上传到" +
+                                    L10n.t("（已上传到") +
                                         (deliveredText.ifEmpty {
                                             event.uploadTargetText()
                                         }) +
-                                        "的信箱，群里只有你，没人能收到）"
+                                        L10n.t("的信箱，群里只有你，没人能收到）")
                                 event.delivered &&
                                     deliveredText.isNotEmpty() ->
-                                    "（已上传到$deliveredText" +
+                                    L10n.tp(L10n.t("（已上传到"), (deliveredText)) +
                                         (event.recipientCount
-                                            ?.let { "，共 $it 位收件人" }
+                                            ?.let { L10n.tp(L10n.t("，共 "), (it), L10n.t(" 位收件人")) }
                                             ?: "") + "）"
                                 event.delivered &&
                                     event.deliveredGroupIds.isNotEmpty() ->
-                                    "（已上传到 ${event.deliveredGroupIds.size} 个群组" +
+                                    L10n.tp(L10n.t("（已上传到 "), (event.deliveredGroupIds.size), L10n.t(" 个群组")) +
                                         (event.recipientCount
-                                            ?.let { "，共 $it 位收件人" }
+                                            ?.let { L10n.tp(L10n.t("，共 "), (it), L10n.t(" 位收件人")) }
                                             ?: "") + "）"
                                 event.delivered ->
-                                    "（已上传到${event.uploadTargetText()}）"
+                                    L10n.tp(L10n.t("（已上传到"), (event.uploadTargetText()), "）")
                                 else ->
-                                    "（待上传到${event.uploadTargetText()}，" +
-                                        "联网后自动重试）"
+                                    L10n.tp(L10n.t("（待上传到"), (event.uploadTargetText()), "，") +
+                                        L10n.t("联网后自动重试）")
                             },
                         style = MaterialTheme.typography.body2,
                         modifier = Modifier.weight(1f),
@@ -1671,13 +1673,13 @@ fun BorrowedSafetyCard(
                         onClick = { viewingEvent = event },
                         modifier = Modifier.heightIn(min = 48.dp),
                     ) {
-                        Text("查看")
+                        Text(L10n.t("查看"))
                     }
                     TextButton(onClick = {
                         deletingReceived = false
                         deletingEvent = event
                     }) {
-                        Text("删除", color = MaterialTheme.colors.error)
+                        Text(L10n.t("删除"), color = MaterialTheme.colors.error)
                     }
                     }
                 }
@@ -1685,8 +1687,8 @@ fun BorrowedSafetyCard(
                     store.clearEvents()
                     events = emptyList()
                     receivedEvents = emptyList()
-                    message = "本机事件记录和家人动态已清除。"
-                }) { Text("清除事件记录") }
+                    message = L10n.t("本机事件记录和家人动态已清除。")
+                }) { Text(L10n.t("清除事件记录")) }
             }
         }
     }
@@ -1711,26 +1713,26 @@ private fun UploadTargetSelector(
     Column {
         UploadTargetRow(
             selected = target.isAllGroups,
-            title = "全部群组（默认）",
+            title = L10n.t("全部群组（默认）"),
             subtitle = when {
                 groups.isNotEmpty() ->
-                    "上传到全部 ${groups.size} 个群组：" +
+                    L10n.tp(L10n.t("上传到全部 "), (groups.size), L10n.t(" 个群组：")) +
                         groups.joinToString("、") {
                             "「${displayGroupName(it.name, it.groupId)}」"
                         }
-                groupsLoaded -> "还没加入任何群组，加入后自动上传到全部群组"
+                groupsLoaded -> L10n.t("还没加入任何群组，加入后自动上传到全部群组")
                 groupsError != null -> groupsError
-                groupsLoading -> "群组列表读取中…"
-                else -> "群组列表还没加载，点下面重新加载"
+                groupsLoading -> L10n.t("群组列表读取中…")
+                else -> L10n.t("群组列表还没加载，点下面重新加载")
             },
             onClick = { onChoose(SafetyUploadTarget.ALL) },
         )
         groups.forEach { group ->
             UploadTargetRow(
                 selected = target.groupId == group.groupId,
-                title = "只上传到「${displayGroupName(group.name, group.groupId)}」",
-                subtitle = "指定群组 · ${group.memberCount} 位成员，" +
-                    "其它群组收不到",
+                title = L10n.tp(L10n.t("只上传到「"), (displayGroupName(group.name, group.groupId)), "」"),
+                subtitle = L10n.tp(L10n.t("指定群组 · "), (group.memberCount), L10n.t(" 位成员，")) +
+                    L10n.t("其它群组收不到"),
                 onClick = {
                     onChoose(
                         SafetyUploadTarget(
@@ -1748,13 +1750,13 @@ private fun UploadTargetSelector(
         ) {
             UploadTargetRow(
                 selected = true,
-                title = "只上传到「" +
+                title = L10n.t("只上传到「") +
                     displayGroupName(target.groupName, target.groupId) + "」",
                 subtitle = if (groupsLoaded) {
-                    "指定群组 · 这个群已不在你的群组里，上传会留在" +
-                        "本机等重新加入；改选上面其它选项可换目标"
+                    L10n.t("指定群组 · 这个群已不在你的群组里，上传会留在") +
+                        L10n.t("本机等重新加入；改选上面其它选项可换目标")
                 } else {
-                    "指定群组 · 上次的选择（群组列表读取中…）"
+                    L10n.t("指定群组 · 上次的选择（群组列表读取中…）")
                 },
                 onClick = { onChoose(target) },
             )
@@ -1764,10 +1766,10 @@ private fun UploadTargetSelector(
                 onClick = onReloadGroups,
                 modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
                 shape = RoundedCornerShape(12.dp),
-            ) { Text("重新加载群组") }
+            ) { Text(L10n.t("重新加载群组")) }
         } else if (groupsLoading && groups.isEmpty()) {
             Text(
-                "正在加载群组…",
+                L10n.t("正在加载群组…"),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
             )
@@ -1820,7 +1822,7 @@ internal fun displayGroupName(name: String?, groupId: String?): String {
     val readable = clean.any { it.isLetterOrDigit() }
     if (readable) return clean
     val tail = groupId?.takeLast(6)?.takeIf { it.isNotBlank() }
-    return if (tail == null) "未命名群组" else "未命名群组·$tail"
+    return if (tail == null) L10n.t("未命名群组") else L10n.tp(L10n.t("未命名群组·"), (tail))
 }
 
 /** 全部群组的群名后缀：「（「A」、「B」）」；没拉到列表时为空。 */
@@ -1848,7 +1850,7 @@ private fun sosTargetText(
                 ?: activeSos.targetGroupName,
             targetId,
         )
-        return "指定群组「$name」（只这个群能收到）"
+        return L10n.tp(L10n.t("指定群组「"), (name), L10n.t("」（只这个群能收到）"))
     }
     val names = activeSos.groupIds.map { id ->
         displayGroupName(
@@ -1857,9 +1859,9 @@ private fun sosTargetText(
         )
     }
     return if (names.isNotEmpty()) {
-        "全部群组（" + names.joinToString("、") { "「$it」" } + "）"
+        L10n.t("全部群组（") + names.joinToString("、") { "「$it」" } + "）"
     } else {
-        "全部群组"
+        L10n.t("全部群组")
     }
 }
 
