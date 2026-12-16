@@ -289,6 +289,80 @@ object AmapMapStyle {
         "https://tm.amap.com/trafficengine/mapabc/traffictile" +
             "?v=1.0&t=1&x=3372&y=1552&z=12&t=$timestampMs"
 
+    /**
+     * 离线下载单张瓦片：(URL, 本机相对路径)。与样式模板同源，
+     * 卫星含影像(.jpg)+标注(.png)两张，标准/路况只下底图
+     * （路况是实时层，离线无意义），谷歌一张。下载到
+     * filesDir/ovi-offline 后，离线模式用 [offlineStyleJson]
+     * 的 file:// 模板渲染本机瓦片（未真机验证，见离线面板说明）。
+     */
+    fun offlineTileFiles(
+        layer: MapLayer,
+        z: Int,
+        x: Int,
+        y: Int,
+    ): List<Pair<String, String>> = when (layer) {
+        MapLayer.SATELLITE -> listOf(
+            "https://webst02.is.autonavi.com/appmaptile" +
+                "?lang=zh_cn&size=1&scale=1&style=6&x=$x&y=$y&z=$z" to
+                "satellite/$z/$x/$y.jpg",
+            "https://webst02.is.autonavi.com/appmaptile" +
+                "?lang=zh_cn&size=1&scl=2&style=8&x=$x&y=$y&z=$z" to
+                "satellite-label/$z/$x/$y.png",
+        )
+        MapLayer.GOOGLE_SATELLITE -> listOf(
+            "http://ggmap01.bosim.top:8880/vt/lyrs=s,h@900000000" +
+                "&hl=zh-CN&gl=CN&src=app&x=$x&y=$y&z=$z&s=Galileo&scale=2" to
+                "google/$z/$x/$y.jpg",
+        )
+        MapLayer.STANDARD, MapLayer.TRAFFIC -> listOf(
+            "http://wprd02.is.autonavi.com/appmaptile" +
+                "?lang=zh_cn&size=1&style=7&x=$x&y=$y&z=$z&scl=1&ltype=7" to
+                "standard/$z/$x/$y.png",
+        )
+    }
+
+    /** 离线样式：file:// 本机瓦片模板，结构与在线样式一致。 */
+    fun offlineStyleJson(layer: MapLayer, baseDirPath: String): String {
+        val base = "file://$baseDirPath"
+        return when (layer) {
+            MapLayer.SATELLITE -> """
+            {"version":8,"name":"MyLove Offline Satellite",
+             "sources":{
+               "off-sat":{"type":"raster","tiles":["$base/satellite/{z}/{x}/{y}.jpg"],
+                 "tileSize":256,"minzoom":0,"maxzoom":18,
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi（离线）")}"},
+               "off-label":{"type":"raster","tiles":["$base/satellite-label/{z}/{x}/{y}.png"],
+                 "tileSize":256,"minzoom":0,"maxzoom":18,
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi（离线）")}"}},
+             "layers":[
+               {"id":"bg","type":"background","paint":{"background-color":"#FAF7F2"}},
+               {"id":"sat","type":"raster","source":"off-sat"},
+               {"id":"label","type":"raster","source":"off-label"}]}
+            """.trimIndent()
+            MapLayer.GOOGLE_SATELLITE -> """
+            {"version":8,"name":"MyLove Offline Google",
+             "sources":{
+               "off-google":{"type":"raster","tiles":["$base/google/{z}/{x}/{y}.jpg"],
+                 "tileSize":512,"minzoom":0,"maxzoom":19,
+                 "attribution":"${L10n.t("© Google 地图数据（离线）")}"}},
+             "layers":[
+               {"id":"bg","type":"background","paint":{"background-color":"#FAF7F2"}},
+               {"id":"sat","type":"raster","source":"off-google"}]}
+            """.trimIndent()
+            MapLayer.STANDARD, MapLayer.TRAFFIC -> """
+            {"version":8,"name":"MyLove Offline Standard",
+             "sources":{
+               "off-road":{"type":"raster","tiles":["$base/standard/{z}/{x}/{y}.png"],
+                 "tileSize":256,"minzoom":0,"maxzoom":18,
+                 "attribution":"${L10n.t("© 高德地图 AutoNavi（离线）")}"}},
+             "layers":[
+               {"id":"bg","type":"background","paint":{"background-color":"#FAF7F2"}},
+               {"id":"road","type":"raster","source":"off-road"}]}
+            """.trimIndent()
+        }
+    }
+
     /** 旧单探活口径兼容：首选源第一个探活地址。 */
     fun probeTileUrl(layer: MapLayer): String =
         probeTileUrls(layer, TileSource.PRIMARY).first()

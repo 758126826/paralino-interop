@@ -5,8 +5,6 @@ import app.paralino.android.utils.L10n
 import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.background
-import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -14,22 +12,17 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.calculateEndPadding
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.Button
 import androidx.compose.material.ButtonDefaults
 import androidx.compose.material.Card
-import androidx.compose.material.CircularProgressIndicator
-import androidx.compose.material.Icon
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
@@ -46,13 +39,8 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalLayoutDirection
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -64,7 +52,6 @@ import app.paralino.android.ui.map.OneShotMyLocationLocator
 import app.paralino.android.ui.map.hasMyLocationPermission
 import app.paralino.core.presentation.map.MapPinType
 import app.paralino.core.resources.CoreAppIcons
-import app.paralino.core.resources.CoreAppIcons.asPainterResource
 import app.paralino.core.ui.theme.AppColors
 import org.maplibre.compose.camera.CameraPosition
 import org.maplibre.compose.sources.GeoJsonData
@@ -77,6 +64,7 @@ import app.paralino.core.presentation.history.LocationHistoryUiEvent
 import app.paralino.core.presentation.map.MapHomeScreenState
 import app.paralino.core.presentation.map.MapHomeScreenUiEvent
 import app.paralino.core.models.location.LatLng
+import java.io.File
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 
@@ -154,6 +142,7 @@ fun HomeScreenMapLibreMapComposable(
     val scope = rememberCoroutineScope()
     var myLocation by remember { mutableStateOf<LatLng?>(null) }
     var myAccuracy by remember { mutableStateOf(0f) }
+    var myAltitude by remember { mutableStateOf<Double?>(null) }
     var locating by remember { mutableStateOf(false) }
     var myLocationStatus by remember { mutableStateOf<String?>(null) }
     var pendingCameraTarget by remember { mutableStateOf<LatLng?>(null) }
@@ -172,6 +161,7 @@ fun HomeScreenMapLibreMapComposable(
                 is MyLocationResult.Success -> {
                     myLocation = result.latLng
                     myAccuracy = result.accuracyMeters
+                    myAltitude = result.altitudeMeters
                     pendingCameraTarget = result.latLng
                     // 成功默认不弹提示；只有旧位置才明示年龄。
                     myLocationStatus = result.staleNote
@@ -195,9 +185,24 @@ fun HomeScreenMapLibreMapComposable(
         }
     }
 
+    fun requestMyLocation() {
+        if (hasMyLocationPermission(context)) {
+            fetchMyLocation()
+        } else {
+            myLocationStatus = L10n.t("需要定位权限才能显示你的位置，") +
+                L10n.t("位置只在本机显示、不上传。")
+            locationPermissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.ACCESS_FINE_LOCATION,
+                    Manifest.permission.ACCESS_COARSE_LOCATION,
+                ),
+            )
+        }
+    }
+
     // 主页地图搜索与标记（任务 4，只主页；位置历史模式不挂）：
     // 搜索框输入地名走在线地理编码、输入经纬度本机解析定位
-    // （见 HomeMapSearch 坐标口径）；点选（「标记」模式下点地图）
+    // （见 HomeMapSearch 坐标口径）；点选（「编辑」标绘）
     // / 长按地图 / 搜到结果都放同一个标记，标记卡可直接高德
     // 导航。标记只在本机显示，不上传、不保存。
     var searchQuery by remember { mutableStateOf("") }
@@ -210,13 +215,15 @@ fun HomeScreenMapLibreMapComposable(
     var homeMarker by remember { mutableStateOf<HomeMapMarker?>(null) }
     var markerCardVisible by remember { mutableStateOf(false) }
     var markerStatus by remember { mutableStateOf<String?>(null) }
-    var markMode by remember { mutableStateOf(false) }
+
+    // 奥维式工具（标绘/测量/收藏/轨迹/离线/导入导出）：状态与
+    // 面板在 OviHomeMapTools，本文件只挂载与转发定位/标记/导航。
+    val ovi = rememberOviToolsState()
 
     fun dropMarker(latLngWgs: LatLng, title: String, moveCamera: Boolean) {
         homeMarker = HomeMapMarker(title = title, latLngWgs = latLngWgs)
         markerCardVisible = true
         markerStatus = null
-        markMode = false
         if (moveCamera) {
             // 复用定位居中通道（缩放 15、避开顶部栏与底部抽屉）。
             pendingCameraTarget = latLngWgs
@@ -288,27 +295,29 @@ fun HomeScreenMapLibreMapComposable(
         }
     }
 
+    fun navigateToDest(destWgs: LatLng, destName: String): String = when (
+        navigateToLatLngInAmap(
+            context = context,
+            destWgs = destWgs,
+            destName = destName,
+            originWgs = myLocation,
+        )
+    ) {
+        AmapNavResult.AMAP_NAVI ->
+            L10n.tp(L10n.t("已打开高德地图导航到"), destName, "。")
+        AmapNavResult.AMAP_ROUTE ->
+            L10n.tp(L10n.t("已打开高德地图路线规划到"), destName, "。")
+        AmapNavResult.AMAP_WEB ->
+            L10n.tp(L10n.t("没装高德地图，已打开高德网页导航到"), destName, "。")
+        AmapNavResult.SYSTEM_CHOOSER ->
+            L10n.tp(L10n.t("没装高德地图，请选择地图 App 导航到"), destName, "。")
+        AmapNavResult.FAILED ->
+            L10n.t("打不开地图导航：请确认已装高德地图或浏览器可用，再点「高德导航」重试。")
+    }
+
     fun navigateToMarker() {
         val marker = homeMarker ?: return
-        markerStatus = when (
-            navigateToLatLngInAmap(
-                context = context,
-                destWgs = marker.latLngWgs,
-                destName = marker.title,
-                originWgs = myLocation,
-            )
-        ) {
-            AmapNavResult.AMAP_NAVI ->
-                L10n.tp(L10n.t("已打开高德地图导航到"), (marker.title), "。")
-            AmapNavResult.AMAP_ROUTE ->
-                L10n.tp(L10n.t("已打开高德地图路线规划到"), (marker.title), "。")
-            AmapNavResult.AMAP_WEB ->
-                L10n.tp(L10n.t("没装高德地图，已打开高德网页导航到"), (marker.title), "。")
-            AmapNavResult.SYSTEM_CHOOSER ->
-                L10n.tp(L10n.t("没装高德地图，请选择地图 App 导航到"), (marker.title), "。")
-            AmapNavResult.FAILED ->
-                L10n.t("打不开地图导航：请确认已装高德地图或浏览器可用，再点「高德导航」重试。")
-        }
+        markerStatus = navigateToDest(marker.latLngWgs, marker.title)
     }
 
     val myLocationForMarker = myLocation
@@ -323,6 +332,14 @@ fun HomeScreenMapLibreMapComposable(
             trafficTimestampMs = trafficTimestampMs,
             tileSource = tileFallback.source,
             initialCameraPosition = savedCamera,
+            styleJsonOverride = if (ovi.offlineMode) {
+                AmapMapStyle.offlineStyleJson(
+                    layer = selectedLayer,
+                    baseDirPath = File(context.filesDir, "ovi-offline").absolutePath,
+                )
+            } else {
+                null
+            },
             content = {
                 if (historyUiState != null) {
                     MapLibreLocationHistoryMapContent(
@@ -388,6 +405,34 @@ fun HomeScreenMapLibreMapComposable(
                             onClick = { markerCardVisible = true },
                         )
                     }
+                    // 奥维图层叠加：收藏星标/标绘/轨迹/草稿，
+                    // 显隐开关在「更多」面板，记录中的轨迹实时上图。
+                    OviMapContentLayers(
+                        favorites = ovi.data.favorites,
+                        sketches = ovi.data.sketches,
+                        tracks = ovi.data.tracks + if (
+                            ovi.recording && ovi.currentTrackPoints.size >= 2
+                        ) {
+                            listOf(
+                                OviTrack(
+                                    id = "recording",
+                                    name = L10n.t("记录中"),
+                                    points = ovi.currentTrackPoints.toList(),
+                                    createdAtMs = ovi.trackStartedAtMs,
+                                ),
+                            )
+                        } else {
+                            emptyList()
+                        },
+                        draftPoints = ovi.draftPoints.toList(),
+                        draftKind = ovi.draftKind(),
+                        showFavorites = ovi.showFavorites,
+                        showSketches = ovi.showSketches,
+                        showTracks = ovi.showTracks,
+                        onFavoriteClick = { favorite ->
+                            dropMarker(favorite.latLng, favorite.name, moveCamera = false)
+                        },
+                    )
                 }
             },
         )
@@ -437,11 +482,12 @@ fun HomeScreenMapLibreMapComposable(
             modifier = Modifier.fillMaxSize(),
             mapData = mapController,
             onMapClick = { latLng ->
-                // 标记模式下点选放标记（坐标已是 WGS-84，见
+                // 奥维编辑模式（标绘/测量）先消费点选（坐标已是
+                // WGS-84，见
                 // GenericMapLibreMapWrapper 点击转换）；其余情况
                 // 原样交给 VM（收起顶部栏/取消聚焦等不变）。
-                if (historyUiState == null && markMode) {
-                    dropMarker(latLng, L10n.t("标记位置"), moveCamera = false)
+                if (historyUiState == null && ovi.handleMapClick(latLng)) {
+                    // 已消费：标绘/测量加点
                 } else {
                     onMainEvent(MapHomeScreenUiEvent.OnMapClick(latLng))
                 }
@@ -524,156 +570,121 @@ fun HomeScreenMapLibreMapComposable(
                 )
             }
         }
-        // 「我的位置」按钮 + 状态提示：右下、底部抽屉与分享行之上
-        // （随抽屉高度上移），不遮顶部群组栏 / 设置 / 地图类型钮，
-        // 也不压左下署名。位置历史模式隐藏，避免打乱历史查看。
+        // 奥维式外壳：顶部半透明栏（个人/搜索/扫一扫/路线/主页）
+        // + 底部栏（定位/编辑/收藏/我在这/更多）+ 比例尺/指南针/
+        // 工具面板，卫星全屏不遮。原「我的位置/标记」药丸按钮已由
+        // 底栏「定位」与「编辑」面板取代；搜索行收进顶部栏「搜索」
+        // 展开区。位置历史模式不挂，避免打乱历史查看。
         if (historyUiState == null) {
-            val layoutDirection = LocalLayoutDirection.current
-            Column(
-                modifier = Modifier
-                    .align(Alignment.BottomEnd)
-                    .padding(
-                        end = mapContentPadding.calculateEndPadding(layoutDirection) + 20.dp,
-                        bottom = mapContentPadding.calculateBottomPadding() + 64.dp,
-                    ),
-                horizontalAlignment = Alignment.End,
-                verticalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                val status = myLocationStatus
-                if (status != null) {
-                    Card(
-                        modifier = Modifier
-                            .widthIn(max = 280.dp)
-                            .clickable(enabled = !locating) {
-                                myLocationStatus = null
+            OviToolsOverlay(
+                state = ovi,
+                mapState = mapState,
+                mapContentPadding = mapContentPadding,
+                selectedLayer = selectedLayer,
+                locating = locating,
+                myLocation = myLocation,
+                myAltitudeMeters = myAltitude,
+                myAccuracyMeters = myAccuracy,
+                marker = homeMarker,
+                callbacks = OviHomeCallbacks(
+                    onLocate = { requestMyLocation() },
+                    onDropMarker = { title, latLng, moveCamera ->
+                        dropMarker(latLng, title, moveCamera)
+                    },
+                    onNavigate = { dest, name ->
+                        ovi.status = navigateToDest(dest, name)
+                    },
+                    onPersonal = {
+                        onMainEvent(MapHomeScreenUiEvent.SwitchToPersonalSpace)
+                        ovi.status = L10n.t("已切到个人空间。")
+                    },
+                    onSelectLayer = { layer -> selectLayer(layer) },
+                ),
+                searchContent = {
+                    Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        HomeMapSearchRow(
+                            query = searchQuery,
+                            onQueryChange = { searchQuery = it },
+                            searching = searching,
+                            onSearch = { submitSearch() },
+                            selectedLayer = selectedLayer,
+                            layerMenuExpanded = layerMenuExpanded,
+                            onLayerButtonClick = {
+                                layerMenuExpanded = !layerMenuExpanded
                             },
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = 3.dp,
-                    ) {
-                        Text(
-                            text = status,
-                            style = MaterialTheme.typography.body2,
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp,
-                                vertical = 10.dp,
-                            ),
                         )
-                    }
-                }
-                if (markMode) {
-                    Card(
-                        modifier = Modifier.widthIn(max = 280.dp),
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = 3.dp,
-                    ) {
-                        Text(
-                            text = L10n.t("点地图任意位置放标记，标记后可直接高德导航；") +
-                                L10n.t("再点一次按钮取消。长按地图也可以直接标记。"),
-                            style = MaterialTheme.typography.body2,
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp,
-                                vertical = 10.dp,
-                            ),
-                        )
-                    }
-                }
-                // 标记卡打开时收起标记按钮，避免卡片盖住右下按钮；
-                // 收起/清除标记后恢复，长按地图随时可重新标记。
-                if (homeMarker == null || !markerCardVisible) {
-                    HomeMarkModeButton(
-                        active = markMode,
-                        onClick = { markMode = !markMode },
-                    )
-                }
-                HomeMyLocationButton(
-                    locating = locating,
-                    onClick = {
-                        if (hasMyLocationPermission(context)) {
-                            fetchMyLocation()
-                        } else {
-                            myLocationStatus = L10n.t("需要定位权限才能显示你的位置，") +
-                                L10n.t("位置只在本机显示、不上传。")
-                            locationPermissionLauncher.launch(
-                                arrayOf(
-                                    Manifest.permission.ACCESS_FINE_LOCATION,
-                                    Manifest.permission.ACCESS_COARSE_LOCATION,
-                                ),
+                        if (layerMenuExpanded) {
+                            HomeMapLayerMenu(
+                                selectedLayer = selectedLayer,
+                                onSelectLayer = { layer ->
+                                    selectLayer(layer)
+                                    layerMenuExpanded = false
+                                },
                             )
                         }
-                    },
-                )
-            }
-        }
-
-        // 上方搜索框 + 地图切换按钮：顶部栏下方，左右各留 20dp
-        // 对称空余，与下方抽屉卡片同一页边距、左右缘对齐；
-        // 切换按钮点开选地图源，
-        // 地名结果/搜索状态在搜索行下方展开。位置历史模式隐藏，
-        // 避免盖住历史查看的顶部控件。
-        if (historyUiState == null) {
-            Column(
-                modifier = Modifier
-                    .align(Alignment.TopStart)
-                    .fillMaxWidth()
-                    .padding(
-                        top = mapContentPadding.calculateTopPadding() + 12.dp,
-                        start = 20.dp,
-                        end = 20.dp,
-                    ),
-                verticalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                HomeMapSearchRow(
-                    query = searchQuery,
-                    onQueryChange = { searchQuery = it },
-                    searching = searching,
-                    onSearch = { submitSearch() },
-                    selectedLayer = selectedLayer,
-                    layerMenuExpanded = layerMenuExpanded,
-                    onLayerButtonClick = {
-                        layerMenuExpanded = !layerMenuExpanded
-                    },
-                )
-                if (layerMenuExpanded) {
-                    HomeMapLayerMenu(
-                        selectedLayer = selectedLayer,
-                        onSelectLayer = { layer ->
-                            selectLayer(layer)
-                            layerMenuExpanded = false
-                        },
-                    )
-                }
-                if (searchResults.isNotEmpty()) {
-                    HomeMapSearchResults(
-                        results = searchResults,
-                        onResultClick = { result ->
-                            searchResults = emptyList()
-                            searchStatus = null
-                            dropMarker(
-                                latLngWgs = result.latLngWgs,
-                                title = result.title,
-                                moveCamera = true,
+                        if (searchResults.isNotEmpty()) {
+                            HomeMapSearchResults(
+                                results = searchResults,
+                                onResultClick = { result ->
+                                    searchResults = emptyList()
+                                    searchStatus = null
+                                    dropMarker(
+                                        latLngWgs = result.latLngWgs,
+                                        title = result.title,
+                                        moveCamera = true,
+                                    )
+                                },
                             )
-                        },
-                    )
-                }
-                val status = searchStatus
-                if (status != null) {
-                    Card(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { searchStatus = null },
-                        shape = RoundedCornerShape(16.dp),
-                        elevation = 3.dp,
-                    ) {
-                        Text(
-                            text = status,
-                            style = MaterialTheme.typography.body2,
-                            modifier = Modifier.padding(
-                                horizontal = 14.dp,
-                                vertical = 10.dp,
-                            ),
-                        )
+                        }
+                        val status = searchStatus
+                        if (status != null) {
+                            Card(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { searchStatus = null },
+                                shape = RoundedCornerShape(16.dp),
+                                elevation = 3.dp,
+                            ) {
+                                Text(
+                                    text = status,
+                                    style = MaterialTheme.typography.body2,
+                                    modifier = Modifier.padding(
+                                        horizontal = 14.dp,
+                                        vertical = 10.dp,
+                                    ),
+                                )
+                            }
+                        }
                     }
+                },
+            )
+
+            // 定位状态提示（失败/旧位置说明）：底栏上方居中，点按关闭。
+            val locateStatus = myLocationStatus
+            if (locateStatus != null) {
+                Card(
+                    modifier = Modifier
+                        .align(Alignment.BottomCenter)
+                        .padding(
+                            start = 20.dp,
+                            end = 20.dp,
+                            bottom = mapContentPadding.calculateBottomPadding() +
+                                236.dp,
+                        )
+                        .clickable(enabled = !locating) {
+                            myLocationStatus = null
+                        },
+                    shape = RoundedCornerShape(14.dp),
+                    elevation = 3.dp,
+                ) {
+                    Text(
+                        text = locateStatus,
+                        style = MaterialTheme.typography.body2,
+                        modifier = Modifier.padding(
+                            horizontal = 14.dp,
+                            vertical = 10.dp,
+                        ),
+                    )
                 }
             }
         }
@@ -690,6 +701,9 @@ fun HomeScreenMapLibreMapComposable(
                 showCreatePrivacyZone = readyState != null &&
                     !readyState.isPersonalSpace,
                 onNavigate = { navigateToMarker() },
+                onAddFavorite = {
+                    ovi.pendingFavorite = marker.latLngWgs to marker.title
+                },
                 onCreatePlace = {
                     onMainEvent(
                         MapHomeScreenUiEvent.OnOpenCreatePlaceScreen(
@@ -716,7 +730,7 @@ fun HomeScreenMapLibreMapComposable(
                         start = 20.dp,
                         end = 20.dp,
                         bottom = mapContentPadding.calculateBottomPadding() +
-                            120.dp,
+                            176.dp,
                     ),
             )
         }
@@ -724,12 +738,12 @@ fun HomeScreenMapLibreMapComposable(
         // 瓦片状态中文提示：已切备用源、已落标准图或全部失败时显示，
         // 失败时给重试（重建地图并保留相机视角）。
         val tileStatus = tileFallback.statusText
-        if (tileStatus != null) {
+        if (tileStatus != null && !ovi.offlineMode) {
             Card(
                 modifier = Modifier
                     .align(Alignment.TopCenter)
                     .padding(
-                        top = mapContentPadding.calculateTopPadding() + 76.dp,
+                        top = mapContentPadding.calculateTopPadding() + 72.dp,
                         start = 20.dp,
                         end = 20.dp,
                     )
@@ -766,57 +780,5 @@ fun HomeScreenMapLibreMapComposable(
                 }
             }
         }
-    }
-}
-
-/**
- * 主页地图「我的位置」按钮：白玉底 + 嫩粉描边 + 深玫红字，
- * 与白玉嫩粉主题一致；定位中显示转圈并禁用（最长 15 秒，
- * 超时由定位器回中文提示，不无限转圈）。
- */
-@Composable
-private fun HomeMyLocationButton(
-    locating: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .heightIn(min = 48.dp)
-            .shadow(elevation = 3.dp, shape = RoundedCornerShape(24.dp))
-            .clip(RoundedCornerShape(24.dp))
-            .background(MaterialTheme.colors.surface)
-            .border(
-                width = 1.dp,
-                color = AppColors.accent.copy(alpha = 0.55f),
-                shape = RoundedCornerShape(24.dp),
-            )
-            .clickable(enabled = !locating, role = Role.Button, onClick = onClick)
-            .semantics {
-                contentDescription = if (locating) L10n.t("正在定位") else L10n.t("我的位置")
-            }
-            .padding(horizontal = 16.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        if (locating) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(20.dp),
-                color = AppColors.accentDark,
-                strokeWidth = 2.dp,
-            )
-        } else {
-            Icon(
-                painter = CoreAppIcons.TargetCircles.asPainterResource(),
-                contentDescription = null,
-                tint = AppColors.accentDark,
-                modifier = Modifier.size(22.dp),
-            )
-        }
-        Spacer(Modifier.width(6.dp))
-        Text(
-            text = if (locating) L10n.t("定位中…") else L10n.t("我的位置"),
-            fontSize = 15.sp,
-            fontWeight = FontWeight.Bold,
-            color = AppColors.accentDark,
-        )
     }
 }

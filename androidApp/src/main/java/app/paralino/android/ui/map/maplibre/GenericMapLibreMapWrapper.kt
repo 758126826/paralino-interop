@@ -82,6 +82,9 @@ fun rememberMapLibreMapState(
     tileSource: TileSource = TileSource.PRIMARY,
     // 重试重建地图时传入上次相机，避免视角跳回中国全境；为空用中国默认视角。
     initialCameraPosition: CameraPosition? = null,
+    // 样式覆盖（奥维离线模式 file:// 本机瓦片）：非空时以它为准，
+    // 图层/瓦片源参数只作标记样式参考；为空走在线模板不变。
+    styleJsonOverride: String? = null,
     content: @Composable @MaplibreComposable () -> Unit,
 ): MapState {
     val mapProvider = remember(mapsSDKProvider) {
@@ -100,9 +103,10 @@ fun rememberMapLibreMapState(
         isSystemInDarkTheme,
         trafficTimestampMs,
         tileSource,
+        styleJsonOverride,
     ) {
         BaseStyle.Json(
-            if (mapLayer != null) {
+            styleJsonOverride ?: if (mapLayer != null) {
                 AmapMapStyle.styleJson(
                     layer = mapLayer,
                     dark = isSystemInDarkTheme,

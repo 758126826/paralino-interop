@@ -72,6 +72,8 @@ import app.paralino.android.interop.chat.QuickReplyStore
 import app.paralino.android.interop.chat.ReadReceiptText
 import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.notification.CategoryNotifiers
+import app.paralino.android.interop.social.SocialFavorite
+import app.paralino.android.interop.social.SocialLocalStore
 import app.paralino.android.interop.ui.CopyableText
 import app.paralino.core.resources.CoreAppIcons
 import app.paralino.core.resources.CoreAppIcons.asPainterResource
@@ -581,6 +583,19 @@ private fun GroupChatConversation(
     var receiptDetail by remember {
         mutableStateOf<GroupChatMessage?>(null)
     }
+    // 消息置顶/收藏（社交合同：本机实现）：置顶条在列表上方，
+    // 点气泡旁「⋯」置顶/收藏，收藏进社交专区「我的收藏」。
+    val socialLocalStore = remember(context) {
+        SocialLocalStore(context.applicationContext)
+    }
+    var pinnedMessageIds by remember(group.groupId) {
+        mutableStateOf(
+            socialLocalStore.pinnedMessages("group:${group.groupId}"),
+        )
+    }
+    var menuMessage by remember {
+        mutableStateOf<GroupChatMessage?>(null)
+    }
     // 断网状态（任务 F）：断网出状态条，恢复自动同步并
     // 重发失败消息（同 clientId 幂等，不会重复两条）。
     val online by ConnectivityMonitor.online.collectAsState()
@@ -800,6 +815,32 @@ private fun GroupChatConversation(
         }
         Spacer(Modifier.height(8.dp))
 
+        val pinnedMessages = messages.filter { it.id in pinnedMessageIds }
+        if (pinnedMessages.isNotEmpty()) {
+            Spacer(Modifier.height(6.dp))
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.jadeInset)
+                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = L10n.t("📌 置顶消息（只在这台手机）"),
+                    style = MaterialTheme.typography.caption,
+                    color = AppColors.accentDark,
+                    fontWeight = FontWeight.Bold,
+                )
+                pinnedMessages.forEach { pinned ->
+                    Text(
+                        text = pinned.senderName + L10n.t("：") + pinned.text,
+                        style = MaterialTheme.typography.body2,
+                        maxLines = 1,
+                    )
+                }
+            }
+        }
         val visibleMessages = ChatSearch.filter(messages, searchQuery)
         if (visibleMessages.isEmpty()) {
             Box(
@@ -829,6 +870,8 @@ private fun GroupChatConversation(
             ) {
                 items(visibleMessages, key = { it.id + it.clientId.orEmpty() }) { message ->
                     ChatBubble(
+                        pinned = message.id in pinnedMessageIds,
+                        onMenu = { menuMessage = message },
                         message = message,
                         // 与未读/通知同一发送方口径：自己发的
                         // 永不算接收提醒（见 GroupChatMessage.isMine）。
@@ -949,6 +992,77 @@ private fun GroupChatConversation(
                             contentColor = Color.White,
                         ),
                     ) { Text(L10n.t("知道了")) }
+                }
+            }
+        }
+    }
+
+    // 消息置顶/收藏菜单（本机）：点气泡旁「⋯」打开。
+    menuMessage?.let { message ->
+        val pinned = message.id in pinnedMessageIds
+        val favorited = socialLocalStore.isFavorite("group:${message.id}")
+        Dialog(onDismissRequest = { menuMessage = null }) {
+            Card(
+                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth(),
+            ) {
+                Column(modifier = Modifier.padding(20.dp)) {
+                    Text(
+                        text = message.text,
+                        style = MaterialTheme.typography.body1,
+                        maxLines = 3,
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    TextButton(onClick = {
+                        pinnedMessageIds = socialLocalStore.toggleMessagePin(
+                            "group:${group.groupId}",
+                            message.id,
+                        )
+                        menuMessage = null
+                        status = if (pinned) {
+                            L10n.t("已取消置顶")
+                        } else {
+                            L10n.t("已置顶到群聊顶部（只在这台手机）")
+                        }
+                    }) {
+                        Text(
+                            if (pinned) {
+                                L10n.t("取消置顶")
+                            } else {
+                                L10n.t("📌 置顶这条消息")
+                            },
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = {
+                        val nowFavorite = socialLocalStore.toggleFavorite(
+                            SocialFavorite(
+                                id = "group:${message.id}",
+                                kind = "group",
+                                title = group.name,
+                                body = message.senderName +
+                                    L10n.t("：") + message.text,
+                            ),
+                        )
+                        menuMessage = null
+                        status = if (nowFavorite) {
+                            L10n.t("已收藏（社交专区 → 我 → 我的收藏）")
+                        } else {
+                            L10n.t("已取消收藏")
+                        }
+                    }) {
+                        Text(
+                            if (favorited) {
+                                L10n.t("取消收藏")
+                            } else {
+                                L10n.t("★ 收藏这条消息")
+                            },
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = { menuMessage = null }) {
+                        Text(L10n.t("关闭"))
+                    }
                 }
             }
         }
@@ -1109,6 +1223,8 @@ private fun ChatBubble(
     message: GroupChatMessage,
     mine: Boolean,
     onTap: () -> Unit,
+    pinned: Boolean = false,
+    onMenu: () -> Unit = {},
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
@@ -1170,8 +1286,10 @@ private fun ChatBubble(
                 )
             }
             Spacer(Modifier.height(2.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
             Text(
-                text = formatChatTime(message.createdAtMs) + when {
+                text = formatChatTime(message.createdAtMs) +
+                    (if (pinned) L10n.t(" · 📌已置顶") else "") + when {
                     message.state == ChatSendState.PENDING -> L10n.t(" · 发送中…")
                     message.state == ChatSendState.FAILED ->
                         L10n.t(" · 发送失败，点消息重试")
@@ -1191,6 +1309,17 @@ private fun ChatBubble(
                     MaterialTheme.colors.onSurface.copy(alpha = 0.55f)
                 },
             )
+            TextButton(
+                onClick = onMenu,
+                modifier = Modifier.heightIn(min = 32.dp),
+            ) {
+                Text(
+                    text = L10n.t("⋯ 置顶/收藏"),
+                    style = MaterialTheme.typography.caption,
+                    color = AppColors.accentDark,
+                )
+            }
+            }
         }
     }
 }

@@ -26,6 +26,8 @@ sealed interface MyLocationResult {
         val accuracyMeters: Float,
         /** 用的是旧位置时明示其年龄；新位置为 null（不弹提示）。 */
         val staleNote: String?,
+        /** GPS 海拔（米），设备未提供时 null（奥维式「我在这」显示）。 */
+        val altitudeMeters: Double? = null,
     ) : MyLocationResult
 
     data class Failure(val message: String) : MyLocationResult
@@ -198,6 +200,7 @@ class OneShotMyLocationLocator(context: Context) {
             latLng = LatLng(latitude, longitude),
             accuracyMeters = if (hasAccuracy()) accuracy else 0f,
             staleNote = staleNote,
+            altitudeMeters = if (hasAltitude()) altitude else null,
         )
 
     private fun staleNote(location: Location): String {

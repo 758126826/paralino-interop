@@ -1,0 +1,800 @@
+package app.paralino.android.interop.ui.social
+
+import app.paralino.android.utils.L10n
+
+import android.net.Uri
+import android.widget.VideoView
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.pager.VerticalPager
+import androidx.compose.foundation.pager.rememberPagerState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
+import app.paralino.android.interop.social.PostVisibility
+import app.paralino.android.interop.social.SocialClient
+import app.paralino.android.interop.social.SocialFavorite
+import app.paralino.android.interop.social.SocialLocalStore
+import app.paralino.android.interop.social.SocialResult
+import app.paralino.android.interop.social.SocialVideo
+import app.paralino.android.interop.social.VideoComment
+import app.paralino.core.ui.theme.AppColors
+import java.io.File
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * 发现 · 短视频（抖音式）：竖屏上下滑视频流（VideoView，
+ * 带账号令牌鉴权头，当前页自动播放/循环，点画面暂停/继续）、
+ * 点赞/评论/关注/收藏、发布短视频（拍摄或相册上传，≤30MB mp4）。
+ */
+@Composable
+fun VideoFeedScreen(
+    client: SocialClient,
+    localStore: SocialLocalStore,
+    myAccountId: String?,
+    onBack: () -> Unit,
+) {
+    var videos by remember { mutableStateOf<List<SocialVideo>>(emptyList()) }
+    var nextCursor by remember { mutableStateOf<String?>(null) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var showPublish by remember { mutableStateOf(false) }
+    var commentVideo by remember { mutableStateOf<SocialVideo?>(null) }
+    val scope = rememberCoroutineScope()
+    val pagerState = rememberPagerState(pageCount = { videos.size })
+
+    fun refresh() {
+        loading = true
+        scope.launch {
+            when (val result = client.videoFeed()) {
+                is SocialResult.Success -> {
+                    videos = result.data.videos
+                    nextCursor = result.data.nextCursor
+                    error = null
+                }
+                is SocialResult.Failed -> error = result.message
+            }
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) {
+        refresh()
+        when (val result = client.following()) {
+            is SocialResult.Success ->
+                followingIds = result.data.map { it.accountId }.toSet()
+            is SocialResult.Failed -> Unit
+        }
+    }
+    // 滑到倒数第二条预加载下一页。
+    LaunchedEffect(pagerState.currentPage, videos.size) {
+        if (videos.isNotEmpty() &&
+            pagerState.currentPage >= videos.size - 2 &&
+            nextCursor != null
+        ) {
+            when (val result = client.videoFeed(cursor = nextCursor)) {
+                is SocialResult.Success -> {
+                    val known = videos.map { it.id }.toSet()
+                    videos = videos +
+                        result.data.videos.filterNot { it.id in known }
+                    nextCursor = result.data.nextCursor
+                }
+                is SocialResult.Failed -> Unit
+            }
+        }
+    }
+
+    fun updateVideo(updated: SocialVideo) {
+        videos = videos.map { if (it.id == updated.id) updated else it }
+    }
+
+    fun toggleFollow(authorId: String) {
+        val follow = authorId !in followingIds
+        scope.launch {
+            when (val result = client.follow(authorId, follow)) {
+                is SocialResult.Success -> {
+                    followingIds = if (follow) {
+                        followingIds + authorId
+                    } else {
+                        followingIds - authorId
+                    }
+                    notice = if (follow) L10n.t("已关注") else L10n.t("已取消关注")
+                }
+                is SocialResult.Failed -> error = result.message
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        SocialTopBar(title = L10n.t("短视频"), onBack = onBack) {
+            TextButton(onClick = { refresh() }) {
+                Text(L10n.t("刷新"), color = AppColors.accentDark)
+            }
+            TextButton(onClick = { showPublish = true }) {
+                Text(
+                    L10n.t("＋ 发布"),
+                    color = AppColors.accentDark,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        notice?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.body2,
+                color = AppColors.accentDark,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        error?.let {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SocialErrorBar(it) { refresh() }
+            }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            when {
+                loading && videos.isEmpty() -> SocialLoading(
+                    L10n.t("视频加载中…"),
+                )
+                videos.isEmpty() -> SocialEmpty(
+                    L10n.t("还没有短视频。点右上角「发布」，") +
+                        L10n.t("拍一条或从相册选一条发出来吧。"),
+                )
+                else -> VerticalPager(
+                    state = pagerState,
+                    modifier = Modifier.fillMaxSize(),
+                ) { page ->
+                    val video = videos[page]
+                    VideoPage(
+                        client = client,
+                        video = video,
+                        isCurrent = pagerState.currentPage == page,
+                        mine = myAccountId != null &&
+                            video.authorId == myAccountId,
+                        isFollowing = video.authorId in followingIds,
+                        favorited = localStore.isFavorite("video:${video.id}"),
+                        onToggleFollow = { toggleFollow(video.authorId) },
+                        onVideoChanged = ::updateVideo,
+                        onOpenComments = { commentVideo = video },
+                        onToggleFavorite = {
+                            val nowFavorite = localStore.toggleFavorite(
+                                SocialFavorite(
+                                    id = "video:${video.id}",
+                                    kind = "video",
+                                    title = video.authorName,
+                                    body = video.caption.ifBlank {
+                                        L10n.t("[短视频]")
+                                    },
+                                ),
+                            )
+                            notice = if (nowFavorite) {
+                                L10n.t("已收藏到本机（我 → 我的收藏）")
+                            } else {
+                                L10n.t("已取消收藏")
+                            }
+                            updateVideo(video)
+                        },
+                        onError = { error = it },
+                    )
+                }
+            }
+        }
+    }
+
+    if (showPublish) {
+        PublishVideoDialog(
+            client = client,
+            localStore = localStore,
+            onDismiss = { showPublish = false },
+            onPublished = { video ->
+                showPublish = false
+                videos = listOf(video) + videos.filterNot { it.id == video.id }
+                notice = L10n.t("短视频已发布")
+            },
+            onError = { error = it },
+        )
+    }
+    commentVideo?.let { video ->
+        VideoCommentsDialog(
+            client = client,
+            video = video,
+            onDismiss = { commentVideo = null },
+            onCommentCountChanged = { count ->
+                updateVideo(video.copy(commentCount = count))
+            },
+            onError = { error = it },
+        )
+    }
+}
+
+@Composable
+private fun VideoPage(
+    client: SocialClient,
+    video: SocialVideo,
+    isCurrent: Boolean,
+    mine: Boolean,
+    isFollowing: Boolean,
+    favorited: Boolean,
+    onToggleFollow: () -> Unit,
+    onVideoChanged: (SocialVideo) -> Unit,
+    onOpenComments: () -> Unit,
+    onToggleFavorite: () -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var paused by remember(video.id) { mutableStateOf(false) }
+    var videoView by remember(video.id) { mutableStateOf<VideoView?>(null) }
+    var playError by remember(video.id) { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(isCurrent, paused, videoView) {
+        val view = videoView ?: return@LaunchedEffect
+        if (isCurrent && !paused) {
+            runCatching { view.start() }
+        } else {
+            runCatching { view.pause() }
+        }
+    }
+    DisposableEffect(video.id) {
+        onDispose {
+            runCatching { videoView?.stopPlayback() }
+        }
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        val url = video.videoUrl
+        if (url != null) {
+            AndroidView(
+                factory = { ctx ->
+                    VideoView(ctx).apply {
+                        val headers = client.authToken()?.let { token ->
+                            mapOf("Authorization" to "Bearer $token")
+                        } ?: emptyMap()
+                        setVideoURI(
+                            Uri.parse(client.absoluteUrl(url)),
+                            headers,
+                        )
+                        setOnPreparedListener { player ->
+                            player.isLooping = true
+                            if (isCurrent && !paused) start()
+                        }
+                        setOnErrorListener { _, _, _ ->
+                            playError = L10n.t("这条视频播不了，上下滑看下一条")
+                            true
+                        }
+                        videoView = this
+                    }
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+        }
+        // 点画面暂停/继续（透明层在视频上、按钮下）。
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .clickable { paused = !paused },
+            contentAlignment = Alignment.Center,
+        ) {
+            if (paused) {
+                Text("▶", fontSize = 64.sp, color = Color.White)
+            }
+            playError?.let {
+                Text(
+                    text = it,
+                    color = Color.White,
+                    modifier = Modifier.padding(24.dp),
+                )
+            }
+        }
+        // 右侧操作列：点赞/评论/收藏/关注。
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .padding(end = 12.dp, bottom = 96.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            VideoAction(
+                icon = if (video.liked) "♥" else "♡",
+                label = video.likeCount.toString(),
+                tint = if (video.liked) AppColors.rose else Color.White,
+            ) {
+                val target = !video.liked
+                onVideoChanged(
+                    video.copy(
+                        liked = target,
+                        likeCount = (video.likeCount +
+                            if (target) 1 else -1).coerceAtLeast(0),
+                    ),
+                )
+                scope.launch {
+                    when (val result = client.likeVideo(video.id, target)) {
+                        is SocialResult.Success -> onVideoChanged(
+                            video.copy(
+                                liked = result.data.second,
+                                likeCount = if (result.data.first >= 0) {
+                                    result.data.first
+                                } else {
+                                    (video.likeCount +
+                                        if (target) 1 else -1)
+                                        .coerceAtLeast(0)
+                                },
+                            ),
+                        )
+                        is SocialResult.Failed -> {
+                            onVideoChanged(video)
+                            onError(result.message)
+                        }
+                    }
+                }
+            }
+            VideoAction(
+                icon = "💬",
+                label = video.commentCount.toString(),
+                tint = Color.White,
+                onClick = onOpenComments,
+            )
+            VideoAction(
+                icon = if (favorited) "★" else "☆",
+                label = L10n.t("收藏"),
+                tint = if (favorited) AppColors.accent else Color.White,
+                onClick = onToggleFavorite,
+            )
+        }
+        // 左下作者 + 标题 + 关注。
+        Column(
+            modifier = Modifier
+                .align(Alignment.BottomStart)
+                .padding(start = 16.dp, end = 84.dp, bottom = 24.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                SocialAvatar(video.authorName, sizeDp = 40)
+                Spacer(Modifier.width(10.dp))
+                Text(
+                    text = L10n.tp(L10n.t("@"), video.authorName),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                )
+                if (!mine && video.authorId.isNotBlank()) {
+                    Spacer(Modifier.width(10.dp))
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (isFollowing) {
+                                    Color.White.copy(alpha = 0.25f)
+                                } else {
+                                    AppColors.accentDark
+                                },
+                            )
+                            .clickable(onClick = onToggleFollow)
+                            .padding(horizontal = 14.dp, vertical = 6.dp),
+                    ) {
+                        Text(
+                            if (isFollowing) L10n.t("已关注") else L10n.t("关注"),
+                            color = Color.White,
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 13.sp,
+                        )
+                    }
+                }
+            }
+            if (video.caption.isNotBlank()) {
+                Spacer(Modifier.height(8.dp))
+                Text(
+                    text = video.caption,
+                    color = Color.White,
+                    style = MaterialTheme.typography.body1,
+                )
+            }
+            Spacer(Modifier.height(4.dp))
+            Text(
+                text = socialTimeText(video.createdAtMs) +
+                    L10n.t(" · 上下滑看更多，点画面暂停"),
+                color = Color.White.copy(alpha = 0.75f),
+                style = MaterialTheme.typography.caption,
+            )
+        }
+    }
+}
+
+@Composable
+private fun VideoAction(
+    icon: String,
+    label: String,
+    tint: Color,
+    onClick: () -> Unit,
+) {
+    Column(
+        horizontalAlignment = Alignment.CenterHorizontally,
+        modifier = Modifier.clickable(onClick = onClick),
+    ) {
+        Box(
+            modifier = Modifier
+                .size(52.dp)
+                .clip(CircleShape)
+                .background(Color.Black.copy(alpha = 0.35f))
+                .border(1.dp, Color.White.copy(alpha = 0.35f), CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(icon, fontSize = 24.sp, color = tint)
+        }
+        Spacer(Modifier.height(3.dp))
+        Text(label, color = Color.White, fontSize = 12.sp)
+    }
+}
+
+@Composable
+private fun VideoCommentsDialog(
+    client: SocialClient,
+    video: SocialVideo,
+    onDismiss: () -> Unit,
+    onCommentCountChanged: (Int) -> Unit,
+    onError: (String) -> Unit,
+) {
+    var comments by remember(video.id) {
+        mutableStateOf<List<VideoComment>>(emptyList())
+    }
+    var loading by remember(video.id) { mutableStateOf(true) }
+    var input by remember(video.id) { mutableStateOf("") }
+    var sending by remember { mutableStateOf(false) }
+    val scope = rememberCoroutineScope()
+
+    LaunchedEffect(video.id) {
+        when (val result = client.videoComments(video.id)) {
+            is SocialResult.Success -> {
+                comments = result.data
+                onCommentCountChanged(result.data.size)
+            }
+            is SocialResult.Failed -> onError(result.message)
+        }
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Text(
+                L10n.tp(L10n.t("评论（"), comments.size, L10n.t("）")),
+            )
+        },
+        text = {
+            Column {
+                Box(modifier = Modifier.heightIn(max = 360.dp)) {
+                    when {
+                        loading -> SocialLoading(L10n.t("评论加载中…"))
+                        comments.isEmpty() -> SocialEmpty(
+                            L10n.t("还没有评论，来说第一句吧。"),
+                        )
+                        else -> LazyColumn(
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(comments, key = { it.id }) { comment ->
+                                Row {
+                                    SocialAvatar(comment.authorName, sizeDp = 34)
+                                    Spacer(Modifier.width(8.dp))
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(
+                                            verticalAlignment =
+                                                Alignment.CenterVertically,
+                                        ) {
+                                            Text(
+                                                comment.authorName,
+                                                fontWeight = FontWeight.SemiBold,
+                                                style = MaterialTheme.typography
+                                                    .body2,
+                                            )
+                                            Spacer(Modifier.width(8.dp))
+                                            Text(
+                                                socialTimeText(
+                                                    comment.createdAtMs,
+                                                ),
+                                                style = MaterialTheme.typography
+                                                    .caption,
+                                                color = MaterialTheme.colors
+                                                    .onSurface
+                                                    .copy(alpha = 0.55f),
+                                            )
+                                        }
+                                        Text(comment.text)
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it.take(500) },
+                        placeholder = { Text(L10n.t("写评论…")) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SocialPrimaryButton(
+                        text = if (sending) L10n.t("发送中…") else L10n.t("评论"),
+                        enabled = input.isNotBlank() && !sending,
+                    ) {
+                        sending = true
+                        scope.launch {
+                            when (
+                                val result =
+                                    client.commentVideo(video.id, input.trim())
+                            ) {
+                                is SocialResult.Success -> {
+                                    comments = comments + result.data
+                                    onCommentCountChanged(comments.size)
+                                    input = ""
+                                }
+                                is SocialResult.Failed ->
+                                    onError(result.message)
+                            }
+                            sending = false
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) { Text(L10n.t("关闭")) }
+        },
+    )
+}
+
+/** 发布短视频：拍摄/相册上传 + 标题草稿 + 可见范围（≤30MB mp4）。 */
+@Composable
+private fun PublishVideoDialog(
+    client: SocialClient,
+    localStore: SocialLocalStore,
+    onDismiss: () -> Unit,
+    onPublished: (SocialVideo) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var caption by remember { mutableStateOf(localStore.draft("video")) }
+    var visibility by remember { mutableStateOf(PostVisibility.FRIENDS) }
+    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    var pickedLabel by remember { mutableStateOf<String?>(null) }
+    var publishing by remember { mutableStateOf(false) }
+
+    val albumPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            pickedUri = uri
+            pickedLabel = L10n.t("已从相册选好视频")
+        }
+    }
+    var captureFile by remember { mutableStateOf<File?>(null) }
+    val cameraCapture = rememberLauncherForActivityResult(
+        ActivityResultContracts.CaptureVideo(),
+    ) { success ->
+        val file = captureFile
+        if (success && file != null && file.length() > 0) {
+            pickedUri = Uri.fromFile(file)
+            pickedLabel = L10n.t("已拍好视频")
+        } else if (file != null) {
+            file.delete()
+        }
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("发布短视频")) },
+        text = {
+            Column {
+                Row {
+                    SocialPrimaryButton(
+                        text = L10n.t("🎥 拍摄"),
+                        modifier = Modifier.weight(1f),
+                    ) {
+                        val dir = File(context.cacheDir, "social-capture")
+                            .apply { mkdirs() }
+                        val file = File(
+                            dir,
+                            "video_${System.currentTimeMillis()}.mp4",
+                        )
+                        captureFile = file
+                        val uri = FileProvider.getUriForFile(
+                            context,
+                            "${context.packageName}.fileprovider",
+                            file,
+                        )
+                        runCatching { cameraCapture.launch(uri) }
+                            .onFailure {
+                                onError(L10n.t("打不开相机，可改从相册选视频"))
+                            }
+                    }
+                    Spacer(Modifier.width(10.dp))
+                    SocialPrimaryButton(
+                        text = L10n.t("🖼 相册上传"),
+                        modifier = Modifier.weight(1f),
+                    ) { albumPicker.launch("video/mp4") }
+                }
+                pickedLabel?.let {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = L10n.tp(L10n.t("✓ "), it),
+                        color = AppColors.accentDark,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                }
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = caption,
+                    onValueChange = {
+                        caption = it.take(500)
+                        localStore.saveDraft("video", caption)
+                    },
+                    placeholder = { Text(L10n.t("给视频写个标题…（可不填）")) },
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                    maxLines = 3,
+                )
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    L10n.t("谁能看"),
+                    fontWeight = FontWeight.SemiBold,
+                    style = MaterialTheme.typography.body2,
+                )
+                Spacer(Modifier.height(6.dp))
+                Row {
+                    PostVisibility.entries.forEach { option ->
+                        val selected = visibility == option
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selected) {
+                                        AppColors.accentLight
+                                    } else {
+                                        AppColors.jadeInset
+                                    },
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) {
+                                        AppColors.accent
+                                    } else {
+                                        AppColors.jadeBorder
+                                    },
+                                    RoundedCornerShape(50),
+                                )
+                                .clickable { visibility = option }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                option.label,
+                                color = AppColors.accentDark,
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                            )
+                        }
+                        Spacer(Modifier.width(8.dp))
+                    }
+                }
+                Text(
+                    L10n.t("视频不超过 30MB（mp4）。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    modifier = Modifier.padding(top = 8.dp),
+                )
+                if (publishing) {
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        L10n.t("正在上传，视频大时要等一会儿，别关页面…"),
+                        color = AppColors.accentDark,
+                        style = MaterialTheme.typography.body2,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = pickedUri != null && !publishing,
+                onClick = {
+                    val uri = pickedUri ?: return@TextButton
+                    publishing = true
+                    scope.launch {
+                        val dataUrl = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val bytes = context.contentResolver
+                                    .openInputStream(uri)?.use { it.readBytes() }
+                                    ?: return@runCatching null
+                                if (bytes.size > 30 * 1024 * 1024) {
+                                    return@runCatching null
+                                }
+                                bytesToDataUrl("video/mp4", bytes)
+                            }.getOrNull()
+                        }
+                        if (dataUrl == null) {
+                            publishing = false
+                            onError(
+                                L10n.t("视频读不了或超过 30MB，换个短一点的"),
+                            )
+                            return@launch
+                        }
+                        when (
+                            val result = client.publishVideo(
+                                caption = caption.trim(),
+                                videoDataUrl = dataUrl,
+                                visibility = visibility,
+                            )
+                        ) {
+                            is SocialResult.Success -> {
+                                localStore.clearDraft("video")
+                                onPublished(result.data)
+                            }
+                            is SocialResult.Failed -> {
+                                publishing = false
+                                onError(result.message)
+                            }
+                        }
+                    }
+                },
+            ) {
+                Text(
+                    if (publishing) L10n.t("发布中…") else L10n.t("发布"),
+                    color = AppColors.accentDark,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(L10n.t("取消")) }
+        },
+    )
+}

@@ -361,6 +361,7 @@ fun HomeMapMarkerCard(
     showCreatePlace: Boolean,
     showCreatePrivacyZone: Boolean,
     onNavigate: () -> Unit,
+    onAddFavorite: (() -> Unit)? = null,
     onCreatePlace: () -> Unit,
     onCreatePrivacyZone: () -> Unit,
     onClear: () -> Unit,
@@ -455,6 +456,16 @@ fun HomeMapMarkerCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Row {
+                    if (onAddFavorite != null) {
+                        TextButton(onClick = onAddFavorite) {
+                            Text(
+                                text = L10n.t("★ 收藏"),
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = AppColors.accentDark,
+                            )
+                        }
+                    }
                     if (showCreatePlace) {
                         TextButton(onClick = onCreatePlace) {
                             Text(L10n.t("建地点"), fontSize = 15.sp)

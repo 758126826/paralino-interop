@@ -7,6 +7,7 @@ import app.paralino.android.interop.account.AccountClient
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.bind.BindClient
 import app.paralino.android.interop.friend.FriendClient
+import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.group.GroupClient
 import app.paralino.android.interop.billing.BillingServerConfig
 import app.paralino.android.interop.billing.ClaimClient
@@ -124,6 +125,18 @@ object ServerConfig {
     fun friendClient(context: Context): FriendClient {
         val sessionStore = AccountSessionStore(context.applicationContext)
         return FriendClient(
+            serverConfig(authTokenProvider = { sessionStore.load()?.token }),
+        )
+    }
+
+    /**
+     * 社交专区客户端（朋友圈/私聊/频道/短视频）：与好友同一
+     * 账号令牌口径，每次请求现读会话；未登录令牌为空回 401，
+     * 导航层已拦截游客。
+     */
+    fun socialClient(context: Context): SocialClient {
+        val sessionStore = AccountSessionStore(context.applicationContext)
+        return SocialClient(
             serverConfig(authTokenProvider = { sessionStore.load()?.token }),
         )
     }

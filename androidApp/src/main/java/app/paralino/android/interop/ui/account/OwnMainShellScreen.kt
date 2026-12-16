@@ -80,6 +80,7 @@ fun OwnMainShellScreen(
     onMapClick: () -> Unit = {},
     onInteropClick: () -> Unit = {},
     onOnboardingClick: () -> Unit = {},
+    onSocialClick: () -> Unit = {},
 ) {
     // 游客点击互通功能时的拦截提示（功能名），null 不弹窗。
     var guestBlockedFeature by remember { mutableStateOf<String?>(null) }
@@ -257,6 +258,15 @@ fun OwnMainShellScreen(
                 }
             }
             Spacer(Modifier.height(12.dp))
+            // 社交专区独立卡（与家人互通分开）：游客拦截注册。
+            ClickableShellCard(
+                title = L10n.t("社交专区"),
+                body = L10n.t("消息、通讯录、朋友圈、短视频、频道，微信式单独界面。") +
+                    L10n.t("游客模式不能使用，点这里会提示先注册/登录。"),
+                actionHint = L10n.t("点这里进入"),
+                onClick = { guestBlockedFeature = L10n.t("社交专区") },
+            )
+            Spacer(Modifier.height(12.dp))
             // 功能说明重看（第二十五阶段）：游客也可直接看，不拦截。
             ClickableShellCard(
                 title = L10n.t("法律告知"),
@@ -335,6 +345,15 @@ fun OwnMainShellScreen(
                     L10n.t("相册、屏幕、摄像头等；收费只在点开需要的付费服务时提示。"),
                 actionHint = L10n.t("点这里进入"),
                 onClick = onInteropClick,
+            )
+            Spacer(Modifier.height(12.dp))
+            // 社交专区独立卡（与家人互通分开，不进功能网格）。
+            ClickableShellCard(
+                title = L10n.t("社交专区"),
+                body = L10n.t("消息、通讯录、朋友圈、短视频、频道，微信式单独界面；") +
+                    L10n.t("家人位置、相册、摄像头仍在上方互通里。"),
+                actionHint = L10n.t("点这里进入"),
+                onClick = onSocialClick,
             )
             Spacer(Modifier.height(12.dp))
             // 功能说明重看（第二十五阶段）：登录用户随时可重看。

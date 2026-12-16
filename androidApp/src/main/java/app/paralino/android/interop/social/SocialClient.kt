@@ -1,0 +1,649 @@
+package app.paralino.android.interop.social
+
+import app.paralino.android.utils.L10n
+
+import app.paralino.android.interop.billing.BillingApiException
+import app.paralino.android.interop.billing.BillingHttp
+import app.paralino.android.interop.billing.BillingServerConfig
+import app.paralino.android.interop.billing.longOrNull
+import app.paralino.android.interop.billing.normalizeEpochMs
+import app.paralino.android.interop.billing.stringOrNull
+import java.io.IOException
+import java.net.URLEncoder
+import java.time.Instant
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
+
+/**
+ * 社交 + IM 客户端（合同 SOCIAL_IM_CONTRACT.md，relay 并行实现）。
+ *
+ * 鉴权与好友/账号同一口径：账号令牌 Bearer，经
+ * [BillingServerConfig.authTokenProvider] 现读（ServerConfig 工厂注入）。
+ * JSON 请求共用 [BillingHttp]；DELETE 与图片/文件/语音二进制
+ * 下载 BillingHttp 不支持，本类用同一 baseUrl + 令牌自发 OkHttp，
+ * 不写死第二个地址。
+ *
+ * 解析容忍：字段别名、createdAt 毫秒/秒/ISO 字符串、cursor
+ * 数字/字符串、repostOf id/对象、imageUrl 相对/绝对路径。
+ * 令牌与正文不进日志（本文件不打日志）。
+ */
+class SocialClient(
+    private val serverConfig: BillingServerConfig,
+    okHttpClient: OkHttpClient = BillingHttp.defaultClient(),
+) {
+    private val http = BillingHttp(serverConfig, okHttpClient)
+    private val rawClient = okHttpClient
+
+    // ---------------- 朋友圈动态 ----------------
+
+    suspend fun feed(
+        cursor: String? = null,
+        limit: Int = 30,
+    ): SocialResult<SocialFeedPage> = runSocial(L10n.t("动态加载失败，请稍后重试")) {
+        val query = buildString {
+            append("?limit=").append(limit)
+            if (!cursor.isNullOrBlank()) append("&cursor=").append(enc(cursor))
+        }
+        val response = http.getJson("/social/feed$query")
+        SocialFeedPage(
+            posts = response.arrayOrNull("posts").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parsePost) },
+            nextCursor = response.cursorOrNull("nextCursor"),
+        )
+    }
+
+    suspend fun createPost(
+        text: String,
+        imageDataUrl: String? = null,
+        visibility: PostVisibility = PostVisibility.FRIENDS,
+        replyTo: String? = null,
+    ): SocialResult<SocialPost> = runSocial(L10n.t("发布失败，请稍后重试")) {
+        val response = http.postJson(
+            "/social/posts",
+            buildJsonObject {
+                put("text", text)
+                if (imageDataUrl != null) put("imageDataUrl", imageDataUrl)
+                put("visibility", visibility.wire)
+                if (replyTo != null) put("replyTo", replyTo)
+            },
+        )
+        parsePost(response.postObject())
+            ?: throw SocialParseException(L10n.t("已发布，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun postDetail(postId: String): SocialResult<SocialPostDetail> =
+        runSocial(L10n.t("动态加载失败，请稍后重试")) {
+            val response = http.getJson("/social/posts/${encPath(postId)}")
+            val post = parsePost(response.postObject())
+                ?: throw SocialParseException(L10n.t("这条动态不存在或已删除"))
+            SocialPostDetail(
+                post = post,
+                comments = response.arrayOrNull("comments").orEmpty()
+                    .mapNotNull { (it as? JsonObject)?.let(::parsePost) },
+            )
+        }
+
+    /** 点赞/取消点赞，返回服务器确认后的计数与状态。 */
+    suspend fun likePost(
+        postId: String,
+        like: Boolean,
+    ): SocialResult<Pair<Int, Boolean>> = runSocial(L10n.t("操作失败，请稍后重试")) {
+        val response = http.postJson(
+            "/social/posts/${encPath(postId)}/like",
+            buildJsonObject { put("like", like) },
+        )
+        val count = response.longOrNull("likeCount")?.toInt()
+            ?: throw SocialParseException(L10n.t("操作失败，请刷新后重试"))
+        count to (response.booleanOrNull("liked") ?: like)
+    }
+
+    suspend fun repost(postId: String): SocialResult<SocialPost> =
+        runSocial(L10n.t("转发失败，请稍后重试")) {
+            val response = http.postJson(
+                "/social/posts/${encPath(postId)}/repost",
+                buildJsonObject {},
+            )
+            parsePost(response.postObject())
+                ?: throw SocialParseException(L10n.t("已转发，但服务器返回不完整，请刷新确认"))
+        }
+
+    suspend fun deletePost(postId: String): SocialResult<Unit> =
+        runSocial(L10n.t("删除失败，请稍后重试")) {
+            rawRequest("/social/posts/${encPath(postId)}", method = "DELETE")
+            Unit
+        }
+
+    suspend fun follow(
+        accountId: String,
+        follow: Boolean,
+    ): SocialResult<Unit> = runSocial(L10n.t("操作失败，请稍后重试")) {
+        http.postJson(
+            "/social/follow",
+            buildJsonObject {
+                put("accountId", accountId)
+                put("follow", follow)
+            },
+        )
+        Unit
+    }
+
+    /** 我关注的人（accountId 集合，动态/视频关注按钮状态用）。 */
+    suspend fun following(): SocialResult<List<SocialUser>> =
+        runSocial(L10n.t("关注列表加载失败，请稍后重试")) {
+            parseUsers(http.getJson("/social/following"), "following")
+        }
+
+    suspend fun followers(): SocialResult<List<SocialUser>> =
+        runSocial(L10n.t("粉丝列表加载失败，请稍后重试")) {
+            parseUsers(http.getJson("/social/followers"), "followers")
+        }
+
+    suspend fun search(query: String): SocialResult<SocialSearchResult> =
+        runSocial(L10n.t("搜索失败，请稍后重试")) {
+            val response = http.getJson("/social/search?q=${enc(query.trim())}")
+            SocialSearchResult(
+                users = parseUsers(response, "users"),
+                posts = response.arrayOrNull("posts").orEmpty()
+                    .mapNotNull { (it as? JsonObject)?.let(::parsePost) },
+            )
+        }
+
+    // ---------------- 好友 1v1 ----------------
+
+    suspend fun sendDm(
+        toAccountId: String,
+        text: String? = null,
+        imageDataUrl: String? = null,
+        fileName: String? = null,
+        fileDataUrl: String? = null,
+        voiceDataUrl: String? = null,
+        voiceMs: Long? = null,
+        sticker: String? = null,
+    ): SocialResult<DmMessage> = runSocial(L10n.t("发送失败，请稍后重试")) {
+        val response = http.postJson(
+            "/im/dm",
+            buildJsonObject {
+                put("toAccountId", toAccountId)
+                if (!text.isNullOrBlank()) put("text", text)
+                if (imageDataUrl != null) put("imageDataUrl", imageDataUrl)
+                if (fileName != null) put("fileName", fileName)
+                if (fileDataUrl != null) put("fileDataUrl", fileDataUrl)
+                if (voiceDataUrl != null) put("voiceDataUrl", voiceDataUrl)
+                if (voiceMs != null) put("voiceMs", voiceMs)
+                if (sticker != null) put("sticker", sticker)
+            },
+        )
+        parseDm(response.messageObject())
+            ?: throw SocialParseException(L10n.t("已发送，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun dmHistory(
+        peerAccountId: String,
+        cursor: String? = null,
+    ): SocialResult<DmPage> = runSocial(L10n.t("消息加载失败，请稍后重试")) {
+        val query = if (cursor.isNullOrBlank()) "" else "?cursor=${enc(cursor)}"
+        val response = http.getJson("/im/dm/${encPath(peerAccountId)}$query")
+        DmPage(
+            messages = response.arrayOrNull("messages").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseDm) },
+            nextCursor = response.cursorOrNull("nextCursor")
+                ?: response.cursorOrNull("cursor"),
+        )
+    }
+
+    suspend fun markDmRead(
+        peerAccountId: String,
+        upToId: String,
+    ): SocialResult<Unit> = runSocial(L10n.t("已读同步失败")) {
+        http.postJson(
+            "/im/dm/read",
+            buildJsonObject {
+                put("peerAccountId", peerAccountId)
+                put("upToId", upToId)
+            },
+        )
+        Unit
+    }
+
+    // ---------------- 频道 ----------------
+
+    suspend fun createChannel(
+        name: String,
+        desc: String,
+        isPublic: Boolean,
+    ): SocialResult<SocialChannel> = runSocial(L10n.t("创建频道失败，请稍后重试")) {
+        val response = http.postJson(
+            "/im/channels",
+            buildJsonObject {
+                put("name", name)
+                put("desc", desc)
+                put("public", isPublic)
+            },
+        )
+        parseChannel(response.channelObject())
+            ?: throw SocialParseException(L10n.t("已创建，但服务器返回不完整，请刷新确认"))
+    }
+
+    /** mine=true 我的频道（创建+订阅），false 发现公开频道。 */
+    suspend fun channels(mine: Boolean): SocialResult<List<SocialChannel>> =
+        runSocial(L10n.t("频道加载失败，请稍后重试")) {
+            val query = if (mine) "?mine=1" else "?discover=1"
+            val response = http.getJson("/im/channels$query")
+            response.arrayOrNull("channels").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseChannel) }
+        }
+
+    suspend fun subscribeChannel(
+        channelId: String,
+        subscribe: Boolean,
+    ): SocialResult<Unit> = runSocial(L10n.t("操作失败，请稍后重试")) {
+        http.postJson(
+            "/im/channels/${encPath(channelId)}/subscribe",
+            buildJsonObject { put("subscribe", subscribe) },
+        )
+        Unit
+    }
+
+    suspend fun channelPosts(
+        channelId: String,
+    ): SocialResult<List<SocialPost>> = runSocial(L10n.t("频道动态加载失败，请稍后重试")) {
+        val response = http.getJson("/im/channels/${encPath(channelId)}/posts")
+        response.arrayOrNull("posts").orEmpty()
+            .mapNotNull { (it as? JsonObject)?.let(::parsePost) }
+    }
+
+    suspend fun postToChannel(
+        channelId: String,
+        text: String,
+        imageDataUrl: String? = null,
+    ): SocialResult<SocialPost> = runSocial(L10n.t("发布失败，只有频道主能发帖")) {
+        val response = http.postJson(
+            "/im/channels/${encPath(channelId)}/posts",
+            buildJsonObject {
+                put("text", text)
+                if (imageDataUrl != null) put("imageDataUrl", imageDataUrl)
+            },
+        )
+        parsePost(response.postObject())
+            ?: throw SocialParseException(L10n.t("已发布，但服务器返回不完整，请刷新确认"))
+    }
+
+    // ---------------- 短视频 ----------------
+
+    suspend fun videoFeed(
+        cursor: String? = null,
+    ): SocialResult<SocialVideoPage> = runSocial(L10n.t("视频加载失败，请稍后重试")) {
+        val query = if (cursor.isNullOrBlank()) "" else "?cursor=${enc(cursor)}"
+        val response = http.getJson("/social/videos/feed$query")
+        SocialVideoPage(
+            videos = response.arrayOrNull("videos").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseVideo) },
+            nextCursor = response.cursorOrNull("nextCursor"),
+        )
+    }
+
+    suspend fun publishVideo(
+        caption: String,
+        videoDataUrl: String,
+        visibility: PostVisibility = PostVisibility.FRIENDS,
+    ): SocialResult<SocialVideo> = runSocial(L10n.t("发布失败，请稍后重试")) {
+        val response = http.postJson(
+            "/social/videos",
+            buildJsonObject {
+                put("caption", caption)
+                put("videoDataUrl", videoDataUrl)
+                put("visibility", visibility.wire)
+            },
+        )
+        parseVideo(response.videoObject())
+            ?: throw SocialParseException(L10n.t("已发布，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun likeVideo(
+        videoId: String,
+        like: Boolean,
+    ): SocialResult<Pair<Int, Boolean>> = runSocial(L10n.t("操作失败，请稍后重试")) {
+        val response = http.postJson(
+            "/social/videos/${encPath(videoId)}/like",
+            buildJsonObject { put("like", like) },
+        )
+        val count = response.longOrNull("likeCount")?.toInt() ?: -1
+        count to (response.booleanOrNull("liked") ?: like)
+    }
+
+    suspend fun videoComments(
+        videoId: String,
+    ): SocialResult<List<VideoComment>> = runSocial(L10n.t("评论加载失败，请稍后重试")) {
+        val response = http.getJson("/social/videos/${encPath(videoId)}/comments")
+        val array = response.arrayOrNull("comments")
+            ?: response.arrayOrNull("posts")
+        array.orEmpty().mapNotNull { (it as? JsonObject)?.let(::parseVideoComment) }
+    }
+
+    suspend fun commentVideo(
+        videoId: String,
+        text: String,
+    ): SocialResult<VideoComment> = runSocial(L10n.t("评论失败，请稍后重试")) {
+        val response = http.postJson(
+            "/social/videos/${encPath(videoId)}/comments",
+            buildJsonObject { put("text", text) },
+        )
+        val obj = (response["comment"] as? JsonObject)
+            ?: (response["post"] as? JsonObject)
+            ?: response
+        parseVideoComment(obj)
+            ?: throw SocialParseException(L10n.t("已评论，但服务器返回不完整，请刷新确认"))
+    }
+
+    // ---------------- 二进制（图片/文件/语音，带鉴权） ----------------
+
+    /**
+     * 下载受鉴权保护的二进制（动态图、聊天图/文件/语音）。
+     * [urlOrPath] 可为服务器回的相对路径或绝对地址；失败返回 null。
+     */
+    suspend fun fetchBytes(urlOrPath: String): ByteArray? =
+        withContext(Dispatchers.IO) {
+            runCatching {
+                val request = authedRequest(resolveUrl(urlOrPath)).build()
+                rawClient.newCall(request).execute().use { response ->
+                    if (!response.isSuccessful) null
+                    else response.body?.bytes()
+                }
+            }.getOrNull()
+        }
+
+    /** 绝对播放地址（VideoView 带 Authorization 头打开）。 */
+    fun absoluteUrl(urlOrPath: String): String = resolveUrl(urlOrPath)
+
+    /** 当前账号令牌（VideoView 请求头用，不落盘不打日志）。 */
+    fun authToken(): String? =
+        serverConfig.authTokenProvider()?.takeIf { it.isNotBlank() }
+
+    private fun resolveUrl(urlOrPath: String): String = when {
+        urlOrPath.startsWith("http://") || urlOrPath.startsWith("https://") ->
+            urlOrPath
+        urlOrPath.startsWith("/") -> serverConfig.normalizedBaseUrl + urlOrPath
+        else -> serverConfig.normalizedBaseUrl + "/" + urlOrPath
+    }
+
+    private fun authedRequest(url: String): Request.Builder {
+        val builder = Request.Builder().url(url)
+        authToken()?.let { builder.header("Authorization", "Bearer $it") }
+        return builder
+    }
+
+    /** DELETE 等 BillingHttp 不支持的方法；非 2xx 抛 BillingApiException。 */
+    private suspend fun rawRequest(path: String, method: String) {
+        val request = authedRequest(serverConfig.normalizedBaseUrl + path)
+            .method(method, null)
+            .build()
+        suspendCancellableCoroutine { continuation ->
+            val call = rawClient.newCall(request)
+            continuation.invokeOnCancellation { call.cancel() }
+            call.enqueue(object : Callback {
+                override fun onFailure(call: Call, error: IOException) {
+                    if (continuation.isActive) {
+                        continuation.resumeWithException(
+                            BillingApiException(
+                                httpCode = -1,
+                                serverCode = "network_error",
+                                message = L10n.t("网络连接失败，请检查网络后重试"),
+                                cause = error,
+                            ),
+                        )
+                    }
+                }
+
+                override fun onResponse(call: Call, response: Response) {
+                    response.use { resp ->
+                        if (!continuation.isActive) return
+                        if (resp.isSuccessful) {
+                            continuation.resume(Unit)
+                        } else {
+                            continuation.resumeWithException(
+                                BillingApiException(
+                                    httpCode = resp.code,
+                                    serverCode = null,
+                                    message = L10n.t("请求失败，请稍后重试"),
+                                ),
+                            )
+                        }
+                    }
+                }
+            })
+        }
+    }
+
+    // ---------------- 解析 ----------------
+
+    private fun parsePost(obj: JsonObject?): SocialPost? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        val repostRaw = obj["repostOf"]
+        val repostPost = (repostRaw as? JsonObject)?.let(::parsePost)
+        return SocialPost(
+            id = id,
+            authorId = obj.stringOrNull("authorId")
+                ?: obj.stringOrNull("authorAccountId") ?: "",
+            authorName = obj.stringOrNull("authorName")
+                ?: obj.stringOrNull("nickname")
+                ?: L10n.t("家人"),
+            text = obj.stringOrNull("text") ?: "",
+            imageUrl = obj.stringOrNull("imageUrl"),
+            visibility = PostVisibility.fromWire(obj.stringOrNull("visibility")),
+            likeCount = obj.longOrNull("likeCount")?.toInt() ?: 0,
+            liked = obj.booleanOrNull("liked") ?: false,
+            commentCount = obj.longOrNull("commentCount")?.toInt() ?: 0,
+            repostCount = obj.longOrNull("repostCount")?.toInt() ?: 0,
+            repostOfId = repostPost?.id
+                ?: (repostRaw as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() },
+            repostOfPost = repostPost,
+            replyTo = obj.stringOrNull("replyTo"),
+            hashtags = obj.stringList("hashtags"),
+            mentions = obj.stringList("mentions"),
+            createdAtMs = obj.timeMsOrNull("createdAt"),
+        )
+    }
+
+    private fun parseDm(obj: JsonObject?): DmMessage? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return DmMessage(
+            id = id,
+            fromAccountId = obj.stringOrNull("from")
+                ?: obj.stringOrNull("fromAccountId") ?: "",
+            toAccountId = obj.stringOrNull("to")
+                ?: obj.stringOrNull("toAccountId") ?: "",
+            text = obj.stringOrNull("text"),
+            imageUrl = obj.stringOrNull("imageUrl"),
+            fileName = obj.stringOrNull("fileName"),
+            fileUrl = obj.stringOrNull("fileUrl"),
+            voiceUrl = obj.stringOrNull("voiceUrl"),
+            voiceMs = obj.longOrNull("voiceMs"),
+            sticker = obj.stringOrNull("sticker"),
+            readAtMs = obj.timeMsOrNull("readAt"),
+            createdAtMs = obj.timeMsOrNull("createdAt"),
+        )
+    }
+
+    private fun parseChannel(obj: JsonObject?): SocialChannel? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return SocialChannel(
+            id = id,
+            name = obj.stringOrNull("name") ?: L10n.t("频道"),
+            desc = obj.stringOrNull("desc")
+                ?: obj.stringOrNull("description") ?: "",
+            isPublic = obj.booleanOrNull("public")
+                ?: obj.booleanOrNull("isPublic") ?: true,
+            ownerId = obj.stringOrNull("ownerId")
+                ?: obj.stringOrNull("creatorId")
+                ?: obj.stringOrNull("ownerAccountId"),
+            ownerName = obj.stringOrNull("ownerName")
+                ?: obj.stringOrNull("creatorName"),
+            subscribed = obj.booleanOrNull("subscribed")
+                ?: obj.booleanOrNull("isSubscribed")
+                ?: obj.booleanOrNull("member") ?: false,
+            subscriberCount = obj.longOrNull("subscriberCount")?.toInt()
+                ?: obj.longOrNull("memberCount")?.toInt(),
+            createdAtMs = obj.timeMsOrNull("createdAt"),
+        )
+    }
+
+    private fun parseVideo(obj: JsonObject?): SocialVideo? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return SocialVideo(
+            id = id,
+            authorId = obj.stringOrNull("authorId")
+                ?: obj.stringOrNull("authorAccountId") ?: "",
+            authorName = obj.stringOrNull("authorName")
+                ?: obj.stringOrNull("nickname") ?: L10n.t("家人"),
+            caption = obj.stringOrNull("caption")
+                ?: obj.stringOrNull("text") ?: "",
+            videoUrl = obj.stringOrNull("videoUrl")
+                ?: obj.stringOrNull("fileUrl")
+                ?: "/social/videos/file/$id",
+            visibility = PostVisibility.fromWire(obj.stringOrNull("visibility")),
+            likeCount = obj.longOrNull("likeCount")?.toInt() ?: 0,
+            liked = obj.booleanOrNull("liked") ?: false,
+            commentCount = obj.longOrNull("commentCount")?.toInt() ?: 0,
+            createdAtMs = obj.timeMsOrNull("createdAt"),
+        )
+    }
+
+    private fun parseVideoComment(obj: JsonObject): VideoComment? {
+        val id = obj.idOrNull() ?: return null
+        return VideoComment(
+            id = id,
+            authorId = obj.stringOrNull("authorId") ?: "",
+            authorName = obj.stringOrNull("authorName")
+                ?: obj.stringOrNull("nickname") ?: L10n.t("家人"),
+            text = obj.stringOrNull("text") ?: "",
+            createdAtMs = obj.timeMsOrNull("createdAt"),
+        )
+    }
+
+    private fun parseUsers(
+        response: JsonObject,
+        primaryKey: String,
+    ): List<SocialUser> {
+        val array = response.arrayOrNull(primaryKey)
+            ?: response.arrayOrNull("users")
+            ?: response.arrayOrNull("list")
+            ?: return emptyList()
+        return array.mapNotNull { element ->
+            when (element) {
+                is JsonObject -> {
+                    val accountId = element.stringOrNull("accountId")
+                        ?: element.idOrNull() ?: return@mapNotNull null
+                    SocialUser(
+                        accountId = accountId,
+                        nickname = element.stringOrNull("nickname")
+                            ?: element.stringOrNull("authorName")
+                            ?: element.stringOrNull("displayName")
+                            ?: element.stringOrNull("masked")
+                            ?: L10n.t("家人"),
+                        masked = element.stringOrNull("masked")
+                            ?: element.stringOrNull("emailMasked")
+                            ?: element.stringOrNull("phoneTail")
+                                ?.let { L10n.tp(L10n.t("手机号尾号 "), it) },
+                    )
+                }
+                is JsonPrimitive -> element.content.takeIf { it.isNotBlank() }
+                    ?.let { SocialUser(accountId = it, nickname = L10n.t("家人")) }
+                else -> null
+            }
+        }
+    }
+
+    private fun JsonObject.postObject(): JsonObject? =
+        (this["post"] as? JsonObject) ?: this
+
+    private fun JsonObject.messageObject(): JsonObject? =
+        (this["message"] as? JsonObject) ?: this
+
+    private fun JsonObject.channelObject(): JsonObject? =
+        (this["channel"] as? JsonObject) ?: this
+
+    private fun JsonObject.videoObject(): JsonObject? =
+        (this["video"] as? JsonObject) ?: this
+
+    private class SocialParseException(message: String) : Exception(message)
+
+    private suspend fun <T> runSocial(
+        fallback: String,
+        block: suspend () -> T,
+    ): SocialResult<T> = try {
+        SocialResult.Success(block())
+    } catch (error: SocialParseException) {
+        SocialResult.Failed(error.message ?: fallback)
+    } catch (error: BillingApiException) {
+        SocialResult.Failed(mapError(error, fallback))
+    }
+
+    private fun mapError(error: BillingApiException, fallback: String): String =
+        when {
+            error.isRateLimited -> error.rateLimitMessage()
+            error.httpCode == 401 -> L10n.t("登录状态已失效，请重新登录后重试")
+            error.serverCode == "network_error" ->
+                L10n.t("网络连接失败，请检查网络后重试")
+            error.httpCode == 403 ->
+                error.userMessage.takeIf { it.isNotBlank() }
+                    ?: L10n.t("没有权限这样做（可能不是好友，或不是频道主）")
+            error.httpCode == 404 -> L10n.t("内容不存在或已删除")
+            error.httpCode == 413 -> L10n.t("文件太大，换个小一点的再试")
+            else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
+        }
+
+    private fun enc(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8.name())
+
+    private fun encPath(value: String): String =
+        URLEncoder.encode(value, Charsets.UTF_8.name()).replace("+", "%20")
+}
+
+private fun JsonObject.arrayOrNull(name: String): JsonArray? =
+    this[name] as? JsonArray
+
+private fun JsonObject.booleanOrNull(name: String): Boolean? {
+    val primitive = this[name] as? JsonPrimitive ?: return null
+    return primitive.content.toBooleanStrictOrNull()
+}
+
+/** id 容忍数字/字符串两种回法。 */
+private fun JsonObject.idOrNull(): String? {
+    val primitive = this["id"] as? JsonPrimitive ?: return null
+    return primitive.content.takeIf { it.isNotBlank() && it != "null" }
+}
+
+private fun JsonObject.cursorOrNull(name: String): String? {
+    val primitive = this[name] as? JsonPrimitive ?: return null
+    return primitive.content.takeIf { it.isNotBlank() && it != "null" }
+}
+
+private fun JsonObject.stringList(name: String): List<String> =
+    (this[name] as? JsonArray).orEmpty().mapNotNull { element ->
+        (element as? JsonPrimitive)?.content?.takeIf { it.isNotBlank() }
+    }
+
+/** 时间容忍 epoch 毫秒/秒数字与 ISO 字符串。 */
+private fun JsonObject.timeMsOrNull(name: String): Long? {
+    val primitive = this[name] as? JsonPrimitive ?: return null
+    primitive.content.toLongOrNull()?.let { return normalizeEpochMs(it) }
+    return runCatching { Instant.parse(primitive.content).toEpochMilli() }
+        .getOrNull()
+}

@@ -3,7 +3,11 @@ package app.paralino.android.ui.map
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -30,6 +34,8 @@ import androidx.compose.ui.unit.min
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import app.paralino.android.interop.ui.borrowed.SosHomeSection
 import app.paralino.android.interop.ui.chat.GroupChatEntryCard
+import app.paralino.android.interop.ui.social.SocialEntryCard
+import app.paralino.android.interop.ui.social.SocialEntryPill
 import app.paralino.android.ui.groups.GroupBottomSheetPicker
 import app.paralino.android.ui.groups.GroupPickerAction
 import app.paralino.android.ui.groups.rememberGroupBottomSheetPickerState
@@ -186,6 +192,7 @@ private fun MapHomeContent(
             )
         },
         emptyStateExtraContent = {
+          Column {
             HomeFeatureGrid(
                 isGuest = isGuest,
                 onFeatureClick = { feature ->
@@ -213,6 +220,18 @@ private fun MapHomeContent(
                 },
                 onGuestRegisterLogin = onGuestRegisterLogin,
             )
+            // 社交专区单独一张卡（与家人功能网格分开，不混进网格）。
+            Spacer(Modifier.height(12.dp))
+            Box(modifier = Modifier.padding(horizontal = 20.dp)) {
+                SocialEntryCard(
+                    onClick = {
+                        appState.navController.navigate(
+                            AppScreen.MainHome.OwnSocial
+                        )
+                    },
+                )
+            }
+          }
         }
     )
 
@@ -499,8 +518,19 @@ internal fun HomeScreenMapWithElements(
             // 聊天图标（未读徽标），点它切换到聊天界面；游客
             // 不挂。这是群聊入口/对话框唯一挂载点。
             topHeaderExtra = {
-                if (!isGuest) {
-                    GroupChatEntryCard(compact = true)
+                Row {
+                    if (!isGuest) {
+                        GroupChatEntryCard(compact = true)
+                        Spacer(Modifier.width(8.dp))
+                    }
+                    // 社交专区独立入口（微信式单独界面，游客点开拦截注册）。
+                    SocialEntryPill(
+                        onClick = {
+                            appState.navController.navigate(
+                                AppScreen.MainHome.OwnSocial
+                            )
+                        },
+                    )
                 }
             },
             bottomCards = { sheetPeekHeight ->

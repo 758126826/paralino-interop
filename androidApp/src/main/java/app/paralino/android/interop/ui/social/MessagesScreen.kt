@@ -1,0 +1,678 @@
+package app.paralino.android.interop.ui.social
+
+import app.paralino.android.utils.L10n
+
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.friend.FriendList
+import app.paralino.android.interop.friend.FriendPeer
+import app.paralino.android.interop.friend.FriendRelationship
+import app.paralino.android.interop.friend.FriendResult
+import app.paralino.android.interop.social.SocialClient
+import app.paralino.android.interop.social.SocialLocalStore
+import app.paralino.android.interop.social.SocialResult
+import app.paralino.core.ui.theme.AppColors
+import kotlinx.coroutines.launch
+
+/**
+ * 微信式「消息」页签：聊天列表（好友会话，置顶在前、草稿预览、
+ * 在线点），顶部独立入口：频道、我的收藏。点好友进 1v1 聊天，
+ * 长按会话置顶/取消置顶（本机）。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun MessagesScreen(
+    localStore: SocialLocalStore,
+    onOpenDm: (accountId: String, name: String) -> Unit,
+    onOpenChannels: () -> Unit,
+    onOpenFavorites: () -> Unit,
+    refreshKey: Int = 0,
+) {
+    val context = LocalContext.current
+    var friends by remember { mutableStateOf<List<FriendPeer>>(emptyList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var pinned by remember { mutableStateOf(localStore.pinnedConversations()) }
+    var menuFriend by remember { mutableStateOf<FriendPeer?>(null) }
+    val scope = rememberCoroutineScope()
+
+    fun refresh() {
+        loading = true
+        scope.launch {
+            when (val result = ServerConfig.friendClient(context).list()) {
+                is FriendResult.Success -> {
+                    friends = result.data.friends
+                    error = null
+                }
+                is FriendResult.Failed -> error = result.message
+            }
+            loading = false
+        }
+    }
+    LaunchedEffect(refreshKey) { refresh() }
+
+    val ordered = remember(friends, pinned) {
+        val rank = pinned.withIndex().associate { it.value to it.index }
+        friends.sortedBy { rank[it.accountId] ?: Int.MAX_VALUE }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = L10n.t("消息"),
+                style = MaterialTheme.typography.h6.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { refresh() }) {
+                Text(L10n.t("刷新"), color = AppColors.accentDark)
+            }
+        }
+        error?.let {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SocialErrorBar(it) { refresh() }
+            }
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                EntryRow(
+                    icon = "📣",
+                    title = L10n.t("频道"),
+                    subtitle = L10n.t("订阅频道，看频道主发的动态"),
+                    onClick = onOpenChannels,
+                )
+            }
+            item {
+                EntryRow(
+                    icon = "★",
+                    title = L10n.t("我的收藏"),
+                    subtitle = L10n.t("收藏的消息和动态（只在这台手机）"),
+                    onClick = onOpenFavorites,
+                )
+            }
+            if (loading && friends.isEmpty()) {
+                item { SocialLoading() }
+            } else if (friends.isEmpty()) {
+                item {
+                    SocialEmpty(
+                        L10n.t("还没有好友。去「通讯录」按手机号/邮箱添加好友，") +
+                            L10n.t("对方同意后就能在这里聊天。"),
+                    )
+                }
+            }
+            items(ordered, key = { it.accountId }) { friend ->
+                val draft = localStore.draft("dm:${friend.accountId}")
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colors.surface)
+                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .combinedClickable(
+                            onClick = {
+                                onOpenDm(friend.accountId, friend.displayTitle)
+                            },
+                            onLongClick = { menuFriend = friend },
+                        )
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Box {
+                        SocialAvatar(friend.displayTitle, sizeDp = 48)
+                        if (friend.online) {
+                            Box(
+                                modifier = Modifier
+                                    .size(12.dp)
+                                    .align(Alignment.BottomEnd)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF2ECC71))
+                                    .border(2.dp, Color.White, CircleShape),
+                            )
+                        }
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                text = friend.displayTitle,
+                                fontWeight = FontWeight.Bold,
+                                style = MaterialTheme.typography.body1,
+                            )
+                            if (friend.accountId in pinned) {
+                                Spacer(Modifier.width(6.dp))
+                                SocialChip(L10n.t("📌 置顶"))
+                            }
+                        }
+                        Spacer(Modifier.height(2.dp))
+                        Text(
+                            text = when {
+                                draft.isNotBlank() ->
+                                    L10n.tp(L10n.t("[草稿] "), draft)
+                                friend.online -> L10n.t("在线，点这里聊天")
+                                else -> L10n.t("点这里聊天（文字/图片/语音/文件）")
+                            },
+                            style = MaterialTheme.typography.body2,
+                            color = if (draft.isNotBlank()) {
+                                AppColors.roseStrong
+                            } else {
+                                MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.6f)
+                            },
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    Text(
+                        text = "›",
+                        fontSize = 20.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    menuFriend?.let { friend ->
+        val isPinned = friend.accountId in pinned
+        AlertDialog(
+            onDismissRequest = { menuFriend = null },
+            title = { Text(friend.displayTitle) },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        pinned = localStore.toggleConversationPin(friend.accountId)
+                        menuFriend = null
+                    }) {
+                        Text(
+                            if (isPinned) {
+                                L10n.t("取消置顶")
+                            } else {
+                                L10n.t("📌 置顶这个聊天")
+                            },
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = {
+                        menuFriend = null
+                        onOpenDm(friend.accountId, friend.displayTitle)
+                    }) {
+                        Text(L10n.t("发消息"), color = AppColors.accentDark)
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuFriend = null }) {
+                    Text(L10n.t("关闭"))
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun EntryRow(
+    icon: String,
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(16.dp))
+            .background(AppColors.jadeInset)
+            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+            .combinedClickable(onClick = onClick)
+            .padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Box(
+            modifier = Modifier
+                .size(44.dp)
+                .clip(CircleShape)
+                .background(AppColors.accentLight)
+                .border(1.dp, AppColors.accent, CircleShape),
+            contentAlignment = Alignment.Center,
+        ) {
+            Text(icon, fontSize = 20.sp, color = AppColors.accentDark)
+        }
+        Spacer(Modifier.width(12.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(title, fontWeight = FontWeight.Bold)
+            Text(
+                subtitle,
+                style = MaterialTheme.typography.body2,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+            )
+        }
+        Text(
+            text = "›",
+            fontSize = 20.sp,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
+        )
+    }
+}
+
+/**
+ * 微信式「通讯录」页签：好友列表 + 按注册手机号/邮箱添加好友 +
+ * 收到的好友申请同意/拒绝。点好友可发消息或关注/取消关注。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun ContactsScreen(
+    client: SocialClient,
+    onOpenDm: (accountId: String, name: String) -> Unit,
+    refreshKey: Int = 0,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var friendList by remember { mutableStateOf(FriendList()) }
+    var loading by remember { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var searchInput by remember { mutableStateOf("") }
+    var searching by remember { mutableStateOf(false) }
+    var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
+    var actionFriend by remember { mutableStateOf<FriendPeer?>(null) }
+
+    fun refresh() {
+        loading = true
+        scope.launch {
+            when (val result = ServerConfig.friendClient(context).list()) {
+                is FriendResult.Success -> {
+                    friendList = result.data
+                    error = null
+                }
+                is FriendResult.Failed -> error = result.message
+            }
+            when (val result = client.following()) {
+                is SocialResult.Success ->
+                    followingIds = result.data.map { it.accountId }.toSet()
+                is SocialResult.Failed -> Unit
+            }
+            loading = false
+        }
+    }
+    LaunchedEffect(refreshKey) { refresh() }
+
+    fun toggleFollow(accountId: String) {
+        val follow = accountId !in followingIds
+        scope.launch {
+            when (val result = client.follow(accountId, follow)) {
+                is SocialResult.Success -> {
+                    followingIds = if (follow) {
+                        followingIds + accountId
+                    } else {
+                        followingIds - accountId
+                    }
+                    notice = if (follow) L10n.t("已关注") else L10n.t("已取消关注")
+                }
+                is SocialResult.Failed -> error = result.message
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text(
+                text = L10n.t("通讯录"),
+                style = MaterialTheme.typography.h6.copy(
+                    fontWeight = FontWeight.Bold,
+                ),
+                modifier = Modifier.weight(1f),
+            )
+            TextButton(onClick = { refresh() }) {
+                Text(L10n.t("刷新"), color = AppColors.accentDark)
+            }
+        }
+        notice?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.body2,
+                color = AppColors.accentDark,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        error?.let {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SocialErrorBar(it) { refresh() }
+            }
+        }
+        LazyColumn(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(horizontal = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(10.dp),
+        ) {
+            item {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colors.surface)
+                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .padding(14.dp),
+                ) {
+                    Text(
+                        L10n.t("添加好友"),
+                        fontWeight = FontWeight.Bold,
+                    )
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        L10n.t("填对方注册时用的手机号或邮箱，精确搜索，只显示脱敏信息。"),
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = searchInput,
+                            onValueChange = { searchInput = it.take(60) },
+                            placeholder = { Text(L10n.t("手机号或邮箱")) },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        SocialPrimaryButton(
+                            text = if (searching) {
+                                L10n.t("搜索中…")
+                            } else {
+                                L10n.t("搜索")
+                            },
+                            enabled = searchInput.isNotBlank() && !searching,
+                        ) {
+                            searching = true
+                            scope.launch {
+                                val friendClient =
+                                    ServerConfig.friendClient(context)
+                                when (
+                                    val result =
+                                        friendClient.search(searchInput.trim())
+                                ) {
+                                    is FriendResult.Success -> {
+                                        val hit = result.data.firstOrNull()
+                                        when {
+                                            hit == null -> notice = L10n.t(
+                                                "没找到这个账号：可能没注册、填错了，或对方把你拉黑了。",
+                                            )
+                                            hit.relationship ==
+                                                FriendRelationship.FRIEND ->
+                                                notice = L10n.t("你们已经是好友了")
+                                            hit.relationship ==
+                                                FriendRelationship.SELF ->
+                                                notice = L10n.t("这是你自己的账号")
+                                            hit.relationship ==
+                                                FriendRelationship.OUTGOING_PENDING ->
+                                                notice = L10n.t(
+                                                    "申请已发出，等对方同意",
+                                                )
+                                            hit.relationship ==
+                                                FriendRelationship.INCOMING_PENDING ->
+                                                notice = L10n.t(
+                                                    "对方已经向你发了申请，在下方同意即可",
+                                                )
+                                            else -> when (
+                                                val request =
+                                                    friendClient.requestFriend(
+                                                        hit.accountId,
+                                                    )
+                                            ) {
+                                                is FriendResult.Success -> {
+                                                    notice = L10n.t(
+                                                        "好友申请已发出，等对方同意",
+                                                    )
+                                                    searchInput = ""
+                                                    refresh()
+                                                }
+                                                is FriendResult.Failed ->
+                                                    error = request.message
+                                            }
+                                        }
+                                    }
+                                    is FriendResult.Failed ->
+                                        error = result.message
+                                }
+                                searching = false
+                            }
+                        }
+                    }
+                }
+            }
+            if (friendList.incomingRequests.isNotEmpty()) {
+                item {
+                    Text(
+                        text = L10n.tp(
+                            L10n.t("新的朋友（"),
+                            friendList.incomingRequests.size,
+                            L10n.t("）"),
+                        ),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.subtitle1,
+                    )
+                }
+                items(
+                    friendList.incomingRequests,
+                    key = { it.requestId },
+                ) { request ->
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(AppColors.jadeInset)
+                            .border(
+                                1.dp,
+                                AppColors.jadeBorder,
+                                RoundedCornerShape(16.dp),
+                            )
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        SocialAvatar(request.peer.displayTitle, sizeDp = 44)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                request.peer.displayTitle,
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Text(
+                                request.note?.takeIf { it.isNotBlank() }
+                                    ?: L10n.t("想加你为好友"),
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.65f),
+                            )
+                        }
+                        TextButton(onClick = {
+                            scope.launch {
+                                when (
+                                    val result = ServerConfig
+                                        .friendClient(context)
+                                        .respond(request.requestId, accept = true)
+                                ) {
+                                    is FriendResult.Success -> {
+                                        notice = L10n.t("已同意，现在是好友了")
+                                        refresh()
+                                    }
+                                    is FriendResult.Failed ->
+                                        error = result.message
+                                }
+                            }
+                        }) {
+                            Text(
+                                L10n.t("同意"),
+                                color = AppColors.accentDark,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                        TextButton(onClick = {
+                            scope.launch {
+                                when (
+                                    val result = ServerConfig
+                                        .friendClient(context)
+                                        .respond(request.requestId, accept = false)
+                                ) {
+                                    is FriendResult.Success -> refresh()
+                                    is FriendResult.Failed ->
+                                        error = result.message
+                                }
+                            }
+                        }) {
+                            Text(L10n.t("拒绝"), color = AppColors.roseStrong)
+                        }
+                    }
+                }
+            }
+            item {
+                Text(
+                    text = L10n.tp(
+                        L10n.t("好友（"),
+                        friendList.friends.size,
+                        L10n.t("）"),
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.subtitle1,
+                )
+            }
+            if (loading && friendList.friends.isEmpty()) {
+                item { SocialLoading() }
+            } else if (friendList.friends.isEmpty()) {
+                item {
+                    SocialEmpty(
+                        L10n.t("还没有好友。用上方搜索添加，") +
+                            L10n.t("对方同意后会出现在这里。"),
+                    )
+                }
+            }
+            items(friendList.friends, key = { it.accountId }) { friend ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(MaterialTheme.colors.surface)
+                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .combinedClickable { actionFriend = friend }
+                        .padding(14.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    SocialAvatar(friend.displayTitle, sizeDp = 48)
+                    Spacer(Modifier.width(12.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            friend.displayTitle,
+                            fontWeight = FontWeight.Bold,
+                        )
+                        Text(
+                            text = (if (friend.online) {
+                                L10n.t("在线")
+                            } else {
+                                friend.maskedIdentifier
+                            }) + if (friend.accountId in followingIds) {
+                                L10n.t(" · 已关注")
+                            } else {
+                                ""
+                            },
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.6f),
+                        )
+                    }
+                    Text(
+                        text = "›",
+                        fontSize = 20.sp,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.4f),
+                    )
+                }
+            }
+            item { Spacer(Modifier.height(16.dp)) }
+        }
+    }
+
+    actionFriend?.let { friend ->
+        AlertDialog(
+            onDismissRequest = { actionFriend = null },
+            title = { Text(friend.displayTitle) },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        actionFriend = null
+                        onOpenDm(friend.accountId, friend.displayTitle)
+                    }) {
+                        Text(L10n.t("💬 发消息"), color = AppColors.accentDark)
+                    }
+                    TextButton(onClick = {
+                        toggleFollow(friend.accountId)
+                        actionFriend = null
+                    }) {
+                        Text(
+                            if (friend.accountId in followingIds) {
+                                L10n.t("取消关注")
+                            } else {
+                                L10n.t("＋ 关注（看对方朋友圈）")
+                            },
+                            color = AppColors.accentDark,
+                        )
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionFriend = null }) {
+                    Text(L10n.t("关闭"))
+                }
+            },
+        )
+    }
+}

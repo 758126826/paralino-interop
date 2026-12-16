@@ -1,4 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <paths>
     <cache-path name="vault_export" path="vault-export/" />
+    <cache-path name="social_capture" path="social-capture/" />
 </paths>

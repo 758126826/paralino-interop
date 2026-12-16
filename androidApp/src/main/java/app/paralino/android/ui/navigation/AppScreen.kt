@@ -146,6 +146,10 @@ sealed interface AppScreen : NavKey {
             val memberName: String,
         ) : AppScreen
 
+        /** 社交专区（微信式四页签：消息/通讯录/发现/我），与家人互通分开。 */
+        @Serializable
+        data object OwnSocial : AppScreen
+
         /** My Love 功能说明重看（主壳「功能说明」，游客/登录都可进）。 */
         @Serializable
         data object OwnOnboarding : AppScreen

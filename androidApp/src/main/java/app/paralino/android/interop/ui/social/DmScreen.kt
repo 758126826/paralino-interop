@@ -1,0 +1,762 @@
+package app.paralino.android.interop.ui.social
+
+import app.paralino.android.utils.L10n
+
+import android.Manifest
+import android.content.Intent
+import android.media.MediaPlayer
+import android.media.MediaRecorder
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.AlertDialog
+import androidx.compose.material.MaterialTheme
+import androidx.compose.material.OutlinedTextField
+import androidx.compose.material.Text
+import androidx.compose.material.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.core.content.FileProvider
+import app.paralino.android.interop.social.DmMessage
+import app.paralino.android.interop.social.SocialClient
+import app.paralino.android.interop.social.SocialFavorite
+import app.paralino.android.interop.social.SocialLocalStore
+import app.paralino.android.interop.social.SocialResult
+import app.paralino.core.ui.theme.AppColors
+import java.io.File
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+
+private val DM_STICKERS = listOf(
+    "😀", "😂", "🥰", "😍", "😘", "🤗", "😴", "🤔",
+    "👍", "👏", "🙏", "💪", "❤️", "🌸", "🎉", "🍰",
+    "🐶", "🐱", "🐰", "🌈", "☀️", "🌙", "⭐", "🔥",
+)
+
+/**
+ * 好友 1v1 聊天：文字/图片/文件/语音录制发送/表情贴纸/已读。
+ * 长按消息可置顶（本机顶部置顶条）/收藏/复制；输入草稿本机保存；
+ * 每 5 秒拉新消息并同步已读。只能和好友聊（服务器校验）。
+ */
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+fun DmScreen(
+    client: SocialClient,
+    localStore: SocialLocalStore,
+    myAccountId: String?,
+    peerAccountId: String,
+    peerName: String,
+    onBack: () -> Unit,
+) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    val clipboard = LocalClipboardManager.current
+    val conversationKey = "dm:$peerAccountId"
+    var messages by remember(peerAccountId) {
+        mutableStateOf<List<DmMessage>>(emptyList())
+    }
+    var nextCursor by remember(peerAccountId) { mutableStateOf<String?>(null) }
+    var loading by remember(peerAccountId) { mutableStateOf(true) }
+    var error by remember { mutableStateOf<String?>(null) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var input by remember(peerAccountId) {
+        mutableStateOf(localStore.draft(conversationKey))
+    }
+    var sending by remember { mutableStateOf(false) }
+    var showStickers by remember { mutableStateOf(false) }
+    var pinnedIds by remember(peerAccountId) {
+        mutableStateOf(localStore.pinnedMessages(conversationKey))
+    }
+    var menuMessage by remember { mutableStateOf<DmMessage?>(null) }
+    var playingId by remember { mutableStateOf<String?>(null) }
+    val listState = rememberLazyListState()
+    val mediaPlayer = remember { MediaPlayer() }
+    DisposableEffect(Unit) {
+        onDispose {
+            runCatching { mediaPlayer.stop() }
+            mediaPlayer.release()
+        }
+    }
+
+    fun merge(incoming: List<DmMessage>) {
+        val byId = (messages + incoming).associateBy { it.id }
+        messages = byId.values.sortedBy { it.createdAtMs ?: 0L }
+    }
+
+    fun markRead(list: List<DmMessage>) {
+        val lastPeer = list.lastOrNull { !it.isMine(myAccountId) } ?: return
+        scope.launch { client.markDmRead(peerAccountId, lastPeer.id) }
+    }
+
+    // 打开拉历史，之后每 5 秒增量刷新（与群聊同节奏）。
+    LaunchedEffect(peerAccountId) {
+        while (true) {
+            when (val result = client.dmHistory(peerAccountId)) {
+                is SocialResult.Success -> {
+                    merge(result.data.messages)
+                    if (nextCursor == null) {
+                        nextCursor = result.data.nextCursor
+                    }
+                    error = null
+                    markRead(result.data.messages)
+                }
+                is SocialResult.Failed -> {
+                    if (messages.isEmpty()) error = result.message
+                }
+            }
+            loading = false
+            delay(5_000L)
+        }
+    }
+    LaunchedEffect(messages.size) {
+        if (messages.isNotEmpty()) {
+            listState.animateScrollToItem(messages.lastIndex)
+        }
+    }
+
+    fun send(
+        text: String? = null,
+        imageDataUrl: String? = null,
+        fileName: String? = null,
+        fileDataUrl: String? = null,
+        voiceDataUrl: String? = null,
+        voiceMs: Long? = null,
+        sticker: String? = null,
+    ) {
+        sending = true
+        scope.launch {
+            when (
+                val result = client.sendDm(
+                    toAccountId = peerAccountId,
+                    text = text,
+                    imageDataUrl = imageDataUrl,
+                    fileName = fileName,
+                    fileDataUrl = fileDataUrl,
+                    voiceDataUrl = voiceDataUrl,
+                    voiceMs = voiceMs,
+                    sticker = sticker,
+                )
+            ) {
+                is SocialResult.Success -> {
+                    merge(listOf(result.data))
+                    error = null
+                }
+                is SocialResult.Failed -> error = result.message
+            }
+            sending = false
+        }
+    }
+
+    val imagePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val dataUrl = imageUriToDataUrl(context, uri)
+                if (dataUrl == null) {
+                    error = L10n.t("这张图片读不了或太大了，换一张试试")
+                } else {
+                    send(imageDataUrl = dataUrl)
+                }
+            }
+        }
+    }
+    val filePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val picked = fileUriToDataUrl(context, uri)
+                if (picked == null) {
+                    error = L10n.t("文件读不了或超过 5MB，换个小一点的")
+                } else {
+                    send(fileName = picked.name, fileDataUrl = picked.dataUrl)
+                }
+            }
+        }
+    }
+
+    // 语音录制：点开始、再点结束并发送；最短 1 秒才发。
+    var recorder by remember { mutableStateOf<MediaRecorder?>(null) }
+    var recordFile by remember { mutableStateOf<File?>(null) }
+    var recordStartMs by remember { mutableStateOf(0L) }
+    var recording by remember { mutableStateOf(false) }
+
+    fun stopRecording(sendIt: Boolean) {
+        val current = recorder
+        recorder = null
+        recording = false
+        val file = recordFile
+        recordFile = null
+        val durationMs = System.currentTimeMillis() - recordStartMs
+        runCatching { current?.stop() }
+        runCatching { current?.release() }
+        if (!sendIt || file == null) {
+            file?.delete()
+            return
+        }
+        if (durationMs < 1_000L) {
+            file.delete()
+            notice = L10n.t("录音太短了，按住多说一会儿（至少 1 秒）")
+            return
+        }
+        scope.launch {
+            val bytes = runCatching { file.readBytes() }.getOrNull()
+            file.delete()
+            if (bytes == null || bytes.isEmpty()) {
+                error = L10n.t("录音没录上，请再试一次")
+            } else {
+                send(
+                    voiceDataUrl = bytesToDataUrl("audio/mp4", bytes),
+                    voiceMs = durationMs,
+                )
+            }
+        }
+    }
+
+    fun startRecording() {
+        val file = File(
+            context.cacheDir,
+            "dm_voice_${System.currentTimeMillis()}.m4a",
+        )
+        @Suppress("DEPRECATION")
+        val newRecorder = MediaRecorder()
+        runCatching {
+            newRecorder.setAudioSource(MediaRecorder.AudioSource.MIC)
+            newRecorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
+            newRecorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            newRecorder.setOutputFile(file.absolutePath)
+            newRecorder.prepare()
+            newRecorder.start()
+        }.onSuccess {
+            recorder = newRecorder
+            recordFile = file
+            recordStartMs = System.currentTimeMillis()
+            recording = true
+            notice = L10n.t("正在录音…再点一次「结束发送」")
+        }.onFailure {
+            runCatching { newRecorder.release() }
+            error = L10n.t("录音启动失败，请检查麦克风权限")
+        }
+    }
+
+    val micPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            startRecording()
+        } else {
+            error = L10n.t("没有麦克风权限，发不了语音。可在系统设置里打开。")
+        }
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            if (recorder != null) stopRecording(sendIt = false)
+        }
+    }
+
+    fun playVoice(message: DmMessage) {
+        val url = message.voiceUrl ?: return
+        if (playingId == message.id) {
+            runCatching { mediaPlayer.stop() }
+            playingId = null
+            return
+        }
+        scope.launch {
+            val bytes = client.fetchBytes(url)
+            if (bytes == null) {
+                error = L10n.t("语音下载失败，请稍后重试")
+                return@launch
+            }
+            val file = File(context.cacheDir, "dm_play_${message.id}.m4a")
+            runCatching { file.writeBytes(bytes) }
+            runCatching {
+                mediaPlayer.reset()
+                mediaPlayer.setDataSource(file.absolutePath)
+                mediaPlayer.setOnCompletionListener { playingId = null }
+                mediaPlayer.prepare()
+                mediaPlayer.start()
+                playingId = message.id
+            }.onFailure {
+                error = L10n.t("这条语音播不了")
+                playingId = null
+            }
+        }
+    }
+
+    fun openFile(message: DmMessage) {
+        val url = message.fileUrl ?: return
+        scope.launch {
+            val bytes = client.fetchBytes(url)
+            if (bytes == null) {
+                error = L10n.t("文件下载失败，请稍后重试")
+                return@launch
+            }
+            val safeName = (message.fileName ?: "file")
+                .replace(Regex("[\\\\/:*?\"<>|]"), "_")
+            val dir = File(context.cacheDir, "vault-export").apply { mkdirs() }
+            val file = File(dir, safeName)
+            runCatching { file.writeBytes(bytes) }
+            runCatching {
+                val uri = FileProvider.getUriForFile(
+                    context,
+                    "${context.packageName}.fileprovider",
+                    file,
+                )
+                val intent = Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(
+                        uri,
+                        context.contentResolver.getType(uri)
+                            ?: "application/octet-stream",
+                    )
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                }
+                context.startActivity(
+                    Intent.createChooser(intent, L10n.t("打开文件")),
+                )
+            }.onFailure {
+                error = L10n.t("手机上没有能打开这个文件的应用")
+            }
+        }
+    }
+
+    Column(modifier = Modifier.fillMaxSize()) {
+        SocialTopBar(title = peerName, onBack = onBack)
+        // 置顶条：本机置顶的消息摘要，点条跳到该消息附近（列表定位）。
+        val pinnedMessages = messages.filter { it.id in pinnedIds }
+        if (pinnedMessages.isNotEmpty()) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.jadeInset)
+                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    text = L10n.t("📌 置顶消息（只在这台手机）"),
+                    style = MaterialTheme.typography.caption,
+                    color = AppColors.accentDark,
+                    fontWeight = FontWeight.Bold,
+                )
+                pinnedMessages.forEach { pinned ->
+                    Text(
+                        text = pinned.summary,
+                        style = MaterialTheme.typography.body2,
+                        maxLines = 1,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .combinedClickable {
+                                val index = messages.indexOfFirst {
+                                    it.id == pinned.id
+                                }
+                                if (index >= 0) {
+                                    scope.launch {
+                                        listState.animateScrollToItem(index)
+                                    }
+                                }
+                            }
+                            .padding(vertical = 3.dp),
+                    )
+                }
+            }
+        }
+        error?.let {
+            Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
+                SocialErrorBar(it)
+            }
+        }
+        notice?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.body2,
+                color = AppColors.accentDark,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        if (nextCursor != null && messages.isNotEmpty()) {
+            Box(
+                modifier = Modifier.fillMaxWidth(),
+                contentAlignment = Alignment.Center,
+            ) {
+                TextButton(onClick = {
+                    scope.launch {
+                        when (
+                            val result =
+                                client.dmHistory(peerAccountId, nextCursor)
+                        ) {
+                            is SocialResult.Success -> {
+                                merge(result.data.messages)
+                                nextCursor = result.data.nextCursor
+                            }
+                            is SocialResult.Failed -> error = result.message
+                        }
+                    }
+                }) {
+                    Text(L10n.t("加载更早的消息"), color = AppColors.accentDark)
+                }
+            }
+        }
+        Box(modifier = Modifier.weight(1f)) {
+            when {
+                loading && messages.isEmpty() -> SocialLoading()
+                messages.isEmpty() -> SocialEmpty(
+                    L10n.t("还没有聊过。发第一句打个招呼吧，") +
+                        L10n.t("图片、文件、语音、贴纸都能发。"),
+                )
+                else -> LazyColumn(
+                    state = listState,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 16.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp),
+                ) {
+                    items(messages, key = { it.id }) { message ->
+                        DmBubble(
+                            client = client,
+                            message = message,
+                            mine = message.isMine(myAccountId),
+                            peerName = peerName,
+                            pinned = message.id in pinnedIds,
+                            playing = playingId == message.id,
+                            onLongClick = { menuMessage = message },
+                            onPlayVoice = { playVoice(message) },
+                            onOpenFile = { openFile(message) },
+                        )
+                    }
+                    item { Spacer(Modifier.height(8.dp)) }
+                }
+            }
+        }
+        if (showStickers) {
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(MaterialTheme.colors.surface)
+                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(14.dp))
+                    .padding(10.dp),
+            ) {
+                Text(
+                    text = L10n.t("点一个贴纸直接发送"),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                )
+                DM_STICKERS.chunked(8).forEach { row ->
+                    Row(modifier = Modifier.fillMaxWidth()) {
+                        row.forEach { sticker ->
+                            Box(
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .heightIn(min = 44.dp)
+                                    .combinedClickable {
+                                        showStickers = false
+                                        send(sticker = sticker)
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(sticker, fontSize = 26.sp)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            TextButton(onClick = { showStickers = !showStickers }) {
+                Text("😊", fontSize = 20.sp)
+            }
+            TextButton(onClick = { imagePicker.launch("image/*") }) {
+                Text("🖼", fontSize = 18.sp)
+            }
+            TextButton(onClick = { filePicker.launch("*/*") }) {
+                Text("📎", fontSize = 18.sp)
+            }
+            TextButton(
+                onClick = {
+                    if (recording) {
+                        stopRecording(sendIt = true)
+                    } else {
+                        micPermission.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+            ) {
+                Text(
+                    if (recording) L10n.t("⏹ 结束发送") else "🎙",
+                    fontSize = if (recording) 14.sp else 18.sp,
+                    color = if (recording) {
+                        AppColors.roseStrong
+                    } else {
+                        MaterialTheme.colors.onSurface
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        }
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            OutlinedTextField(
+                value = input,
+                onValueChange = {
+                    input = it.take(2000)
+                    localStore.saveDraft(conversationKey, input)
+                },
+                placeholder = { Text(L10n.t("输入消息…")) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(12.dp),
+                maxLines = 4,
+            )
+            Spacer(Modifier.width(8.dp))
+            SocialPrimaryButton(
+                text = if (sending) L10n.t("发送中…") else L10n.t("发送"),
+                enabled = input.isNotBlank() && !sending,
+            ) {
+                val text = input.trim()
+                input = ""
+                localStore.clearDraft(conversationKey)
+                send(text = text)
+            }
+        }
+        Spacer(Modifier.height(8.dp))
+    }
+
+    menuMessage?.let { message ->
+        val pinned = message.id in pinnedIds
+        val favorited = localStore.isFavorite("dm:${message.id}")
+        AlertDialog(
+            onDismissRequest = { menuMessage = null },
+            title = { Text(message.summary) },
+            text = {
+                Column {
+                    TextButton(onClick = {
+                        pinnedIds = localStore.toggleMessagePin(
+                            conversationKey,
+                            message.id,
+                        )
+                        menuMessage = null
+                        notice = if (pinned) {
+                            L10n.t("已取消置顶")
+                        } else {
+                            L10n.t("已置顶到聊天顶部（只在这台手机）")
+                        }
+                    }) {
+                        Text(
+                            if (pinned) L10n.t("取消置顶") else L10n.t("📌 置顶这条消息"),
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = {
+                        val nowFavorite = localStore.toggleFavorite(
+                            SocialFavorite(
+                                id = "dm:${message.id}",
+                                kind = "dm",
+                                title = peerName,
+                                body = message.summary,
+                            ),
+                        )
+                        menuMessage = null
+                        notice = if (nowFavorite) {
+                            L10n.t("已收藏到本机（我 → 我的收藏）")
+                        } else {
+                            L10n.t("已取消收藏")
+                        }
+                    }) {
+                        Text(
+                            if (favorited) {
+                                L10n.t("取消收藏")
+                            } else {
+                                L10n.t("★ 收藏这条消息")
+                            },
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    if (!message.text.isNullOrBlank()) {
+                        TextButton(onClick = {
+                            clipboard.setText(AnnotatedString(message.text))
+                            menuMessage = null
+                            notice = L10n.t("已复制")
+                        }) {
+                            Text(L10n.t("复制文字"), color = AppColors.accentDark)
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuMessage = null }) {
+                    Text(L10n.t("关闭"))
+                }
+            },
+        )
+    }
+}
+
+@OptIn(ExperimentalFoundationApi::class)
+@Composable
+private fun DmBubble(
+    client: SocialClient,
+    message: DmMessage,
+    mine: Boolean,
+    peerName: String,
+    pinned: Boolean,
+    playing: Boolean,
+    onLongClick: () -> Unit,
+    onPlayVoice: () -> Unit,
+    onOpenFile: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
+    ) {
+        if (!mine) {
+            SocialAvatar(peerName, sizeDp = 36)
+            Spacer(Modifier.width(8.dp))
+        }
+        Column(
+            modifier = Modifier.widthIn(max = 300.dp),
+            horizontalAlignment = if (mine) Alignment.End else Alignment.Start,
+        ) {
+            Box(
+                modifier = Modifier
+                    .clip(
+                        RoundedCornerShape(
+                            topStart = 14.dp,
+                            topEnd = 14.dp,
+                            bottomStart = if (mine) 14.dp else 4.dp,
+                            bottomEnd = if (mine) 4.dp else 14.dp,
+                        ),
+                    )
+                    .background(
+                        if (mine) AppColors.accentLight else AppColors.jadeInset,
+                    )
+                    .border(
+                        1.dp,
+                        if (mine) AppColors.accent else AppColors.jadeBorder,
+                        RoundedCornerShape(14.dp),
+                    )
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = onLongClick,
+                    )
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Column {
+                    when {
+                        !message.sticker.isNullOrBlank() -> Text(
+                            message.sticker,
+                            fontSize = 44.sp,
+                        )
+                        message.imageUrl != null -> SocialRemoteImage(
+                            client = client,
+                            imageUrl = message.imageUrl,
+                            modifier = Modifier
+                                .size(width = 200.dp, height = 200.dp)
+                                .clip(RoundedCornerShape(10.dp)),
+                            contentScale = ContentScale.Crop,
+                        )
+                        message.voiceUrl != null -> Text(
+                            text = (if (playing) "⏸ " else "▶ ") +
+                                L10n.tp(
+                                    L10n.t("语音 "),
+                                    ((message.voiceMs ?: 0L) / 1000L)
+                                        .coerceAtLeast(1L),
+                                    L10n.t(" 秒"),
+                                ),
+                            fontWeight = FontWeight.SemiBold,
+                            color = AppColors.accentDark,
+                            modifier = Modifier.combinedClickable {
+                                onPlayVoice()
+                            },
+                        )
+                        message.fileUrl != null || message.fileName != null ->
+                            Text(
+                                text = L10n.tp(
+                                    L10n.t("📎 "),
+                                    message.fileName ?: L10n.t("文件"),
+                                    L10n.t("\n点这里打开"),
+                                ),
+                                color = AppColors.accentDark,
+                                modifier = Modifier.combinedClickable {
+                                    onOpenFile()
+                                },
+                            )
+                    }
+                    if (!message.text.isNullOrBlank()) {
+                        Text(
+                            text = message.text,
+                            style = MaterialTheme.typography.body1,
+                            color = Color.Unspecified,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(2.dp))
+            Text(
+                text = socialTimeText(message.createdAtMs) +
+                    (if (pinned) L10n.t(" · 📌已置顶") else "") +
+                    if (mine) {
+                        if (message.readAtMs != null) {
+                            L10n.t(" · 对方已读")
+                        } else {
+                            L10n.t(" · 已发送")
+                        }
+                    } else {
+                        ""
+                    },
+                style = MaterialTheme.typography.caption,
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+            )
+        }
+        if (mine) {
+            Spacer(Modifier.width(8.dp))
+            SocialAvatar(L10n.t("我"), sizeDp = 36)
+        }
+    }
+}

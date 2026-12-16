@@ -35,6 +35,7 @@ import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.account.OwnMainShellScreen
 import app.paralino.android.interop.ui.account.PersonalAccountScreen
 import app.paralino.android.interop.ui.friend.FriendsScreen
+import app.paralino.android.interop.ui.social.SocialHubScreen
 import app.paralino.android.interop.ui.group.OwnGroupsScreen
 import app.paralino.android.interop.ui.map.OwnMapScreen
 import app.paralino.android.interop.ui.legal.LegalConsentScreen
@@ -237,6 +238,19 @@ fun EntryProviderScope<NavKey>.homeEntries(
                         AppScreen.MainHome.OwnInteropFriend(accountId, displayTitle)
                     )
                 },
+            )
+        }
+    }
+    // 社交专区（微信式四页签，与家人互通分开）：游客拦截注册。
+    entry<AppScreen.MainHome.OwnSocial> {
+        if (isGuest) {
+            GuestRegisterPromptScreen(
+                onRegisterLogin = onGuestRegisterLogin,
+                onBack = { appState.navController.popBackStack() },
+            )
+        } else {
+            SocialHubScreen(
+                onBack = { appState.navController.popBackStack() },
             )
         }
     }
@@ -854,6 +868,9 @@ fun OwnShellNavHost(
                     onOnboardingClick = {
                         appState.navController.navigate(AppScreen.MainHome.OwnOnboarding)
                     },
+                    onSocialClick = {
+                        appState.navController.navigate(AppScreen.MainHome.OwnSocial)
+                    },
                 )
             }
             entry<AppScreen.MainHome.OwnOnboarding> {
@@ -1002,6 +1019,18 @@ fun OwnShellNavHost(
                         )
                     },
                 )
+            }
+            entry<AppScreen.MainHome.OwnSocial> {
+                if (isGuest) {
+                    GuestRegisterPromptScreen(
+                        onRegisterLogin = onRegisterLoginClick,
+                        onBack = { appState.navController.popBackStack() },
+                    )
+                } else {
+                    SocialHubScreen(
+                        onBack = { appState.navController.popBackStack() },
+                    )
+                }
             }
             entry<AppScreen.MainHome.OwnAccount> {
                 AccountAuthHostScreen(
