@@ -70,7 +70,7 @@ jobs:
           if unzip -l "$APK" | grep -iE 'mlkit|pay_qr|firebase|revenuecat'; then echo 'PROPRIETARY LEAK'; exit 1; fi
           # dex 字符串检查（粗查）
           mkdir -p /tmp/apkcheck && cd /tmp/apkcheck && unzip -o -q "$GITHUB_WORKSPACE/$APK" 'classes*.dex' || true
-          if grep -a -iE 'com/google/mlkit|com/google/firebase|com/revenuecat' # pay_qr 仅名字符串在代码中，资源已由 unzip 检查 classes*.dex; then echo 'DEX LEAK'; exit 1; fi
+          if grep -a -iE 'com/google/mlkit|com/google/firebase|com/revenuecat' classes*.dex; then echo 'DEX LEAK'; exit 1; fi
           echo 'fdroid clean check passed'
 
       - name: Upload APK
