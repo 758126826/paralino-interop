@@ -86,6 +86,11 @@ import app.paralino.core.ui.theme.AppTheme
  *
  * 原 Appwrite 登录保留代码、界面默认走自有账号，切换点见
  * account/ACCOUNT.md；本页不引用 Appwrite 任何类型。
+ *
+ * 账号找回（第六十七阶段）：登录模式「忘记密码 / 账号找回」
+ * 按钮同页切换到 [AccountRecoverScreen]（showRecover 布尔，
+ * 不新增 mode）；多因素评分说明、旧密码/绑定邮箱验证码可选、
+ * 常用设备与常用网络自动验证，成功切回登录预填账号。
  */
 @Composable
 fun AccountAuthScreen(
@@ -93,6 +98,10 @@ fun AccountAuthScreen(
     actions: AccountAuthActions,
     modifier: Modifier = Modifier,
 ) {
+    if (state.showRecover) {
+        AccountRecoverScreen(state = state, actions = actions, modifier = modifier)
+        return
+    }
     Column(
         modifier = modifier
             .fillMaxSize()
@@ -218,7 +227,17 @@ fun AccountAuthScreen(
 
             if (state.needsEmailCode) {
                 Spacer(Modifier.height(14.dp))
-                AccountEmailCodeRow(state = state, actions = actions)
+                AccountEmailCodeRow(
+                    value = state.emailCodeInput,
+                    onValueChange = actions::onEmailCodeInputChange,
+                    sending = state.emailCodeSending,
+                    countdownSeconds = state.emailCodeCountdownSeconds,
+                    sendEnabled = state.canSendEmailCode,
+                    inputEnabled = !state.isSubmitting,
+                    showFormatHint = state.emailCodeInput.isNotEmpty() &&
+                        !state.emailCodeValid,
+                    onSend = actions::onSendEmailCode,
+                )
                 state.emailCodeNotice?.let { notice ->
                     Spacer(Modifier.height(8.dp))
                     AccountFieldHint(notice)
@@ -381,11 +400,46 @@ fun AccountAuthScreen(
                 }
             }
             if (!state.isRegister) {
-                AccountFieldHint("忘记密码：邮箱账号可用邮箱验证码重置；手机号账号请联系作者 JL39023。不要把密码发给任何人。")
+                Spacer(Modifier.height(6.dp))
+                // 账号找回入口（第六十七阶段）：整行 ≥48dp，白玉底嫩粉描边。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .heightIn(min = 48.dp)
+                        .clip(RoundedCornerShape(14.dp))
+                        .background(AppColors.accent.copy(alpha = 0.12f))
+                        .border(
+                            1.dp,
+                            AppColors.accent.copy(alpha = 0.5f),
+                            RoundedCornerShape(14.dp),
+                        )
+                        .clickable(enabled = !state.isSubmitting) {
+                            actions.onOpenRecover()
+                        }
+                        .padding(horizontal = 16.dp, vertical = 12.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Text(
+                        text = "忘记密码 / 账号找回",
+                        style = MaterialTheme.typography.button.copy(
+                            fontWeight = FontWeight.Bold,
+                            fontSize = 16.sp,
+                            color = interopAccentContent(),
+                        ),
+                        maxLines = 1,
+                    )
+                }
+                Spacer(Modifier.height(8.dp))
+                AccountFieldHint(
+                    "忘记密码点「账号找回」：填完整账号，再加上旧密码、" +
+                        "绑定邮箱验证码、常用设备、常用网络等信息，满 60 分" +
+                        "且至少两项通过就能重置；信息越完整把握越高。" +
+                        "不要把密码发给任何人。",
+                )
             }
         }
 
-        // 忘记密码联系作者：登录态下在表单卡下方放可点击联系行，点 JL39023 才弹窗二维码（注册态不展示，避免堆叠）
+        // 联系作者：登录态下在表单卡下方放可点击联系行，点 JL39023 才弹窗二维码（注册态不展示，避免堆叠）
         if (!state.isRegister) {
             Spacer(Modifier.height(8.dp))
             ContactWechatLink()
@@ -471,6 +525,407 @@ fun AccountAuthScreen(
                     "系统密钥库加密保存密码，未勾选不保存，取消勾选立即" +
                     "清除。登录令牌加密保存在本机。登录只是确认身份，不" +
                     "自动开通任何互通授权；第一次申请时对方弹窗授权、同意一次开通全部功能，之后申请直接进入，不再逐项弹窗。",
+                style = MaterialTheme.typography.body2.copy(
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                ),
+            )
+        }
+    }
+}
+
+/**
+ * 账号找回界面（第六十七阶段）：与登录同页切换（showRecover）。
+ * 顶部说明多因素确定性评分（满 60 且至少两项通过，信息越完整
+ * 把握越高，不承诺概率数字）；账号复用登录页签与输入，旧密码、
+ * 绑定邮箱 + 验证码可选（成对），新密码 + 确认必填；常用设备
+ * 与常用网络自动验证不用填。失败通用文案不提示哪项不对，
+ * 429 倒计时禁用；仍找不回联系 JL39023（可点击行）。
+ * 密码与验证码只在输入框状态，不落盘不记日志。
+ */
+@Composable
+private fun AccountRecoverScreen(
+    state: AccountAuthUiState,
+    actions: AccountAuthActions,
+    modifier: Modifier = Modifier,
+) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .background(MaterialTheme.colors.background)
+            .statusBarsPadding()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp, bottom = 32.dp),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Box(
+                modifier = Modifier
+                    .size(48.dp)
+                    .clip(CircleShape)
+                    .background(MaterialTheme.colors.surface)
+                    .clickable(enabled = !state.isSubmitting) {
+                        actions.onCloseRecover()
+                    },
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    painter = CoreAppIcons.ChevronLeft.asPainterResource(),
+                    contentDescription = "返回登录",
+                    modifier = Modifier.size(22.dp),
+                    tint = MaterialTheme.colors.onSurface.copy(alpha = 0.8f),
+                )
+            }
+            Spacer(Modifier.width(12.dp))
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = "账号找回",
+                    style = MaterialTheme.typography.h6.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = "忘记密码时，用你能证明的信息重置新密码",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+            }
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colors.surface)
+                .border(
+                    1.dp,
+                    AppColors.accent.copy(alpha = 0.35f),
+                    RoundedCornerShape(20.dp),
+                )
+                .padding(20.dp),
+        ) {
+            Text(
+                text = "怎么找回：系统按你能证明的信息打分，满 60 分、" +
+                    "且至少两项通过，才能重置密码。这不是抽奖，信息" +
+                    "越完整把握越高。",
+                style = MaterialTheme.typography.body2.copy(
+                    fontWeight = FontWeight.SemiBold,
+                    lineHeight = 20.sp,
+                ),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "· 完整账号（手机号/邮箱填对）：5 分\n" +
+                    "· 以前用过的旧密码：35 分\n" +
+                    "· 绑定邮箱验证码：40 分\n" +
+                    "· 常用设备：本机是已登记设备 40 分，曾用设备 " +
+                    "20 分（自动验证，不用填）\n" +
+                    "· 常用网络：当前网络是常用网络 20 分" +
+                    "（自动验证，不用填）",
+                style = MaterialTheme.typography.body2.copy(
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                ),
+            )
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = "尽量用以前登录过的这台手机、在家里常用网络操作。" +
+                    "旧密码和邮箱验证码可以都不填，只靠常用设备 + " +
+                    "常用网络也可能够分，但填了把握更高。为防盗号，" +
+                    "失败时不会提示哪一项不对。仍找不回请联系作者 " +
+                    "JL39023，不要把密码发给任何人。",
+                style = MaterialTheme.typography.body2.copy(
+                    lineHeight = 20.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                ),
+            )
+        }
+
+        Spacer(Modifier.height(16.dp))
+
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(20.dp))
+                .background(MaterialTheme.colors.surface)
+                .padding(20.dp),
+        ) {
+            AccountSegmentedControl(
+                options = listOf(
+                    AccountIdentifierType.EMAIL.label,
+                    AccountIdentifierType.PHONE.label,
+                ),
+                selectedIndex = if (
+                    state.identifierType == AccountIdentifierType.EMAIL
+                ) {
+                    0
+                } else {
+                    1
+                },
+                enabled = !state.isSubmitting,
+                onSelect = {
+                    actions.onIdentifierTypeChange(
+                        if (it == 0) {
+                            AccountIdentifierType.EMAIL
+                        } else {
+                            AccountIdentifierType.PHONE
+                        },
+                    )
+                },
+            )
+
+            Spacer(Modifier.height(16.dp))
+
+            when (state.identifierType) {
+                AccountIdentifierType.PHONE -> AccountTextField(
+                    value = state.phoneInput,
+                    onValueChange = {
+                        actions.onPhoneInputChange(sanitizeAccountPhoneInput(it))
+                    },
+                    label = "手机号（完整账号）",
+                    placeholder = "注册时用的 11 位手机号",
+                    icon = CoreAppIcons.PhoneAndroid.asPainterResource(),
+                    keyboardType = KeyboardType.Phone,
+                    enabled = !state.isSubmitting,
+                )
+                AccountIdentifierType.EMAIL -> AccountTextField(
+                    value = state.emailInput,
+                    onValueChange = {
+                        actions.onEmailInputChange(sanitizeAccountEmailInput(it))
+                    },
+                    label = "邮箱（完整账号）",
+                    placeholder = "注册时用的邮箱",
+                    icon = CoreAppIcons.Email.asPainterResource(),
+                    keyboardType = KeyboardType.Email,
+                    enabled = !state.isSubmitting,
+                )
+            }
+            if (state.identifierInput.isNotEmpty() && !state.identifierValid) {
+                Spacer(Modifier.height(8.dp))
+                AccountFieldHint(
+                    when (state.identifierType) {
+                        AccountIdentifierType.PHONE ->
+                            "请填写完整的 11 位手机号（1 开头）。"
+                        AccountIdentifierType.EMAIL ->
+                            "邮箱格式不对，请检查 @ 和域名。"
+                    },
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            AccountPasswordInput(
+                value = state.recoverOldPasswordInput,
+                onValueChange = actions::onRecoverOldPasswordInputChange,
+                label = "旧密码（可选）",
+                placeholder = "以前用过的密码，想不起来可留空",
+                enabled = !state.isSubmitting,
+            )
+            Spacer(Modifier.height(8.dp))
+            AccountFieldHint("填你以前在这个账号用过的密码，填对加 35 分；不确定也可留空靠其它信息。")
+
+            Spacer(Modifier.height(14.dp))
+            AccountTextField(
+                value = state.recoverBoundEmailInput,
+                onValueChange = {
+                    actions.onRecoverBoundEmailInputChange(
+                        sanitizeAccountEmailInput(it),
+                    )
+                },
+                label = "绑定邮箱（可选）",
+                placeholder = "注册/绑定时用的邮箱，没有可留空",
+                icon = CoreAppIcons.Email.asPainterResource(),
+                keyboardType = KeyboardType.Email,
+                enabled = !state.isSubmitting,
+            )
+            Spacer(Modifier.height(8.dp))
+            AccountFieldHint(
+                "手机号账号如果绑过邮箱也能填；邮箱验证码填对加 40 分。" +
+                    "填了绑定邮箱就要填验证码，两项都不填也可以提交。",
+            )
+            if (state.recoverBoundEmailInput.isNotBlank() &&
+                !state.recoverBoundEmailValid
+            ) {
+                Spacer(Modifier.height(8.dp))
+                AccountFieldHint("绑定邮箱格式不对，请检查 @ 和域名，或清空后靠其它信息找回。")
+            }
+            if (state.recoverBoundEmailInput.isNotBlank()) {
+                Spacer(Modifier.height(14.dp))
+                AccountEmailCodeRow(
+                    value = state.recoverEmailCodeInput,
+                    onValueChange = actions::onRecoverEmailCodeInputChange,
+                    sending = state.recoverEmailCodeSending,
+                    countdownSeconds = state.recoverEmailCodeCountdownSeconds,
+                    sendEnabled = state.canSendRecoverEmailCode,
+                    inputEnabled = !state.isSubmitting,
+                    showFormatHint = state.recoverEmailCodeInput.isNotEmpty() &&
+                        !AccountClient.isValidEmailCode(
+                            state.recoverEmailCodeInput,
+                        ),
+                    onSend = actions::onSendRecoverEmailCode,
+                )
+                state.recoverEmailCodeNotice?.let { notice ->
+                    Spacer(Modifier.height(8.dp))
+                    AccountFieldHint(notice)
+                }
+            }
+
+            Spacer(Modifier.height(14.dp))
+            AccountPasswordInput(
+                value = state.recoverNewPasswordInput,
+                onValueChange = actions::onRecoverNewPasswordInputChange,
+                label = "新密码",
+                placeholder = "至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位",
+                enabled = !state.isSubmitting,
+            )
+            if (state.recoverNewPasswordInput.isNotEmpty() &&
+                AccountClient.validateNewPassword(
+                    state.recoverNewPasswordInput,
+                ) != null
+            ) {
+                Spacer(Modifier.height(8.dp))
+                AccountFieldHint(
+                    "新密码至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位，" +
+                        "请不要和其它网站用同一个密码。",
+                )
+            }
+
+            Spacer(Modifier.height(14.dp))
+            AccountPasswordInput(
+                value = state.recoverConfirmPasswordInput,
+                onValueChange = actions::onRecoverConfirmPasswordInputChange,
+                label = "确认新密码",
+                placeholder = "再输入一遍新密码",
+                enabled = !state.isSubmitting,
+                onDone = {
+                    if (state.canSubmitRecover) actions.onSubmitRecover()
+                },
+            )
+            if (state.recoverConfirmPasswordInput.isNotEmpty() &&
+                state.recoverConfirmPasswordInput !=
+                state.recoverNewPasswordInput
+            ) {
+                Spacer(Modifier.height(8.dp))
+                AccountFieldHint("两次输入的新密码不一致，请重新输入。")
+            }
+
+            when (val submit = state.submitState) {
+                is AccountSubmitUiState.Failed -> {
+                    Spacer(Modifier.height(14.dp))
+                    InteropErrorBanner(text = submit.message)
+                }
+                is AccountSubmitUiState.Success -> {
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Icon(
+                            painter = CoreAppIcons.CheckCircle
+                                .asPainterResource(),
+                            contentDescription = null,
+                            modifier = Modifier.size(20.dp),
+                            tint = interopAccentContent(),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = submit.message,
+                            style = MaterialTheme.typography.body2.copy(
+                                fontWeight = FontWeight.SemiBold,
+                                lineHeight = 19.sp,
+                            ),
+                            modifier = Modifier.weight(1f),
+                        )
+                    }
+                }
+                AccountSubmitUiState.Submitting -> {
+                    Spacer(Modifier.height(14.dp))
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(20.dp),
+                            color = interopAccentContent(),
+                            strokeWidth = 2.5.dp,
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text(
+                            text = "正在验证找回信息…",
+                            style = MaterialTheme.typography.body2.copy(
+                                fontWeight = FontWeight.SemiBold,
+                            ),
+                        )
+                    }
+                }
+                AccountSubmitUiState.Idle -> Unit
+            }
+
+            Spacer(Modifier.height(18.dp))
+            InteropPrimaryButton(
+                text = when {
+                    state.submitCooldownSeconds > 0 ->
+                        "请等 ${state.submitCooldownSeconds} 秒后再试"
+                    else -> "重置密码并找回账号"
+                },
+                onClick = actions::onSubmitRecover,
+                enabled = state.canSubmitRecover,
+                modifier = Modifier.fillMaxWidth(),
+            )
+
+            Spacer(Modifier.height(6.dp))
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = "想起密码了？",
+                    style = MaterialTheme.typography.body2.copy(
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+                    ),
+                )
+                TextButton(
+                    onClick = actions::onCloseRecover,
+                    enabled = !state.isSubmitting,
+                    modifier = Modifier.heightIn(min = 48.dp),
+                ) {
+                    Text(
+                        text = "返回登录",
+                        style = MaterialTheme.typography.button.copy(
+                            fontWeight = FontWeight.Bold,
+                            color = interopAccentContent(),
+                        ),
+                    )
+                }
+            }
+        }
+
+        Spacer(Modifier.height(8.dp))
+        ContactWechatLink()
+
+        Spacer(Modifier.height(16.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(MaterialTheme.colors.surface)
+                .border(
+                    1.dp,
+                    AppColors.accent.copy(alpha = 0.35f),
+                    RoundedCornerShape(16.dp),
+                )
+                .padding(16.dp),
+        ) {
+            Icon(
+                painter = CoreAppIcons.ShieldLock.asPainterResource(),
+                contentDescription = null,
+                modifier = Modifier.size(22.dp),
+                tint = interopAccentContent(),
+            )
+            Spacer(Modifier.width(12.dp))
+            Text(
+                text = "找回时填的旧密码、新密码和验证码只通过加密连接" +
+                    "（https）发送，不保存在本机；本机设备与当前网络" +
+                    "只用于确认是不是常用设备、常用网络。找回成功后" +
+                    "请用新密码重新登录，旧密码随即失效。",
                 style = MaterialTheme.typography.body2.copy(
                     lineHeight = 20.sp,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
@@ -630,29 +1085,34 @@ private fun AccountTextField(
 }
 
 /**
- * 邮箱验证码行（仅邮箱注册，必填）：6 位数字输入框 +「获取验证码」
- * 按钮。倒计时中禁用显示「xx秒后重发」，发送中禁用
- * （提示文案由上层经 emailCodeNotice 明示）。触控 ≥48dp，
- * 嫩粉白玉主题色沿用 interopAccentContent / AppColors.accent。
+ * 邮箱验证码行（注册必填 / 找回绑定邮箱共用）：6 位数字输入框 +
+ * 「获取验证码」按钮。倒计时中禁用显示「xx秒后重发」，发送中
+ * 禁用。触控 ≥48dp，嫩粉白玉主题色沿用 interopAccentContent /
+ * AppColors.accent。[showFormatHint] 为输入非空且格式不对时
+ * 在行下提示。
  */
 @Composable
 private fun AccountEmailCodeRow(
-    state: AccountAuthUiState,
-    actions: AccountAuthActions,
+    value: String,
+    onValueChange: (String) -> Unit,
+    sending: Boolean,
+    countdownSeconds: Int,
+    sendEnabled: Boolean,
+    inputEnabled: Boolean,
+    showFormatHint: Boolean,
+    onSend: () -> Unit,
 ) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         OutlinedTextField(
-            value = state.emailCodeInput,
-            onValueChange = {
-                actions.onEmailCodeInputChange(sanitizeEmailCodeInput(it))
-            },
+            value = value,
+            onValueChange = { onValueChange(sanitizeEmailCodeInput(it)) },
             modifier = Modifier
                 .weight(1f)
                 .heightIn(min = 56.dp),
-            enabled = !state.isSubmitting,
+            enabled = inputEnabled,
             singleLine = true,
             label = { Text("邮箱验证码") },
             placeholder = { Text("邮箱收到的 6 位数字") },
@@ -679,7 +1139,6 @@ private fun AccountEmailCodeRow(
             ),
         )
         Spacer(Modifier.width(10.dp))
-        val sendEnabled = state.canSendEmailCode
         Box(
             modifier = Modifier
                 .heightIn(min = 56.dp)
@@ -700,11 +1159,11 @@ private fun AccountEmailCodeRow(
                     },
                     RoundedCornerShape(14.dp),
                 )
-                .clickable(enabled = sendEnabled) { actions.onSendEmailCode() }
+                .clickable(enabled = sendEnabled) { onSend() }
                 .padding(horizontal = 14.dp, vertical = 12.dp),
             contentAlignment = Alignment.Center,
         ) {
-            if (state.emailCodeSending) {
+            if (sending) {
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     CircularProgressIndicator(
                         modifier = Modifier.size(18.dp),
@@ -724,8 +1183,7 @@ private fun AccountEmailCodeRow(
             } else {
                 Text(
                     text = when {
-                        state.emailCodeCountdownSeconds > 0 ->
-                            "${state.emailCodeCountdownSeconds}秒后重发"
+                        countdownSeconds > 0 -> "${countdownSeconds}秒后重发"
                         else -> "获取验证码"
                     },
                     style = MaterialTheme.typography.button.copy(
@@ -742,7 +1200,7 @@ private fun AccountEmailCodeRow(
             }
         }
     }
-    if (state.emailCodeInput.isNotEmpty() && !state.emailCodeValid) {
+    if (showFormatHint) {
         Spacer(Modifier.height(8.dp))
         AccountFieldHint("请填写邮箱收到的 6 位验证码；没收到看垃圾邮件箱，或等倒计时结束重发。")
     }
@@ -753,25 +1211,41 @@ private fun AccountPasswordField(
     state: AccountAuthUiState,
     actions: AccountAuthActions,
 ) {
-    var visible by remember { mutableStateOf(false) }
-    OutlinedTextField(
+    AccountPasswordInput(
         value = state.passwordInput,
         onValueChange = actions::onPasswordInputChange,
+        label = "密码",
+        placeholder = if (state.isRegister) {
+            "至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位"
+        } else {
+            "请输入密码"
+        },
+        enabled = !state.isSubmitting,
+        onDone = { if (state.canSubmit) actions.onSubmit() },
+    )
+}
+
+/** 密码输入框（登录/注册/找回共用）：掩码展示，眼睛按钮 48dp。 */
+@Composable
+private fun AccountPasswordInput(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    placeholder: String,
+    enabled: Boolean,
+    onDone: (() -> Unit)? = null,
+) {
+    var visible by remember { mutableStateOf(false) }
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
         modifier = Modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp),
-        enabled = !state.isSubmitting,
+        enabled = enabled,
         singleLine = true,
-        label = { Text("密码") },
-        placeholder = {
-            Text(
-                if (state.isRegister) {
-                    "至少 ${AccountClient.MIN_PASSWORD_LENGTH} 位"
-                } else {
-                    "请输入密码"
-                },
-            )
-        },
+        label = { Text(label) },
+        placeholder = { Text(placeholder) },
         leadingIcon = {
             Icon(
                 painter = CoreAppIcons.Lock.asPainterResource(),
@@ -804,10 +1278,10 @@ private fun AccountPasswordField(
         },
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
-            imeAction = ImeAction.Done,
+            imeAction = if (onDone != null) ImeAction.Done else ImeAction.Next,
         ),
         keyboardActions = KeyboardActions(
-            onDone = { if (state.canSubmit) actions.onSubmit() },
+            onDone = { onDone?.invoke() },
         ),
         shape = RoundedCornerShape(14.dp),
         colors = TextFieldDefaults.outlinedTextFieldColors(
@@ -847,6 +1321,15 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onSendEmailCode() = Unit
     override fun onSubmit() = Unit
     override fun onGuestEnter() = Unit
+    override fun onOpenRecover() = Unit
+    override fun onCloseRecover() = Unit
+    override fun onRecoverOldPasswordInputChange(raw: String) = Unit
+    override fun onRecoverBoundEmailInputChange(raw: String) = Unit
+    override fun onRecoverEmailCodeInputChange(raw: String) = Unit
+    override fun onRecoverNewPasswordInputChange(raw: String) = Unit
+    override fun onRecoverConfirmPasswordInputChange(raw: String) = Unit
+    override fun onSendRecoverEmailCode() = Unit
+    override fun onSubmitRecover() = Unit
 }
 
 @Preview(name = "登录 · 手机号浅色", showBackground = true, heightDp = 900)
@@ -882,6 +1365,24 @@ private fun AccountRegisterPreviewDark() {
                     emailCodeCountdownSeconds = 42,
                     emailCodeNotice = "验证码已发到邮箱，10分钟内有效，没收到看垃圾邮件箱",
                     inviteCodeInput = "ML123456",
+                ),
+                actions = previewAccountActions,
+            )
+        }
+    }
+}
+
+@Preview(name = "账号找回 · 浅色", showBackground = true, heightDp = 1400)
+@Composable
+private fun AccountRecoverPreviewLight() {
+    AppTheme(useDarkTheme = false) {
+        Surface(color = MaterialTheme.colors.background) {
+            AccountAuthScreen(
+                state = AccountAuthUiState(
+                    showRecover = true,
+                    identifierType = AccountIdentifierType.PHONE,
+                    phoneInput = "13800001234",
+                    recoverBoundEmailInput = "name@example.com",
                 ),
                 actions = previewAccountActions,
             )

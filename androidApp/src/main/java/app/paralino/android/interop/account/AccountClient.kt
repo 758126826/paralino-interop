@@ -19,9 +19,11 @@ import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.put
 import okhttp3.OkHttpClient
 
@@ -49,7 +51,20 @@ import okhttp3.OkHttpClient
  *   手机号注册不要求、不发送。响应 emailVerified（Boolean，
  *   可缺失）解析进 [AccountSession.emailVerified] 并加密落盘
  * - POST /account/reset-password-by-email-code {email, emailCode, newPassword}
- *   邮箱账号自助重置；手机号账号仍联系作者处理
+ *   邮箱账号自助重置（旧路径保留；登录页找回统一走下面的
+ *   /account/recover 多因素评分，手机号账号同样可找回）
+ * - POST /account/recover {phone?|email?, oldPassword?, boundEmail?,
+ *   emailCode?, newPassword, deviceId?, deviceToken?}（第六十七阶段）
+ *   多因素确定性评分找回：完整账号 5 + 旧密码 35 + 绑定邮箱
+ *   验证码 40 + 常用设备 40（已登记）/20（曾用）+ 常用网络 20，
+ *   满 60 且至少两项通过才重置；成功 200 {recovered:true, score,
+ *   confidence:"high"|"medium", factors:[String]}，不回令牌，
+ *   用新密码重新登录。失败 400 recovery_not_enough 通用文案
+ *   （不区分账号存在与否、不回分数明细，防盗号枚举）；429 锁定
+ *   带 retryAfterSeconds；新密码格式不对 400 invalid_password。
+ *   deviceId 本机 DeviceIdentityStore，deviceToken 经
+ *   GroupClient.deviceToken() 现取（内存缓存、不落盘），
+ *   由宿主传入，取不到就不带、照常提交靠其它因素。
  * - POST /account/login {phone? | email?, password, deviceId?} → 同上
  * - GET /account/me（Bearer 账号令牌）→ 账号资料（脱敏标识、注册/
  *   最近登录/本机会话开始时间、已登记设备数、singleSession），
@@ -197,6 +212,28 @@ sealed interface ResetPasswordResult {
         val retryAfterSeconds: Int? = null,
         val notConfigured: Boolean = false,
     ) : ResetPasswordResult
+}
+
+/**
+ * 多因素评分找回结果（/account/recover，第六十七阶段）。
+ * Success 不带令牌：密码已重置，上层切回登录模式预填账号，
+ * 让用户用新密码登录；[score]/[confidence]/[factors] 只供
+ * 成功提示展示把握与通过项（中文名经
+ * [AccountClient.recoveryFactorLabel] 映射）。
+ * Failed 文案通用，不区分账号存在与否、不说哪一项不对；
+ * [Failed.retryAfterSeconds] 非空 = 429 锁定，UI 倒计时禁用。
+ */
+sealed interface RecoverAccountResult {
+    data class Success(
+        val score: Int,
+        val confidence: String,
+        val factors: List<String>,
+    ) : RecoverAccountResult
+
+    data class Failed(
+        val message: String,
+        val retryAfterSeconds: Int? = null,
+    ) : RecoverAccountResult
 }
 
 /** 设备登记到账号（/account/bind-device）结果。 */
@@ -405,7 +442,7 @@ class AccountClient(
     }
 
     /**
-     * 邮箱验证码重置密码（邮箱账号自助找回；手机号账号仍联系作者）。
+     * 邮箱验证码重置密码（旧路径保留；登录页找回走 [recoverAccount]）。
      * 新密码本地先验；验证码 6 位数字先验；两者都不落盘不记日志。
      */
     suspend fun resetPasswordByEmailCode(
@@ -443,6 +480,97 @@ class AccountClient(
             )
         }
         return ResetPasswordResult.Success("密码已重置，请用新密码登录")
+    }
+
+    /**
+     * 多因素评分找回账号（第六十七阶段，POST /account/recover）：
+     * 完整账号 + 旧密码 / 绑定邮箱验证码 / 常用设备 / 常用网络
+     * 打分，满 60 且至少两项通过才重置为 [newPassword]。
+     * [oldPassword] 是以前用过的密码（可选，不做长度预检）；
+     * [boundEmail] + [emailCode] 成对可选（填了邮箱必须填
+     * 6 位验证码）；两者都可不填，只靠常用设备 + 常用网络试。
+     * [deviceId] / [deviceToken] 由宿主自动带本机值（见类注释），
+     * 取不到传 null 照常提交。密码与验证码只进 POST body，
+     * 不落盘、不记日志；成功不回令牌，用新密码重新登录。
+     * 失败文案通用，不区分账号存在与否、不提示哪一项不对。
+     */
+    suspend fun recoverAccount(
+        type: AccountIdentifierType,
+        identifier: String,
+        oldPassword: String?,
+        boundEmail: String?,
+        emailCode: String?,
+        newPassword: String,
+        deviceId: String? = null,
+        deviceToken: String? = null,
+    ): RecoverAccountResult {
+        validateRecoverInputs(
+            type = type,
+            identifier = identifier,
+            boundEmail = boundEmail,
+            emailCode = emailCode,
+            newPassword = newPassword,
+            confirmPassword = newPassword,
+        )?.let { return RecoverAccountResult.Failed(it) }
+        val normalizedBoundEmail = boundEmail
+            ?.takeIf { it.isNotBlank() }?.let { normalizeEmail(it) }
+        val normalizedCode = emailCode?.trim()?.takeIf { it.isNotEmpty() }
+        val response = try {
+            anonymousHttp.postJson(
+                "/account/recover",
+                buildJsonObject {
+                    putIdentifier(type, identifier)
+                    if (!oldPassword.isNullOrEmpty()) {
+                        put("oldPassword", oldPassword)
+                    }
+                    if (normalizedBoundEmail != null) {
+                        put("boundEmail", normalizedBoundEmail)
+                    }
+                    if (normalizedCode != null) {
+                        put("emailCode", normalizedCode)
+                    }
+                    put("newPassword", newPassword)
+                    if (!deviceId.isNullOrBlank()) put("deviceId", deviceId)
+                    if (!deviceToken.isNullOrBlank()) {
+                        put("deviceToken", deviceToken)
+                    }
+                },
+            )
+        } catch (error: BillingApiException) {
+            return RecoverAccountResult.Failed(
+                message = mapRecoverError(error),
+                retryAfterSeconds = if (
+                    error.isRateLimited || error.serverCode in LOCKED_CODES
+                ) {
+                    error.retryAfterSeconds?.takeIf { it > 0 } ?: 60
+                } else {
+                    null
+                },
+            )
+        }
+        return parseRecoverResponse(response)
+    }
+
+    private fun mapRecoverError(error: BillingApiException): String = when {
+        // 通用失败：不区分账号存在与否、不回分数明细、不说哪项不对。
+        error.serverCode == "recovery_not_enough" -> RECOVERY_NOT_ENOUGH_MESSAGE
+        error.serverCode == "invalid_password" ->
+            "新密码须为 $MIN_PASSWORD_LENGTH-$MAX_PASSWORD_LENGTH 个字符，请换一个再试"
+        error.isRateLimited || error.serverCode in LOCKED_CODES -> {
+            val seconds = error.retryAfterSeconds?.takeIf { it > 0 }
+            if (seconds != null) {
+                "找回尝试太多次，已暂时锁定，请等 ${seconds} 秒后再试"
+            } else {
+                "找回尝试太多次，已暂时锁定，请稍后再试"
+            }
+        }
+        error.serverCode == "network_error" ->
+            "网络连接失败，未能确认找回结果；请先回登录页用新密码" +
+                "试登录，不行再检查网络回来重试"
+        error.httpCode in 500..599 || error.httpCode == 503 ->
+            "服务器繁忙，找回服务暂时异常，请等约 1 分钟后再试"
+        error.httpCode == 400 -> RECOVERY_NOT_ENOUGH_MESSAGE
+        else -> "找回失败，请稍后重试；仍不行请联系作者 JL39023"
     }
 
     /**
@@ -744,7 +872,7 @@ class AccountClient(
         error.httpCode in 500..599 ->
             "服务器繁忙，注册服务暂时异常，请等约 1 分钟后再试"
         error.serverCode in ALREADY_EXISTS_CODES || error.httpCode == 409 ->
-            "这个${type.label}已经注册过了，请直接登录；邮箱账号忘记密码可用邮箱验证码重置，手机号账号请联系作者"
+            "这个${type.label}已经注册过了，请直接登录；忘记密码可在登录页点「账号找回」重置"
         error.serverCode in INVITE_INVALID_CODES ->
             "邀请码无效或已被使用，请核对后重试；没有邀请码可清空后注册"
         error.serverCode in WEAK_PASSWORD_CODES ->
@@ -909,6 +1037,13 @@ class AccountClient(
         /** 验证码重发间隔秒数兜底（契约 60，服务器返回值优先）。 */
         const val EMAIL_CODE_RESEND_SECONDS: Int = 60
 
+        /** 找回通用失败文案：不区分账号存在与否、不说哪一项不对。 */
+        const val RECOVERY_NOT_ENOUGH_MESSAGE: String =
+            "这次提供的信息还不够找回账号（为防盗号，不提示哪一项不对）。" +
+                "请补充以前用过的旧密码或绑定邮箱验证码，并尽量用以前" +
+                "登录过的这台手机、在常用网络再试；仍不行请联系作者 " +
+                "JL39023。不要把密码发给任何人。"
+
         private val ALREADY_EXISTS_CODES = setOf(
             "account_exists", "already_exists", "phone_exists", "email_exists",
             "user_exists", "duplicate", "already_registered",
@@ -988,6 +1123,88 @@ class AccountClient(
         fun isWellFormedInviteCode(normalized: String): Boolean =
             normalized.startsWith("ML") &&
                 InviteClient.isWellFormedInviteCode(normalized)
+
+        /**
+         * 找回输入本地预检（纯函数，UI 按钮可用性与提交共用）；
+         * 返回中文错误文案，null = 通过。旧密码与邮箱码都可不填
+         * （只靠常用设备 + 常用网络也可能满 60），但绑定邮箱与
+         * 验证码必须成对：填了邮箱须填 6 位验证码，填了验证码
+         * 须填绑定邮箱，防白白消耗一次找回尝试。
+         */
+        fun validateRecoverInputs(
+            type: AccountIdentifierType,
+            identifier: String,
+            boundEmail: String?,
+            emailCode: String?,
+            newPassword: String,
+            confirmPassword: String,
+        ): String? {
+            validateIdentifier(type, identifier)?.let { return it }
+            val bound = boundEmail?.trim().orEmpty()
+            val code = emailCode?.trim().orEmpty()
+            if (bound.isNotEmpty() && !isValidEmail(normalizeEmail(bound))) {
+                return "绑定邮箱格式不对，请检查后重试；没有绑定邮箱可留空"
+            }
+            if (bound.isNotEmpty() && !isValidEmailCode(code)) {
+                return "请填写绑定邮箱收到的 6 位验证码；没收到可重新获取"
+            }
+            if (bound.isEmpty() && code.isNotEmpty()) {
+                return "请先填写绑定邮箱，再填写邮箱验证码"
+            }
+            validateNewPassword(newPassword)?.let {
+                return it.replace("密码", "新密码")
+            }
+            if (confirmPassword != newPassword) {
+                return "两次输入的新密码不一致，请重新输入"
+            }
+            return null
+        }
+
+        /**
+         * 解析 /account/recover 成功响应（纯函数，可单测）：
+         * recovered 不为 true 按通用失败处理（不回分数明细）；
+         * confidence 缺失时按 score 兜底（≥80 把握高，否则把握中）。
+         */
+        fun parseRecoverResponse(response: JsonObject): RecoverAccountResult {
+            if (response.booleanOrNull("recovered") != true) {
+                return RecoverAccountResult.Failed(RECOVERY_NOT_ENOUGH_MESSAGE)
+            }
+            val score = response.longOrNull("score")?.toInt() ?: 0
+            val confidence = response.stringOrNull("confidence")
+                ?.takeIf { it == "high" || it == "medium" }
+                ?: if (score >= 80) "high" else "medium"
+            val factors = (response["factors"] as? JsonArray)
+                ?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }
+                ?.filter { it.isNotBlank() }
+                .orEmpty()
+            return RecoverAccountResult.Success(
+                score = score,
+                confidence = confidence,
+                factors = factors,
+            )
+        }
+
+        /** 找回通过项中文名；未知标识归「其他验证」，不回显英文原值。 */
+        fun recoveryFactorLabel(factor: String): String {
+            val key = factor.lowercase()
+            return when {
+                "password" in key -> "旧密码"
+                "email" in key -> "绑定邮箱验证码"
+                "device" in key -> "常用设备"
+                "network" in key || "ip" in key -> "常用网络"
+                "account" in key || "identifier" in key ||
+                    "phone" in key -> "完整账号"
+                else -> "其他验证"
+            }
+        }
+
+        /** 通过项中文名列表（去重保序），成功提示用。 */
+        fun recoveryFactorLabels(factors: List<String>): List<String> =
+            factors.map { recoveryFactorLabel(it) }.distinct()
+
+        /** 把握中文名：只说把握高/中，不承诺概率数字。 */
+        fun recoveryConfidenceLabel(confidence: String): String =
+            if (confidence == "high") "把握高" else "把握中"
 
         /** 手机号脱敏：138****1234；位数不足返回 null（不回显残缺号码）。 */
         fun maskPhone(phone: String?): String? {

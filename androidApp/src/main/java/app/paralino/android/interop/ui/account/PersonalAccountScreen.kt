@@ -460,14 +460,11 @@ fun PersonalAccountScreen(
             }
             Spacer(Modifier.height(10.dp))
             Text(
-                text = if (currentSession.identifierType ==
-                    AccountIdentifierType.EMAIL
-                ) {
-                    "忘记当前密码：退出登录后在登录页用邮箱验证码重置。"
-                } else {
-                    "忘记当前密码：手机号账号暂不支持短信找回，" +
-                        "请联系作者 JL39023 处理。"
-                },
+                // 找回口径与登录页一致（第六十七阶段多因素评分）：
+                // 邮箱/手机号账号都走登录页「账号找回」。
+                text = "忘记当前密码：退出登录后在登录页点「账号找回」，" +
+                    "用旧密码、绑定邮箱验证码、常用设备、常用网络等" +
+                    "信息重置；仍找不回请联系作者 JL39023。",
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
             )

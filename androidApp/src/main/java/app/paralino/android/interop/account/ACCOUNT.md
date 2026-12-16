@@ -54,6 +54,19 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
 - `POST /account/reset-password-by-email-code {email, emailCode, newPassword}`
   → 成功后用新密码重新登录（不回会话）；码错 / 过期同
   `invalid_email_code`，未配置 / 限速 / 发送失败同 email-code 口径
+  （旧路径保留，登录页找回统一走下面的 `/account/recover`）
+- `POST /account/recover {phone?|email?, oldPassword?, boundEmail?,
+  emailCode?, newPassword, deviceId?, deviceToken?}`（第六十七阶段）
+  多因素确定性评分：完整账号 5 + 旧密码 35 + 绑定邮箱验证码 40 +
+  常用设备 40（已登记）/20（曾用）+ 常用网络 20，满 60 且至少
+  两项通过才重置；成功 200 `{recovered:true, score,
+  confidence:"high"|"medium", factors:[String]}`，不回令牌，
+  用新密码重新登录。失败 400 `recovery_not_enough` 通用文案
+  （不区分账号存在与否、不回分数明细）；429 锁定带
+  `retryAfterSeconds`；新密码格式不对 400 `invalid_password`。
+  客户端 `AccountClient.recoverAccount` 对接，宿主自动带本机
+  deviceId（DeviceIdentityStore）+ deviceToken
+  （GroupClient.deviceToken 现取，取不到不带）
 - `POST /account/login {phone? | email?, password, deviceId?}` → 同上
 - `POST /account/bind-device {deviceId, deviceName?}`（Bearer 账号令牌）
   → `{deviceId?, status?}`，把本机登记到账号名下（设备注册；
@@ -128,11 +141,15 @@ own-app 组另行处理，本文件只管 fork 安卓侧。
    （https 待注入，空串=未配置禁用提交）；`BillingServerConfig.baseUrl`
    默认指向该常量，账号/绑定/邀请/付费客户端经 ServerConfig 工厂取址，
    authTokenProvider 接 `store.authTokenProvider()`。
-6. 忘记密码：邮箱账号可自助重置——先 `sendEmailCode(email, RESET)`
-   获取验证码，再 `resetPasswordByEmailCode(email, emailCode, newPassword)`
-   （客户端接口已备，重置页面 UI 待后续阶段接线；登录页文案已明示
-   两条路径）。手机号账号无短信验证码，仍联系作者 JL39023 处理，
-   不承诺自助找回。
+6. 忘记密码 / 账号找回（第六十七阶段已接线）：登录页「忘记密码 /
+   账号找回」同页切换找回界面，账号复用登录页签，旧密码、绑定
+   邮箱 + 验证码（`sendEmailCode(boundEmail, RESET)`）可选，
+   新密码 + 确认必填，常用设备/常用网络自动验证；提交调
+   `AccountClient.recoverAccount` 并自动带本机 deviceId +
+   deviceToken。成功清密码/验证码与已记住的旧密码、切回登录
+   预填账号；失败通用文案不提示哪项不对，429 倒计时禁用；
+   仍找不回联系作者 JL39023。登录/注册同时补传本机 deviceId
+   供服务器记常用设备。
 
 ## 5. 安全文案与过渡期风险（如实注明）
 

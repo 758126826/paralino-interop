@@ -27,6 +27,14 @@ import app.paralino.android.interop.ui.bind.sanitizePhoneInput
  * 6 位验证码（10 分钟有效、60 秒后可重发）；手机号注册不需要
  * 验证码；邮箱登录不显示验证码。邮箱改动时上层须清旧验证码
  * 与提示防串号。
+ *
+ * 账号找回（第六十七阶段）：登录模式下点「忘记密码 / 账号找回」
+ * 同页切换到找回界面（[AccountAuthUiState.showRecover] 布尔，
+ * 不新增 AccountAuthMode，避免分段控件多一段、isRegister 判断
+ * 全面改动）；账号标识复用登录页签与输入，旧密码 / 绑定邮箱
+ * 验证码可选，新密码 + 确认必填，常用设备与常用网络由服务器
+ * 自动验证。找回的密码与验证码只在输入框状态流转，不落盘
+ * 不记日志，成功/退出找回时上层清空。
  */
 
 /** 登录 / 注册模式。 */
@@ -82,6 +90,23 @@ data class AccountAuthUiState(
      * 「已存密码 / 是否拒绝过」决定实际勾选。
      */
     val rememberPassword: Boolean = true,
+    /** 是否显示账号找回界面（同页切换，mode 仍为 LOGIN）。 */
+    val showRecover: Boolean = false,
+    /** 找回：以前用过的旧密码（可选）；只在输入框状态，不落盘。 */
+    val recoverOldPasswordInput: String = "",
+    /** 找回：绑定邮箱（可选，与验证码成对）；账号邮箱打开时预填。 */
+    val recoverBoundEmailInput: String = "",
+    /** 找回：绑定邮箱验证码（6 位数字）；不落盘不记日志。 */
+    val recoverEmailCodeInput: String = "",
+    /** 找回验证码重发倒计时剩余秒数；>0 时获取按钮禁用。 */
+    val recoverEmailCodeCountdownSeconds: Int = 0,
+    /** 找回验证码正在发送（按钮禁用防重复点）。 */
+    val recoverEmailCodeSending: Boolean = false,
+    /** 找回验证码提示文案；null 不展示。 */
+    val recoverEmailCodeNotice: String? = null,
+    /** 找回：新密码 + 确认新密码；只在输入框状态，不落盘。 */
+    val recoverNewPasswordInput: String = "",
+    val recoverConfirmPasswordInput: String = "",
 ) {
     val isRegister: Boolean get() = mode == AccountAuthMode.REGISTER
     val isSubmitting: Boolean get() = submitState is AccountSubmitUiState.Submitting
@@ -134,6 +159,37 @@ data class AccountAuthUiState(
         get() = !isSubmitting && submitCooldownSeconds <= 0 &&
             identifierValid && passwordValid &&
             inviteCodeValid && emailCodeValid
+
+    /** 找回：绑定邮箱留空合法，填了必须格式正确。 */
+    val recoverBoundEmailValid: Boolean
+        get() = recoverBoundEmailInput.isBlank() ||
+            AccountClient.isValidEmail(
+                AccountClient.normalizeEmail(recoverBoundEmailInput),
+            )
+
+    /** 找回「获取验证码」是否可点：绑定邮箱格式对、未发送、倒计时结束。 */
+    val canSendRecoverEmailCode: Boolean
+        get() = showRecover && recoverBoundEmailInput.isNotBlank() &&
+            recoverBoundEmailValid && !recoverEmailCodeSending &&
+            recoverEmailCodeCountdownSeconds <= 0 && !isSubmitting
+
+    /**
+     * 找回是否可提交：账号完整、新密码 ≥8 且两次一致、绑定邮箱
+     * 与验证码成对（校验口径与 AccountClient.validateRecoverInputs
+     * 单一来源）；旧密码与邮箱码都可不填，只靠常用设备 + 常用
+     * 网络也可能满 60。429 冷却中禁用。
+     */
+    val canSubmitRecover: Boolean
+        get() = showRecover && !isSubmitting &&
+            submitCooldownSeconds <= 0 &&
+            AccountClient.validateRecoverInputs(
+                type = identifierType,
+                identifier = identifierInput,
+                boundEmail = recoverBoundEmailInput,
+                emailCode = recoverEmailCodeInput,
+                newPassword = recoverNewPasswordInput,
+                confirmPassword = recoverConfirmPasswordInput,
+            ) == null
 }
 
 /** 手机号输入过滤复用绑定页口径：只留数字、最多 11 位。 */
@@ -199,6 +255,34 @@ interface AccountAuthActions {
      * 游客可浏览地图与功能，绑定/邀请/付费/互通需注册/登录。
      */
     fun onGuestEnter()
+
+    /** 打开账号找回界面（登录模式入口）：账号标识保留预填。 */
+    fun onOpenRecover()
+
+    /** 关闭找回界面回登录：清空找回密码与验证码输入。 */
+    fun onCloseRecover()
+
+    fun onRecoverOldPasswordInputChange(raw: String)
+
+    /** 绑定邮箱改动时上层须清旧验证码与提示防串号（倒计时保留）。 */
+    fun onRecoverBoundEmailInputChange(raw: String)
+    fun onRecoverEmailCodeInputChange(raw: String)
+    fun onRecoverNewPasswordInputChange(raw: String)
+    fun onRecoverConfirmPasswordInputChange(raw: String)
+
+    /**
+     * 获取找回验证码：上层调 AccountClient.sendEmailCode(
+     * boundEmail, RESET)，成功提示已发送并启动 60 秒倒计时。
+     */
+    fun onSendRecoverEmailCode()
+
+    /**
+     * 提交找回：上层自动带本机 deviceId + deviceToken 调
+     * AccountClient.recoverAccount；成功清密码/验证码、切回
+     * 登录模式预填账号并提示把握与通过项；失败通用文案，
+     * 429 倒计时禁用。
+     */
+    fun onSubmitRecover()
 }
 
 /**

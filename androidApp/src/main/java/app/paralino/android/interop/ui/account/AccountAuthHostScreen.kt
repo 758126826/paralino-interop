@@ -22,6 +22,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import app.paralino.android.interop.ServerConfig
 import app.paralino.android.interop.account.AccountAuthResult
+import app.paralino.android.interop.account.AccountClient
+import app.paralino.android.interop.account.RecoverAccountResult
+import app.paralino.android.interop.group.DeviceIdentityStore
+import app.paralino.android.interop.group.GroupClient
+import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.account.AccountSessionStore
 import app.paralino.android.interop.account.EmailCodePurpose
 import app.paralino.android.interop.account.EmailCodeSendResult
@@ -58,6 +63,15 @@ import kotlinx.coroutines.launch
  * 游客进入（第二十二阶段）：「游客进入」只写本机游客标记
  * （[GuestModeStore]）并经 [onGuestEnter] 回调门控进主界面游客版，
  * 不创建账号、不发送任何注册信息；注册/登录成功清除游客标记。
+ *
+ * 账号找回（第六十七阶段）：登录模式同页切换找回界面，提交时
+ * 自动带本机 deviceId（[DeviceIdentityStore]，与群组/设备登记
+ * 同一标识；登录/注册同样补传 deviceId 供服务器记常用设备）
+ * 与 deviceToken（[GroupClient.deviceToken] 现取，内存缓存不
+ * 落盘；取不到不带、照常提交靠其它因素）。成功清找回密码与
+ * 验证码、清已记住的旧密码（已失效，防回填导致登录失败），
+ * 切回登录模式预填账号让用户用新密码登录；失败通用文案，
+ * 429 倒计时禁用。找回密码与验证码不落盘、不记日志。
  *
  * 记住账号+密码（任务 D/A）：勾选「记住账号」加密保存账号标识，
  * 勾选「记住密码」另经 [RememberedPasswordStore] 用 Android
@@ -97,6 +111,19 @@ fun AccountAuthHostScreen(
         ServerConfig.accountClient(sessionStore.authTokenProvider())
     }
     val serverConfigured = ServerConfig.isConfigured
+    // 本机 deviceId（DeviceIdentityStore，与设备登记同一标识）：
+    // 登录/注册补传供服务器记常用设备，找回自动带上。取不到
+    // （异常）传 null，不卡登录/找回。
+    val localDeviceId = remember(context) {
+        runCatching {
+            DeviceIdentityStore(context.applicationContext).deviceId()
+        }.getOrNull()
+    }
+    // 找回时现取 deviceToken 证明本机是已登记设备（内存缓存，
+    // 必要时走 /device/register）；取不到照常提交。
+    val groupClient = remember(context) {
+        GroupClient(context.applicationContext)
+    }
 
     // 已存密码的内存副本（只供回填判定，不写日志）；取消勾选/
     // 保存失败时同步置空，避免已清除的密码又被回填进输入框。
@@ -158,6 +185,17 @@ fun AccountAuthHostScreen(
         }
     }
 
+    // 找回验证码重发倒计时（与注册验证码各自独立，防串扰）。
+    LaunchedEffect(state.recoverEmailCodeCountdownSeconds) {
+        val current = state.recoverEmailCodeCountdownSeconds
+        if (current > 0) {
+            delay(1_000L)
+            if (state.recoverEmailCodeCountdownSeconds == current) {
+                state = state.copy(recoverEmailCodeCountdownSeconds = current - 1)
+            }
+        }
+    }
+
     // 验证码重发倒计时：每秒递减到 0（捕获当秒值防并发发送串扰）。
     LaunchedEffect(state.emailCodeCountdownSeconds) {
         val current = state.emailCodeCountdownSeconds
@@ -177,7 +215,9 @@ fun AccountAuthHostScreen(
      */
     fun withSavedPasswordRefill(next: AccountAuthUiState): AccountAuthUiState {
         val saved = savedPassword ?: return next
-        if (next.mode != AccountAuthMode.LOGIN || !next.rememberPassword) {
+        if (next.showRecover || next.mode != AccountAuthMode.LOGIN ||
+            !next.rememberPassword
+        ) {
             return next
         }
         return if (saved.matches(next.identifierType, next.identifierInput)) {
@@ -193,7 +233,7 @@ fun AccountAuthHostScreen(
         }
     }
 
-    val actions = remember(client, sessionStore, guestModeStore, rememberedStore, passwordStore, serverConfigured, onGuestEnter) {
+    val actions = remember(client, sessionStore, guestModeStore, rememberedStore, passwordStore, serverConfigured, localDeviceId, groupClient, onGuestEnter) {
         object : AccountAuthActions {
             override fun onBack() = onBack()
 
@@ -209,6 +249,7 @@ fun AccountAuthHostScreen(
                 state = withSavedPasswordRefill(
                     state.copy(
                         mode = mode,
+                        showRecover = false,
                         passwordInput = "",
                         emailCodeInput = "",
                         emailCodeNotice = null,
@@ -396,12 +437,18 @@ fun AccountAuthHostScreen(
                                 .takeIf {
                                     submitting.needsEmailCode && it.isNotBlank()
                                 },
+                            // 补传本机 deviceId，服务器记常用设备
+                            // （账号找回的常用设备因素靠它）。
+                            deviceId = localDeviceId,
                         )
                     } else {
                         client.login(
                             type = submitting.identifierType,
                             identifier = submitting.identifierInput,
                             password = submitting.passwordInput,
+                            // 补传本机 deviceId，服务器记常用设备
+                            // （账号找回的常用设备因素靠它）。
+                            deviceId = localDeviceId,
                         )
                     }
                     state = when (result) {
@@ -508,6 +555,230 @@ fun AccountAuthHostScreen(
                                 (result.retryAfterSeconds ?: 0)
                                     .coerceIn(0, 300),
                             submitState = AccountSubmitUiState.Failed(result.message),
+                        )
+                    }
+                }
+            }
+
+            override fun onOpenRecover() {
+                if (state.showRecover || state.isSubmitting) return
+                // 账号标识保留预填；邮箱账号把账号邮箱预填为绑定
+                // 邮箱（多数相同，可改）；登录密码框清空，找回
+                // 字段从干净状态开始（上次残留不带入）。
+                state = state.copy(
+                    showRecover = true,
+                    mode = AccountAuthMode.LOGIN,
+                    passwordInput = "",
+                    recoverOldPasswordInput = "",
+                    recoverBoundEmailInput = state.recoverBoundEmailInput
+                        .takeIf { it.isNotBlank() }
+                        ?: state.emailInput.takeIf {
+                            state.identifierType ==
+                                AccountIdentifierType.EMAIL
+                        }.orEmpty(),
+                    recoverEmailCodeInput = "",
+                    recoverEmailCodeNotice = null,
+                    recoverNewPasswordInput = "",
+                    recoverConfirmPasswordInput = "",
+                    submitState = AccountSubmitUiState.Idle,
+                )
+            }
+
+            override fun onCloseRecover() {
+                if (!state.showRecover || state.isSubmitting) return
+                // 回登录：清找回密码与验证码；已存密码与当前账号
+                // 一致则重新自动填入。绑定邮箱保留，下次打开续用。
+                state = withSavedPasswordRefill(
+                    state.copy(
+                        showRecover = false,
+                        recoverOldPasswordInput = "",
+                        recoverEmailCodeInput = "",
+                        recoverEmailCodeNotice = null,
+                        recoverNewPasswordInput = "",
+                        recoverConfirmPasswordInput = "",
+                        submitState = AccountSubmitUiState.Idle,
+                    ),
+                )
+            }
+
+            override fun onRecoverOldPasswordInputChange(raw: String) {
+                state = state.copy(recoverOldPasswordInput = raw)
+            }
+
+            override fun onRecoverBoundEmailInputChange(raw: String) {
+                // 绑定邮箱改动清旧验证码与提示防串号；倒计时保留
+                // （防换邮箱绕过重发间隔）。
+                state = if (raw != state.recoverBoundEmailInput) {
+                    state.copy(
+                        recoverBoundEmailInput = raw,
+                        recoverEmailCodeInput = "",
+                        recoverEmailCodeNotice = null,
+                    )
+                } else {
+                    state.copy(recoverBoundEmailInput = raw)
+                }
+            }
+
+            override fun onRecoverEmailCodeInputChange(raw: String) {
+                state = state.copy(recoverEmailCodeInput = raw)
+            }
+
+            override fun onRecoverNewPasswordInputChange(raw: String) {
+                state = state.copy(recoverNewPasswordInput = raw)
+            }
+
+            override fun onRecoverConfirmPasswordInputChange(raw: String) {
+                state = state.copy(recoverConfirmPasswordInput = raw)
+            }
+
+            override fun onSendRecoverEmailCode() {
+                if (!serverConfigured) {
+                    state = state.copy(
+                        recoverEmailCodeNotice =
+                            "服务器地址还没配置好，暂时不能获取验证码。",
+                    )
+                    return
+                }
+                if (!state.canSendRecoverEmailCode) return
+                val sendingEmail = state.recoverBoundEmailInput
+                state = state.copy(
+                    recoverEmailCodeSending = true,
+                    recoverEmailCodeNotice = null,
+                )
+                scope.launch {
+                    val result = client.sendEmailCode(
+                        email = sendingEmail,
+                        purpose = EmailCodePurpose.RESET,
+                    )
+                    // 发送期间绑定邮箱已改：结果作废防串号。
+                    if (state.recoverBoundEmailInput != sendingEmail) {
+                        state = state.copy(recoverEmailCodeSending = false)
+                        return@launch
+                    }
+                    state = when (result) {
+                        is EmailCodeSendResult.Sent -> state.copy(
+                            recoverEmailCodeSending = false,
+                            recoverEmailCodeCountdownSeconds =
+                                result.resendAfterSeconds,
+                            recoverEmailCodeNotice =
+                                "验证码已发到绑定邮箱，10分钟内有效，没收到看垃圾邮件箱",
+                        )
+                        is EmailCodeSendResult.Failed -> state.copy(
+                            recoverEmailCodeSending = false,
+                            recoverEmailCodeCountdownSeconds =
+                                result.retryAfterSeconds ?: 0,
+                            recoverEmailCodeNotice = result.message,
+                        )
+                    }
+                }
+            }
+
+            override fun onSubmitRecover() {
+                if (!serverConfigured) {
+                    state = state.copy(
+                        submitState = AccountSubmitUiState.Failed(
+                            "服务器地址还没配置好，暂时不能找回账号，请等正式版更新。",
+                        ),
+                    )
+                    return
+                }
+                if (!state.canSubmitRecover) {
+                    // 按钮已按同一校验禁用；走到这里多半是冷却中
+                    // 或键盘提交，把具体原因明示出来不静默。
+                    AccountClient.validateRecoverInputs(
+                        type = state.identifierType,
+                        identifier = state.identifierInput,
+                        boundEmail = state.recoverBoundEmailInput,
+                        emailCode = state.recoverEmailCodeInput,
+                        newPassword = state.recoverNewPasswordInput,
+                        confirmPassword = state.recoverConfirmPasswordInput,
+                    )?.let {
+                        state = state.copy(
+                            submitState = AccountSubmitUiState.Failed(it),
+                        )
+                    }
+                    return
+                }
+                val submitting = state
+                state = submitting.copy(
+                    submitState = AccountSubmitUiState.Submitting,
+                )
+                scope.launch {
+                    // 自动带本机设备证明：deviceToken 现取（内存
+                    // 缓存，必要时走设备注册），取不到不带、照常
+                    // 提交靠旧密码/邮箱码/常用网络。deviceId 在
+                    // 取令牌后重读，防设备身份自愈换 id 后串旧值。
+                    // 令牌不落盘、不记日志、不进文案。
+                    val deviceToken = runCatching {
+                        when (val tokenResult = groupClient.deviceToken()) {
+                            is GroupResult.Success -> tokenResult.data
+                            is GroupResult.Failed -> null
+                        }
+                    }.getOrNull()
+                    val deviceId = runCatching {
+                        DeviceIdentityStore(
+                            context.applicationContext,
+                        ).deviceId()
+                    }.getOrNull() ?: localDeviceId
+                    val result = client.recoverAccount(
+                        type = submitting.identifierType,
+                        identifier = submitting.identifierInput,
+                        oldPassword = submitting.recoverOldPasswordInput
+                            .takeIf { it.isNotEmpty() },
+                        boundEmail = submitting.recoverBoundEmailInput
+                            .takeIf { it.isNotBlank() },
+                        emailCode = submitting.recoverEmailCodeInput
+                            .takeIf { it.isNotBlank() },
+                        newPassword = submitting.recoverNewPasswordInput,
+                        deviceId = deviceId,
+                        deviceToken = deviceToken,
+                    )
+                    state = when (result) {
+                        is RecoverAccountResult.Success -> {
+                            // 旧密码已失效：清已记住的旧密码防回填
+                            // 登录失败（勾选保留，下次登录成功后
+                            // 保存新密码）；账号标识保留预填。
+                            passwordStore.clear()
+                            savedPassword = null
+                            val factorLabels = AccountClient
+                                .recoveryFactorLabels(result.factors)
+                            val confidenceLabel = AccountClient
+                                .recoveryConfidenceLabel(result.confidence)
+                            val scorePart = if (result.score > 0) {
+                                "得分 ${result.score}，"
+                            } else {
+                                ""
+                            }
+                            val factorPart = if (factorLabels.isNotEmpty()) {
+                                "通过：" +
+                                    factorLabels.joinToString("、") + "。"
+                            } else {
+                                ""
+                            }
+                            submitting.copy(
+                                showRecover = false,
+                                mode = AccountAuthMode.LOGIN,
+                                passwordInput = "",
+                                recoverOldPasswordInput = "",
+                                recoverEmailCodeInput = "",
+                                recoverEmailCodeNotice = null,
+                                recoverNewPasswordInput = "",
+                                recoverConfirmPasswordInput = "",
+                                submitState = AccountSubmitUiState.Success(
+                                    "账号找回成功（${scorePart}" +
+                                        "${confidenceLabel}）。" +
+                                        factorPart +
+                                        "请用新密码登录。",
+                                ),
+                            )
+                        }
+                        is RecoverAccountResult.Failed -> submitting.copy(
+                            submitCooldownSeconds =
+                                (result.retryAfterSeconds ?: 0)
+                                    .coerceIn(0, 3600),
+                            submitState = AccountSubmitUiState.Failed(
+                                result.message,
+                            ),
                         )
                     }
                 }
