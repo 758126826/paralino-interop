@@ -64,7 +64,7 @@ jobs:
         if: ${{ inputs.fdroid }}
         run: |
           ./gradlew :androidApp:assembleFdroidReleaseLocal --console=plain --build-cache --continue -Dorg.gradle.jvmargs='-Xmx4g -Dfile.encoding=UTF-8' -Dkotlin.daemon.jvm.options='-Xmx2g'
-          APK=$(find androidApp/build/outputs/apk -name '*.apk' | head -1)
+          APK=$(find androidApp/build/outputs/apk/fdroid -name '*.apk' | head -1)
           echo "APK=$APK"; ls -lh "$APK"
           # 闭源/收费残留检查：ML Kit、Firebase、RevenueCat、收款码不得进包
           if unzip -l "$APK" | grep -iE 'mlkit|pay_qr|firebase|revenuecat'; then echo 'PROPRIETARY LEAK'; exit 1; fi
