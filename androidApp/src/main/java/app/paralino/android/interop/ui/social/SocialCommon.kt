@@ -77,7 +77,11 @@ import kotlinx.coroutines.withContext
 @Composable
 fun socialInsetColor(): Color =
     if (MaterialTheme.colors.isLight) {
-        socialInsetColor()
+        // 浅色内嵌底：浅粉。注意此处绝不能写 socialInsetColor()
+        // 自调用——第5轮夜间模式批量替换曾把常量替换成函数自身，
+        // 浅色下无限递归 StackOverflow，点社交即闪退（2026-12-17
+        // 真机日志 SocialCommonKt.r 重复帧）。同类函数一律返回常量。
+        AppColors.roseLight
     } else {
         Color(0xFF3A2230)
     }
@@ -85,7 +89,8 @@ fun socialInsetColor(): Color =
 @Composable
 fun socialBorderColor(): Color =
     if (MaterialTheme.colors.isLight) {
-        socialBorderColor()
+        // 浅色粉描边：嫩粉。同样禁止自调用，见上。
+        AppColors.accentLight
     } else {
         Color(0xFF5A3A4A)
     }

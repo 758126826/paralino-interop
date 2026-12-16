@@ -11,7 +11,11 @@
   不放行则 targetSdk 37 默认拦截明文，瓦片整片空白。
 -->
 <network-security-config>
-    <base-config cleartextTrafficPermitted="false" />
+    <!-- 修复轮：用户可自由添加自定义地图源（奥维式粘贴瓦片模板），
+       许多图源只有 http，明文拦截会让自定义源整片空白，故放行
+       明文。应用自身接口（relay/账号/社交）仍全部走 https，
+       不因放行而降级；添加界面会提醒 http 图源不加密。 -->
+    <base-config cleartextTrafficPermitted="true" />
     <domain-config cleartextTrafficPermitted="true">
         <domain includeSubdomains="false">ggmap01.bosim.top</domain>
         <domain includeSubdomains="false">wprd02.is.autonavi.com</domain>

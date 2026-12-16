@@ -76,7 +76,10 @@ fun HomeScreenMapLibreMapComposable(
     historyUiState: LocationHistoryScreenUiState?,
     mapContentPadding: PaddingValues,
     onMainEvent: (MapHomeScreenUiEvent) -> Unit,
-    onHistoryEvent: (LocationHistoryUiEvent) -> Unit
+    onHistoryEvent: (LocationHistoryUiEvent) -> Unit,
+    // 顶部「共享」入口：直达功能按钮里「位置」的全部功能
+    // （选成员→位置共享面板，与功能宫格点「位置」同一路由）。
+    onShareLocation: () -> Unit = {},
 ) {
     var isMapLoaded by remember { mutableStateOf(false) }
     val isDarkTheme = isSystemInDarkTheme()
@@ -105,9 +108,73 @@ fun HomeScreenMapLibreMapComposable(
         reloadNonce = reloadNonce,
     )
 
+    // 自定义地图源（奥维式粘贴添加）：选中时主页底图用自定义
+    // 模板，内置探活/自动切源不介入；选内置图层即退出自定义。
+    val customSourceStore = remember(context) { CustomMapSourceStore(context) }
+    var customSources by remember { mutableStateOf(customSourceStore.loadAll()) }
+    var selectedCustomId by remember {
+        mutableStateOf(
+            customSourceStore.loadSelectedId()
+                ?.takeIf { id -> customSources.any { it.id == id } },
+        )
+    }
+    val selectedCustomSource =
+        customSources.firstOrNull { it.id == selectedCustomId }
+
+    fun selectCustomSource(source: CustomMapSource?) {
+        selectedCustomId = source?.id
+        customSourceStore.saveSelectedId(source?.id)
+        if (source != null) {
+            isMapLoaded = false
+            reloadNonce += 1
+        }
+    }
+
+    fun addCustomSource(name: String, rawTemplate: String): String? {
+        return when (val parsed = CustomMapSourceValidator.parse(rawTemplate)) {
+            is CustomMapSourceParse.Failed -> parsed.message
+            is CustomMapSourceParse.Ok -> {
+                val existing = customSources.firstOrNull {
+                    it.template == parsed.template
+                }
+                if (existing != null) {
+                    selectCustomSource(existing)
+                    null
+                } else {
+                    val source = CustomMapSource(
+                        id = "custom-" + System.currentTimeMillis(),
+                        name = name.trim().ifBlank {
+                            CustomMapSourceValidator.defaultName(parsed.template)
+                        },
+                        template = parsed.template,
+                    )
+                    customSources = customSources + source
+                    customSourceStore.saveAll(customSources)
+                    selectCustomSource(source)
+                    null
+                }
+            }
+        }
+    }
+
+    fun deleteCustomSource(source: CustomMapSource) {
+        customSources = customSources.filterNot { it.id == source.id }
+        customSourceStore.saveAll(customSources)
+        if (selectedCustomId == source.id) {
+            // 删的是使用中的源：回内置图层，不留空白底图。
+            selectCustomSource(null)
+            reloadNonce += 1
+        }
+    }
+
     fun selectLayer(layer: MapLayer) {
         if (tileFallback.failed) {
             isMapLoaded = false
+        }
+        // 选内置图层即退出自定义源，两处选择不打架。
+        if (selectedCustomId != null) {
+            selectedCustomId = null
+            customSourceStore.saveSelectedId(null)
         }
         selectedLayer = layer
         mapLayerStore.saveHome(layer)
@@ -332,13 +399,16 @@ fun HomeScreenMapLibreMapComposable(
             trafficTimestampMs = trafficTimestampMs,
             tileSource = tileFallback.source,
             initialCameraPosition = savedCamera,
-            styleJsonOverride = if (ovi.offlineMode) {
-                AmapMapStyle.offlineStyleJson(
+            styleJsonOverride = when {
+                ovi.offlineMode -> AmapMapStyle.offlineStyleJson(
                     layer = selectedLayer,
                     baseDirPath = File(context.filesDir, "ovi-offline").absolutePath,
                 )
-            } else {
-                null
+                selectedCustomSource != null ->
+                    CustomMapSourceValidator.styleJson(
+                        selectedCustomSource, isDarkTheme,
+                    )
+                else -> null
             },
             content = {
                 if (historyUiState != null) {
@@ -506,6 +576,11 @@ fun HomeScreenMapLibreMapComposable(
                 tileFallback.onMapLoaded()
             },
             onMapLoadTimeout = {
+                if (selectedCustomSource != null) {
+                    // 自定义源无探活：超时只撤加载态，不切源不报错，
+                    // 瓦片到了自然显示；真不显示用户可切回内置图。
+                    isMapLoaded = true
+                }
                 // 探活已通只是 Idle 没等到：按已加载处理，不误报
                 // 「地图还没加载出来」，定位居中也不干等。
                 if (tileFallback.onLoadTimeout(tileFallback.loadTimeoutMs())) {
@@ -513,9 +588,15 @@ fun HomeScreenMapLibreMapComposable(
                 }
             },
             loadAttemptKey = tileFallback.effectiveLayer.name +
-                tileFallback.source.name + reloadNonce + trafficTimestampMs,
-            // 谷歌慢源延长 Idle 超时，加载中不误报失败。
-            loadTimeoutMs = tileFallback.loadTimeoutMs(),
+                tileFallback.source.name + reloadNonce + trafficTimestampMs +
+                (selectedCustomId ?: ""),
+            // 谷歌慢源延长 Idle 超时，加载中不误报失败；
+            // 自定义源速度未知，给足 30 秒不误报。
+            loadTimeoutMs = if (selectedCustomSource != null) {
+                30_000L
+            } else {
+                tileFallback.loadTimeoutMs()
+            },
             onMapAttributionExpanded = {
                 onMainEvent(MapHomeScreenUiEvent.OnMapAttributionExpanded(it))
             }
@@ -581,6 +662,8 @@ fun HomeScreenMapLibreMapComposable(
                 mapState = mapState,
                 mapContentPadding = mapContentPadding,
                 selectedLayer = selectedLayer,
+                customSources = customSources,
+                selectedCustomId = selectedCustomId,
                 locating = locating,
                 myLocation = myLocation,
                 myAltitudeMeters = myAltitude,
@@ -599,6 +682,12 @@ fun HomeScreenMapLibreMapComposable(
                         ovi.status = L10n.t("已切到个人空间。")
                     },
                     onSelectLayer = { layer -> selectLayer(layer) },
+                    onShareLocation = onShareLocation,
+                    onSelectCustomSource = { selectCustomSource(it) },
+                    onAddCustomSource = { name, raw ->
+                        addCustomSource(name, raw)
+                    },
+                    onDeleteCustomSource = { deleteCustomSource(it) },
                 ),
                 searchContent = {
                     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -620,6 +709,7 @@ fun HomeScreenMapLibreMapComposable(
                                     selectLayer(layer)
                                     layerMenuExpanded = false
                                 },
+                                customActive = selectedCustomId != null,
                             )
                         }
                         if (searchResults.isNotEmpty()) {
@@ -738,7 +828,7 @@ fun HomeScreenMapLibreMapComposable(
         // 瓦片状态中文提示：已切备用源、已落标准图或全部失败时显示，
         // 失败时给重试（重建地图并保留相机视角）。
         val tileStatus = tileFallback.statusText
-        if (tileStatus != null && !ovi.offlineMode) {
+        if (tileStatus != null && !ovi.offlineMode && selectedCustomSource == null) {
             Card(
                 modifier = Modifier
                     .align(Alignment.TopCenter)

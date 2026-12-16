@@ -211,8 +211,39 @@ fun FeatureParityScreen(
         }
     }
 
+    // 互通开关页数据全在本机（StandingGrantRepository），
+    // 直达时只拉群组+成员补名字，不等十几个串行网络请求——
+    // 此前整页 refreshAll 串行拉全部记录，弱网下开关页
+    // 长时间只有转圈、加载不出来（2026-12-17 真机反馈）。
+    suspend fun refreshGroupsOnly() {
+        loading = true
+        try {
+            kotlinx.coroutines.withTimeoutOrNull(15_000L) {
+                unwrap(client.listGroups()) { list ->
+                    groups = list
+                    if (list.none { it.groupId == selectedGroupId }) {
+                        selectGroup(list.firstOrNull()?.groupId)
+                    }
+                }
+                val gid = selectedGroupId
+                if (gid != null) {
+                    unwrap(client.members(gid)) { members = it }
+                }
+            }
+        } catch (error: Exception) {
+            // 名字补不上不挡开关：成员名退回设备尾号显示。
+            if (error is kotlinx.coroutines.CancellationException) throw error
+        } finally {
+            loading = false
+        }
+    }
+
     suspend fun refreshAll() {
         loading = true
+        try {
+        // 整体超时兜底：任一请求挂住不再无限转圈，
+        // 已拉到的数据照常显示，没拉到的明示刷新重试。
+        kotlinx.coroutines.withTimeoutOrNull(30_000L) {
         unwrap(client.listGroups()) { list ->
             groups = list
             // 记住的群已退出/被移除/换了账号：落回第一个群，
@@ -268,11 +299,26 @@ fun FeatureParityScreen(
             blocklist = it.firstOrNull()
         }
         unwrap(client.personalSpaceSummary()) { summary = it }
+        }
         localFences = borrowedStore.loadLocalFences()
-        loading = false
+        } catch (error: Exception) {
+            if (error is kotlinx.coroutines.CancellationException) throw error
+            show(
+                L10n.t("加载没完成：网络可能不稳，已显示拉到的数据，点右上「刷新」重试。"),
+                isError = true,
+            )
+        } finally {
+            loading = false
+        }
     }
 
-    LaunchedEffect(Unit) { refreshAll() }
+    LaunchedEffect(Unit) {
+        if (initialSection == MoreSection.FEATURE_SHARING) {
+            refreshGroupsOnly()
+        } else {
+            refreshAll()
+        }
+    }
     LaunchedEffect(selectedGroupId) {
         if (!loading && selectedGroupId != null) refreshAll()
     }

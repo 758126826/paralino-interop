@@ -225,6 +225,8 @@ fun HomeMapLayerMenu(
     selectedLayer: MapLayer,
     onSelectLayer: (MapLayer) -> Unit,
     modifier: Modifier = Modifier,
+    // 自定义地图源使用中：内置四项都不高亮，免得误认在用内置图。
+    customActive: Boolean = false,
 ) {
     Card(
         modifier = modifier.fillMaxWidth(),
@@ -243,7 +245,7 @@ fun HomeMapLayerMenu(
                 horizontalArrangement = Arrangement.spacedBy(8.dp),
             ) {
                 MapLayer.entries.forEach { layer ->
-                    val selected = layer == selectedLayer
+                    val selected = !customActive && layer == selectedLayer
                     Button(
                         onClick = { onSelectLayer(layer) },
                         modifier = Modifier

@@ -4,7 +4,6 @@ import app.paralino.android.utils.L10n
 
 import android.annotation.SuppressLint
 import android.content.Context
-import android.content.Intent
 import android.hardware.Sensor
 import android.hardware.SensorEvent
 import android.hardware.SensorEventListener
@@ -101,7 +100,6 @@ class OviToolsState(private val store: OviMapStore) {
     var routeDest by mutableStateOf<Pair<LatLng, String>?>(null)
     var imHereVisible by mutableStateOf(false)
     var imHerePending by mutableStateOf(false)
-    var scanVisible by mutableStateOf(false)
 
     fun update(transform: (OviMapData) -> OviMapData) {
         data = transform(data)
@@ -237,6 +235,13 @@ class OviHomeCallbacks(
     val onNavigate: (dest: LatLng, name: String) -> Unit,
     val onPersonal: () -> Unit,
     val onSelectLayer: (MapLayer) -> Unit,
+    // 共享入口（原扫一扫）：直达功能按钮里「位置」的全部功能。
+    val onShareLocation: () -> Unit = {},
+    // 自定义地图源：添加返回错误文案（null=成功），其余见面板。
+    val onSelectCustomSource: (CustomMapSource?) -> Unit = {},
+    val onAddCustomSource: (name: String, rawTemplate: String) -> String? =
+        { _, _ -> null },
+    val onDeleteCustomSource: (CustomMapSource) -> Unit = {},
 )
 
 @Composable
@@ -245,6 +250,8 @@ fun OviToolsOverlay(
     mapState: MapState,
     mapContentPadding: PaddingValues,
     selectedLayer: MapLayer,
+    customSources: List<CustomMapSource> = emptyList(),
+    selectedCustomId: String? = null,
     locating: Boolean,
     myLocation: LatLng?,
     myAltitudeMeters: Double?,
@@ -597,7 +604,7 @@ fun OviToolsOverlay(
                     state.searchExpanded = !state.searchExpanded
                     if (state.searchExpanded) state.panel = OviPanel.NONE
                 },
-                onScan = { state.scanVisible = true },
+                onShare = callbacks.onShareLocation,
                 onRoute = {
                     state.togglePanel(OviPanel.ROUTE)
                     state.searchExpanded = false
@@ -780,7 +787,8 @@ fun OviToolsOverlay(
         ) {
             OviMapReadout(
                 text = L10n.tp(
-                    selectedLayer.label,
+                    customSources.firstOrNull { it.id == selectedCustomId }
+                        ?.name ?: selectedLayer.label,
                     if (state.offlineMode) L10n.t("·离线") else "",
                     " · z", String.format(Locale.US, "%.1f", zoom),
                     centerGcj?.let {
@@ -912,6 +920,11 @@ fun OviToolsOverlay(
                             callbacks.onDropMarker(title, latLngWgs, true)
                             state.panel = OviPanel.NONE
                         },
+                        customSources = customSources,
+                        selectedCustomId = selectedCustomId,
+                        onSelectCustom = callbacks.onSelectCustomSource,
+                        onAddCustom = callbacks.onAddCustomSource,
+                        onDeleteCustom = callbacks.onDeleteCustomSource,
                     )
                     OviPanel.ROUTE -> OviRoutePanel(
                         state = state,
@@ -1049,67 +1062,6 @@ fun OviToolsOverlay(
         )
     }
 
-    // 扫一扫：无内置扫码库时走外部扫码 App + 粘贴坐标/链接兜底。
-    if (state.scanVisible) {
-        var pasted by remember { mutableStateOf("") }
-        AlertDialog(
-            onDismissRequest = { state.scanVisible = false },
-            title = { Text(L10n.t("扫一扫")) },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    OviPanelNote(
-                        L10n.t(
-                            "本应用暂无内置扫码相机：可调用手机里已装的扫码应用，" +
-                                "或把扫到的坐标/地图链接粘贴到下面定位。",
-                        ),
-                    )
-                    OutlinedTextField(
-                        value = pasted,
-                        onValueChange = { pasted = it },
-                        label = { Text(L10n.t("粘贴坐标或地图链接")) },
-                        placeholder = { Text("39.90,116.40") },
-                        singleLine = false,
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    val parsed = parseScannedCoordinate(pasted)
-                    if (parsed != null) {
-                        state.scanVisible = false
-                        callbacks.onDropMarker(
-                            L10n.t("扫码位置"),
-                            parsed.fromMapLatLng(),
-                            true,
-                        )
-                    } else {
-                        state.status = L10n.t(
-                            "没认出坐标：请粘贴「纬度,经度」或带坐标的地图链接。",
-                        )
-                    }
-                }) { Text(L10n.t("定位")) }
-            },
-            dismissButton = {
-                Row {
-                    TextButton(onClick = {
-                        val intent = Intent("com.google.zxing.client.android.SCAN")
-                        val launched = runCatching {
-                            context.startActivity(intent)
-                        }.isSuccess
-                        if (!launched) {
-                            state.status = L10n.t(
-                                "手机里没装可调用的扫码应用，请用粘贴坐标定位。",
-                            )
-                        }
-                    }) { Text(L10n.t("外部扫码")) }
-                    TextButton(onClick = { state.scanVisible = false }) {
-                        Text(L10n.t("关闭"))
-                    }
-                }
-            },
-        )
-    }
 }
 
 /** 扫码/粘贴文本里提取坐标：geo:、q=lat,lng、裸经纬度都认（地图坐标口径）。 */

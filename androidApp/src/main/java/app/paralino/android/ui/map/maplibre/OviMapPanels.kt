@@ -429,6 +429,12 @@ fun OviMorePanel(
     onImport: () -> Unit,
     onExport: (isGpx: Boolean) -> Unit,
     onCoordinateLocate: (latLngWgs: LatLng, title: String) -> Unit,
+    // 自定义地图源（奥维式粘贴添加）：列表/选中/添加/删除由主页持有。
+    customSources: List<CustomMapSource> = emptyList(),
+    selectedCustomId: String? = null,
+    onSelectCustom: (CustomMapSource?) -> Unit = {},
+    onAddCustom: (name: String, rawTemplate: String) -> String? = { _, _ -> null },
+    onDeleteCustom: (CustomMapSource) -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
     OviPanelCard(
@@ -443,6 +449,15 @@ fun OviMorePanel(
         HomeMapLayerMenu(
             selectedLayer = selectedLayer,
             onSelectLayer = onSelectLayer,
+            customActive = selectedCustomId != null,
+        )
+        CustomMapSourceSection(
+            sources = customSources,
+            selectedId = selectedCustomId,
+            onSelect = onSelectCustom,
+            onAdd = onAddCustom,
+            onDelete = onDeleteCustom,
+            onStatus = { state.status = it },
         )
 
         Text(
@@ -690,6 +705,139 @@ fun OviRoutePanel(
                     },
                 )
             }
+        }
+    }
+}
+
+/**
+ * 自定义地图源管理（奥维式）：一键粘贴添加（读剪贴板直接
+ * 解析保存并切换）、手动填名称+模板添加、列表切换/删除。
+ * 校验失败中文明示且不保存不切换，地图保持原样。
+ */
+@Composable
+private fun CustomMapSourceSection(
+    sources: List<CustomMapSource>,
+    selectedId: String?,
+    onSelect: (CustomMapSource?) -> Unit,
+    onAdd: (name: String, rawTemplate: String) -> String?,
+    onDelete: (CustomMapSource) -> Unit,
+    onStatus: (String) -> Unit,
+) {
+    val clipboard = LocalClipboardManager.current
+    var nameInput by remember { mutableStateOf("") }
+    var templateInput by remember { mutableStateOf("") }
+    var errorText by remember { mutableStateOf<String?>(null) }
+
+    fun tryAdd(name: String, raw: String) {
+        val error = onAdd(name, raw)
+        if (error != null) {
+            errorText = error
+            onStatus(error)
+        } else {
+            errorText = null
+            nameInput = ""
+            templateInput = ""
+        }
+    }
+
+    Spacer(Modifier.height(10.dp))
+    Text(
+        text = L10n.t("自定义地图源"),
+        fontWeight = FontWeight.Bold,
+        color = AppColors.accentDark,
+    )
+    OviPanelNote(
+        L10n.t("把瓦片模板粘贴进来就能用，如 https://…/{z}/{x}/{y}.png，") +
+            L10n.t("奥维的 {\$z}/{\$x}/{\$y} 写法也认。只影响主页地图。") +
+            L10n.t("提醒：本应用按国内坐标展示，国外图源（如 OSM）可能偏移几百米；") +
+            L10n.t("http 图源不加密，只取地图图片。"),
+    )
+    OviToolButton(
+        label = L10n.t("一键粘贴添加"),
+        active = true,
+        modifier = Modifier.fillMaxWidth(),
+    ) {
+        val pasted = clipboard.getText()?.text.orEmpty()
+        if (pasted.isBlank()) {
+            errorText = L10n.t("剪贴板是空的：先复制瓦片模板，再点一键粘贴添加。")
+            onStatus(errorText!!)
+        } else {
+            templateInput = pasted
+            tryAdd(nameInput, pasted)
+        }
+    }
+    OutlinedTextField(
+        value = nameInput,
+        onValueChange = { nameInput = it },
+        label = { Text(L10n.t("名称（可不填）")) },
+        singleLine = true,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OutlinedTextField(
+        value = templateInput,
+        onValueChange = { templateInput = it },
+        label = { Text(L10n.t("瓦片模板，如 https://…/{z}/{x}/{y}.png")) },
+        singleLine = false,
+        modifier = Modifier.fillMaxWidth(),
+    )
+    OviToolButton(
+        label = L10n.t("添加并切换到这个地图源"),
+        modifier = Modifier.fillMaxWidth(),
+    ) { tryAdd(nameInput, templateInput) }
+    if (errorText != null) {
+        Text(
+            text = errorText!!,
+            style = MaterialTheme.typography.body2,
+            color = AppColors.roseStrong,
+        )
+    }
+    if (sources.isEmpty()) {
+        OviPanelNote(L10n.t("还没有自定义地图源，添加后会出现在这里，可随时切换或删除。"))
+    }
+    sources.forEach { source ->
+        val selected = source.id == selectedId
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(12.dp))
+                .background(
+                    if (selected) {
+                        AppColors.roseLight
+                    } else {
+                        AppColors.jadeInset.copy(alpha = 0.65f)
+                    },
+                )
+                .clickable { onSelect(source) }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(modifier = Modifier.weight(1f)) {
+                Text(
+                    text = source.name +
+                        if (selected) L10n.t(" · 使用中") else "",
+                    fontWeight = FontWeight.SemiBold,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+                Text(
+                    text = source.template,
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+            TextButton(onClick = { onSelect(source) }) {
+                Text(if (selected) L10n.t("使用中") else L10n.t("切换"))
+            }
+            TextButton(onClick = { onDelete(source) }) {
+                Text(L10n.t("删除"), color = AppColors.roseStrong)
+            }
+        }
+    }
+    if (selectedId != null) {
+        TextButton(onClick = { onSelect(null) }) {
+            Text(L10n.t("不用自定义源，回到内置地图"))
         }
     }
 }

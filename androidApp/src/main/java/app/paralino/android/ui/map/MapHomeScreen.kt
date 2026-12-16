@@ -188,7 +188,8 @@ private fun MapHomeContent(
                 bottomOffset = bottomOffset,
                 isGuest = isGuest,
                 onMainEvent = vm::onEvent,
-                onHistoryEvent = vm::onEvent
+                onHistoryEvent = vm::onEvent,
+                onGuestRegisterLogin = onGuestRegisterLogin
             )
         },
         emptyStateExtraContent = {
@@ -352,6 +353,7 @@ internal fun HomeScreenMapWithElements(
     isGuest: Boolean = false,
     onMainEvent: (MapHomeScreenUiEvent) -> Unit,
     onHistoryEvent: (LocationHistoryUiEvent) -> Unit,
+    onGuestRegisterLogin: () -> Unit = {},
 ) {
     var cardHeight by remember { mutableStateOf(0.dp) }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
@@ -460,7 +462,21 @@ internal fun HomeScreenMapWithElements(
                     historyUiState = historyUiState,
                     mapContentPadding = mapContentPadding,
                     onMainEvent = onMainEvent,
-                    onHistoryEvent = onHistoryEvent
+                    onHistoryEvent = onHistoryEvent,
+                    // 顶部「共享」= 功能按钮里「位置」同一路由：
+                    // 选成员后直接发起位置共享，全部功能都在面板里。
+                    // 游客先注册登录，与功能宫格口径一致。
+                    onShareLocation = {
+                        if (isGuest) {
+                            onGuestRegisterLogin()
+                        } else {
+                            appState.navController.navigate(
+                                AppScreen.MainHome.OwnInteropFeature(
+                                    "location.share"
+                                )
+                            )
+                        }
+                    }
                 )
             }
 
@@ -472,7 +488,21 @@ internal fun HomeScreenMapWithElements(
                     historyUiState = historyUiState,
                     mapContentPadding = mapContentPadding,
                     onMainEvent = onMainEvent,
-                    onHistoryEvent = onHistoryEvent
+                    onHistoryEvent = onHistoryEvent,
+                    // 顶部「共享」= 功能按钮里「位置」同一路由：
+                    // 选成员后直接发起位置共享，全部功能都在面板里。
+                    // 游客先注册登录，与功能宫格口径一致。
+                    onShareLocation = {
+                        if (isGuest) {
+                            onGuestRegisterLogin()
+                        } else {
+                            appState.navController.navigate(
+                                AppScreen.MainHome.OwnInteropFeature(
+                                    "location.share"
+                                )
+                            )
+                        }
+                    }
                 )
             }
 

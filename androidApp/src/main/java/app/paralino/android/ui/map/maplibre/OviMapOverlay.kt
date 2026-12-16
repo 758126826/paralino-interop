@@ -52,7 +52,7 @@ import org.jetbrains.compose.resources.DrawableResource
 
 /**
  * 奥维式主页地图外壳（参考图：卫星全屏 + 上下半透明栏）：
- * 顶部 个人/搜索/扫一扫/路线/主页，底部 定位/编辑/收藏/我在这/更多，
+ * 顶部 个人/搜索/共享/路线/主页，底部 定位/编辑/收藏/我在这/更多，
  * 右下比例尺、左下图层与缩放、左侧指南针。深梅半透明底 + 白字，
  * 选中态嫩粉点缀，与白玉嫩粉主题一致；上下栏五等分左右对齐。
  * 本文件只负责长相与通用面板件，状态与逻辑在
@@ -142,14 +142,14 @@ private fun OviBarItem(
     }
 }
 
-/** 顶部半透明栏：个人 / 搜索 / 扫一扫 / 路线 / 主页，五等分。 */
+/** 顶部半透明栏：个人 / 搜索 / 共享 / 路线 / 主页，五等分。共享直达功能按钮里「位置」的全部功能（原扫一扫不管用，已改）。 */
 @Composable
 fun OviTopBar(
     searchActive: Boolean,
     routeActive: Boolean,
     onPersonal: () -> Unit,
     onSearch: () -> Unit,
-    onScan: () -> Unit,
+    onShare: () -> Unit,
     onRoute: () -> Unit,
     onHome: () -> Unit,
     modifier: Modifier = Modifier,
@@ -178,11 +178,11 @@ fun OviTopBar(
             onClick = onSearch,
         )
         OviBarItem(
-            label = L10n.t("扫一扫"),
-            icon = null,
+            label = L10n.t("共享"),
+            icon = CoreAppIcons.ShareLocation,
             active = false,
             modifier = Modifier.weight(1f),
-            onClick = onScan,
+            onClick = onShare,
         )
         OviBarItem(
             label = L10n.t("路线"),
