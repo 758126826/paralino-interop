@@ -182,7 +182,7 @@ fun AccountEntryCard(
     }
 }
 
-@Preview(name = L10n.t("账号入口 · 未登录浅色"), showBackground = true)
+@Preview(name = "账号入口 · 未登录浅色", showBackground = true)
 @Composable
 private fun AccountEntryLoggedOutPreview() {
     AppTheme(useDarkTheme = false) {
@@ -198,7 +198,7 @@ private fun AccountEntryLoggedOutPreview() {
 }
 
 @Preview(
-    name = L10n.t("账号入口 · 已登录深色"),
+    name = "账号入口 · 已登录深色",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )

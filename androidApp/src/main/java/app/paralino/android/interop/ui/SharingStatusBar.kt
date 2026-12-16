@@ -185,7 +185,7 @@ fun SharingStatusBarStack(
     }
 }
 
-@Preview(name = L10n.t("共享状态条 · 浅色"), showBackground = true)
+@Preview(name = "共享状态条 · 浅色", showBackground = true)
 @Composable
 private fun SharingStatusBarPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -204,7 +204,7 @@ private fun SharingStatusBarPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("共享状态条 · 深色"),
+    name = "共享状态条 · 深色",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )

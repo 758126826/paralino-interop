@@ -288,7 +288,7 @@ private val previewPatternCallbacks = object : AppLockCredentialCallbacks {
     override fun onSavePattern(nodes: List<Int>) = Unit
 }
 
-@Preview(name = L10n.t("设置手势 · 浅色"), showBackground = true, heightDp = 860)
+@Preview(name = "设置手势 · 浅色", showBackground = true, heightDp = 860)
 @Composable
 private fun SetPatternPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -303,7 +303,7 @@ private fun SetPatternPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("修改手势 · 深色（验旧图案）"),
+    name = "修改手势 · 深色（验旧图案）",
     showBackground = true,
     heightDp = 860,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

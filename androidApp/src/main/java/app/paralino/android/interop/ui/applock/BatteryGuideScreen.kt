@@ -464,7 +464,7 @@ private val previewBatteryCallbacks = object : BatteryGuideCallbacks {
     override fun onRefreshStatus() = Unit
 }
 
-@Preview(name = L10n.t("电池引导 · 浅色（三星未加入）"), showBackground = true, heightDp = 1100)
+@Preview(name = "电池引导 · 浅色（三星未加入）", showBackground = true, heightDp = 1100)
 @Composable
 private fun BatteryGuidePreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -482,7 +482,7 @@ private fun BatteryGuidePreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("电池引导 · 深色（已加入）"),
+    name = "电池引导 · 深色（已加入）",
     showBackground = true,
     heightDp = 1100,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

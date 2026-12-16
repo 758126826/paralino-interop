@@ -688,7 +688,7 @@ internal fun previewStandingGrants(nowMillis: Long): List<StandingGrantSummary> 
     )
 }
 
-@Preview(name = L10n.t("常设授权管理 · 浅色"), showBackground = true, heightDp = 1800)
+@Preview(name = "常设授权管理 · 浅色", showBackground = true, heightDp = 1800)
 @Composable
 private fun StandingManagePreviewLight() {
     val now = System.currentTimeMillis()
@@ -704,7 +704,7 @@ private fun StandingManagePreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("常设授权管理 · 深色"),
+    name = "常设授权管理 · 深色",
     showBackground = true,
     heightDp = 1800,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

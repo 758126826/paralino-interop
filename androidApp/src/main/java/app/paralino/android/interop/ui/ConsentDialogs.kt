@@ -1095,7 +1095,7 @@ fun ConsentGrantedDialog(
     }
 }
 
-@Preview(name = L10n.t("发起请求 · 浅色"), showBackground = true)
+@Preview(name = "发起请求 · 浅色", showBackground = true)
 @Composable
 private fun RequestConsentPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1114,7 +1114,7 @@ private fun RequestConsentPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("收到请求 · 深色"),
+    name = "收到请求 · 深色",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )
@@ -1140,7 +1140,7 @@ private fun IncomingConsentPreviewDark() {
     }
 }
 
-@Preview(name = L10n.t("高敏感二次确认 · 相册"), showBackground = true)
+@Preview(name = "高敏感二次确认 · 相册", showBackground = true)
 @Composable
 private fun HighSensitivitySecondConfirmPreview() {
     AppTheme(useDarkTheme = false) {

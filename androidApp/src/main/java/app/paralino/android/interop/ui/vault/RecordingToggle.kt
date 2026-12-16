@@ -246,7 +246,7 @@ private fun RecordingDot() {
     }
 }
 
-@Preview(name = L10n.t("录制开关 · 浅色三态"), showBackground = true, heightDp = 430)
+@Preview(name = "录制开关 · 浅色三态", showBackground = true, heightDp = 430)
 @Composable
 private fun RecordingTogglePreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -281,7 +281,7 @@ private fun RecordingTogglePreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("录制开关 · 深色叠加"),
+    name = "录制开关 · 深色叠加",
     showBackground = true,
     heightDp = 430,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

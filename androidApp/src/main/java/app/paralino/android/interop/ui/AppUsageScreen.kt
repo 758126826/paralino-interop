@@ -543,7 +543,7 @@ private fun previewRecentApps(): List<AppUsageItem> = listOf(
     AppUsageItem(L10n.t("相机"), "com.android.camera", L10n.t("今天 09:41"), L10n.t("6 分钟"), 0.08f),
 )
 
-@Preview(name = L10n.t("应用情况 · 浅色"), showBackground = true, heightDp = 820)
+@Preview(name = "应用情况 · 浅色", showBackground = true, heightDp = 820)
 @Composable
 private fun AppUsagePreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -562,7 +562,7 @@ private fun AppUsagePreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("应用情况 · 未授权引导（深色）"),
+    name = "应用情况 · 未授权引导（深色）",
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

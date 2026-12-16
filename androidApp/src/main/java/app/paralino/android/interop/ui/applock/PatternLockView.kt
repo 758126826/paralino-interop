@@ -270,7 +270,7 @@ internal fun patternNodesBetween(from: Int, to: Int): List<Int> {
     return listOf(middleRow * 3 + middleCol)
 }
 
-@Preview(name = L10n.t("手势绘制 · 浅色"), showBackground = true, heightDp = 420)
+@Preview(name = "手势绘制 · 浅色", showBackground = true, heightDp = 420)
 @Composable
 private fun PatternLockPreviewLight() {
     var lastPattern by remember { mutableStateOf<List<Int>>(emptyList()) }
@@ -306,7 +306,7 @@ private fun PatternLockPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("手势绘制 · 深色（错误态）"),
+    name = "手势绘制 · 深色（错误态）",
     showBackground = true,
     heightDp = 420,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

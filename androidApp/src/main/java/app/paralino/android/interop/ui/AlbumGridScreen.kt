@@ -563,7 +563,7 @@ private fun previewPhotos(): List<AlbumPhotoItem> = listOf(
     AlbumPhotoItem("9", "IMG_2015.jpg", L10n.t("周日 15:47")),
 )
 
-@Preview(name = L10n.t("相册网格 · 浅色"), showBackground = true, heightDp = 760)
+@Preview(name = "相册网格 · 浅色", showBackground = true, heightDp = 760)
 @Composable
 private fun AlbumGridPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -582,7 +582,7 @@ private fun AlbumGridPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("相册网格 · 深色"),
+    name = "相册网格 · 深色",
     showBackground = true,
     heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

@@ -51,7 +51,7 @@ fun StandingGrantEditScreen(
     )
 }
 
-@Preview(name = L10n.t("常设授权编辑 · 浅色"), showBackground = true, heightDp = 1600)
+@Preview(name = "常设授权编辑 · 浅色", showBackground = true, heightDp = 1600)
 @Composable
 private fun StandingEditPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -65,7 +65,7 @@ private fun StandingEditPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("常设授权编辑 · 深色"),
+    name = "常设授权编辑 · 深色",
     showBackground = true,
     heightDp = 1600,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

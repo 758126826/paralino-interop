@@ -429,7 +429,7 @@ private val previewSettingsCallbacks = object : AppLockSettingsCallbacks {
     override fun onOpenBatteryGuideClick() = Unit
 }
 
-@Preview(name = L10n.t("应用锁设置卡 · 浅色"), showBackground = true, heightDp = 1080)
+@Preview(name = "应用锁设置卡 · 浅色", showBackground = true, heightDp = 1080)
 @Composable
 private fun AppLockSettingsPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -461,7 +461,7 @@ private fun AppLockSettingsPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("应用锁设置卡 · 深色（生物识别未录入）"),
+    name = "应用锁设置卡 · 深色（生物识别未录入）",
     showBackground = true,
     heightDp = 1080,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

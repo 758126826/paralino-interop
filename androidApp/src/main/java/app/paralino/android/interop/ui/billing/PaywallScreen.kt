@@ -1010,7 +1010,7 @@ private fun previewOrder() = PaywallOrderInfo(
     paidAtText = "2026-12-14 10:30",
 )
 
-@Preview(name = L10n.t("付费墙 · 未购浅色"), showBackground = true, heightDp = 1100)
+@Preview(name = "付费墙 · 未购浅色", showBackground = true, heightDp = 1100)
 @Composable
 private fun PaywallPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1027,7 +1027,7 @@ private fun PaywallPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("付费墙 · 未购深色"),
+    name = "付费墙 · 未购深色",
     showBackground = true,
     heightDp = 1100,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -1044,7 +1044,7 @@ private fun PaywallPreviewDark() {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 支付中"), showBackground = true, heightDp = 900)
+@Preview(name = "付费墙 · 支付中", showBackground = true, heightDp = 900)
 @Composable
 private fun PaywallPreviewPaying() {
     AppTheme(useDarkTheme = false) {
@@ -1061,7 +1061,7 @@ private fun PaywallPreviewPaying() {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 失败可重试"), showBackground = true, heightDp = 1100)
+@Preview(name = "付费墙 · 失败可重试", showBackground = true, heightDp = 1100)
 @Composable
 private fun PaywallPreviewFailed() {
     AppTheme(useDarkTheme = false) {
@@ -1080,7 +1080,7 @@ private fun PaywallPreviewFailed() {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 已购"), showBackground = true, heightDp = 800)
+@Preview(name = "付费墙 · 已购", showBackground = true, heightDp = 800)
 @Composable
 private fun PaywallPreviewOwned() {
     AppTheme(useDarkTheme = false) {
@@ -1096,7 +1096,7 @@ private fun PaywallPreviewOwned() {
 }
 
 @Preview(
-    name = L10n.t("付费墙 · 成功深色"),
+    name = "付费墙 · 成功深色",
     showBackground = true,
     heightDp = 900,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -1318,7 +1318,7 @@ private fun PurchaseStepRow(step: String, text: String) {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 激活码兑换失败"), showBackground = true, heightDp = 1200)
+@Preview(name = "付费墙 · 激活码兑换失败", showBackground = true, heightDp = 1200)
 @Composable
 private fun PaywallPreviewCodeFailed() {
     AppTheme(useDarkTheme = false) {
@@ -2389,7 +2389,7 @@ private fun InvitePriceRow(label: String, value: String, bold: Boolean = false) 
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 邀请减免"), showBackground = true, heightDp = 1500)
+@Preview(name = "付费墙 · 邀请减免", showBackground = true, heightDp = 1500)
 @Composable
 private fun PaywallPreviewInviteDiscount() {
     AppTheme(useDarkTheme = false) {
@@ -2426,7 +2426,7 @@ private fun PaywallPreviewInviteDiscount() {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 邀满25人免费开通"), showBackground = true, heightDp = 1500)
+@Preview(name = "付费墙 · 邀满25人免费开通", showBackground = true, heightDp = 1500)
 @Composable
 private fun PaywallPreviewFreeActivate() {
     AppTheme(useDarkTheme = false) {
@@ -2477,7 +2477,7 @@ private fun AntiFraudCard() {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 单号处理中兜底"), showBackground = true, heightDp = 1400)
+@Preview(name = "付费墙 · 单号处理中兜底", showBackground = true, heightDp = 1400)
 @Composable
 private fun PaywallPreviewClaimProcessing() {
     AppTheme(useDarkTheme = false) {
@@ -2497,7 +2497,7 @@ private fun PaywallPreviewClaimProcessing() {
     }
 }
 
-@Preview(name = L10n.t("付费墙 · 单号已拒绝深色"), showBackground = true, heightDp = 1400,
+@Preview(name = "付费墙 · 单号已拒绝深色", showBackground = true, heightDp = 1400,
     uiMode = Configuration.UI_MODE_NIGHT_YES)
 @Composable
 private fun PaywallPreviewClaimRejectedDark() {

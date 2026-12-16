@@ -1041,7 +1041,7 @@ private val previewBindActions = object : BindActions {
     override fun onUnblock(peer: BoundPeer) = Unit
 }
 
-@Preview(name = L10n.t("绑定设备 · 浅色"), showBackground = true, heightDp = 1600)
+@Preview(name = "绑定设备 · 浅色", showBackground = true, heightDp = 1600)
 @Composable
 private fun BindPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1093,7 +1093,7 @@ private fun BindPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("绑定设备 · 未绑手机号深色"),
+    name = "绑定设备 · 未绑手机号深色",
     showBackground = true,
     heightDp = 1200,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

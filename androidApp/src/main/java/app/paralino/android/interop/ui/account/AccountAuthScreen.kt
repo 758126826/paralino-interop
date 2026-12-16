@@ -1334,7 +1334,7 @@ private val previewAccountActions = object : AccountAuthActions {
     override fun onSubmitRecover() = Unit
 }
 
-@Preview(name = L10n.t("登录 · 手机号浅色"), showBackground = true, heightDp = 900)
+@Preview(name = "登录 · 手机号浅色", showBackground = true, heightDp = 900)
 @Composable
 private fun AccountLoginPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -1348,7 +1348,7 @@ private fun AccountLoginPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("注册 · 邮箱深色大字体"),
+    name = "注册 · 邮箱深色大字体",
     showBackground = true,
     heightDp = 1100,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -1374,7 +1374,7 @@ private fun AccountRegisterPreviewDark() {
     }
 }
 
-@Preview(name = L10n.t("账号找回 · 浅色"), showBackground = true, heightDp = 1400)
+@Preview(name = "账号找回 · 浅色", showBackground = true, heightDp = 1400)
 @Composable
 private fun AccountRecoverPreviewLight() {
     AppTheme(useDarkTheme = false) {

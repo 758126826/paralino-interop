@@ -830,7 +830,7 @@ private val previewInviteActions = object : InviteActions {
     override fun onBindSubmit() = Unit
 }
 
-@Preview(name = L10n.t("邀请页 · 有减免浅色"), showBackground = true, heightDp = 1200)
+@Preview(name = "邀请页 · 有减免浅色", showBackground = true, heightDp = 1200)
 @Composable
 private fun InvitePreviewLoaded() {
     AppTheme(useDarkTheme = false) {
@@ -867,7 +867,7 @@ private fun InvitePreviewLoaded() {
 }
 
 @Preview(
-    name = L10n.t("邀请页 · 已绑定深色"),
+    name = "邀请页 · 已绑定深色",
     showBackground = true,
     heightDp = 1200,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -891,7 +891,7 @@ private fun InvitePreviewBoundDark() {
     }
 }
 
-@Preview(name = L10n.t("邀请页 · 加载失败"), showBackground = true, heightDp = 800)
+@Preview(name = "邀请页 · 加载失败", showBackground = true, heightDp = 800)
 @Composable
 private fun InvitePreviewFailed() {
     AppTheme(useDarkTheme = false) {

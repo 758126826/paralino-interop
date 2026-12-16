@@ -395,7 +395,7 @@ private fun VaultSettingsDivider() {
     )
 }
 
-@Preview(name = L10n.t("保存库设置卡 · 浅色"), showBackground = true, heightDp = 980)
+@Preview(name = "保存库设置卡 · 浅色", showBackground = true, heightDp = 980)
 @Composable
 private fun VaultSettingsPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -433,7 +433,7 @@ private fun VaultSettingsPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("保存库设置卡 · 深色"),
+    name = "保存库设置卡 · 深色",
     showBackground = true,
     heightDp = 980,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

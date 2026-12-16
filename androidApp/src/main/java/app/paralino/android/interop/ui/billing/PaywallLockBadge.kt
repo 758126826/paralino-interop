@@ -137,7 +137,7 @@ fun PaidLockIcon(modifier: Modifier = Modifier) {
     }
 }
 
-@Preview(name = L10n.t("付费锁标识 · 浅色"), showBackground = true)
+@Preview(name = "付费锁标识 · 浅色", showBackground = true)
 @Composable
 private fun PaidLockBadgePreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -157,7 +157,7 @@ private fun PaidLockBadgePreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("付费锁标识 · 深色"),
+    name = "付费锁标识 · 深色",
     showBackground = true,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
 )

@@ -872,7 +872,7 @@ private fun previewStatuses(): List<InteropFeatureStatus> = listOf(
     InteropFeatureStatus(InteropFeature.APPS_USAGE, InteropConsentState.IDLE),
 )
 
-@Preview(name = L10n.t("互通面板 · 浅色"), showBackground = true, heightDp = 900)
+@Preview(name = "互通面板 · 浅色", showBackground = true, heightDp = 900)
 @Composable
 private fun InteropPanelPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -890,7 +890,7 @@ private fun InteropPanelPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("互通面板 · 深色"),
+    name = "互通面板 · 深色",
     showBackground = true,
     heightDp = 900,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -911,7 +911,7 @@ private fun InteropPanelPreviewDark() {
     }
 }
 
-@Preview(name = L10n.t("互通面板 · 付费未购"), showBackground = true, heightDp = 900)
+@Preview(name = "互通面板 · 付费未购", showBackground = true, heightDp = 900)
 @Composable
 private fun InteropPanelPreviewLocked() {
     AppTheme(useDarkTheme = false) {

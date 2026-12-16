@@ -613,7 +613,7 @@ internal fun previewStandingFormState(): StandingGrantFormState = StandingGrantF
     timeWindow = StandingTimeWindow(enabled = true, startMinuteOfDay = 8 * 60, endMinuteOfDay = 22 * 60),
 )
 
-@Preview(name = L10n.t("常设授权设置 · 浅色"), showBackground = true, heightDp = 1600)
+@Preview(name = "常设授权设置 · 浅色", showBackground = true, heightDp = 1600)
 @Composable
 private fun StandingSetupPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -627,7 +627,7 @@ private fun StandingSetupPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("常设授权设置 · 深色"),
+    name = "常设授权设置 · 深色",
     showBackground = true,
     heightDp = 1600,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

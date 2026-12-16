@@ -463,7 +463,7 @@ private val previewCredentialCallbacks = object : AppLockCredentialCallbacks {
     override fun onSavePattern(nodes: List<Int>) = Unit
 }
 
-@Preview(name = L10n.t("设置 PIN · 浅色"), showBackground = true, heightDp = 820)
+@Preview(name = "设置 PIN · 浅色", showBackground = true, heightDp = 820)
 @Composable
 private fun SetPasswordPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -479,7 +479,7 @@ private fun SetPasswordPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("修改密码 · 深色（验旧凭据）"),
+    name = "修改密码 · 深色（验旧凭据）",
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

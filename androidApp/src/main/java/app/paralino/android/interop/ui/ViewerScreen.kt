@@ -736,7 +736,7 @@ private fun ViewerPlaceholder(
     }
 }
 
-@Preview(name = L10n.t("观看页 · 共享中"), showBackground = true, heightDp = 760)
+@Preview(name = "观看页 · 共享中", showBackground = true, heightDp = 760)
 @Composable
 private fun ViewerPreviewLive() {
     AppTheme(useDarkTheme = true) {
@@ -755,7 +755,7 @@ private fun ViewerPreviewLive() {
 }
 
 @Preview(
-    name = L10n.t("观看页 · 被拒绝"),
+    name = "观看页 · 被拒绝",
     showBackground = true,
     heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -774,7 +774,7 @@ private fun ViewerPreviewRejected() {
     }
 }
 
-@Preview(name = L10n.t("观看页 · 敏感内容已屏蔽"), showBackground = true, heightDp = 760)
+@Preview(name = "观看页 · 敏感内容已屏蔽", showBackground = true, heightDp = 760)
 @Composable
 private fun ViewerPreviewMasked() {
     AppTheme(useDarkTheme = true) {

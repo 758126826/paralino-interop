@@ -834,7 +834,7 @@ fun VaultLockedScreen(
     }
 }
 
-@Preview(name = L10n.t("保存库主页 · 浅色"), showBackground = true, heightDp = 920)
+@Preview(name = "保存库主页 · 浅色", showBackground = true, heightDp = 920)
 @Composable
 private fun VaultHomePreviewLight() {
     val now = System.currentTimeMillis()
@@ -865,7 +865,7 @@ private fun VaultHomePreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("保存库主页 · 深色（空状态）"),
+    name = "保存库主页 · 深色（空状态）",
     showBackground = true,
     heightDp = 920,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -893,7 +893,7 @@ private fun VaultHomePreviewDarkEmpty() {
     }
 }
 
-@Preview(name = L10n.t("保存库锁屏 · 浅色"), showBackground = true, heightDp = 760)
+@Preview(name = "保存库锁屏 · 浅色", showBackground = true, heightDp = 760)
 @Composable
 private fun VaultLockedPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -904,7 +904,7 @@ private fun VaultLockedPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("保存库锁屏 · 深色"),
+    name = "保存库锁屏 · 深色",
     showBackground = true,
     heightDp = 760,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

@@ -532,7 +532,7 @@ private fun MaskingDivider() {
     )
 }
 
-@Preview(name = L10n.t("屏蔽设置卡 · 浅色（全开）"), showBackground = true, heightDp = 860)
+@Preview(name = "屏蔽设置卡 · 浅色（全开）", showBackground = true, heightDp = 860)
 @Composable
 private fun MaskingSettingsPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -553,7 +553,7 @@ private fun MaskingSettingsPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("屏蔽设置卡 · 深色（已关闭）"),
+    name = "屏蔽设置卡 · 深色（已关闭）",
     showBackground = true,
     heightDp = 860,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

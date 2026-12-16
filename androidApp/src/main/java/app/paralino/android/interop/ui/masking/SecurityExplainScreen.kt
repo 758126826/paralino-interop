@@ -312,7 +312,7 @@ private fun SecuritySectionCard(
     }
 }
 
-@Preview(name = L10n.t("安全说明 · 浅色"), showBackground = true, heightDp = 1200)
+@Preview(name = "安全说明 · 浅色", showBackground = true, heightDp = 1200)
 @Composable
 private fun SecurityExplainPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -323,7 +323,7 @@ private fun SecurityExplainPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("安全说明 · 深色"),
+    name = "安全说明 · 深色",
     showBackground = true,
     heightDp = 1200,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

@@ -919,7 +919,7 @@ private fun VaultInfoRow(
     }
 }
 
-@Preview(name = L10n.t("保存库详情 · 视频浅色"), showBackground = true, heightDp = 920)
+@Preview(name = "保存库详情 · 视频浅色", showBackground = true, heightDp = 920)
 @Composable
 private fun VaultDetailPreviewLightVideo() {
     val item = vaultPreviewItems().first { it.type == VaultItemType.SCREEN_RECORD }
@@ -943,7 +943,7 @@ private fun VaultDetailPreviewLightVideo() {
 }
 
 @Preview(
-    name = L10n.t("保存库详情 · 定位深色"),
+    name = "保存库详情 · 定位深色",
     showBackground = true,
     heightDp = 920,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
@@ -963,7 +963,7 @@ private fun VaultDetailPreviewDarkLocation() {
     }
 }
 
-@Preview(name = L10n.t("保存库详情 · 音频浅色"), showBackground = true, heightDp = 820)
+@Preview(name = "保存库详情 · 音频浅色", showBackground = true, heightDp = 820)
 @Composable
 private fun VaultDetailPreviewLightAudio() {
     val item = vaultPreviewItems().first { it.type == VaultItemType.AUDIO_RECORD }
@@ -987,7 +987,7 @@ private fun VaultDetailPreviewLightAudio() {
 }
 
 @Preview(
-    name = L10n.t("保存库详情 · 应用情况深色"),
+    name = "保存库详情 · 应用情况深色",
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

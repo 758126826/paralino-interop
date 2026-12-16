@@ -279,7 +279,7 @@ fun MaskedStatusHint(
     }
 }
 
-@Preview(name = L10n.t("屏蔽占位 · 浅色主题"), showBackground = true, heightDp = 640)
+@Preview(name = "屏蔽占位 · 浅色主题", showBackground = true, heightDp = 640)
 @Composable
 private fun MaskedPlaceholderPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -299,7 +299,7 @@ private fun MaskedPlaceholderPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("屏蔽占位 · 深色主题"),
+    name = "屏蔽占位 · 深色主题",
     showBackground = true,
     heightDp = 640,
     uiMode = Configuration.UI_MODE_NIGHT_YES,

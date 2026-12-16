@@ -390,7 +390,7 @@ private val previewUnlockCallbacks = object : AppLockUnlockCallbacks {
     override fun onBiometricClick() = Unit
 }
 
-@Preview(name = L10n.t("解锁页 · 浅色（密码+生物识别）"), showBackground = true, heightDp = 820)
+@Preview(name = "解锁页 · 浅色（密码+生物识别）", showBackground = true, heightDp = 820)
 @Composable
 private fun UnlockPreviewLight() {
     AppTheme(useDarkTheme = false) {
@@ -419,7 +419,7 @@ private fun UnlockPreviewLight() {
 }
 
 @Preview(
-    name = L10n.t("解锁页 · 深色（锁定倒计时）"),
+    name = "解锁页 · 深色（锁定倒计时）",
     showBackground = true,
     heightDp = 820,
     uiMode = Configuration.UI_MODE_NIGHT_YES,
