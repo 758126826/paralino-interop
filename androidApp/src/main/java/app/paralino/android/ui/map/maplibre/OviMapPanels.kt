@@ -96,29 +96,29 @@ fun OviEditPanel(
                 label = L10n.t("标绘点"),
                 active = state.editMode == OviEditMode.SKETCH_POINT,
                 modifier = Modifier.weight(1f),
-            ) { state.setEditMode(OviEditMode.SKETCH_POINT) }
+            ) { state.switchEditMode(OviEditMode.SKETCH_POINT) }
             OviToolButton(
                 label = L10n.t("标绘线"),
                 active = state.editMode == OviEditMode.SKETCH_LINE,
                 modifier = Modifier.weight(1f),
-            ) { state.setEditMode(OviEditMode.SKETCH_LINE) }
+            ) { state.switchEditMode(OviEditMode.SKETCH_LINE) }
             OviToolButton(
                 label = L10n.t("标绘面"),
                 active = state.editMode == OviEditMode.SKETCH_POLYGON,
                 modifier = Modifier.weight(1f),
-            ) { state.setEditMode(OviEditMode.SKETCH_POLYGON) }
+            ) { state.switchEditMode(OviEditMode.SKETCH_POLYGON) }
         }
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OviToolButton(
                 label = L10n.t("测距"),
                 active = state.editMode == OviEditMode.MEASURE_DISTANCE,
                 modifier = Modifier.weight(1f),
-            ) { state.setEditMode(OviEditMode.MEASURE_DISTANCE) }
+            ) { state.switchEditMode(OviEditMode.MEASURE_DISTANCE) }
             OviToolButton(
                 label = L10n.t("测面积"),
                 active = state.editMode == OviEditMode.MEASURE_AREA,
                 modifier = Modifier.weight(1f),
-            ) { state.setEditMode(OviEditMode.MEASURE_AREA) }
+            ) { state.switchEditMode(OviEditMode.MEASURE_AREA) }
             OviToolButton(
                 label = L10n.t("取消"),
                 modifier = Modifier.weight(1f),

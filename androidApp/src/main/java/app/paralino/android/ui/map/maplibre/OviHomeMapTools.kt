@@ -112,7 +112,7 @@ class OviToolsState(private val store: OviMapStore) {
         panel = if (panel == target) OviPanel.NONE else target
     }
 
-    fun setEditMode(mode: OviEditMode) {
+    fun switchEditMode(mode: OviEditMode) {
         editMode = mode
         draftPoints.clear()
         if (mode != OviEditMode.NONE) panel = OviPanel.NONE
