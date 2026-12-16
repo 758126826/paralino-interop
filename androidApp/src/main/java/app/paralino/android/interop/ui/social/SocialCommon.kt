@@ -33,6 +33,10 @@ import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.runtime.produceState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -494,10 +498,8 @@ fun SocialReportDialog(
     onNotice: (String) -> Unit,
     onError: (String) -> Unit,
 ) {
-    val scope = androidx.compose.runtime.rememberCoroutineScope()
-    var sending by androidx.compose.runtime.remember {
-        androidx.compose.runtime.mutableStateOf(false)
-    }
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
     val reasons = listOf(
         "spam" to L10n.t("广告刷屏"),
         "fraud" to L10n.t("诈骗/虚假信息"),
