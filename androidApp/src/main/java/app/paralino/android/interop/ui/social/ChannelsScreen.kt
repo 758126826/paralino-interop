@@ -42,6 +42,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.social.ChannelMember
 import app.paralino.android.interop.social.SocialChannel
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialLocalStore
@@ -278,6 +279,13 @@ private fun ChannelRow(
                 if (mine) {
                     Spacer(Modifier.width(6.dp))
                     SocialChip(L10n.t("我是频道主"))
+                } else if (channel.myRole == "admin") {
+                    Spacer(Modifier.width(6.dp))
+                    SocialChip(L10n.t("管理员"))
+                }
+                if (channel.mutedMe) {
+                    Spacer(Modifier.width(6.dp))
+                    SocialChip(L10n.t("已被禁言"))
                 }
             }
             if (channel.desc.isNotBlank()) {
@@ -373,7 +381,7 @@ private fun CreateChannelDialog(
                     )
                 }
                 Text(
-                    L10n.t("频道里只有频道主能发帖，订阅者看动态。"),
+                    L10n.t("频道主和管理员能发帖，订阅者看动态。管理员在频道里由频道主设置。"),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                     modifier = Modifier.padding(top = 6.dp),
@@ -430,6 +438,10 @@ fun ChannelDetailScreen(
     var posts by remember(channel.id) {
         mutableStateOf<List<SocialPost>>(emptyList())
     }
+    var pinnedPost by remember(channel.id) {
+        mutableStateOf<SocialPost?>(null)
+    }
+    var showMembers by remember { mutableStateOf(false) }
     var loading by remember(channel.id) { mutableStateOf(true) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
@@ -438,16 +450,18 @@ fun ChannelDetailScreen(
     }
     var imageDataUrl by remember(channel.id) { mutableStateOf<String?>(null) }
     var publishing by remember { mutableStateOf(false) }
-    // ownerId 缺失时先显示发帖框，服务器会拦非频道主并回错明示。
-    val isOwner = channel.ownerId == null ||
-        (myAccountId != null && channel.ownerId == myAccountId)
+    val isOwner = myAccountId != null && channel.ownerId == myAccountId
+    val canManage = channel.isOwnerOrAdmin || isOwner
+    val canPost = channel.canPost || isOwner
 
     fun refresh() {
         loading = true
         scope.launch {
             when (val result = client.channelPosts(channel.id)) {
                 is SocialResult.Success -> {
-                    posts = result.data
+                    posts = result.data.posts
+                    pinnedPost = result.data.pinnedPost
+                    result.data.channel?.let(onChannelChanged)
                     error = null
                 }
                 is SocialResult.Failed -> error = result.message
@@ -474,6 +488,15 @@ fun ChannelDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         SocialTopBar(title = channel.name, onBack = onBack) {
+            if (canManage) {
+                TextButton(onClick = { showMembers = true }) {
+                    Text(
+                        L10n.t("👥 成员管理"),
+                        color = AppColors.accentDark,
+                        fontWeight = FontWeight.Bold,
+                    )
+                }
+            }
             if (channel.ownerId != myAccountId) {
                 TextButton(onClick = {
                     val subscribe = !channel.subscribed
@@ -512,6 +535,49 @@ fun ChannelDetailScreen(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
+        if (channel.myRole == "admin" || channel.mutedMe) {
+            Text(
+                text = when {
+                    channel.mutedMe ->
+                        L10n.t("你已被这个频道禁言，暂时不能发帖。")
+                    else ->
+                        L10n.t("你是这个频道的管理员，可以发帖和置顶消息。")
+                },
+                style = MaterialTheme.typography.body2,
+                color = AppColors.accentDark,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        pinnedPost?.let { pinned ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.jadeInset)
+                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 8.dp),
+            ) {
+                Text(
+                    L10n.t("📌 置顶消息"),
+                    style = MaterialTheme.typography.caption,
+                    color = AppColors.accentDark,
+                    fontWeight = FontWeight.Bold,
+                )
+                Text(
+                    text = pinned.text.ifBlank {
+                        L10n.t("[图片消息]")
+                    },
+                    style = MaterialTheme.typography.body2,
+                    maxLines = 3,
+                )
+                Text(
+                    text = pinned.authorName,
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.55f),
+                )
+            }
+        }
         notice?.let {
             Text(
                 text = it,
@@ -531,7 +597,7 @@ fun ChannelDetailScreen(
             }
             posts.isEmpty() -> Box(modifier = Modifier.weight(1f)) {
                 SocialEmpty(
-                    if (isOwner) {
+                    if (canPost) {
                         L10n.t("频道里还没有动态，在下方发第一条吧。")
                     } else {
                         L10n.t("频道主还没发动态，过会儿再来看看。")
@@ -545,6 +611,7 @@ fun ChannelDetailScreen(
                 verticalArrangement = Arrangement.spacedBy(12.dp),
             ) {
                 items(posts, key = { it.id }) { post ->
+                  Column {
                     PostCard(
                         client = client,
                         post = post,
@@ -564,12 +631,63 @@ fun ChannelDetailScreen(
                         onError = { error = it },
                         onNotice = { notice = it },
                         localStore = localStore,
+                        // 频道帖不是朋友圈动态：点赞/评论/转发
+                        // 接口对它不存在，隐藏避免点了报错。
+                        showActions = false,
                     )
+                    if (canManage) {
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.End,
+                        ) {
+                            TextButton(onClick = {
+                                val target = !post.pinned
+                                scope.launch {
+                                    when (
+                                        val result =
+                                            client.pinChannelPost(
+                                                channel.id,
+                                                post.id,
+                                                target,
+                                            )
+                                    ) {
+                                        is SocialResult.Success -> {
+                                            pinnedPost =
+                                                result.data.pinnedPost
+                                            posts = posts.map {
+                                                it.copy(
+                                                    pinned = target &&
+                                                        it.id == post.id,
+                                                )
+                                            }
+                                            notice = if (target) {
+                                                L10n.t("已置顶到频道顶部")
+                                            } else {
+                                                L10n.t("已取消置顶")
+                                            }
+                                        }
+                                        is SocialResult.Failed ->
+                                            error = result.message
+                                    }
+                                }
+                            }) {
+                                Text(
+                                    if (post.pinned) {
+                                        L10n.t("取消置顶")
+                                    } else {
+                                        L10n.t("📌 置顶这条")
+                                    },
+                                    color = AppColors.accentDark,
+                                )
+                            }
+                        }
+                    }
+                  }
                 }
                 item { Spacer(Modifier.height(12.dp)) }
             }
         }
-        if (isOwner) {
+        if (canPost) {
             Column(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             ) {
@@ -580,7 +698,7 @@ fun ChannelDetailScreen(
                             draft = it.take(2000)
                             localStore.saveDraft("channel:${channel.id}", draft)
                         },
-                        placeholder = { Text(L10n.t("以频道主身份发动态…")) },
+                        placeholder = { Text(L10n.t("发一条频道动态…")) },
                         modifier = Modifier.weight(1f),
                         shape = RoundedCornerShape(12.dp),
                         maxLines = 3,
@@ -636,11 +754,226 @@ fun ChannelDetailScreen(
             }
         } else {
             Text(
-                text = L10n.t("只有频道主能发帖，你订阅后就能看新动态。"),
+                text = if (channel.mutedMe) {
+                    L10n.t("你已被禁言，解除禁言后才能发帖。")
+                } else {
+                    L10n.t("只有频道主和管理员能发帖，你订阅后就能看新动态。")
+                },
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
             )
         }
     }
+
+    if (showMembers) {
+        ChannelMembersDialog(
+            client = client,
+            channel = channel,
+            myAccountId = myAccountId,
+            onDismiss = { showMembers = false },
+            onChannelChanged = onChannelChanged,
+            onNotice = { notice = it },
+            onError = { error = it },
+        )
+    }
+}
+
+/** 成员管理：频道主设/取消管理员，频道主/管理员禁言/解除。 */
+@Composable
+private fun ChannelMembersDialog(
+    client: SocialClient,
+    channel: SocialChannel,
+    myAccountId: String?,
+    onDismiss: () -> Unit,
+    onChannelChanged: (SocialChannel) -> Unit,
+    onNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var members by remember(channel.id) {
+        mutableStateOf<List<ChannelMember>>(emptyList())
+    }
+    var loading by remember(channel.id) { mutableStateOf(true) }
+    val iAmOwner = myAccountId != null && channel.ownerId == myAccountId
+
+    fun refresh() {
+        loading = true
+        scope.launch {
+            when (val result = client.channelMembers(channel.id)) {
+                is SocialResult.Success -> members = result.data
+                is SocialResult.Failed -> onError(result.message)
+            }
+            loading = false
+        }
+    }
+    LaunchedEffect(channel.id) { refresh() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("成员管理")) },
+        text = {
+            Column {
+                Text(
+                    L10n.t("管理员可以发帖、置顶消息和禁言普通成员；只有频道主能设管理员。被禁言的人不能发帖。"),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                )
+                Spacer(Modifier.height(8.dp))
+                when {
+                    loading && members.isEmpty() -> SocialLoading()
+                    members.size <= 1 -> SocialEmpty(
+                        L10n.t("还没有订阅者。有人订阅后，就能在这里设管理员或禁言。"),
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier.heightIn(max = 420.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(members, key = { it.accountId }) { member ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(AppColors.jadeInset)
+                                    .border(
+                                        1.dp,
+                                        AppColors.jadeBorder,
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                SocialAvatar(member.name, sizeDp = 36)
+                                Spacer(Modifier.width(8.dp))
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        member.name,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = when (member.role) {
+                                            "owner" -> L10n.t("频道主")
+                                            "admin" -> L10n.t("管理员")
+                                            else -> L10n.t("订阅者")
+                                        } + if (member.muted) {
+                                            L10n.t(" · 已禁言")
+                                        } else {
+                                            ""
+                                        },
+                                        style = MaterialTheme.typography.caption,
+                                        color = MaterialTheme.colors.onSurface
+                                            .copy(alpha = 0.6f),
+                                    )
+                                }
+                                if (member.role != "owner" &&
+                                    member.accountId != myAccountId
+                                ) {
+                                    Column(
+                                        horizontalAlignment =
+                                            Alignment.End,
+                                    ) {
+                                        if (iAmOwner) {
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    when (
+                                                        val result = client
+                                                            .setChannelAdmin(
+                                                                channel.id,
+                                                                member.accountId,
+                                                                member.role !=
+                                                                    "admin",
+                                                            )
+                                                    ) {
+                                                        is SocialResult
+                                                            .Success -> {
+                                                            result.data?.let(
+                                                                onChannelChanged,
+                                                            )
+                                                            onNotice(
+                                                                if (member.role == "admin") {
+                                                                    L10n.t("已取消管理员")
+                                                                } else {
+                                                                    L10n.t("已设为管理员")
+                                                                },
+                                                            )
+                                                            refresh()
+                                                        }
+                                                        is SocialResult
+                                                            .Failed ->
+                                                            onError(
+                                                                result.message,
+                                                            )
+                                                    }
+                                                }
+                                            }) {
+                                                Text(
+                                                    if (member.role == "admin") {
+                                                        L10n.t("取消管理员")
+                                                    } else {
+                                                        L10n.t("设为管理员")
+                                                    },
+                                                    color = AppColors.accentDark,
+                                                )
+                                            }
+                                        }
+                                        if (iAmOwner ||
+                                            member.role != "admin"
+                                        ) {
+                                            TextButton(onClick = {
+                                                scope.launch {
+                                                    when (
+                                                        val result = client
+                                                            .setChannelMute(
+                                                                channel.id,
+                                                                member.accountId,
+                                                                !member.muted,
+                                                            )
+                                                    ) {
+                                                        is SocialResult
+                                                            .Success -> {
+                                                            result.data?.let(
+                                                                onChannelChanged,
+                                                            )
+                                                            onNotice(
+                                                                if (member.muted) {
+                                                                    L10n.t("已解除禁言")
+                                                                } else {
+                                                                    L10n.t("已禁言")
+                                                                },
+                                                            )
+                                                            refresh()
+                                                        }
+                                                        is SocialResult
+                                                            .Failed ->
+                                                            onError(
+                                                                result.message,
+                                                            )
+                                                    }
+                                                }
+                                            }) {
+                                                Text(
+                                                    if (member.muted) {
+                                                        L10n.t("解除禁言")
+                                                    } else {
+                                                        L10n.t("禁言")
+                                                    },
+                                                    color = AppColors.roseStrong,
+                                                )
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(L10n.t("关闭"), color = AppColors.accentDark)
+            }
+        },
+    )
 }

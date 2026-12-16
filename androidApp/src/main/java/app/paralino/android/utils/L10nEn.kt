@@ -5729,6 +5729,7 @@ internal object L10nEn {
             oviMapChunk(m)
             round2Chunk(m)
             round3Chunk(m)
+            round4Chunk(m)
         }
     }
     /** 未命中兜底片段替换用：键长降序。 */

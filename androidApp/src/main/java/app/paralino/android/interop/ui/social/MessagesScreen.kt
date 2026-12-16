@@ -47,6 +47,7 @@ import app.paralino.android.interop.friend.FriendList
 import app.paralino.android.interop.friend.FriendPeer
 import app.paralino.android.interop.friend.FriendRelationship
 import app.paralino.android.interop.friend.FriendResult
+import app.paralino.android.interop.social.FriendGroup
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialLocalStore
 import app.paralino.android.interop.social.SocialResult
@@ -543,6 +544,11 @@ fun ContactsScreen(
     var searching by remember { mutableStateOf(false) }
     var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var actionFriend by remember { mutableStateOf<FriendPeer?>(null) }
+    var friendGroups by remember {
+        mutableStateOf<List<FriendGroup>>(emptyList())
+    }
+    var selectedGroupId by remember { mutableStateOf<String?>(null) }
+    var showCreateGroup by remember { mutableStateOf(false) }
 
     fun refresh() {
         loading = true
@@ -559,10 +565,20 @@ fun ContactsScreen(
                     followingIds = result.data.map { it.accountId }.toSet()
                 is SocialResult.Failed -> Unit
             }
+            when (val result = client.friendGroups()) {
+                is SocialResult.Success -> friendGroups = result.data
+                is SocialResult.Failed -> Unit
+            }
             loading = false
         }
     }
     LaunchedEffect(refreshKey) { refresh() }
+
+    val visibleFriends = selectedGroupId?.let { groupId ->
+        val memberIds = friendGroups
+            .firstOrNull { it.id == groupId }?.memberIds.orEmpty().toSet()
+        friendList.friends.filter { it.accountId in memberIds }
+    } ?: friendList.friends
 
     fun toggleFollow(accountId: String) {
         val follow = accountId !in followingIds
@@ -796,10 +812,117 @@ fun ContactsScreen(
                 }
             }
             item {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        L10n.t("好友分组"),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.subtitle1,
+                        modifier = Modifier.weight(1f),
+                    )
+                    TextButton(onClick = { showCreateGroup = true }) {
+                        Text(
+                            L10n.t("＋ 新建分组"),
+                            color = AppColors.accentDark,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                }
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    modifier = Modifier.padding(vertical = 4.dp),
+                ) {
+                    val allSelected = selectedGroupId == null
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (allSelected) {
+                                    AppColors.accentLight
+                                } else {
+                                    AppColors.jadeInset
+                                },
+                            )
+                            .border(
+                                1.dp,
+                                if (allSelected) {
+                                    AppColors.accent
+                                } else {
+                                    AppColors.jadeBorder
+                                },
+                                RoundedCornerShape(50),
+                            )
+                            .combinedClickable {
+                                selectedGroupId = null
+                            }
+                            .padding(horizontal = 14.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            L10n.t("全部好友"),
+                            color = AppColors.accentDark,
+                            fontWeight = if (allSelected) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                        )
+                    }
+                    friendGroups.forEach { group ->
+                        val selected = selectedGroupId == group.id
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (selected) {
+                                        AppColors.accentLight
+                                    } else {
+                                        AppColors.jadeInset
+                                    },
+                                )
+                                .border(
+                                    1.dp,
+                                    if (selected) {
+                                        AppColors.accent
+                                    } else {
+                                        AppColors.jadeBorder
+                                    },
+                                    RoundedCornerShape(50),
+                                )
+                                .combinedClickable {
+                                    selectedGroupId =
+                                        if (selected) null else group.id
+                                }
+                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                        ) {
+                            Text(
+                                text = L10n.tp(
+                                    group.name,
+                                    L10n.t("（"),
+                                    group.memberIds.size,
+                                    L10n.t("）"),
+                                ),
+                                color = AppColors.accentDark,
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                            )
+                        }
+                    }
+                }
+                if (friendGroups.isEmpty()) {
+                    Text(
+                        L10n.t("还没有分组。新建分组后，点好友就能把他放进分组（如家人、同事）。"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+            }
+            item {
                 Text(
                     text = L10n.tp(
                         L10n.t("好友（"),
-                        friendList.friends.size,
+                        visibleFriends.size,
                         L10n.t("）"),
                     ),
                     fontWeight = FontWeight.Bold,
@@ -808,15 +931,19 @@ fun ContactsScreen(
             }
             if (loading && friendList.friends.isEmpty()) {
                 item { SocialLoading() }
-            } else if (friendList.friends.isEmpty()) {
+            } else if (visibleFriends.isEmpty()) {
                 item {
                     SocialEmpty(
-                        L10n.t("还没有好友。用上方搜索添加，") +
-                            L10n.t("对方同意后会出现在这里。"),
+                        if (selectedGroupId != null) {
+                            L10n.t("这个分组里还没有好友。点好友，在菜单里把他加进分组。")
+                        } else {
+                            L10n.t("还没有好友。用上方搜索添加，") +
+                                L10n.t("对方同意后会出现在这里。")
+                        },
                     )
                 }
             }
-            items(friendList.friends, key = { it.accountId }) { friend ->
+            items(visibleFriends, key = { it.accountId }) { friend ->
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -843,7 +970,13 @@ fun ContactsScreen(
                                 L10n.t(" · 已关注")
                             } else {
                                 ""
-                            },
+                            } + friendGroups
+                                .filter {
+                                    friend.accountId in it.memberIds
+                                }
+                                .joinToString("") {
+                                    L10n.tp(L10n.t(" · "), it.name)
+                                },
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.6f),
@@ -885,11 +1018,173 @@ fun ContactsScreen(
                             color = AppColors.accentDark,
                         )
                     }
+                    if (friendGroups.isNotEmpty()) {
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            L10n.t("好友分组（点一下加入/移出）"),
+                            style = MaterialTheme.typography.caption,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.6f),
+                        )
+                        friendGroups.forEach { group ->
+                            val inGroup =
+                                friend.accountId in group.memberIds
+                            TextButton(onClick = {
+                                scope.launch {
+                                    when (
+                                        val result = client
+                                            .setFriendGroupMember(
+                                                group.id,
+                                                friend.accountId,
+                                                add = !inGroup,
+                                            )
+                                    ) {
+                                        is SocialResult.Success -> {
+                                            friendGroups = friendGroups
+                                                .map {
+                                                    if (it.id ==
+                                                        result.data.id
+                                                    ) {
+                                                        result.data
+                                                    } else {
+                                                        it
+                                                    }
+                                                }
+                                            notice = if (inGroup) {
+                                                L10n.tp(
+                                                    L10n.t("已移出分组「"),
+                                                    group.name,
+                                                    L10n.t("」"),
+                                                )
+                                            } else {
+                                                L10n.tp(
+                                                    L10n.t("已加入分组「"),
+                                                    group.name,
+                                                    L10n.t("」"),
+                                                )
+                                            }
+                                        }
+                                        is SocialResult.Failed ->
+                                            error = result.message
+                                    }
+                                }
+                                actionFriend = null
+                            }) {
+                                Text(
+                                    text = (if (inGroup) "✓ " else "＋ ") +
+                                        group.name,
+                                    color = AppColors.accentDark,
+                                )
+                            }
+                        }
+                    }
                 }
             },
             confirmButton = {
                 TextButton(onClick = { actionFriend = null }) {
                     Text(L10n.t("关闭"))
+                }
+            },
+        )
+    }
+
+    if (showCreateGroup) {
+        var groupName by remember { mutableStateOf("") }
+        AlertDialog(
+            onDismissRequest = { showCreateGroup = false },
+            title = { Text(L10n.t("好友分组")) },
+            text = {
+                Column {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        OutlinedTextField(
+                            value = groupName,
+                            onValueChange = { groupName = it.take(30) },
+                            placeholder = {
+                                Text(L10n.t("新分组名，如 家人"))
+                            },
+                            singleLine = true,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        SocialPrimaryButton(
+                            text = L10n.t("新建"),
+                            enabled = groupName.isNotBlank(),
+                        ) {
+                            scope.launch {
+                                when (
+                                    val result = client.createFriendGroup(
+                                        groupName.trim(),
+                                    )
+                                ) {
+                                    is SocialResult.Success -> {
+                                        friendGroups =
+                                            friendGroups + result.data
+                                        groupName = ""
+                                        notice = L10n.t(
+                                            "分组已建好，点好友把他加进来",
+                                        )
+                                    }
+                                    is SocialResult.Failed ->
+                                        error = result.message
+                                }
+                            }
+                        }
+                    }
+                    if (friendGroups.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        friendGroups.forEach { group ->
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = L10n.tp(
+                                        group.name,
+                                        L10n.t("（"),
+                                        group.memberIds.size,
+                                        L10n.t(" 人）"),
+                                    ),
+                                    modifier = Modifier.weight(1f),
+                                )
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        when (
+                                            val result = client
+                                                .deleteFriendGroup(group.id)
+                                        ) {
+                                            is SocialResult.Success -> {
+                                                friendGroups = friendGroups
+                                                    .filterNot {
+                                                        it.id == group.id
+                                                    }
+                                                if (selectedGroupId ==
+                                                    group.id
+                                                ) {
+                                                    selectedGroupId = null
+                                                }
+                                                notice = L10n.t(
+                                                    "分组已删除，好友关系还在",
+                                                )
+                                            }
+                                            is SocialResult.Failed ->
+                                                error = result.message
+                                        }
+                                    }
+                                }) {
+                                    Text(
+                                        L10n.t("删除分组"),
+                                        color = AppColors.roseStrong,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { showCreateGroup = false }) {
+                    Text(L10n.t("关闭"), color = AppColors.accentDark)
                 }
             },
         )

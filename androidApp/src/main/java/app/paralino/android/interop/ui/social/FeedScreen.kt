@@ -400,6 +400,118 @@ fun PostCard(
                 Spacer(Modifier.height(8.dp))
                 SocialImageGrid(client = client, imageUrls = post.imageUrls)
             }
+            post.poll?.let { poll ->
+                Spacer(Modifier.height(10.dp))
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(AppColors.jadeInset)
+                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                        .padding(12.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            L10n.t("🗳 投票"),
+                            fontWeight = FontWeight.Bold,
+                            color = AppColors.accentDark,
+                            style = MaterialTheme.typography.body2,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            text = L10n.tp(
+                                poll.totalVotes,
+                                L10n.t(" 人已投"),
+                            ) + when {
+                                poll.closed -> L10n.t(" · 已结束")
+                                poll.myVote != null ->
+                                    L10n.t(" · 你投过了，点别的选项可改票")
+                                else -> L10n.t(" · 点一个选项投票")
+                            },
+                            style = MaterialTheme.typography.caption,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.6f),
+                        )
+                    }
+                    poll.options.forEachIndexed { index, option ->
+                        val fraction = if (poll.totalVotes > 0) {
+                            option.count.toFloat() / poll.totalVotes
+                        } else {
+                            0f
+                        }
+                        val mineVote = poll.myVote == index
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(MaterialTheme.colors.surface)
+                                .border(
+                                    1.dp,
+                                    if (mineVote) {
+                                        AppColors.accent
+                                    } else {
+                                        AppColors.jadeBorder
+                                    },
+                                    RoundedCornerShape(10.dp),
+                                )
+                                .clickable(enabled = !poll.closed) {
+                                    scope.launch {
+                                        when (
+                                            val result = client.votePost(
+                                                post.id,
+                                                index,
+                                            )
+                                        ) {
+                                            is SocialResult.Success ->
+                                                onPostChanged(result.data)
+                                            is SocialResult.Failed ->
+                                                onError(result.message)
+                                        }
+                                    }
+                                },
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .fillMaxWidth(fraction.coerceIn(0f, 1f))
+                                    .height(38.dp)
+                                    .background(AppColors.accentLight),
+                            )
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .height(38.dp)
+                                    .padding(horizontal = 12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    text = (if (mineVote) "✓ " else "") +
+                                        option.text,
+                                    fontWeight = if (mineVote) {
+                                        FontWeight.Bold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                    color = AppColors.accentDark,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = L10n.tp(
+                                        option.count,
+                                        L10n.t(" 票 · "),
+                                        (fraction * 100).toInt(),
+                                        "%",
+                                    ),
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.65f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
             if (showActions) {
                 Spacer(Modifier.height(8.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
@@ -806,6 +918,11 @@ fun ComposePostDialog(
     var publishing by remember { mutableStateOf(false) }
     var showMentionPicker by remember { mutableStateOf(false) }
     var friendNames by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pollEnabled by remember { mutableStateOf(false) }
+    var pollOptions by remember {
+        mutableStateOf(listOf("", ""))
+    }
+    var pollDays by remember { mutableStateOf(3) }
 
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetMultipleContents(),
@@ -925,6 +1042,101 @@ fun ComposePostDialog(
                     }
                 }
                 Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { pollEnabled = !pollEnabled }) {
+                        Text(
+                            if (pollEnabled) {
+                                L10n.t("🗳 已加投票（点取消）")
+                            } else {
+                                L10n.t("🗳 加投票")
+                            },
+                            color = AppColors.accentDark,
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (pollEnabled) {
+                        Text(
+                            L10n.t("正文就是问题，下面填选项"),
+                            style = MaterialTheme.typography.caption,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.6f),
+                        )
+                    }
+                }
+                if (pollEnabled) {
+                    pollOptions.forEachIndexed { index, option ->
+                        OutlinedTextField(
+                            value = option,
+                            onValueChange = { value ->
+                                pollOptions = pollOptions.mapIndexed {
+                                    i, old ->
+                                    if (i == index) value.take(40) else old
+                                }
+                            },
+                            placeholder = {
+                                Text(
+                                    L10n.tp(
+                                        L10n.t("选项 "),
+                                        index + 1,
+                                    ),
+                                )
+                            },
+                            singleLine = true,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 3.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                    }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (pollOptions.size < 6) {
+                            TextButton(onClick = {
+                                pollOptions = pollOptions + ""
+                            }) {
+                                Text(
+                                    L10n.t("＋ 加选项"),
+                                    color = AppColors.accentDark,
+                                )
+                            }
+                        }
+                        if (pollOptions.size > 2) {
+                            TextButton(onClick = {
+                                pollOptions = pollOptions.dropLast(1)
+                            }) {
+                                Text(
+                                    L10n.t("－ 删选项"),
+                                    color = AppColors.roseStrong,
+                                )
+                            }
+                        }
+                        Spacer(Modifier.weight(1f))
+                        listOf(1, 3, 7).forEach { days ->
+                            TextButton(onClick = { pollDays = days }) {
+                                Text(
+                                    text = L10n.tp(days, L10n.t("天")),
+                                    color = if (pollDays == days) {
+                                        AppColors.accentDark
+                                    } else {
+                                        MaterialTheme.colors.onSurface
+                                            .copy(alpha = 0.55f)
+                                    },
+                                    fontWeight = if (pollDays == days) {
+                                        FontWeight.Bold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        L10n.t("投票时长（到点自动结束）"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.6f),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = L10n.t("谁能看"),
                     fontWeight = FontWeight.SemiBold,
@@ -977,9 +1189,16 @@ fun ComposePostDialog(
             }
         },
         confirmButton = {
+            val cleanPollOptions = pollOptions
+                .map { it.trim() }.filter { it.isNotBlank() }
             TextButton(
                 enabled = !publishing &&
-                    (text.isNotBlank() || imageDataUrls.isNotEmpty()),
+                    (text.isNotBlank() || imageDataUrls.isNotEmpty()) &&
+                    (!pollEnabled ||
+                        (text.isNotBlank() &&
+                            cleanPollOptions.size >= 2 &&
+                            cleanPollOptions.distinct().size ==
+                            cleanPollOptions.size)),
                 onClick = {
                     publishing = true
                     scope.launch {
@@ -988,6 +1207,17 @@ fun ComposePostDialog(
                                 text = text.trim(),
                                 imageDataUrls = imageDataUrls,
                                 visibility = visibility,
+                                pollOptions = if (pollEnabled) {
+                                    cleanPollOptions
+                                } else {
+                                    emptyList()
+                                },
+                                pollEndsAtMs = if (pollEnabled) {
+                                    System.currentTimeMillis() +
+                                        pollDays * 24L * 3600L * 1000L
+                                } else {
+                                    null
+                                },
                             )
                         ) {
                             is SocialResult.Success -> {

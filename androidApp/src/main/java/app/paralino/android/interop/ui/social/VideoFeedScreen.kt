@@ -63,6 +63,7 @@ import app.paralino.android.interop.social.SocialFavorite
 import app.paralino.android.interop.social.SocialLocalStore
 import app.paralino.android.interop.social.SocialResult
 import app.paralino.android.interop.social.SocialVideo
+import app.paralino.android.interop.social.VideoCollection
 import app.paralino.android.interop.social.VideoComment
 import app.paralino.core.ui.theme.AppColors
 import java.io.File
@@ -91,11 +92,14 @@ fun VideoFeedScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showPublish by remember { mutableStateOf(false) }
+    var showCollections by remember { mutableStateOf(false) }
+    var collectionTitle by remember { mutableStateOf<String?>(null) }
     var commentVideo by remember { mutableStateOf<SocialVideo?>(null) }
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { videos.size })
 
     fun refresh() {
+        collectionTitle = null
         loading = true
         scope.launch {
             when (val result = client.videoFeed()) {
@@ -157,7 +161,15 @@ fun VideoFeedScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        SocialTopBar(title = L10n.t("短视频"), onBack = onBack) {
+        SocialTopBar(
+            title = collectionTitle?.let {
+                L10n.tp(L10n.t("合集 · "), it)
+            } ?: L10n.t("短视频"),
+            onBack = onBack,
+        ) {
+            TextButton(onClick = { showCollections = true }) {
+                Text(L10n.t("🎬 合集"), color = AppColors.accentDark)
+            }
             TextButton(onClick = { refresh() }) {
                 Text(L10n.t("刷新"), color = AppColors.accentDark)
             }
@@ -226,12 +238,37 @@ fun VideoFeedScreen(
                             updateVideo(video)
                         },
                         onError = { error = it },
+                        onNotice = { notice = it },
                     )
                 }
             }
         }
     }
 
+    if (showCollections) {
+        VideoCollectionsDialog(
+            client = client,
+            onDismiss = { showCollections = false },
+            onOpenCollection = { collection ->
+                showCollections = false
+                if (collection.videos.isEmpty()) {
+                    notice = L10n.t("这个合集里还没有你能看的视频")
+                } else {
+                    videos = collection.videos
+                    nextCursor = null
+                    collectionTitle = collection.title
+                    notice = L10n.tp(
+                        L10n.t("正在看合集「"),
+                        collection.title,
+                        L10n.t("」，上下滑连着看；点刷新回视频流"),
+                    )
+                    scope.launch { pagerState.scrollToPage(0) }
+                }
+            },
+            onNotice = { notice = it },
+            onError = { error = it },
+        )
+    }
     if (showPublish) {
         PublishVideoDialog(
             client = client,
@@ -271,6 +308,7 @@ private fun VideoPage(
     onOpenComments: () -> Unit,
     onToggleFavorite: () -> Unit,
     onError: (String) -> Unit,
+    onNotice: (String) -> Unit = onError,
 ) {
     val scope = rememberCoroutineScope()
     var paused by remember(video.id) { mutableStateOf(false) }
@@ -278,6 +316,7 @@ private fun VideoPage(
     var playError by remember(video.id) { mutableStateOf<String?>(null) }
     var showReport by remember(video.id) { mutableStateOf(false) }
     var showShare by remember(video.id) { mutableStateOf(false) }
+    var showAddToCollection by remember(video.id) { mutableStateOf(false) }
     var heartBurst by remember(video.id) { mutableStateOf(false) }
     var progress by remember(video.id) { mutableStateOf(0f) }
     var prepared by remember(video.id) { mutableStateOf(false) }
@@ -442,6 +481,12 @@ private fun VideoPage(
                 onClick = { showShare = true },
             )
             VideoAction(
+                icon = "🎬",
+                label = L10n.t("合集"),
+                tint = Color.White,
+                onClick = { showAddToCollection = true },
+            )
+            VideoAction(
                 icon = if (favorited) "★" else "☆",
                 label = L10n.t("收藏"),
                 tint = if (favorited) AppColors.accent else Color.White,
@@ -471,7 +516,7 @@ private fun VideoPage(
                         ) {
                             is app.paralino.android.interop.social
                                 .SocialResult.Success ->
-                                onError(
+                                onNotice(
                                     L10n.tp(L10n.t("已分享给 "), name),
                                 )
                             is app.paralino.android.interop.social
@@ -488,7 +533,16 @@ private fun VideoPage(
                 targetType = "video",
                 targetId = video.id,
                 onDismiss = { showReport = false },
-                onNotice = { onError(it) },
+                onNotice = onNotice,
+                onError = onError,
+            )
+        }
+        if (showAddToCollection) {
+            AddToCollectionDialog(
+                client = client,
+                video = video,
+                onDismiss = { showAddToCollection = false },
+                onNotice = onNotice,
                 onError = onError,
             )
         }
@@ -974,6 +1028,337 @@ private fun PublishVideoDialog(
         },
         dismissButton = {
             TextButton(onClick = onDismiss) { Text(L10n.t("取消")) }
+        },
+    )
+}
+
+
+/** 我的视频合集：新建、打开连看、删除。 */
+@Composable
+private fun VideoCollectionsDialog(
+    client: SocialClient,
+    onDismiss: () -> Unit,
+    onOpenCollection: (VideoCollection) -> Unit,
+    onNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var collections by remember {
+        mutableStateOf<List<VideoCollection>>(emptyList())
+    }
+    var loading by remember { mutableStateOf(true) }
+    var newTitle by remember { mutableStateOf("") }
+    var creating by remember { mutableStateOf(false) }
+
+    fun refresh() {
+        loading = true
+        scope.launch {
+            when (val result = client.videoCollections()) {
+                is SocialResult.Success -> collections = result.data
+                is SocialResult.Failed -> onError(result.message)
+            }
+            loading = false
+        }
+    }
+    LaunchedEffect(Unit) { refresh() }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("🎬 我的视频合集")) },
+        text = {
+            Column {
+                Text(
+                    L10n.t("把喜欢的视频收进合集，点开就能上下滑连着看。合集里的视频还是按原来的可见范围，别人看不到的不会露出来。"),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                )
+                Spacer(Modifier.height(10.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newTitle,
+                        onValueChange = { newTitle = it.take(64) },
+                        placeholder = { Text(L10n.t("新合集名")) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SocialPrimaryButton(
+                        text = if (creating) {
+                            L10n.t("创建中…")
+                        } else {
+                            L10n.t("新建")
+                        },
+                        enabled = newTitle.isNotBlank() && !creating,
+                    ) {
+                        creating = true
+                        scope.launch {
+                            when (
+                                val result = client
+                                    .createVideoCollection(newTitle.trim())
+                            ) {
+                                is SocialResult.Success -> {
+                                    collections =
+                                        listOf(result.data) + collections
+                                    newTitle = ""
+                                    onNotice(L10n.t("合集已创建"))
+                                }
+                                is SocialResult.Failed ->
+                                    onError(result.message)
+                            }
+                            creating = false
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when {
+                    loading && collections.isEmpty() -> SocialLoading()
+                    collections.isEmpty() -> SocialEmpty(
+                        L10n.t("还没有合集。先新建一个，再在视频右侧点「合集」把视频加进来。"),
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier.heightIn(max = 380.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(collections, key = { it.id }) { collection ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(AppColors.jadeInset)
+                                    .border(
+                                        1.dp,
+                                        AppColors.jadeBorder,
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable {
+                                        scope.launch {
+                                            when (
+                                                val result = client
+                                                    .videoCollection(
+                                                        collection.id,
+                                                    )
+                                            ) {
+                                                is SocialResult.Success ->
+                                                    onOpenCollection(
+                                                        result.data,
+                                                    )
+                                                is SocialResult.Failed ->
+                                                    onError(result.message)
+                                            }
+                                        }
+                                    }
+                                    .padding(10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                if (collection.coverUrl != null) {
+                                    SocialRemoteImage(
+                                        client = client,
+                                        imageUrl = collection.coverUrl,
+                                        modifier = Modifier
+                                            .size(width = 54.dp, height = 72.dp)
+                                            .clip(RoundedCornerShape(8.dp)),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                    Spacer(Modifier.width(10.dp))
+                                }
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        collection.title,
+                                        fontWeight = FontWeight.Bold,
+                                        maxLines = 1,
+                                    )
+                                    Text(
+                                        text = L10n.tp(
+                                            collection.videoCount,
+                                            L10n.t(" 条视频 · 点开连看"),
+                                        ),
+                                        style = MaterialTheme.typography.caption,
+                                        color = MaterialTheme.colors
+                                            .onSurface.copy(alpha = 0.6f),
+                                    )
+                                }
+                                TextButton(onClick = {
+                                    scope.launch {
+                                        when (
+                                            val result = client
+                                                .deleteVideoCollection(
+                                                    collection.id,
+                                                )
+                                        ) {
+                                            is SocialResult.Success -> {
+                                                collections = collections
+                                                    .filterNot {
+                                                        it.id == collection.id
+                                                    }
+                                                onNotice(
+                                                    L10n.t("合集已删除，视频本身还在"),
+                                                )
+                                            }
+                                            is SocialResult.Failed ->
+                                                onError(result.message)
+                                        }
+                                    }
+                                }) {
+                                    Text(
+                                        L10n.t("删除"),
+                                        color = AppColors.roseStrong,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(L10n.t("关闭"), color = AppColors.accentDark)
+            }
+        },
+    )
+}
+
+/** 把当前视频加入某个合集（或新建合集直接加）。 */
+@Composable
+private fun AddToCollectionDialog(
+    client: SocialClient,
+    video: SocialVideo,
+    onDismiss: () -> Unit,
+    onNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var collections by remember {
+        mutableStateOf<List<VideoCollection>>(emptyList())
+    }
+    var loading by remember { mutableStateOf(true) }
+    var newTitle by remember { mutableStateOf("") }
+
+    LaunchedEffect(Unit) {
+        when (val result = client.videoCollections()) {
+            is SocialResult.Success -> collections = result.data
+            is SocialResult.Failed -> onError(result.message)
+        }
+        loading = false
+    }
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("加入合集")) },
+        text = {
+            Column {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = newTitle,
+                        onValueChange = { newTitle = it.take(64) },
+                        placeholder = { Text(L10n.t("新建合集并加入")) },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SocialPrimaryButton(
+                        text = L10n.t("新建"),
+                        enabled = newTitle.isNotBlank(),
+                    ) {
+                        scope.launch {
+                            when (
+                                val result = client.createVideoCollection(
+                                    newTitle.trim(),
+                                    videoId = video.id,
+                                )
+                            ) {
+                                is SocialResult.Success -> {
+                                    onNotice(
+                                        L10n.tp(
+                                            L10n.t("已加入合集「"),
+                                            result.data.title,
+                                            L10n.t("」"),
+                                        ),
+                                    )
+                                    onDismiss()
+                                }
+                                is SocialResult.Failed ->
+                                    onError(result.message)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                when {
+                    loading && collections.isEmpty() -> SocialLoading()
+                    collections.isEmpty() -> SocialEmpty(
+                        L10n.t("还没有合集，用上方新建一个吧。"),
+                    )
+                    else -> LazyColumn(
+                        modifier = Modifier.heightIn(max = 320.dp),
+                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                    ) {
+                        items(collections, key = { it.id }) { collection ->
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(AppColors.jadeInset)
+                                    .border(
+                                        1.dp,
+                                        AppColors.jadeBorder,
+                                        RoundedCornerShape(12.dp),
+                                    )
+                                    .clickable {
+                                        scope.launch {
+                                            when (
+                                                val result = client
+                                                    .setCollectionVideo(
+                                                        collection.id,
+                                                        video.id,
+                                                        add = true,
+                                                    )
+                                            ) {
+                                                is SocialResult.Success -> {
+                                                    onNotice(
+                                                        L10n.tp(
+                                                            L10n.t("已加入合集「"),
+                                                            collection.title,
+                                                            L10n.t("」"),
+                                                        ),
+                                                    )
+                                                    onDismiss()
+                                                }
+                                                is SocialResult.Failed ->
+                                                    onError(result.message)
+                                            }
+                                        }
+                                    }
+                                    .padding(12.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    collection.title,
+                                    fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.weight(1f),
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = L10n.tp(
+                                        collection.videoCount,
+                                        L10n.t(" 条"),
+                                    ),
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.6f),
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(L10n.t("取消"), color = AppColors.accentDark)
+            }
         },
     )
 }

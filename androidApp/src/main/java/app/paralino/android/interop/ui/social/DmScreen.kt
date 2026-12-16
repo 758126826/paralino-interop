@@ -55,12 +55,17 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
 import app.paralino.android.interop.social.DmMessage
+import app.paralino.android.interop.social.ScheduledDm
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialFavorite
 import app.paralino.android.interop.social.SocialLocalStore
 import app.paralino.android.interop.social.SocialResult
 import app.paralino.core.ui.theme.AppColors
 import java.io.File
+import java.text.SimpleDateFormat
+import java.util.Calendar
+import java.util.Date
+import java.util.Locale
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -114,6 +119,14 @@ fun DmScreen(
         mutableStateOf<Set<String>>(emptySet())
     }
     var showForwardPicker by remember { mutableStateOf(false) }
+    var favoriteStickers by remember {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    var customSticker by remember { mutableStateOf("") }
+    var scheduled by remember(peerAccountId) {
+        mutableStateOf<List<ScheduledDm>>(emptyList())
+    }
+    var showSchedule by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val mediaPlayer = remember { MediaPlayer() }
     DisposableEffect(Unit) {
@@ -167,6 +180,17 @@ fun DmScreen(
             }
             loading = false
             delay(intervalMs)
+        }
+    }
+    // 表情收藏 + 待发的定时消息（服务器同步）。
+    LaunchedEffect(peerAccountId) {
+        when (val result = client.stickerFavorites()) {
+            is SocialResult.Success -> favoriteStickers = result.data
+            is SocialResult.Failed -> Unit
+        }
+        when (val result = client.scheduledDms(peerAccountId)) {
+            is SocialResult.Success -> scheduled = result.data
+            is SocialResult.Failed -> Unit
         }
     }
     LaunchedEffect(messages.size) {
@@ -628,10 +652,71 @@ fun DmScreen(
                     .padding(10.dp),
             ) {
                 Text(
-                    text = L10n.t("点一个贴纸直接发送"),
+                    text = L10n.t("点一个贴纸直接发送；长按可收藏/取消收藏，收藏的在最上面一行"),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                 )
+                if (favoriteStickers.isNotEmpty()) {
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        L10n.t("★ 我的收藏"),
+                        style = MaterialTheme.typography.caption,
+                        color = AppColors.accentDark,
+                        fontWeight = FontWeight.Bold,
+                    )
+                    favoriteStickers.chunked(4).forEach { row ->
+                        Row(modifier = Modifier.fillMaxWidth()) {
+                            row.forEach { sticker ->
+                                Box(
+                                    modifier = Modifier
+                                        .weight(1f)
+                                        .heightIn(min = 44.dp)
+                                        .combinedClickable(
+                                            onClick = {
+                                                showStickers = false
+                                                send(sticker = sticker)
+                                            },
+                                            onLongClick = {
+                                                scope.launch {
+                                                    when (
+                                                        val result = client
+                                                            .setStickerFavorite(
+                                                                sticker,
+                                                                favorite = false,
+                                                            )
+                                                    ) {
+                                                        is SocialResult
+                                                            .Success -> {
+                                                            favoriteStickers =
+                                                                result.data
+                                                            notice = L10n.t(
+                                                                "已取消收藏这个表情",
+                                                            )
+                                                        }
+                                                        is SocialResult
+                                                            .Failed ->
+                                                            error =
+                                                                result.message
+                                                    }
+                                                }
+                                            },
+                                        ),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text(
+                                        sticker,
+                                        fontSize = if (sticker.length > 4) {
+                                            16.sp
+                                        } else {
+                                            26.sp
+                                        },
+                                        maxLines = 1,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
                 DM_STICKERS.chunked(8).forEach { row ->
                     Row(modifier = Modifier.fillMaxWidth()) {
                         row.forEach { sticker ->
@@ -639,13 +724,86 @@ fun DmScreen(
                                 modifier = Modifier
                                     .weight(1f)
                                     .heightIn(min = 44.dp)
-                                    .combinedClickable {
-                                        showStickers = false
-                                        send(sticker = sticker)
-                                    },
+                                    .combinedClickable(
+                                        onClick = {
+                                            showStickers = false
+                                            send(sticker = sticker)
+                                        },
+                                        onLongClick = {
+                                            val favorite =
+                                                sticker !in favoriteStickers
+                                            scope.launch {
+                                                when (
+                                                    val result = client
+                                                        .setStickerFavorite(
+                                                            sticker,
+                                                            favorite,
+                                                        )
+                                                ) {
+                                                    is SocialResult
+                                                        .Success -> {
+                                                        favoriteStickers =
+                                                            result.data
+                                                        notice = if (favorite) {
+                                                            L10n.t(
+                                                                "已收藏这个表情，下次在最上面一行",
+                                                            )
+                                                        } else {
+                                                            L10n.t(
+                                                                "已取消收藏这个表情",
+                                                            )
+                                                        }
+                                                    }
+                                                    is SocialResult
+                                                        .Failed ->
+                                                        error = result.message
+                                                }
+                                            }
+                                        },
+                                    ),
                                 contentAlignment = Alignment.Center,
                             ) {
                                 Text(sticker, fontSize = 26.sp)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    OutlinedTextField(
+                        value = customSticker,
+                        onValueChange = {
+                            customSticker = it.take(64)
+                        },
+                        placeholder = {
+                            Text(L10n.t("自己打一个表情，如 (^_^) 或 🌸🌸🌸"))
+                        },
+                        singleLine = true,
+                        modifier = Modifier.weight(1f),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    SocialPrimaryButton(
+                        text = L10n.t("收藏"),
+                        enabled = customSticker.isNotBlank(),
+                    ) {
+                        val sticker = customSticker.trim()
+                        scope.launch {
+                            when (
+                                val result = client.setStickerFavorite(
+                                    sticker,
+                                    favorite = true,
+                                )
+                            ) {
+                                is SocialResult.Success -> {
+                                    favoriteStickers = result.data
+                                    customSticker = ""
+                                    notice = L10n.t(
+                                        "自定义表情已收藏，点它就能发",
+                                    )
+                                }
+                                is SocialResult.Failed ->
+                                    error = result.message
                             }
                         }
                     }
@@ -668,6 +826,21 @@ fun DmScreen(
                 Text("📎", fontSize = 18.sp)
             }
             TextButton(
+                enabled = input.isNotBlank(),
+                onClick = { showSchedule = true },
+            ) {
+                Text(
+                    L10n.t("🕐 定时发送"),
+                    fontSize = 14.sp,
+                    color = if (input.isNotBlank()) {
+                        AppColors.accentDark
+                    } else {
+                        MaterialTheme.colors.onSurface.copy(alpha = 0.35f)
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+            TextButton(
                 onClick = {
                     if (recording) {
                         stopRecording(sendIt = true)
@@ -687,6 +860,18 @@ fun DmScreen(
                     fontWeight = FontWeight.Bold,
                 )
             }
+        }
+        if (scheduled.isNotEmpty()) {
+            Text(
+                text = L10n.tp(
+                    L10n.t("🕐 有 "),
+                    scheduled.size,
+                    L10n.t(" 条定时消息待发，点「定时发送」可查看/取消"),
+                ),
+                style = MaterialTheme.typography.caption,
+                color = AppColors.accentDark,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            )
         }
         Row(
             modifier = Modifier
@@ -768,6 +953,36 @@ fun DmScreen(
                             },
                             color = AppColors.accentDark,
                         )
+                    }
+                    if (!message.sticker.isNullOrBlank() &&
+                        !message.recalled
+                    ) {
+                        TextButton(onClick = {
+                            val sticker = message.sticker
+                            menuMessage = null
+                            scope.launch {
+                                when (
+                                    val result = client.setStickerFavorite(
+                                        sticker,
+                                        favorite = true,
+                                    )
+                                ) {
+                                    is SocialResult.Success -> {
+                                        favoriteStickers = result.data
+                                        notice = L10n.t(
+                                            "已收藏这个表情，点😊在最上面一行",
+                                        )
+                                    }
+                                    is SocialResult.Failed ->
+                                        error = result.message
+                                }
+                            }
+                        }) {
+                            Text(
+                                L10n.t("★ 收藏这个表情"),
+                                color = AppColors.accentDark,
+                            )
+                        }
                     }
                     if (!message.recalled) {
                         TextButton(onClick = {
@@ -854,6 +1069,33 @@ fun DmScreen(
                     Text(L10n.t("关闭"))
                 }
             },
+        )
+    }
+    if (showSchedule) {
+        ScheduleDmDialog(
+            client = client,
+            peerAccountId = peerAccountId,
+            peerName = peerName,
+            text = input.trim(),
+            scheduled = scheduled,
+            onDismiss = { showSchedule = false },
+            onScheduled = { created ->
+                scheduled = (scheduled + created)
+                    .sortedBy { it.sendAtMs }
+                input = ""
+                localStore.clearDraft(conversationKey)
+                showSchedule = false
+                notice = L10n.tp(
+                    L10n.t("已定时，将在 "),
+                    scheduleTimeText(created.sendAtMs),
+                    L10n.t(" 自动发出（关掉应用也会发）"),
+                )
+            },
+            onCancelled = { cancelledId ->
+                scheduled = scheduled.filterNot { it.id == cancelledId }
+                notice = L10n.t("定时消息已取消，不会发出了")
+            },
+            onError = { error = it },
         )
     }
     if (showForwardPicker) {
@@ -1146,4 +1388,177 @@ private fun DmBubble(
             SocialAvatar(L10n.t("我"), sizeDp = 36)
         }
     }
+}
+
+
+private fun scheduleTimeText(sendAtMs: Long): String =
+    SimpleDateFormat(
+        if (L10n.isEnglish()) "MMM d HH:mm" else "M月d日 HH:mm",
+        Locale.getDefault(),
+    ).format(Date(sendAtMs))
+
+/** 定时发送：选时间（到点服务器自动发），也能看/取消待发的。 */
+@Composable
+private fun ScheduleDmDialog(
+    client: SocialClient,
+    peerAccountId: String,
+    peerName: String,
+    text: String,
+    scheduled: List<ScheduledDm>,
+    onDismiss: () -> Unit,
+    onScheduled: (ScheduledDm) -> Unit,
+    onCancelled: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var sending by remember { mutableStateOf(false) }
+    val now = System.currentTimeMillis()
+    val tonight = Calendar.getInstance().apply {
+        set(Calendar.HOUR_OF_DAY, 21)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+        if (timeInMillis <= now) add(Calendar.DAY_OF_YEAR, 1)
+    }.timeInMillis
+    val tomorrowMorning = Calendar.getInstance().apply {
+        add(Calendar.DAY_OF_YEAR, 1)
+        set(Calendar.HOUR_OF_DAY, 9)
+        set(Calendar.MINUTE, 0)
+        set(Calendar.SECOND, 0)
+        set(Calendar.MILLISECOND, 0)
+    }.timeInMillis
+    val options = listOf(
+        L10n.t("10 分钟后") to now + 10 * 60 * 1000L,
+        L10n.t("1 小时后") to now + 3600 * 1000L,
+        L10n.t("今晚 21:00") to tonight,
+        L10n.t("明天早上 9:00") to tomorrowMorning,
+    )
+
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("🕐 定时发送")) },
+        text = {
+            Column {
+                Text(
+                    text = L10n.tp(
+                        L10n.t("把这条消息定时发给 "),
+                        peerName,
+                        L10n.t("，到点自动发出，关掉应用也会发。"),
+                    ),
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                )
+                if (text.isNotBlank()) {
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = text,
+                        style = MaterialTheme.typography.body2,
+                        maxLines = 3,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(AppColors.jadeInset)
+                            .border(
+                                1.dp,
+                                AppColors.jadeBorder,
+                                RoundedCornerShape(10.dp),
+                            )
+                            .padding(10.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    options.forEach { (label, sendAt) ->
+                        TextButton(
+                            enabled = !sending,
+                            onClick = {
+                                sending = true
+                                scope.launch {
+                                    when (
+                                        val result = client.scheduleDm(
+                                            peerAccountId,
+                                            text,
+                                            sendAt,
+                                        )
+                                    ) {
+                                        is SocialResult.Success ->
+                                            onScheduled(result.data)
+                                        is SocialResult.Failed -> {
+                                            onError(result.message)
+                                            sending = false
+                                        }
+                                    }
+                                }
+                            },
+                            modifier = Modifier.fillMaxWidth(),
+                        ) {
+                            Text(
+                                text = L10n.tp(
+                                    label,
+                                    L10n.t("（"),
+                                    scheduleTimeText(sendAt),
+                                    L10n.t("）"),
+                                ),
+                                color = AppColors.accentDark,
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                }
+                if (scheduled.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        L10n.t("待发的定时消息"),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.body2,
+                    )
+                    scheduled.forEach { item ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(vertical = 4.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = item.text
+                                        ?: item.sticker
+                                        ?: L10n.t("[消息]"),
+                                    style = MaterialTheme.typography.body2,
+                                    maxLines = 1,
+                                )
+                                Text(
+                                    text = scheduleTimeText(item.sendAtMs),
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.6f),
+                                )
+                            }
+                            TextButton(onClick = {
+                                scope.launch {
+                                    when (
+                                        val result = client
+                                            .cancelScheduledDm(item.id)
+                                    ) {
+                                        is SocialResult.Success ->
+                                            onCancelled(item.id)
+                                        is SocialResult.Failed ->
+                                            onError(result.message)
+                                    }
+                                }
+                            }) {
+                                Text(
+                                    L10n.t("取消"),
+                                    color = AppColors.roseStrong,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = onDismiss) {
+                Text(L10n.t("关闭"), color = AppColors.accentDark)
+            }
+        },
+    )
 }

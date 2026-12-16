@@ -47,8 +47,10 @@ data class SocialPost(
     val replyTo: String? = null,
     val hashtags: List<String> = emptyList(),
     val mentions: List<String> = emptyList(),
-    /** 个人页置顶（作者自己置顶，最多 3 条）。 */
+    /** 个人页置顶（作者自己置顶，最多 3 条）；频道帖为频道置顶。 */
     val pinned: Boolean = false,
+    /** 动态投票（第4轮）；null = 没有投票。 */
+    val poll: SocialPoll? = null,
     val createdAtMs: Long? = null,
 )
 
@@ -148,6 +150,32 @@ data class SocialChannel(
     val subscribed: Boolean = false,
     val subscriberCount: Int? = null,
     val createdAtMs: Long? = null,
+    /** 第4轮：owner / admin / member / none。 */
+    val myRole: String = "none",
+    val admins: List<SocialUser> = emptyList(),
+    /** 我被禁言（管理员也不能发帖）。 */
+    val mutedMe: Boolean = false,
+    /** 频道主/管理员且未被禁言。 */
+    val canPost: Boolean = false,
+    val pinnedPostId: String? = null,
+) {
+    val isOwnerOrAdmin: Boolean
+        get() = myRole == "owner" || myRole == "admin"
+}
+
+/** 频道成员（成员管理用，只有频道主/管理员能拉）。 */
+data class ChannelMember(
+    val accountId: String,
+    val name: String,
+    val role: String,
+    val muted: Boolean = false,
+)
+
+/** 频道动态一页 + 置顶消息（单独回，顶部置顶条显示）。 */
+data class ChannelPostsPage(
+    val channel: SocialChannel?,
+    val posts: List<SocialPost>,
+    val pinnedPost: SocialPost?,
 )
 
 /** 一条短视频（抖音式竖屏流）。 */
@@ -207,3 +235,45 @@ data class ConvPref(
 
 /** 热门话题榜一条。 */
 data class HotTopic(val tag: String, val count: Int)
+
+/** 动态投票一个选项。 */
+data class PollOption(val text: String, val count: Int = 0)
+
+/** 动态投票：每人一票，可改票；closed 后不能再投。 */
+data class SocialPoll(
+    val options: List<PollOption>,
+    val totalVotes: Int = 0,
+    val myVote: Int? = null,
+    val endsAtMs: Long? = null,
+    val closed: Boolean = false,
+)
+
+/** 视频合集（第4轮）：把看得到的视频收进一个合集连着看。 */
+data class VideoCollection(
+    val id: String,
+    val ownerId: String,
+    val ownerName: String = "",
+    val title: String,
+    val desc: String = "",
+    val videoCount: Int = 0,
+    val coverUrl: String? = null,
+    val mine: Boolean = false,
+    val videos: List<SocialVideo> = emptyList(),
+)
+
+/** 好友分组（第4轮，服务器同步，只有自己能看到）。 */
+data class FriendGroup(
+    val id: String,
+    val name: String,
+    val memberIds: List<String> = emptyList(),
+)
+
+/** 定时私信（第4轮）：到点服务器自动发出。 */
+data class ScheduledDm(
+    val id: String,
+    val toAccountId: String,
+    val text: String? = null,
+    val sticker: String? = null,
+    val sendAtMs: Long,
+    val status: String = "pending",
+)

@@ -73,6 +73,8 @@ class SocialClient(
         imageDataUrls: List<String> = emptyList(),
         visibility: PostVisibility = PostVisibility.FRIENDS,
         replyTo: String? = null,
+        pollOptions: List<String> = emptyList(),
+        pollEndsAtMs: Long? = null,
     ): SocialResult<SocialPost> = runSocial(L10n.t("发布失败，请稍后重试")) {
         val response = http.postJson(
             "/social/posts",
@@ -91,6 +93,25 @@ class SocialClient(
                 }
                 put("visibility", visibility.wire)
                 if (replyTo != null) put("replyTo", replyTo)
+                if (pollOptions.size >= 2) {
+                    put(
+                        "poll",
+                        buildJsonObject {
+                            put(
+                                "options",
+                                kotlinx.serialization.json.JsonArray(
+                                    pollOptions.take(6).map {
+                                        kotlinx.serialization.json
+                                            .JsonPrimitive(it)
+                                    },
+                                ),
+                            )
+                            if (pollEndsAtMs != null) {
+                                put("endsAt", pollEndsAtMs)
+                            }
+                        },
+                    )
+                }
             },
         )
         parsePost(response.postObject())
@@ -280,17 +301,23 @@ class SocialClient(
 
     suspend fun channelPosts(
         channelId: String,
-    ): SocialResult<List<SocialPost>> = runSocialRetry(L10n.t("频道动态加载失败，请稍后重试")) {
+    ): SocialResult<ChannelPostsPage> = runSocialRetry(L10n.t("频道动态加载失败，请稍后重试")) {
         val response = http.getJson("/im/channels/${encPath(channelId)}/posts")
-        response.arrayOrNull("posts").orEmpty()
-            .mapNotNull { (it as? JsonObject)?.let(::parsePost) }
+        ChannelPostsPage(
+            channel = (response["channel"] as? JsonObject)
+                ?.let(::parseChannel),
+            posts = response.arrayOrNull("posts").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parsePost) },
+            pinnedPost = (response["pinnedPost"] as? JsonObject)
+                ?.let(::parsePost),
+        )
     }
 
     suspend fun postToChannel(
         channelId: String,
         text: String,
         imageDataUrl: String? = null,
-    ): SocialResult<SocialPost> = runSocial(L10n.t("发布失败，只有频道主能发帖")) {
+    ): SocialResult<SocialPost> = runSocial(L10n.t("发布失败，只有频道主和管理员能发帖")) {
         val response = http.postJson(
             "/im/channels/${encPath(channelId)}/posts",
             buildJsonObject {
@@ -554,6 +581,340 @@ class SocialClient(
                 }
         }
 
+
+    // ---------------- 第4轮：合集/频道管理/投票/表情收藏/
+    // 好友分组/定时发送 ----------------
+
+    suspend fun votePost(
+        postId: String,
+        optionIndex: Int,
+    ): SocialResult<SocialPost> = runSocialRetry(
+        L10n.t("投票失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/social/posts/${encPath(postId)}/vote",
+            buildJsonObject { put("optionIndex", optionIndex) },
+        )
+        parsePost(response.postObject())
+            ?: throw SocialParseException(L10n.t("投票失败，请刷新后重试"))
+    }
+
+    suspend fun videoCollections(
+        ownerId: String? = null,
+    ): SocialResult<List<VideoCollection>> = runSocialRetry(
+        L10n.t("合集加载失败，请稍后重试"),
+    ) {
+        val query = if (ownerId.isNullOrBlank()) {
+            ""
+        } else {
+            "?ownerId=${enc(ownerId)}"
+        }
+        http.getJson("/social/video-collections$query")
+            .arrayOrNull("collections").orEmpty()
+            .mapNotNull { (it as? JsonObject)?.let(::parseCollection) }
+    }
+
+    suspend fun createVideoCollection(
+        title: String,
+        videoId: String? = null,
+    ): SocialResult<VideoCollection> = runSocial(
+        L10n.t("创建合集失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/social/video-collections",
+            buildJsonObject {
+                put("title", title)
+                if (videoId != null) put("videoId", videoId)
+            },
+        )
+        parseCollection(response["collection"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("已创建，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun videoCollection(
+        collectionId: String,
+    ): SocialResult<VideoCollection> = runSocialRetry(
+        L10n.t("合集加载失败，请稍后重试"),
+    ) {
+        val response = http.getJson(
+            "/social/video-collections/${encPath(collectionId)}",
+        )
+        parseCollection(response["collection"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("这个合集不存在或已删除"))
+    }
+
+    suspend fun setCollectionVideo(
+        collectionId: String,
+        videoId: String,
+        add: Boolean,
+    ): SocialResult<VideoCollection> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/social/video-collections/${encPath(collectionId)}/videos",
+            buildJsonObject {
+                put("videoId", videoId)
+                put("add", add)
+            },
+        )
+        parseCollection(response["collection"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("操作失败，请刷新后重试"))
+    }
+
+    suspend fun deleteVideoCollection(
+        collectionId: String,
+    ): SocialResult<Unit> = runSocialRetry(
+        L10n.t("删除失败，请稍后重试"),
+    ) {
+        http.postJson(
+            "/social/video-collections/${encPath(collectionId)}/delete",
+            buildJsonObject {},
+        )
+        Unit
+    }
+
+    private fun parseCollection(obj: JsonObject?): VideoCollection? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return VideoCollection(
+            id = id,
+            ownerId = obj.stringOrNull("ownerId") ?: "",
+            ownerName = obj.stringOrNull("ownerName") ?: "",
+            title = obj.stringOrNull("title") ?: L10n.t("视频合集"),
+            desc = obj.stringOrNull("desc") ?: "",
+            videoCount = obj.longOrNull("videoCount")?.toInt() ?: 0,
+            coverUrl = obj.stringOrNull("coverUrl"),
+            mine = obj.booleanOrNull("mine") ?: false,
+            videos = obj.arrayOrNull("videos").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseVideo) },
+        )
+    }
+
+    /** 频道成员名单（只有频道主/管理员能拉）。 */
+    suspend fun channelMembers(
+        channelId: String,
+    ): SocialResult<List<ChannelMember>> = runSocialRetry(
+        L10n.t("成员名单加载失败"),
+    ) {
+        http.getJson("/im/channels/${encPath(channelId)}/members")
+            .arrayOrNull("members").orEmpty()
+            .mapNotNull { element ->
+                val obj = element as? JsonObject
+                    ?: return@mapNotNull null
+                val accountId = obj.stringOrNull("accountId")
+                    ?: return@mapNotNull null
+                ChannelMember(
+                    accountId = accountId,
+                    name = obj.stringOrNull("name") ?: L10n.t("家人"),
+                    role = obj.stringOrNull("role") ?: "member",
+                    muted = obj.booleanOrNull("muted") ?: false,
+                )
+            }
+    }
+
+    /** 设/取消频道管理员（只有频道主能设，对方要先订阅）。 */
+    suspend fun setChannelAdmin(
+        channelId: String,
+        accountId: String,
+        admin: Boolean,
+    ): SocialResult<SocialChannel?> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/im/channels/${encPath(channelId)}/admin",
+            buildJsonObject {
+                put("accountId", accountId)
+                put("admin", admin)
+            },
+        )
+        (response["channel"] as? JsonObject)?.let(::parseChannel)
+    }
+
+    /** 频道禁言/解除禁言（频道主/管理员；管理员不能禁言管理员）。 */
+    suspend fun setChannelMute(
+        channelId: String,
+        accountId: String,
+        muted: Boolean,
+    ): SocialResult<SocialChannel?> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/im/channels/${encPath(channelId)}/mute",
+            buildJsonObject {
+                put("accountId", accountId)
+                put("muted", muted)
+            },
+        )
+        (response["channel"] as? JsonObject)?.let(::parseChannel)
+    }
+
+    /** 置顶/取消置顶频道消息（一个频道同时只置顶一条）。 */
+    suspend fun pinChannelPost(
+        channelId: String,
+        postId: String,
+        pin: Boolean,
+    ): SocialResult<ChannelPostsPage> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/im/channels/${encPath(channelId)}/posts/" +
+                "${encPath(postId)}/pin",
+            buildJsonObject { put("pin", pin) },
+        )
+        ChannelPostsPage(
+            channel = (response["channel"] as? JsonObject)
+                ?.let(::parseChannel),
+            posts = listOfNotNull(
+                (response["post"] as? JsonObject)?.let(::parsePost),
+            ),
+            pinnedPost = (response["pinnedPost"] as? JsonObject)
+                ?.let(::parsePost),
+        )
+    }
+
+    /** 我收藏的表情（服务器同步，换手机还在）。 */
+    suspend fun stickerFavorites(): SocialResult<List<String>> =
+        runSocialRetry(L10n.t("表情收藏加载失败")) {
+            http.getJson("/im/stickers/favorites")
+                .stringList("stickers")
+        }
+
+    /** 收藏/取消收藏一个表情（也可以自己打字做自定义表情）。 */
+    suspend fun setStickerFavorite(
+        sticker: String,
+        favorite: Boolean,
+    ): SocialResult<List<String>> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        http.postJson(
+            "/im/stickers/favorite",
+            buildJsonObject {
+                put("sticker", sticker)
+                put("favorite", favorite)
+            },
+        ).stringList("stickers")
+    }
+
+    suspend fun friendGroups(): SocialResult<List<FriendGroup>> =
+        runSocialRetry(L10n.t("好友分组加载失败")) {
+            http.getJson("/friend/groups")
+                .arrayOrNull("groups").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseFriendGroup) }
+        }
+
+    suspend fun createFriendGroup(
+        name: String,
+    ): SocialResult<FriendGroup> = runSocial(
+        L10n.t("创建分组失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/friend/groups",
+            buildJsonObject { put("name", name) },
+        )
+        parseFriendGroup(response["group"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("已创建，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun setFriendGroupMember(
+        groupId: String,
+        accountId: String,
+        add: Boolean,
+    ): SocialResult<FriendGroup> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/friend/groups/${encPath(groupId)}/members",
+            buildJsonObject {
+                put("accountId", accountId)
+                put("add", add)
+            },
+        )
+        parseFriendGroup(response["group"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("操作失败，请刷新后重试"))
+    }
+
+    suspend fun deleteFriendGroup(
+        groupId: String,
+    ): SocialResult<Unit> = runSocialRetry(
+        L10n.t("删除失败，请稍后重试"),
+    ) {
+        http.postJson(
+            "/friend/groups/${encPath(groupId)}/delete",
+            buildJsonObject {},
+        )
+        Unit
+    }
+
+    private fun parseFriendGroup(obj: JsonObject?): FriendGroup? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return FriendGroup(
+            id = id,
+            name = obj.stringOrNull("name") ?: L10n.t("分组"),
+            memberIds = obj.stringList("memberIds"),
+        )
+    }
+
+    /** 定时发送一条私信（到点服务器自动发，可取消）。 */
+    suspend fun scheduleDm(
+        toAccountId: String,
+        text: String,
+        sendAtMs: Long,
+    ): SocialResult<ScheduledDm> = runSocial(
+        L10n.t("定时发送设置失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/im/dm/schedule",
+            buildJsonObject {
+                put("toAccountId", toAccountId)
+                put("text", text)
+                put("sendAt", sendAtMs)
+            },
+        )
+        parseScheduled(response["scheduled"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("已设置，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun scheduledDms(
+        peerAccountId: String? = null,
+    ): SocialResult<List<ScheduledDm>> = runSocialRetry(
+        L10n.t("定时消息加载失败"),
+    ) {
+        val query = if (peerAccountId.isNullOrBlank()) {
+            ""
+        } else {
+            "?peerAccountId=${enc(peerAccountId)}"
+        }
+        http.getJson("/im/dm/scheduled$query")
+            .arrayOrNull("scheduled").orEmpty()
+            .mapNotNull { (it as? JsonObject)?.let(::parseScheduled) }
+    }
+
+    suspend fun cancelScheduledDm(
+        scheduledId: String,
+    ): SocialResult<Unit> = runSocialRetry(
+        L10n.t("取消失败，请稍后重试"),
+    ) {
+        http.postJson(
+            "/im/dm/scheduled/${encPath(scheduledId)}/cancel",
+            buildJsonObject {},
+        )
+        Unit
+    }
+
+    private fun parseScheduled(obj: JsonObject?): ScheduledDm? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return ScheduledDm(
+            id = id,
+            toAccountId = obj.stringOrNull("to") ?: "",
+            text = obj.stringOrNull("text"),
+            sticker = obj.stringOrNull("sticker"),
+            sendAtMs = obj.timeMsOrNull("sendAt") ?: 0L,
+            status = obj.stringOrNull("status") ?: "pending",
+        )
+    }
+
     // ---------------- 二进制（图片/文件/语音，带鉴权） ----------------
 
     /**
@@ -671,6 +1032,31 @@ class SocialClient(
             hashtags = obj.stringList("hashtags"),
             mentions = obj.stringList("mentions"),
             pinned = obj.booleanOrNull("pinned") ?: false,
+            poll = (obj["poll"] as? JsonObject)?.let { pollObj ->
+                val options = pollObj.arrayOrNull("options").orEmpty()
+                    .mapNotNull { element ->
+                        val opt = element as? JsonObject
+                            ?: return@mapNotNull null
+                        val text = opt.stringOrNull("text")
+                            ?: return@mapNotNull null
+                        PollOption(
+                            text = text,
+                            count = opt.longOrNull("count")?.toInt() ?: 0,
+                        )
+                    }
+                if (options.size < 2) {
+                    null
+                } else {
+                    SocialPoll(
+                        options = options,
+                        totalVotes = pollObj.longOrNull("totalVotes")
+                            ?.toInt() ?: options.sumOf { it.count },
+                        myVote = pollObj.longOrNull("myVote")?.toInt(),
+                        endsAtMs = pollObj.timeMsOrNull("endsAt"),
+                        closed = pollObj.booleanOrNull("closed") ?: false,
+                    )
+                }
+            },
             createdAtMs = obj.timeMsOrNull("createdAt"),
         )
     }
@@ -741,6 +1127,22 @@ class SocialClient(
             subscriberCount = obj.longOrNull("subscriberCount")?.toInt()
                 ?: obj.longOrNull("memberCount")?.toInt(),
             createdAtMs = obj.timeMsOrNull("createdAt"),
+            myRole = obj.stringOrNull("myRole") ?: "none",
+            admins = obj.arrayOrNull("admins").orEmpty()
+                .mapNotNull { element ->
+                    val admin = element as? JsonObject
+                        ?: return@mapNotNull null
+                    val adminId = admin.stringOrNull("accountId")
+                        ?: return@mapNotNull null
+                    SocialUser(
+                        accountId = adminId,
+                        nickname = admin.stringOrNull("name")
+                            ?: L10n.t("家人"),
+                    )
+                },
+            mutedMe = obj.booleanOrNull("mutedMe") ?: false,
+            canPost = obj.booleanOrNull("canPost") ?: false,
+            pinnedPostId = obj.stringOrNull("pinnedPostId"),
         )
     }
 
