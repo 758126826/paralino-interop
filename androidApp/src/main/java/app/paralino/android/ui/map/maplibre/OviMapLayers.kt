@@ -136,8 +136,8 @@ fun OviMapContentLayers(
                     )
                 }
                 OviSketchKind.POLYGON -> if (sketch.points.size >= 3) {
-                    val ring = sketch.points.map { it.pos() } +
-                        sketch.points.first().pos()
+                    val ring: List<Position> = sketch.points.map { it.pos() } +
+                        listOf(sketch.points.first().pos())
                     val source = rememberGeoJsonSource(
                         data = remember(sketch) {
                             GeoJsonData.Features(Polygon(coordinates = listOf(ring)))
@@ -167,7 +167,8 @@ fun OviMapContentLayers(
     // 草稿（标绘/测距/测面积进行中）：虚线感靠白衬底+嫩粉芯区分已保存。
     if (draftPoints.isNotEmpty()) {
         if (draftKind == OviSketchKind.POLYGON && draftPoints.size >= 3) {
-            val ring = draftPoints.map { it.pos() } + draftPoints.first().pos()
+            val ring: List<Position> =
+                draftPoints.map { it.pos() } + listOf(draftPoints.first().pos())
             val source = rememberGeoJsonSource(
                 data = remember(draftPoints) {
                     GeoJsonData.Features(Polygon(coordinates = listOf(ring)))
