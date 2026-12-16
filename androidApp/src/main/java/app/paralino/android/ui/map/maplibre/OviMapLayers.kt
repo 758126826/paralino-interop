@@ -31,6 +31,7 @@ import org.maplibre.spatialk.geojson.LineString
 import org.maplibre.spatialk.geojson.Point
 import org.maplibre.spatialk.geojson.Polygon
 import org.maplibre.spatialk.geojson.Position
+import org.maplibre.spatialk.geojson.toJson
 
 /**
  * 奥维式工具在地图上的渲染层：收藏星标、标绘点/线/面、轨迹线、
@@ -139,7 +140,7 @@ fun OviMapContentLayers(
                         sketch.points.first().pos()
                     val source = rememberGeoJsonSource(
                         data = remember(sketch) {
-                            GeoJsonData.Features(Polygon(listOf(ring)))
+                            GeoJsonData.Features(Polygon(coordinates = listOf(ring)))
                         },
                     )
                     FillLayer(
@@ -169,7 +170,7 @@ fun OviMapContentLayers(
             val ring = draftPoints.map { it.pos() } + draftPoints.first().pos()
             val source = rememberGeoJsonSource(
                 data = remember(draftPoints) {
-                    GeoJsonData.Features(Polygon(listOf(ring)))
+                    GeoJsonData.Features(Polygon(coordinates = listOf(ring)))
                 },
             )
             FillLayer(
