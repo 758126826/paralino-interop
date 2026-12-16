@@ -1573,10 +1573,26 @@ private fun PurchaseQrSection(state: PaywallUiState, actions: PaywallActions) {
  * 长按保存到相册（可用微信 / 支付宝扫一扫从相册识别）。
  */
 @OptIn(ExperimentalFoundationApi::class)
+
+/**
+ * 收款码资源按名字查（F-Droid 免费版不打包个人收款码，查不到返回 0 不显示；
+ * 收费版资源在 paywallRes，照常显示）。禁止改回 R.drawable 直引，
+ * 否则 fdroid flavor 编译失败且资源被迫进包。
+ */
+private fun payQrResId(context: Context, provider: PayProvider): Int {
+    val name = when (provider) {
+        PayProvider.WECHAT -> "pay_qr_wechat"
+        PayProvider.ALIPAY -> "pay_qr_alipay"
+    }
+    return context.resources.getIdentifier(name, "drawable", context.packageName)
+}
+
 @Composable
 private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRICE_TEXT) {
     var showEnlarged by remember(provider) { mutableStateOf(false) }
     val context = LocalContext.current
+    // F-Droid 免费版无收款码资源：整卡不显示（收费入口本已关闭，此为兜底）
+    if (payQrResId(context, provider) == 0) return
     val scope = rememberCoroutineScope()
     val label = when (provider) {
         PayProvider.WECHAT -> L10n.t("微信收款码")
@@ -1602,12 +1618,7 @@ private fun QrImageCard(provider: PayProvider, payableText: String = PAYWALL_PRI
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Image(
-            painter = painterResource(
-                when (provider) {
-                    PayProvider.WECHAT -> R.drawable.pay_qr_wechat
-                    PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
-                },
-            ),
+            painter = painterResource(payQrResId(context, provider)),
             contentDescription = L10n.tp((label), L10n.t("，应付金额 "), (payableText), L10n.t("，点击放大，长按保存到相册")),
             modifier = Modifier
                 .fillMaxWidth(0.78f)
@@ -1663,12 +1674,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
             )
             Spacer(Modifier.height(14.dp))
             Image(
-                painter = painterResource(
-                    when (provider) {
-                        PayProvider.WECHAT -> R.drawable.pay_qr_wechat
-                        PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
-                    },
-                ),
+                painter = painterResource(payQrResId(context, provider)),
                 contentDescription = L10n.tp((label), L10n.t("大图，应付金额 "), (payableText)),
                 modifier = Modifier
                     .fillMaxWidth()
@@ -1705,10 +1711,7 @@ private fun QrEnlargeDialog(provider: PayProvider, payableText: String, onDismis
  * 保存的是资源原图字节重编码 PNG，二维码内容不变；失败 Toast 明示，不静默。
  */
 private suspend fun saveQrImageToGallery(context: Context, provider: PayProvider) {
-    val resId = when (provider) {
-        PayProvider.WECHAT -> R.drawable.pay_qr_wechat
-        PayProvider.ALIPAY -> R.drawable.pay_qr_alipay
-    }
+    val resId = payQrResId(context, provider)
     val fileName = when (provider) {
         PayProvider.WECHAT -> "pay_qr_wechat.png"
         PayProvider.ALIPAY -> "pay_qr_alipay.png"

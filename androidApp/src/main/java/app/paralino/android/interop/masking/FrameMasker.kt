@@ -1,5 +1,6 @@
 package app.paralino.android.interop.masking
 
+import app.paralino.android.BuildConfig
 import app.paralino.android.utils.L10n
 
 import android.graphics.Bitmap
@@ -285,7 +286,14 @@ class DefaultMaskingGate(
         source: MaskSource,
         foregroundPackage: String?,
     ): MaskResult = mutex.withLock {
-        val settings = settingsStore.load()
+        val loaded = settingsStore.load()
+        // F-Droid 免费版无 OCR：敏感应用整屏、OCR 失败整帧不可关（主人仍可关总开关并二次确认），
+        // 防止关掉子开关后原文放行还以为在保护。收费版 fdroidEdition=false 不受影响。
+        val settings = if (BuildConfig.fdroidEdition) {
+            loaded.copy(maskSensitiveApps = true, ocrEnabled = true, failClosed = true)
+        } else {
+            loaded
+        }
 
         if (!settings.enabled) {
             audit { it.onPassedWhileDisabled(source) }

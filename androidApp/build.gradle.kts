@@ -71,7 +71,7 @@ android {
     // release config is dynamically injected in release pipeline
     androidComponents.beforeVariants { variant ->
         val names = variant.productFlavors.map { flavor -> flavor.second }
-        val variantIgnore = variant.buildType == "releaseTest" && names.contains("direct")
+        val variantIgnore = variant.buildType == "releaseTest" && (names.contains("direct") || names.contains("fdroid"))
                 || variant.buildType == "releaseLocal" && names.contains("playStore")
         variant.enable = !variantIgnore
     }
@@ -161,6 +161,7 @@ android {
             // 免费上架版：-PstoreFree=true 时隐藏个人收款码/付费分档（默认关）
             buildConfigField("boolean", "storeFreeEdition", (project.findProperty("storeFree")?.toString() == "true").toString())
             buildConfigField("boolean", "storeEnglishEdition", storeEnglishEdition.toString())
+            buildConfigField("boolean", "fdroidEdition", "false")
 
             signingConfigs.findByName("releaseConfig")
                 ?.takeIf { it.storeFile != null }
@@ -180,6 +181,7 @@ android {
             buildConfigField("boolean", "forceLogToSystem", "true")
             buildConfigField("boolean", "storeFreeEdition", (project.findProperty("storeFree")?.toString() == "true").toString())
             buildConfigField("boolean", "storeEnglishEdition", storeEnglishEdition.toString())
+            buildConfigField("boolean", "fdroidEdition", "false")
 
             val userProps = loadUserProperties(rootProject.rootDir)
             buildConfigField("String", "devServerUrl", userProps?.getProperty("devServerUrl") ?: "\"\"")
@@ -243,6 +245,42 @@ android {
                 abiFilters += listOf("arm64-v8a", "x86_64")
             }
         }
+        // F-Droid 免费精简版：全免费（storeFree）、默认英文、无 ML Kit 闭源
+        // OCR（src/fdroid 占位整屏屏蔽）、无个人收款码资源（paywallRes 不进
+        // 本 flavor）、无 GMS/Firebase/RevenueCat（与 direct 同为去谷歌）。
+        // 收费版 direct/playStore 默认行为不变。
+        create("fdroid") {
+            dimension = "version"
+            applicationId = "com.mylove.family"
+            versionCode = 108
+            versionName = "2.7.1"
+
+            buildConfigField("String", "revenueCatApiKey", "null")
+            buildConfigField("boolean", "storeFreeEdition", "true")
+            buildConfigField("boolean", "storeEnglishEdition", "true")
+            buildConfigField("boolean", "fdroidEdition", "true")
+
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
+        }
+    }
+
+    // ML Kit 实现与个人收款码只进 direct/playStore；fdroid 用占位实现且无收款码。
+    sourceSets {
+        getByName("direct") {
+            java.srcDir("src/mlkit/java")
+            res.srcDir("src/paywallRes/res")
+        }
+        getByName("playStore") {
+            java.srcDir("src/mlkit/java")
+            res.srcDir("src/paywallRes/res")
+        }
+        // fdroid 复用 direct 的去谷歌实现（定位/推送/地图占位等），
+        // 仅 OCR 占位与清单不同；不含 mlkit/paywallRes。
+        getByName("fdroid") {
+            java.srcDir("src/direct/java")
+        }
     }
 
     compileOptions {
@@ -301,6 +339,7 @@ android {
 
 val directImplementation by configurations
 val playStoreImplementation by configurations
+val fdroidImplementation by configurations
 dependencies {
     implementation(project(path = ":shared"))
     testImplementation(libs.junit)
@@ -358,6 +397,7 @@ dependencies {
     runtimeOnly(libs.maps.maplibre.android.opengl)
 
     directImplementation(libs.unifiedPush.connector)
+    fdroidImplementation(libs.unifiedPush.connector)
 
     implementation(libs.nanoid)
     implementation(libs.sentry.android)
@@ -380,7 +420,9 @@ dependencies {
     // 体积大、多 ABI .so：direct 已限 arm64-v8a/x86_64；playStore 靠 AAB 分包。
     implementation(libs.webrtc.android)
     // 互通：敏感内容屏蔽 OCR（捆绑中文模型，约数 MB/ABI，离线、无 GMS 依赖）。
-    implementation(libs.mlkit.text.recognition.chinese)
+    // ML Kit 闭源：只进 direct/playStore，fdroid 免费版不引入（占位整屏屏蔽）。
+    directImplementation(libs.mlkit.text.recognition.chinese)
+    playStoreImplementation(libs.mlkit.text.recognition.chinese)
     // endregion
 }
 

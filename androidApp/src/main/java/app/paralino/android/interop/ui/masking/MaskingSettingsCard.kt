@@ -44,6 +44,7 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import app.paralino.android.BuildConfig
 import app.paralino.android.interop.masking.MaskingSettings
 import app.paralino.android.interop.ui.InteropPrimaryButton
 import app.paralino.android.interop.ui.interopAccentContent
@@ -155,6 +156,19 @@ fun MaskingSettingsCard(
                 lineHeight = 18.sp,
             ),
         )
+        if (BuildConfig.fdroidEdition) {
+            Spacer(Modifier.height(8.dp))
+            Text(
+                text = L10n.t("免费版无 OCR 文字识别：为防敏感内容泄露，共享屏幕 / 截屏时整屏屏蔽") +
+                    L10n.t("（银行、短信等敏感应用同样整屏），不会发送原文。") +
+                    L10n.t("这是免费精简版的功能取舍，不是故障；其余功能不受影响。"),
+                style = MaterialTheme.typography.body2.copy(
+                    fontSize = 12.5.sp,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.78f),
+                    lineHeight = 18.sp,
+                ),
+            )
+        }
         Spacer(Modifier.height(18.dp))
 
         // 总开关：关闭需二次确认，不直接生效

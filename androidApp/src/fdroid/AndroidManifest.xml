@@ -1,0 +1,34 @@
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- F-Droid 版：无 REQUEST_INSTALL_PACKAGES 自更新（更新走 F-Droid），
+         其余与 direct 去谷歌版一致（WebSocket 通知 + UnifiedPush）。 -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+
+    <application>
+        <service
+            android:name=".notification.NotificationSocketService"
+            android:enabled="true"
+            android:exported="false"
+            android:foregroundServiceType="specialUse" >
+            <intent-filter>
+                <action android:name="app.paralino.android.NOTIFICATION_SOCKET_SERVICE_START" />
+            </intent-filter>
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Service with direct WebSocket connection to My Love servers used to observe for incoming push notifications."
+                />
+        </service>
+
+        <service android:name=".notification.UnifiedPushEventService"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT"/>
+            </intent-filter>
+        </service>
+
+        <meta-data
+            android:name="com.android.packageinstaller.notification.smallIcon"
+            android:resource="@drawable/ic_notification_icon" />
+    </application>
+</manifest>

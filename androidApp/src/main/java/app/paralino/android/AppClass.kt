@@ -1,5 +1,7 @@
 package app.paralino.android
 
+import app.paralino.android.BuildConfig
+
 import android.annotation.SuppressLint
 import android.content.BroadcastReceiver
 import android.content.Context
@@ -135,7 +137,7 @@ class AppClass : CoreAppClass(), ICoroutineScopeProvider, DefaultLifecycleObserv
             it.isEnableUserInteractionTracing = false
             it.isAttachScreenshot = false
             it.isAttachViewHierarchy = false
-            it.isEnabled = AppPrefs.instance.errorReporting
+            it.isEnabled = AppPrefs.instance.errorReporting && !BuildConfig.fdroidEdition // F-Droid 免费版不上报
         }
     }
 

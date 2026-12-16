@@ -1,0 +1,15 @@
+My Love is a free, consent-based family safety app based on the open-source Paralino project (AGPL-3.0).
+
+Features:
+- Real-time location sharing in private groups and with friends, only with mutual consent
+- SOS alerts with live track sharing to selected groups
+- Place fences with arrival/departure and out-of-fence alarms
+- Group chat, friend voice/video calls
+- Consent-based interop viewing (album, camera, microphone, app usage, clipboard, device status), each item can be switched off individually and revoked at any time, with a visible sharing indicator
+- Local encrypted vault and app lock
+
+Important principles:
+- Mutual consent only. Never install or use this app on someone else's phone without their knowledge.
+- Sharing is visible, can be stopped immediately, and standing authorization can be revoked per item.
+- This free edition has no OCR text recognition: to prevent sensitive content (verification codes, banking, etc.) leaking, screen sharing and screenshots are masked full-screen and the original is never sent. Other features are unaffected.
+- The app connects to the developer's relay server for account, group, location and message delivery; map tiles are loaded from third-party map services.

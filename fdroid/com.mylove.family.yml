@@ -1,0 +1,39 @@
+# F-Droid fdroiddata 元数据草稿（提交时复制到 fdroiddata/metadata/com.mylove.family.yml，
+# 把 commit 换成正式发版 tag 的完整 hash，并按审核意见调整 AntiFeatures）。
+Categories:
+  - Navigation
+  - Internet
+License: AGPL-3.0-only
+AuthorName: Young
+WebSite: https://github.com/758126826/paralino-interop
+SourceCode: https://github.com/758126826/paralino-interop
+IssueTracker: https://github.com/758126826/paralino-interop/issues
+
+AutoName: My Love
+
+RepoType: git
+Repo: https://github.com/758126826/paralino-interop.git
+
+Builds:
+  - versionName: 2.7.1
+    versionCode: 108
+    commit: REPLACE_WITH_RELEASE_TAG_OR_COMMIT
+    subdir: androidApp
+    gradle:
+      - fdroid
+
+# 说明（提交 MR 时写进描述）：
+# - fdroid flavor：全免费、无个人收款码、无 ML Kit 闭源 OCR
+#   （屏幕共享/截屏整屏屏蔽）、无 GMS/Firebase/RevenueCat。
+# - NonFreeNet：账号/群组/位置/消息走开发者自有中继服务器，
+#   地图瓦片来自第三方地图服务，用户不可自选服务器（暂）。
+# - 预编译原生库风险：WebRTC AAR、MapLibre、parasodium 子模块内
+#   libsodium.so、sqlite bundled 均为上游预编译，审核可能要求
+#   srclib 源码构建或说明来源。
+AntiFeatures:
+  - NonFreeNet
+
+AutoUpdateMode: Version
+UpdateCheckMode: Tags
+CurrentVersion: 2.7.1
+CurrentVersionCode: 108
