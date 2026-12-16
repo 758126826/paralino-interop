@@ -462,21 +462,7 @@ internal fun HomeScreenMapWithElements(
                     historyUiState = historyUiState,
                     mapContentPadding = mapContentPadding,
                     onMainEvent = onMainEvent,
-                    onHistoryEvent = onHistoryEvent,
-                    // 顶部「共享」= 功能按钮里「位置」同一路由：
-                    // 选成员后直接发起位置共享，全部功能都在面板里。
-                    // 游客先注册登录，与功能宫格口径一致。
-                    onShareLocation = {
-                        if (isGuest) {
-                            onGuestRegisterLogin()
-                        } else {
-                            appState.navController.navigate(
-                                AppScreen.MainHome.OwnInteropFeature(
-                                    "location.share"
-                                )
-                            )
-                        }
-                    }
+                    onHistoryEvent = onHistoryEvent
                 )
             }
 
