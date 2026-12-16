@@ -145,6 +145,24 @@ class SocialLocalStore(context: Context) {
     fun clearSearchHistory(): List<String> =
         saveIds(KEY_SEARCH_HISTORY, emptyList())
 
+    // ---------------- 视频播放偏好（第5轮，本机记忆） ----------------
+
+    /** 倍速（0.5/1/1.5/2），下次打开短视频还用这个速度。 */
+    fun videoSpeed(): Float =
+        prefs.getFloat(KEY_VIDEO_SPEED, 1f).coerceIn(0.5f, 2f)
+
+    fun saveVideoSpeed(speed: Float) {
+        prefs.edit().putFloat(KEY_VIDEO_SPEED, speed.coerceIn(0.5f, 2f))
+            .apply()
+    }
+
+    /** 静音记忆：上次静音了，下次打开还是静音。 */
+    fun videoMuted(): Boolean = prefs.getBoolean(KEY_VIDEO_MUTED, false)
+
+    fun saveVideoMuted(muted: Boolean) {
+        prefs.edit().putBoolean(KEY_VIDEO_MUTED, muted).apply()
+    }
+
     // ---------------- 内部 ----------------
 
     private fun loadIds(key: String): List<String> =
@@ -172,6 +190,8 @@ class SocialLocalStore(context: Context) {
         const val MAX_FAVORITES = 500
         const val KEY_SEARCH_HISTORY = "search_history"
         const val MAX_SEARCH_HISTORY = 12
+        const val KEY_VIDEO_SPEED = "video_speed"
+        const val KEY_VIDEO_MUTED = "video_muted"
     }
 }
 

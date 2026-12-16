@@ -47,6 +47,7 @@ import app.paralino.android.interop.friend.FriendList
 import app.paralino.android.interop.friend.FriendPeer
 import app.paralino.android.interop.friend.FriendRelationship
 import app.paralino.android.interop.friend.FriendResult
+import app.paralino.android.interop.social.DmSearchHit
 import app.paralino.android.interop.social.FriendGroup
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialLocalStore
@@ -85,6 +86,8 @@ fun MessagesScreen(
         )
     }
     var confirmHideFriend by remember { mutableStateOf<FriendPeer?>(null) }
+    // 第5轮：消息搜索（搜自己全部聊天记录）。
+    var showDmSearch by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -132,7 +135,7 @@ fun MessagesScreen(
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = { refresh() }) {
-                Text(L10n.t("刷新"), color = AppColors.accentDark)
+                Text(L10n.t("刷新"), color = socialAccentTextColor())
             }
         }
         error?.let {
@@ -144,8 +147,18 @@ fun MessagesScreen(
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
+        }
+        if (showDmSearch) {
+            DmSearchDialog(
+                client = client,
+                onDismiss = { showDmSearch = false },
+                onOpenDm = { accountId, name ->
+                    showDmSearch = false
+                    onOpenDm(accountId, name)
+                },
             )
         }
         LazyColumn(
@@ -160,6 +173,14 @@ fun MessagesScreen(
                     title = L10n.t("频道"),
                     subtitle = L10n.t("订阅频道，看频道主发的动态"),
                     onClick = onOpenChannels,
+                )
+            }
+            item {
+                EntryRow(
+                    icon = "🔍",
+                    title = L10n.t("搜聊天记录"),
+                    subtitle = L10n.t("按关键词搜你和所有好友的聊天（只搜你自己的）"),
+                    onClick = { showDmSearch = true },
                 )
             }
             item {
@@ -189,7 +210,7 @@ fun MessagesScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colors.surface)
-                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
                         .combinedClickable(
                             onClick = {
                                 onOpenDm(friend.accountId, shownName)
@@ -276,7 +297,7 @@ fun MessagesScreen(
                             } else {
                                 L10n.t("📌 置顶这个聊天")
                             },
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     TextButton(onClick = {
@@ -288,7 +309,7 @@ fun MessagesScreen(
                                 ?: friend.displayTitle,
                         )
                     }) {
-                        Text(L10n.t("发消息"), color = AppColors.accentDark)
+                        Text(L10n.t("发消息"), color = socialAccentTextColor())
                     }
                     TextButton(onClick = {
                         remarkFriend = friend
@@ -296,7 +317,7 @@ fun MessagesScreen(
                     }) {
                         Text(
                             L10n.t("✏ 设置备注（同步到社交区）"),
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     TextButton(onClick = {
@@ -330,7 +351,7 @@ fun MessagesScreen(
                             } else {
                                 L10n.t("🔕 消息免打扰")
                             },
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     TextButton(onClick = {
@@ -417,7 +438,7 @@ fun MessagesScreen(
                         }
                     }
                 }) {
-                    Text(L10n.t("保存"), color = AppColors.accentDark)
+                    Text(L10n.t("保存"), color = socialAccentTextColor())
                 }
             },
             dismissButton = {
@@ -490,8 +511,8 @@ private fun EntryRow(
         modifier = Modifier
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
-            .background(AppColors.jadeInset)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+            .background(socialInsetColor())
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
             .combinedClickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -500,11 +521,11 @@ private fun EntryRow(
             modifier = Modifier
                 .size(44.dp)
                 .clip(CircleShape)
-                .background(AppColors.accentLight)
+                .background(socialSelectedColor())
                 .border(1.dp, AppColors.accent, CircleShape),
             contentAlignment = Alignment.Center,
         ) {
-            Text(icon, fontSize = 20.sp, color = AppColors.accentDark)
+            Text(icon, fontSize = 20.sp, color = socialAccentTextColor())
         }
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
@@ -610,14 +631,14 @@ fun ContactsScreen(
                 modifier = Modifier.weight(1f),
             )
             TextButton(onClick = { refresh() }) {
-                Text(L10n.t("刷新"), color = AppColors.accentDark)
+                Text(L10n.t("刷新"), color = socialAccentTextColor())
             }
         }
         notice?.let {
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -638,7 +659,7 @@ fun ContactsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colors.surface)
-                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
                         .padding(14.dp),
                 ) {
                     Text(
@@ -747,10 +768,10 @@ fun ContactsScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(16.dp))
-                            .background(AppColors.jadeInset)
+                            .background(socialInsetColor())
                             .border(
                                 1.dp,
-                                AppColors.jadeBorder,
+                                socialBorderColor(),
                                 RoundedCornerShape(16.dp),
                             )
                             .padding(14.dp),
@@ -789,7 +810,7 @@ fun ContactsScreen(
                         }) {
                             Text(
                                 L10n.t("同意"),
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -822,7 +843,7 @@ fun ContactsScreen(
                     TextButton(onClick = { showCreateGroup = true }) {
                         Text(
                             L10n.t("＋ 新建分组"),
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -837,9 +858,9 @@ fun ContactsScreen(
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (allSelected) {
-                                    AppColors.accentLight
+                                    socialSelectedColor()
                                 } else {
-                                    AppColors.jadeInset
+                                    socialInsetColor()
                                 },
                             )
                             .border(
@@ -847,7 +868,7 @@ fun ContactsScreen(
                                 if (allSelected) {
                                     AppColors.accent
                                 } else {
-                                    AppColors.jadeBorder
+                                    socialBorderColor()
                                 },
                                 RoundedCornerShape(50),
                             )
@@ -858,7 +879,7 @@ fun ContactsScreen(
                     ) {
                         Text(
                             L10n.t("全部好友"),
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontWeight = if (allSelected) {
                                 FontWeight.Bold
                             } else {
@@ -873,9 +894,9 @@ fun ContactsScreen(
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     if (selected) {
-                                        AppColors.accentLight
+                                        socialSelectedColor()
                                     } else {
-                                        AppColors.jadeInset
+                                        socialInsetColor()
                                     },
                                 )
                                 .border(
@@ -883,7 +904,7 @@ fun ContactsScreen(
                                     if (selected) {
                                         AppColors.accent
                                     } else {
-                                        AppColors.jadeBorder
+                                        socialBorderColor()
                                     },
                                     RoundedCornerShape(50),
                                 )
@@ -900,7 +921,7 @@ fun ContactsScreen(
                                     group.memberIds.size,
                                     L10n.t("）"),
                                 ),
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 fontWeight = if (selected) {
                                     FontWeight.Bold
                                 } else {
@@ -949,7 +970,7 @@ fun ContactsScreen(
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(16.dp))
                         .background(MaterialTheme.colors.surface)
-                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+                        .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
                         .combinedClickable { actionFriend = friend }
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
@@ -1003,7 +1024,7 @@ fun ContactsScreen(
                         actionFriend = null
                         onOpenDm(friend.accountId, friend.displayTitle)
                     }) {
-                        Text(L10n.t("💬 发消息"), color = AppColors.accentDark)
+                        Text(L10n.t("💬 发消息"), color = socialAccentTextColor())
                     }
                     TextButton(onClick = {
                         toggleFollow(friend.accountId)
@@ -1015,7 +1036,7 @@ fun ContactsScreen(
                             } else {
                                 L10n.t("＋ 关注（看对方朋友圈）")
                             },
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     if (friendGroups.isNotEmpty()) {
@@ -1073,7 +1094,7 @@ fun ContactsScreen(
                                 Text(
                                     text = (if (inGroup) "✓ " else "＋ ") +
                                         group.name,
-                                    color = AppColors.accentDark,
+                                    color = socialAccentTextColor(),
                                 )
                             }
                         }
@@ -1184,9 +1205,137 @@ fun ContactsScreen(
             },
             confirmButton = {
                 TextButton(onClick = { showCreateGroup = false }) {
-                    Text(L10n.t("关闭"), color = AppColors.accentDark)
+                    Text(L10n.t("关闭"), color = socialAccentTextColor())
                 }
             },
         )
     }
+}
+
+
+/** 第5轮：消息搜索弹窗。点结果进对应聊天。 */
+@Composable
+private fun DmSearchDialog(
+    client: SocialClient,
+    onDismiss: () -> Unit,
+    onOpenDm: (String, String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var query by remember { mutableStateOf("") }
+    var hits by remember { mutableStateOf<List<DmSearchHit>>(emptyList()) }
+    var searched by remember { mutableStateOf(false) }
+    var searching by remember { mutableStateOf(false) }
+    var searchError by remember { mutableStateOf<String?>(null) }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("搜聊天记录")) },
+        text = {
+            Column {
+                OutlinedTextField(
+                    value = query,
+                    onValueChange = { query = it.take(100) },
+                    placeholder = { Text(L10n.t("输入关键词，如：地址、发票")) },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth(),
+                    shape = RoundedCornerShape(12.dp),
+                )
+                Spacer(Modifier.height(6.dp))
+                Text(
+                    L10n.t("只搜你自己的聊天，撤回和已删除的不会出现。"),
+                    style = MaterialTheme.typography.caption,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                )
+                searchError?.let {
+                    Spacer(Modifier.height(6.dp))
+                    SocialErrorBar(it)
+                }
+                if (searched && hits.isEmpty() && !searching) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        L10n.t("没搜到。换个关键词试试。"),
+                        style = MaterialTheme.typography.body2,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.65f),
+                    )
+                }
+                LazyColumn(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(320.dp)
+                        .padding(top = 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    items(hits, key = { it.message.id }) { hit ->
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(socialInsetColor())
+                                .border(
+                                    1.dp, socialBorderColor(),
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .combinedClickable(
+                                    onClick = {
+                                        onOpenDm(
+                                            hit.peerAccountId,
+                                            hit.peerName,
+                                        )
+                                    },
+                                    onLongClick = {},
+                                )
+                                .padding(12.dp),
+                        ) {
+                            Text(
+                                text = L10n.tp(
+                                    hit.peerName,
+                                    L10n.t(" · "),
+                                    socialTimeText(hit.message.createdAtMs),
+                                ),
+                                style = MaterialTheme.typography.caption,
+                                color = socialAccentTextColor(),
+                                fontWeight = FontWeight.Bold,
+                            )
+                            Spacer(Modifier.height(3.dp))
+                            Text(
+                                hit.message.summary,
+                                maxLines = 3,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.body2,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            TextButton(
+                enabled = query.isNotBlank() && !searching,
+                onClick = {
+                    searching = true
+                    searchError = null
+                    scope.launch {
+                        when (val result = client.searchDm(query.trim())) {
+                            is SocialResult.Success -> {
+                                hits = result.data
+                                searched = true
+                            }
+                            is SocialResult.Failed ->
+                                searchError = result.message
+                        }
+                        searching = false
+                    }
+                },
+            ) {
+                Text(
+                    if (searching) L10n.t("搜索中…") else L10n.t("搜索"),
+                    color = socialAccentTextColor(),
+                    fontWeight = FontWeight.Bold,
+                )
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text(L10n.t("关闭")) }
+        },
+    )
 }

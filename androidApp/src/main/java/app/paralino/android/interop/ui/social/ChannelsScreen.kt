@@ -109,7 +109,7 @@ fun ChannelsScreen(
             TextButton(onClick = { showCreate = true }) {
                 Text(
                     L10n.t("＋ 创建频道"),
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -125,9 +125,9 @@ fun ChannelsScreen(
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (selected) {
-                                    AppColors.accentLight
+                                    socialSelectedColor()
                                 } else {
-                                    AppColors.jadeInset
+                                    socialInsetColor()
                                 },
                             )
                             .border(
@@ -135,7 +135,7 @@ fun ChannelsScreen(
                                 if (selected) {
                                     AppColors.accent
                                 } else {
-                                    AppColors.jadeBorder
+                                    socialBorderColor()
                                 },
                                 RoundedCornerShape(50),
                             )
@@ -144,7 +144,7 @@ fun ChannelsScreen(
                     ) {
                         Text(
                             label,
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontWeight = if (selected) {
                                 FontWeight.Bold
                             } else {
@@ -156,14 +156,14 @@ fun ChannelsScreen(
                 }
             Spacer(Modifier.weight(1f))
             TextButton(onClick = { refresh() }) {
-                Text(L10n.t("刷新"), color = AppColors.accentDark)
+                Text(L10n.t("刷新"), color = socialAccentTextColor())
             }
         }
         notice?.let {
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -258,7 +258,7 @@ private fun ChannelRow(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colors.surface)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
             .clickable(onClick = onOpen)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -310,7 +310,7 @@ private fun ChannelRow(
             TextButton(onClick = onToggleSubscribe) {
                 Text(
                     if (channel.subscribed) L10n.t("已订阅") else L10n.t("订阅"),
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -412,7 +412,7 @@ private fun CreateChannelDialog(
             ) {
                 Text(
                     if (creating) L10n.t("创建中…") else L10n.t("创建"),
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -492,7 +492,7 @@ fun ChannelDetailScreen(
                 TextButton(onClick = { showMembers = true }) {
                     Text(
                         L10n.t("👥 成员管理"),
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -521,7 +521,7 @@ fun ChannelDetailScreen(
                 }) {
                     Text(
                         if (channel.subscribed) L10n.t("已订阅") else L10n.t("订阅"),
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                         fontWeight = FontWeight.Bold,
                     )
                 }
@@ -544,7 +544,7 @@ fun ChannelDetailScreen(
                         L10n.t("你是这个频道的管理员，可以发帖和置顶消息。")
                 },
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -554,14 +554,14 @@ fun ChannelDetailScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(AppColors.jadeInset)
-                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .background(socialInsetColor())
+                    .border(1.dp, socialBorderColor(), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(
                     L10n.t("📌 置顶消息"),
                     style = MaterialTheme.typography.caption,
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
                 Text(
@@ -582,7 +582,7 @@ fun ChannelDetailScreen(
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -677,7 +677,7 @@ fun ChannelDetailScreen(
                                     } else {
                                         L10n.t("📌 置顶这条")
                                     },
-                                    color = AppColors.accentDark,
+                                    color = socialAccentTextColor(),
                                 )
                             }
                         }
@@ -748,7 +748,7 @@ fun ChannelDetailScreen(
                         } else {
                             L10n.t("🖼 已选图片（点换一张）")
                         },
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                     )
                 }
             }
@@ -834,10 +834,10 @@ private fun ChannelMembersDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(AppColors.jadeInset)
+                                    .background(socialInsetColor())
                                     .border(
                                         1.dp,
-                                        AppColors.jadeBorder,
+                                        socialBorderColor(),
                                         RoundedCornerShape(12.dp),
                                     )
                                     .padding(10.dp),
@@ -913,7 +913,7 @@ private fun ChannelMembersDialog(
                                                     } else {
                                                         L10n.t("设为管理员")
                                                     },
-                                                    color = AppColors.accentDark,
+                                                    color = socialAccentTextColor(),
                                                 )
                                             }
                                         }
@@ -972,7 +972,7 @@ private fun ChannelMembersDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(L10n.t("关闭"), color = AppColors.accentDark)
+                Text(L10n.t("关闭"), color = socialAccentTextColor())
             }
         },
     )

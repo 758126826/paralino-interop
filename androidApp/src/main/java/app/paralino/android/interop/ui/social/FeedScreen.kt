@@ -165,17 +165,17 @@ fun FeedScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         SocialTopBar(title = L10n.t("朋友圈"), onBack = onBack) {
             TextButton(onClick = { searchQuery = "" }) {
-                Text(L10n.t("搜索"), color = AppColors.accentDark)
+                Text(L10n.t("搜索"), color = socialAccentTextColor())
             }
             TextButton(onClick = { refresh() }) {
-                Text(L10n.t("刷新"), color = AppColors.accentDark)
+                Text(L10n.t("刷新"), color = socialAccentTextColor())
             }
         }
         notice?.let {
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -256,7 +256,7 @@ fun FeedScreen(
                                         } else {
                                             L10n.t("加载更多")
                                         },
-                                        color = AppColors.accentDark,
+                                        color = socialAccentTextColor(),
                                     )
                                 }
                             }
@@ -285,6 +285,7 @@ fun FeedScreen(
                 notice = L10n.t("动态已发布")
             },
             onError = { error = it },
+            onNotice = { notice = it },
         )
     }
 }
@@ -353,7 +354,7 @@ fun PostCard(
                     TextButton(onClick = onToggleFollow) {
                         Text(
                             if (isFollowing) L10n.t("已关注") else L10n.t("＋ 关注"),
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -369,14 +370,14 @@ fun PostCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(AppColors.jadeInset)
-                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                        .background(socialInsetColor())
+                        .border(1.dp, socialBorderColor(), RoundedCornerShape(12.dp))
                         .padding(10.dp),
                 ) {
                     Text(
                         text = L10n.tp(L10n.t("@"), original.authorName),
                         fontWeight = FontWeight.SemiBold,
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                         style = MaterialTheme.typography.body2,
                     )
                     if (original.text.isNotBlank()) {
@@ -406,15 +407,15 @@ fun PostCard(
                     modifier = Modifier
                         .fillMaxWidth()
                         .clip(RoundedCornerShape(12.dp))
-                        .background(AppColors.jadeInset)
-                        .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                        .background(socialInsetColor())
+                        .border(1.dp, socialBorderColor(), RoundedCornerShape(12.dp))
                         .padding(12.dp),
                 ) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
                         Text(
                             L10n.t("🗳 投票"),
                             fontWeight = FontWeight.Bold,
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             style = MaterialTheme.typography.body2,
                         )
                         Spacer(Modifier.width(8.dp))
@@ -451,7 +452,7 @@ fun PostCard(
                                     if (mineVote) {
                                         AppColors.accent
                                     } else {
-                                        AppColors.jadeBorder
+                                        socialBorderColor()
                                     },
                                     RoundedCornerShape(10.dp),
                                 )
@@ -475,7 +476,7 @@ fun PostCard(
                                 modifier = Modifier
                                     .fillMaxWidth(fraction.coerceIn(0f, 1f))
                                     .height(38.dp)
-                                    .background(AppColors.accentLight),
+                                    .background(socialSelectedColor()),
                             )
                             Row(
                                 modifier = Modifier
@@ -492,7 +493,7 @@ fun PostCard(
                                     } else {
                                         FontWeight.Normal
                                     },
-                                    color = AppColors.accentDark,
+                                    color = socialAccentTextColor(),
                                     modifier = Modifier.weight(1f),
                                     maxLines = 1,
                                 )
@@ -604,7 +605,7 @@ fun PostCard(
                     }) {
                         Text(
                             if (favorited) "★" else "☆",
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontSize = 17.sp,
                         )
                     }
@@ -639,7 +640,7 @@ fun PostCard(
                                 } else {
                                     L10n.t("📌 置顶")
                                 },
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                             )
                         }
                     }
@@ -773,7 +774,7 @@ fun PostDetailScreen(
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -824,7 +825,7 @@ fun PostDetailScreen(
                             .background(MaterialTheme.colors.surface)
                             .border(
                                 1.dp,
-                                AppColors.jadeBorder,
+                                socialBorderColor(),
                                 RoundedCornerShape(14.dp),
                             )
                             .padding(12.dp),
@@ -909,10 +910,13 @@ fun ComposePostDialog(
     onDismiss: () -> Unit,
     onPublished: (SocialPost) -> Unit,
     onError: (String) -> Unit,
+    onNotice: (String) -> Unit = onError,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(localStore.draft("post")) }
+    // 第5轮：定时发布（null=立即发；草稿/定时只存文字）。
+    var publishAtMs by remember { mutableStateOf<Long?>(null) }
     var imageDataUrls by remember { mutableStateOf<List<String>>(emptyList()) }
     var visibility by remember { mutableStateOf(PostVisibility.FRIENDS) }
     var publishing by remember { mutableStateOf(false) }
@@ -976,7 +980,7 @@ fun ComposePostDialog(
                     TextButton(onClick = {
                         text = (text + L10n.t(" #话题 ")).take(2000)
                         localStore.saveDraft("post", text)
-                    }) { Text(L10n.t("# 话题"), color = AppColors.accentDark) }
+                    }) { Text(L10n.t("# 话题"), color = socialAccentTextColor()) }
                     TextButton(onClick = {
                         showMentionPicker = true
                         scope.launch {
@@ -989,7 +993,7 @@ fun ComposePostDialog(
                                 is FriendResult.Failed -> friendNames = emptyList()
                             }
                         }
-                    }) { Text(L10n.t("@ 好友"), color = AppColors.accentDark) }
+                    }) { Text(L10n.t("@ 好友"), color = socialAccentTextColor()) }
                 }
                 if (showMentionPicker) {
                     if (friendNames.isEmpty()) {
@@ -1003,7 +1007,7 @@ fun ComposePostDialog(
                         friendNames.take(6).forEach { name ->
                             Text(
                                 text = "@$name",
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clickable {
@@ -1032,7 +1036,7 @@ fun ComposePostDialog(
                                     L10n.t(" 张（点继续加）"),
                                 )
                             },
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     if (imageDataUrls.isNotEmpty()) {
@@ -1050,7 +1054,7 @@ fun ComposePostDialog(
                             } else {
                                 L10n.t("🗳 加投票")
                             },
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontWeight = FontWeight.Bold,
                         )
                     }
@@ -1095,7 +1099,7 @@ fun ComposePostDialog(
                             }) {
                                 Text(
                                     L10n.t("＋ 加选项"),
-                                    color = AppColors.accentDark,
+                                    color = socialAccentTextColor(),
                                 )
                             }
                         }
@@ -1137,6 +1141,104 @@ fun ComposePostDialog(
                     )
                 }
                 Spacer(Modifier.height(6.dp))
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(
+                        enabled = text.isNotBlank() && !publishing,
+                        onClick = {
+                            if (imageDataUrls.isNotEmpty() || pollEnabled) {
+                                onError(
+                                    L10n.t("草稿箱只存文字，图片和投票请直接发布"),
+                                )
+                            } else {
+                                publishing = true
+                                scope.launch {
+                                    when (
+                                        val result = client.saveDraft(
+                                            text = text.trim(),
+                                            visibility = visibility,
+                                        )
+                                    ) {
+                                        is SocialResult.Success -> {
+                                            localStore.clearDraft("post")
+                                            onNotice(
+                                                L10n.t("已存进草稿箱（服务器，换手机还在），在「我 → 草稿箱」里发"),
+                                            )
+                                            onDismiss()
+                                        }
+                                        is SocialResult.Failed -> {
+                                            publishing = false
+                                            onError(result.message)
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    ) {
+                        Text(
+                            L10n.t("📝 存草稿箱"),
+                            color = socialAccentTextColor(),
+                        )
+                    }
+                    Text(
+                        L10n.t("草稿/定时只存文字"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.6f),
+                    )
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        L10n.t("🕐 定时发布："),
+                        style = MaterialTheme.typography.body2,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    val nowMs = System.currentTimeMillis()
+                    val tomorrow9 = java.util.Calendar.getInstance()
+                        .apply {
+                            add(java.util.Calendar.DAY_OF_YEAR, 1)
+                            set(java.util.Calendar.HOUR_OF_DAY, 9)
+                            set(java.util.Calendar.MINUTE, 0)
+                            set(java.util.Calendar.SECOND, 0)
+                            set(java.util.Calendar.MILLISECOND, 0)
+                        }.timeInMillis
+                    listOf<Pair<String, Long?>>(
+                        L10n.t("立即") to null,
+                        L10n.t("10 分钟后") to nowMs + 10 * 60_000L,
+                        L10n.t("1 小时后") to nowMs + 3600_000L,
+                        L10n.t("明天 9:00") to tomorrow9,
+                    ).forEach { (label, at) ->
+                        val selected = (publishAtMs == null && at == null) ||
+                            (publishAtMs != null && at != null &&
+                                kotlin.math.abs((publishAtMs ?: 0L) - at) <
+                                120_000L)
+                        TextButton(onClick = { publishAtMs = at }) {
+                            Text(
+                                label,
+                                color = if (selected) {
+                                    AppColors.accentDark
+                                } else {
+                                    MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.55f)
+                                },
+                                fontWeight = if (selected) {
+                                    FontWeight.Bold
+                                } else {
+                                    FontWeight.Normal
+                                },
+                                fontSize = 13.sp,
+                            )
+                        }
+                    }
+                }
+                if (publishAtMs != null) {
+                    Text(
+                        L10n.t("到点服务器自动发布，关掉应用也会发；图片和投票不能定时。"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.6f),
+                    )
+                }
+                Spacer(Modifier.height(6.dp))
                 Text(
                     text = L10n.t("谁能看"),
                     fontWeight = FontWeight.SemiBold,
@@ -1150,9 +1252,9 @@ fun ComposePostDialog(
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     if (selected) {
-                                        AppColors.accentLight
+                                        socialSelectedColor()
                                     } else {
-                                        AppColors.jadeInset
+                                        socialInsetColor()
                                     },
                                 )
                                 .border(
@@ -1160,7 +1262,7 @@ fun ComposePostDialog(
                                     if (selected) {
                                         AppColors.accent
                                     } else {
-                                        AppColors.jadeBorder
+                                        socialBorderColor()
                                     },
                                     RoundedCornerShape(50),
                                 )
@@ -1169,7 +1271,7 @@ fun ComposePostDialog(
                         ) {
                             Text(
                                 text = option.label,
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 fontWeight = if (selected) {
                                     FontWeight.Bold
                                 } else {
@@ -1200,6 +1302,35 @@ fun ComposePostDialog(
                             cleanPollOptions.distinct().size ==
                             cleanPollOptions.size)),
                 onClick = {
+                    val scheduledAt = publishAtMs
+                    if (scheduledAt != null &&
+                        (imageDataUrls.isNotEmpty() || pollEnabled)
+                    ) {
+                        onError(L10n.t("定时发布只存文字，图片和投票请立即发布"))
+                    } else if (scheduledAt != null) {
+                        publishing = true
+                        scope.launch {
+                            when (
+                                val result = client.saveDraft(
+                                    text = text.trim(),
+                                    visibility = visibility,
+                                    publishAtMs = scheduledAt,
+                                )
+                            ) {
+                                is SocialResult.Success -> {
+                                    localStore.clearDraft("post")
+                                    onNotice(
+                                        L10n.t("已定时，到点自动发布（关掉应用也会发）"),
+                                    )
+                                    onDismiss()
+                                }
+                                is SocialResult.Failed -> {
+                                    publishing = false
+                                    onError(result.message)
+                                }
+                            }
+                        }
+                    } else {
                     publishing = true
                     scope.launch {
                         when (
@@ -1230,11 +1361,16 @@ fun ComposePostDialog(
                             }
                         }
                     }
+                    }
                 },
             ) {
                 Text(
-                    if (publishing) L10n.t("发布中…") else L10n.t("发布"),
-                    color = AppColors.accentDark,
+                    when {
+                        publishing -> L10n.t("发布中…")
+                        publishAtMs != null -> L10n.t("定时发布")
+                        else -> L10n.t("发布")
+                    },
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1353,7 +1489,7 @@ fun SocialSearchScreen(
                     history.forEach { word ->
                         Text(
                             text = word,
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable {
@@ -1438,7 +1574,7 @@ fun SocialSearchScreen(
                                 .background(MaterialTheme.colors.surface)
                                 .border(
                                     1.dp,
-                                    AppColors.jadeBorder,
+                                    socialBorderColor(),
                                     RoundedCornerShape(14.dp),
                                 )
                                 .padding(12.dp),
@@ -1470,7 +1606,7 @@ fun SocialSearchScreen(
                                         } else {
                                             L10n.t("＋ 关注")
                                         },
-                                        color = AppColors.accentDark,
+                                        color = socialAccentTextColor(),
                                         fontWeight = FontWeight.Bold,
                                     )
                                 }

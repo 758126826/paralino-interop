@@ -414,7 +414,7 @@ fun DmScreen(
                     selectMode = true
                     selectedIds = emptySet()
                 }) {
-                    Text(L10n.t("多选"), color = AppColors.accentDark)
+                    Text(L10n.t("多选"), color = socialAccentTextColor())
                 }
             }
         }
@@ -424,8 +424,8 @@ fun DmScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(AppColors.jadeInset)
-                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .background(socialInsetColor())
+                    .border(1.dp, socialBorderColor(), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -441,7 +441,7 @@ fun DmScreen(
                 TextButton(
                     enabled = selectedIds.isNotEmpty(),
                     onClick = { showForwardPicker = true },
-                ) { Text(L10n.t("转发"), color = AppColors.accentDark) }
+                ) { Text(L10n.t("转发"), color = socialAccentTextColor()) }
                 TextButton(
                     enabled = selectedIds.isNotEmpty(),
                     onClick = {
@@ -481,14 +481,14 @@ fun DmScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(12.dp))
-                    .background(AppColors.jadeInset)
-                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .background(socialInsetColor())
+                    .border(1.dp, socialBorderColor(), RoundedCornerShape(12.dp))
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Text(
                     text = L10n.t("📌 置顶消息（只在这台手机）"),
                     style = MaterialTheme.typography.caption,
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
                 pinnedMessages.forEach { pinned ->
@@ -522,7 +522,7 @@ fun DmScreen(
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -545,7 +545,7 @@ fun DmScreen(
                         }
                     }
                 }) {
-                    Text(L10n.t("加载更早的消息"), color = AppColors.accentDark)
+                    Text(L10n.t("加载更早的消息"), color = socialAccentTextColor())
                 }
             }
         }
@@ -573,7 +573,7 @@ fun DmScreen(
                                     "☐"
                                 },
                                 fontSize = 22.sp,
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 modifier = Modifier
                                     .combinedClickable {
                                         selectedIds =
@@ -622,8 +622,8 @@ fun DmScreen(
                     .fillMaxWidth()
                     .padding(horizontal = 16.dp, vertical = 4.dp)
                     .clip(RoundedCornerShape(10.dp))
-                    .background(AppColors.jadeInset)
-                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(10.dp))
+                    .background(socialInsetColor())
+                    .border(1.dp, socialBorderColor(), RoundedCornerShape(10.dp))
                     .padding(horizontal = 12.dp, vertical = 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
@@ -648,7 +648,7 @@ fun DmScreen(
                     .padding(horizontal = 16.dp, vertical = 6.dp)
                     .clip(RoundedCornerShape(14.dp))
                     .background(MaterialTheme.colors.surface)
-                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(14.dp))
+                    .border(1.dp, socialBorderColor(), RoundedCornerShape(14.dp))
                     .padding(10.dp),
             ) {
                 Text(
@@ -661,7 +661,7 @@ fun DmScreen(
                     Text(
                         L10n.t("★ 我的收藏"),
                         style = MaterialTheme.typography.caption,
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                         fontWeight = FontWeight.Bold,
                     )
                     favoriteStickers.chunked(4).forEach { row ->
@@ -869,7 +869,7 @@ fun DmScreen(
                     L10n.t(" 条定时消息待发，点「定时发送」可查看/取消"),
                 ),
                 style = MaterialTheme.typography.caption,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
             )
         }
@@ -926,7 +926,7 @@ fun DmScreen(
                     }) {
                         Text(
                             if (pinned) L10n.t("取消置顶") else L10n.t("📌 置顶这条消息"),
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     TextButton(onClick = {
@@ -951,7 +951,7 @@ fun DmScreen(
                             } else {
                                 L10n.t("★ 收藏这条消息")
                             },
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                         )
                     }
                     if (!message.sticker.isNullOrBlank() &&
@@ -980,7 +980,7 @@ fun DmScreen(
                         }) {
                             Text(
                                 L10n.t("★ 收藏这个表情"),
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                             )
                         }
                     }
@@ -992,7 +992,7 @@ fun DmScreen(
                         }) {
                             Text(
                                 L10n.t("↩ 引用回复"),
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                             )
                         }
                     }
@@ -1025,7 +1025,7 @@ fun DmScreen(
                         menuMessage = null
                         notice = L10n.t("点消息前面的框多选，可转发或删除")
                     }) {
-                        Text(L10n.t("☑ 多选"), color = AppColors.accentDark)
+                        Text(L10n.t("☑ 多选"), color = socialAccentTextColor())
                     }
                     TextButton(onClick = {
                         menuMessage = null
@@ -1059,7 +1059,7 @@ fun DmScreen(
                             menuMessage = null
                             notice = L10n.t("已复制")
                         }) {
-                            Text(L10n.t("复制文字"), color = AppColors.accentDark)
+                            Text(L10n.t("复制文字"), color = socialAccentTextColor())
                         }
                     }
                 }
@@ -1187,11 +1187,11 @@ private fun DmBubble(
                         ),
                     )
                     .background(
-                        if (mine) AppColors.accentLight else AppColors.jadeInset,
+                        if (mine) socialSelectedColor() else socialInsetColor(),
                     )
                     .border(
                         1.dp,
-                        if (mine) AppColors.accent else AppColors.jadeBorder,
+                        if (mine) AppColors.accent else socialBorderColor(),
                         RoundedCornerShape(14.dp),
                     )
                     .combinedClickable(
@@ -1257,7 +1257,7 @@ private fun DmBubble(
                                     )
                                     .border(
                                         1.dp,
-                                        AppColors.jadeBorder,
+                                        socialBorderColor(),
                                         RoundedCornerShape(10.dp),
                                     )
                                     .padding(10.dp),
@@ -1271,7 +1271,7 @@ private fun DmBubble(
                                         else -> L10n.t("🌸 分享的动态")
                                     },
                                     fontWeight = FontWeight.Bold,
-                                    color = AppColors.accentDark,
+                                    color = socialAccentTextColor(),
                                     style = MaterialTheme.typography.body2,
                                 )
                                 if (shared.available) {
@@ -1330,32 +1330,51 @@ private fun DmBubble(
                                 .clip(RoundedCornerShape(10.dp)),
                             contentScale = ContentScale.Crop,
                         )
-                        message.voiceUrl != null -> Text(
-                            text = (if (playing) "⏸ " else "▶ ") +
-                                L10n.tp(
-                                    L10n.t("语音 "),
-                                    ((message.voiceMs ?: 0L) / 1000L)
-                                        .coerceAtLeast(1L),
-                                    L10n.t(" 秒"),
-                                ),
-                            fontWeight = FontWeight.SemiBold,
-                            color = AppColors.accentDark,
-                            modifier = Modifier.combinedClickable {
-                                onPlayVoice()
-                            },
-                        )
-                        message.fileUrl != null || message.fileName != null ->
+                        message.voiceUrl != null -> Column {
                             Text(
-                                text = L10n.tp(
-                                    L10n.t("📎 "),
-                                    message.fileName ?: L10n.t("文件"),
-                                    L10n.t("\n点这里打开"),
-                                ),
-                                color = AppColors.accentDark,
+                                text = (if (playing) "⏸ " else "▶ ") +
+                                    L10n.tp(
+                                        L10n.t("语音 "),
+                                        ((message.voiceMs ?: 0L) / 1000L)
+                                            .coerceAtLeast(1L),
+                                        L10n.t(" 秒"),
+                                    ),
+                                fontWeight = FontWeight.SemiBold,
+                                color = socialAccentTextColor(),
+                                modifier = Modifier.combinedClickable {
+                                    onPlayVoice()
+                                },
+                            )
+                            // 语音转文字未开通，明示，不假装有文字。
+                            Text(
+                                text = L10n.t("转文字：还没开通，点上面听语音"),
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.55f),
+                            )
+                        }
+                        message.fileUrl != null || message.fileName != null ->
+                            Column(
                                 modifier = Modifier.combinedClickable {
                                     onOpenFile()
                                 },
-                            )
+                            ) {
+                                Text(
+                                    text = L10n.tp(
+                                        L10n.t("📎 "),
+                                        message.fileName ?: L10n.t("文件"),
+                                    ),
+                                    color = socialAccentTextColor(),
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                // 文件预览信息：类型/大小，点开前先看清。
+                                Text(
+                                    text = filePreviewText(message),
+                                    style = MaterialTheme.typography.caption,
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.6f),
+                                )
+                            }
                     }
                     if (!message.text.isNullOrBlank()) {
                         Text(
@@ -1457,10 +1476,10 @@ private fun ScheduleDmDialog(
                         modifier = Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(10.dp))
-                            .background(AppColors.jadeInset)
+                            .background(socialInsetColor())
                             .border(
                                 1.dp,
-                                AppColors.jadeBorder,
+                                socialBorderColor(),
                                 RoundedCornerShape(10.dp),
                             )
                             .padding(10.dp),
@@ -1497,7 +1516,7 @@ private fun ScheduleDmDialog(
                                     scheduleTimeText(sendAt),
                                     L10n.t("）"),
                                 ),
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 fontWeight = FontWeight.Bold,
                             )
                         }
@@ -1557,8 +1576,43 @@ private fun ScheduleDmDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(L10n.t("关闭"), color = AppColors.accentDark)
+                Text(L10n.t("关闭"), color = socialAccentTextColor())
             }
         },
     )
+}
+
+
+/** 文件预览一行：类型 · 大小 · 点这里打开（第5轮）。 */
+private fun filePreviewText(
+    message: app.paralino.android.interop.social.DmMessage,
+): String {
+    val name = message.fileName.orEmpty()
+    val ext = name.substringAfterLast('.', "").lowercase()
+    val kind = when (ext) {
+        "jpg", "jpeg", "png", "gif", "webp" -> L10n.t("图片")
+        "mp4", "mov", "mkv" -> L10n.t("视频")
+        "mp3", "m4a", "wav", "ogg" -> L10n.t("音频")
+        "pdf" -> "PDF"
+        "doc", "docx" -> L10n.t("Word 文档")
+        "xls", "xlsx" -> L10n.t("表格")
+        "ppt", "pptx" -> L10n.t("幻灯片")
+        "zip", "rar", "7z" -> L10n.t("压缩包")
+        "txt", "md" -> L10n.t("文本")
+        "apk" -> L10n.t("安装包（谨慎打开）")
+        else -> message.fileMime ?: L10n.t("文件")
+    }
+    val size = message.fileSize?.let { bytes ->
+        when {
+            bytes >= 1024 * 1024 ->
+                String.format("%.1f MB", bytes / 1048576.0)
+            bytes >= 1024 -> "${bytes / 1024} KB"
+            else -> "$bytes B"
+        }
+    }
+    return if (size != null) {
+        L10n.tp(kind, L10n.t(" · "), size, L10n.t(" · 点这里打开"))
+    } else {
+        L10n.tp(kind, L10n.t(" · 点这里打开"))
+    }
 }

@@ -168,15 +168,15 @@ fun VideoFeedScreen(
             onBack = onBack,
         ) {
             TextButton(onClick = { showCollections = true }) {
-                Text(L10n.t("🎬 合集"), color = AppColors.accentDark)
+                Text(L10n.t("🎬 合集"), color = socialAccentTextColor())
             }
             TextButton(onClick = { refresh() }) {
-                Text(L10n.t("刷新"), color = AppColors.accentDark)
+                Text(L10n.t("刷新"), color = socialAccentTextColor())
             }
             TextButton(onClick = { showPublish = true }) {
                 Text(
                     L10n.t("＋ 发布"),
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -185,7 +185,7 @@ fun VideoFeedScreen(
             Text(
                 text = it,
                 style = MaterialTheme.typography.body2,
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
             )
         }
@@ -210,6 +210,7 @@ fun VideoFeedScreen(
                     val video = videos[page]
                     VideoPage(
                         client = client,
+                        localStore = localStore,
                         video = video,
                         isCurrent = pagerState.currentPage == page,
                         mine = myAccountId != null &&
@@ -298,6 +299,7 @@ fun VideoFeedScreen(
 @Composable
 private fun VideoPage(
     client: SocialClient,
+    localStore: SocialLocalStore,
     video: SocialVideo,
     isCurrent: Boolean,
     mine: Boolean,
@@ -320,6 +322,26 @@ private fun VideoPage(
     var heartBurst by remember(video.id) { mutableStateOf(false) }
     var progress by remember(video.id) { mutableStateOf(0f) }
     var prepared by remember(video.id) { mutableStateOf(false) }
+    // 第5轮：倍速/静音本机记忆，换视频/重开都沿用。
+    var speed by remember { mutableStateOf(localStore.videoSpeed()) }
+    var muted by remember { mutableStateOf(localStore.videoMuted()) }
+    var playerRef by remember(video.id) {
+        mutableStateOf<android.media.MediaPlayer?>(null)
+    }
+    fun applyPlaybackPrefs() {
+        val player = playerRef ?: return
+        runCatching {
+            if (android.os.Build.VERSION.SDK_INT >= 23) {
+                player.playbackParams = player.playbackParams
+                    .setSpeed(speed)
+            }
+        }
+        runCatching {
+            if (muted) player.setVolume(0f, 0f)
+            else player.setVolume(1f, 1f)
+        }
+    }
+    LaunchedEffect(speed, muted, playerRef) { applyPlaybackPrefs() }
 
     fun setLiked(target: Boolean) {
         if (video.liked == target) return
@@ -405,6 +427,8 @@ private fun VideoPage(
                         )
                         setOnPreparedListener { player ->
                             player.isLooping = true
+                            playerRef = player
+                            applyPlaybackPrefs()
                             prepared = true
                             if (isCurrent && !paused) start()
                         }
@@ -492,6 +516,51 @@ private fun VideoPage(
                 tint = if (favorited) AppColors.accent else Color.White,
                 onClick = onToggleFavorite,
             )
+            VideoAction(
+                icon = if (muted) "🔇" else "🔊",
+                label = if (muted) L10n.t("已静音") else L10n.t("静音"),
+                tint = Color.White,
+            ) {
+                muted = !muted
+                localStore.saveVideoMuted(muted)
+                onNotice(
+                    if (muted) {
+                        L10n.t("已静音，下次打开还是静音")
+                    } else {
+                        L10n.t("已取消静音")
+                    },
+                )
+            }
+            VideoAction(
+                icon = "⏩",
+                label = when (speed) {
+                    0.5f -> "0.5x"
+                    1.5f -> "1.5x"
+                    2f -> "2x"
+                    else -> "1x"
+                },
+                tint = Color.White,
+            ) {
+                speed = when (speed) {
+                    1f -> 1.5f
+                    1.5f -> 2f
+                    2f -> 0.5f
+                    else -> 1f
+                }
+                localStore.saveVideoSpeed(speed)
+                onNotice(
+                    L10n.tp(
+                        L10n.t("播放速度 "),
+                        when (speed) {
+                            0.5f -> "0.5x"
+                            1.5f -> "1.5x"
+                            2f -> "2x"
+                            else -> "1x"
+                        },
+                        L10n.t("，下次打开还用这个速度"),
+                    ),
+                )
+            }
             if (!mine) {
                 VideoAction(
                     icon = "⚑",
@@ -841,7 +910,7 @@ private fun PublishVideoDialog(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = L10n.tp(L10n.t("✓ "), it),
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                         fontWeight = FontWeight.SemiBold,
                     )
                 }
@@ -872,9 +941,9 @@ private fun PublishVideoDialog(
                                 .clip(RoundedCornerShape(50))
                                 .background(
                                     if (selected) {
-                                        AppColors.accentLight
+                                        socialSelectedColor()
                                     } else {
-                                        AppColors.jadeInset
+                                        socialInsetColor()
                                     },
                                 )
                                 .border(
@@ -882,7 +951,7 @@ private fun PublishVideoDialog(
                                     if (selected) {
                                         AppColors.accent
                                     } else {
-                                        AppColors.jadeBorder
+                                        socialBorderColor()
                                     },
                                     RoundedCornerShape(50),
                                 )
@@ -891,7 +960,7 @@ private fun PublishVideoDialog(
                         ) {
                             Text(
                                 option.label,
-                                color = AppColors.accentDark,
+                                color = socialAccentTextColor(),
                                 fontWeight = if (selected) {
                                     FontWeight.Bold
                                 } else {
@@ -912,7 +981,7 @@ private fun PublishVideoDialog(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         L10n.t("正在上传，视频大时要等一会儿，别关页面…"),
-                        color = AppColors.accentDark,
+                        color = socialAccentTextColor(),
                         style = MaterialTheme.typography.body2,
                     )
                 }
@@ -1021,7 +1090,7 @@ private fun PublishVideoDialog(
             ) {
                 Text(
                     if (publishing) L10n.t("发布中…") else L10n.t("发布"),
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.Bold,
                 )
             }
@@ -1125,10 +1194,10 @@ private fun VideoCollectionsDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(AppColors.jadeInset)
+                                    .background(socialInsetColor())
                                     .border(
                                         1.dp,
-                                        AppColors.jadeBorder,
+                                        socialBorderColor(),
                                         RoundedCornerShape(12.dp),
                                     )
                                     .clickable {
@@ -1213,7 +1282,7 @@ private fun VideoCollectionsDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(L10n.t("关闭"), color = AppColors.accentDark)
+                Text(L10n.t("关闭"), color = socialAccentTextColor())
             }
         },
     )
@@ -1300,10 +1369,10 @@ private fun AddToCollectionDialog(
                                 modifier = Modifier
                                     .fillMaxWidth()
                                     .clip(RoundedCornerShape(12.dp))
-                                    .background(AppColors.jadeInset)
+                                    .background(socialInsetColor())
                                     .border(
                                         1.dp,
-                                        AppColors.jadeBorder,
+                                        socialBorderColor(),
                                         RoundedCornerShape(12.dp),
                                     )
                                     .clickable {
@@ -1357,7 +1426,7 @@ private fun AddToCollectionDialog(
         },
         confirmButton = {
             TextButton(onClick = onDismiss) {
-                Text(L10n.t("取消"), color = AppColors.accentDark)
+                Text(L10n.t("取消"), color = socialAccentTextColor())
             }
         },
     )

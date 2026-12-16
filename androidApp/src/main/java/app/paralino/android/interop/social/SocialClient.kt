@@ -915,6 +915,147 @@ class SocialClient(
         )
     }
 
+
+    // ---------------- 第5轮：草稿/背景图/消息搜索/导出 ----------------
+
+    suspend fun saveDraft(
+        text: String,
+        visibility: PostVisibility = PostVisibility.FRIENDS,
+        publishAtMs: Long? = null,
+        draftId: String? = null,
+    ): SocialResult<SocialDraft> = runSocial(
+        L10n.t("草稿保存失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/social/drafts",
+            buildJsonObject {
+                if (draftId != null) put("id", draftId)
+                put("text", text)
+                put("visibility", visibility.wire)
+                if (publishAtMs != null) put("publishAt", publishAtMs)
+            },
+        )
+        parseDraft(response["draft"] as? JsonObject)
+            ?: throw SocialParseException(L10n.t("已保存，但服务器返回不完整，请刷新确认"))
+    }
+
+    suspend fun drafts(): SocialResult<List<SocialDraft>> =
+        runSocialRetry(L10n.t("草稿箱加载失败")) {
+            http.getJson("/social/drafts").arrayOrNull("drafts").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseDraft) }
+        }
+
+    suspend fun deleteDraft(draftId: String): SocialResult<Unit> =
+        runSocialRetry(L10n.t("删除失败，请稍后重试")) {
+            http.postJson(
+                "/social/drafts/${encPath(draftId)}/delete",
+                buildJsonObject {},
+            )
+            Unit
+        }
+
+    suspend fun publishDraft(draftId: String): SocialResult<SocialDraft> =
+        runSocial(L10n.t("发布失败，请稍后重试")) {
+            val response = http.postJson(
+                "/social/drafts/${encPath(draftId)}/publish",
+                buildJsonObject {},
+            )
+            parseDraft(response["draft"] as? JsonObject)
+                ?: throw SocialParseException(L10n.t("已发布，但服务器返回不完整，请刷新确认"))
+        }
+
+    private fun parseDraft(obj: JsonObject?): SocialDraft? {
+        if (obj == null) return null
+        val id = obj.idOrNull() ?: return null
+        return SocialDraft(
+            id = id,
+            text = obj.stringOrNull("text") ?: "",
+            visibility = PostVisibility.fromWire(obj.stringOrNull("visibility")),
+            publishAtMs = obj.timeMsOrNull("publishAt"),
+            status = obj.stringOrNull("status") ?: "draft",
+            postId = obj.stringOrNull("postId"),
+            updatedAtMs = obj.timeMsOrNull("updatedAt"),
+        )
+    }
+
+    suspend fun setProfileCover(
+        imageDataUrl: String?,
+    ): SocialResult<String?> = runSocial(
+        L10n.t("背景图保存失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/social/profile/cover",
+            buildJsonObject {
+                if (imageDataUrl == null) {
+                    put("clear", true)
+                } else {
+                    put("imageDataUrl", imageDataUrl)
+                }
+            },
+        )
+        response.stringOrNull("coverUrl")
+    }
+
+    suspend fun userProfile(
+        accountId: String,
+    ): SocialResult<SocialProfileInfo> = runSocialRetry(
+        L10n.t("个人主页加载失败"),
+    ) {
+        val response = http.getJson(
+            "/social/users/${encPath(accountId)}/profile",
+        )
+        val userObj = response["user"] as? JsonObject
+        SocialProfileInfo(
+            user = SocialUser(
+                accountId = userObj?.stringOrNull("accountId") ?: accountId,
+                nickname = userObj?.stringOrNull("nickname")
+                    ?: L10n.t("家人"),
+                masked = userObj?.stringOrNull("masked"),
+                remark = userObj?.stringOrNull("remark"),
+                coverUrl = response.stringOrNull("coverUrl"),
+            ),
+            coverUrl = response.stringOrNull("coverUrl"),
+            postCount = response.longOrNull("postCount")?.toInt() ?: 0,
+            videoCount = response.longOrNull("videoCount")?.toInt() ?: 0,
+            followerCount = response.longOrNull("followerCount")?.toInt() ?: 0,
+            followingCount = response.longOrNull("followingCount")?.toInt() ?: 0,
+        )
+    }
+
+    suspend fun searchDm(
+        query: String,
+        peerAccountId: String? = null,
+    ): SocialResult<List<DmSearchHit>> = runSocialRetry(
+        L10n.t("消息搜索失败，请稍后重试"),
+    ) {
+        val peerQuery = if (peerAccountId.isNullOrBlank()) {
+            ""
+        } else {
+            "&peerAccountId=${enc(peerAccountId)}"
+        }
+        http.getJson("/im/dm/search?q=${enc(query)}$peerQuery")
+            .arrayOrNull("messages").orEmpty()
+            .mapNotNull { element ->
+                val obj = element as? JsonObject ?: return@mapNotNull null
+                val message = parseDm(obj) ?: return@mapNotNull null
+                DmSearchHit(
+                    message = message,
+                    peerAccountId = obj.stringOrNull("peerAccountId") ?: "",
+                    peerName = obj.stringOrNull("peerName")
+                        ?: L10n.t("家人"),
+                )
+            }
+    }
+
+    /** 导出我的社交数据（JSON 文本，存到手机文件里）。 */
+    suspend fun exportSocial(): SocialResult<String> = runSocialRetry(
+        L10n.t("数据导出失败，请稍后重试"),
+    ) {
+        val response = http.getJson("/social/export")
+        (response["export"] as? JsonObject)?.toString()
+            ?: response.toString()
+    }
+
     // ---------------- 二进制（图片/文件/语音，带鉴权） ----------------
 
     /**
@@ -1074,6 +1215,9 @@ class SocialClient(
             imageUrl = obj.stringOrNull("imageUrl"),
             fileName = obj.stringOrNull("fileName"),
             fileUrl = obj.stringOrNull("fileUrl"),
+            fileSize = obj.longOrNull("fileSize"),
+            fileMime = obj.stringOrNull("fileMime"),
+            transcriptStatus = obj.stringOrNull("transcriptStatus"),
             voiceUrl = obj.stringOrNull("voiceUrl"),
             voiceMs = obj.longOrNull("voiceMs"),
             sticker = obj.stringOrNull("sticker"),

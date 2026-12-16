@@ -68,6 +68,44 @@ import kotlinx.coroutines.withContext
  * 话题/@ 高亮、图片/文件转 dataUrl、首页独立入口卡。
  */
 
+
+/**
+ * 第5轮夜间模式适配：社交区浅粉内嵌底/粉描边/深玫红文字是
+ * 浅色专用色，深色主题下会变成浅底浅字、深字压深底看不清。
+ * 这三个按当前主题取色：浅色保持原样，深色换粉调深底/嫩粉字。
+ */
+@Composable
+fun socialInsetColor(): Color =
+    if (MaterialTheme.colors.isLight) {
+        socialInsetColor()
+    } else {
+        Color(0xFF3A2230)
+    }
+
+@Composable
+fun socialBorderColor(): Color =
+    if (MaterialTheme.colors.isLight) {
+        socialBorderColor()
+    } else {
+        Color(0xFF5A3A4A)
+    }
+
+@Composable
+fun socialAccentTextColor(): Color =
+    if (MaterialTheme.colors.isLight) {
+        AppColors.accentDark
+    } else {
+        AppColors.accentLight
+    }
+
+@Composable
+fun socialSelectedColor(): Color =
+    if (MaterialTheme.colors.isLight) {
+        AppColors.accentLight
+    } else {
+        AppColors.accentDark
+    }
+
 @Composable
 fun SocialAvatar(name: String, sizeDp: Int = 44) {
     val initial = name.trim().firstOrNull()?.toString() ?: "?"
@@ -94,11 +132,11 @@ fun SocialChip(text: String) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(AppColors.jadeInset)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(50))
+            .background(socialInsetColor())
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(50))
             .padding(horizontal = 8.dp, vertical = 2.dp),
     ) {
-        Text(text = text, fontSize = 11.sp, color = AppColors.accentDark)
+        Text(text = text, fontSize = 11.sp, color = socialAccentTextColor())
     }
 }
 
@@ -134,7 +172,7 @@ fun SocialTopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         androidx.compose.material.TextButton(onClick = onBack) {
-            Text(L10n.t("← 返回"), fontSize = 15.sp, color = AppColors.accentDark)
+            Text(L10n.t("← 返回"), fontSize = 15.sp, color = socialAccentTextColor())
         }
         Text(
             text = title,
@@ -155,7 +193,7 @@ fun SocialLoading(text: String = L10n.t("加载中…")) {
             .padding(vertical = 40.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        CircularProgressIndicator(color = AppColors.accentDark)
+        CircularProgressIndicator(color = socialAccentTextColor())
         Spacer(Modifier.height(10.dp))
         Text(text, color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f))
     }
@@ -184,7 +222,7 @@ fun SocialErrorBar(message: String, onRetry: (() -> Unit)? = null) {
             .fillMaxWidth()
             .clip(RoundedCornerShape(12.dp))
             .background(AppColors.roseLight)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(12.dp))
             .padding(horizontal = 12.dp, vertical = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
@@ -196,7 +234,7 @@ fun SocialErrorBar(message: String, onRetry: (() -> Unit)? = null) {
         )
         if (onRetry != null) {
             androidx.compose.material.TextButton(onClick = onRetry) {
-                Text(L10n.t("重试"), color = AppColors.accentDark)
+                Text(L10n.t("重试"), color = socialAccentTextColor())
             }
         }
     }
@@ -247,7 +285,7 @@ fun SocialRichText(
             }
             withStyle(
                 SpanStyle(
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     fontWeight = FontWeight.SemiBold,
                 ),
             ) { append(match.value) }
@@ -318,7 +356,7 @@ fun SocialRemoteImage(
         )
     } else {
         Box(
-            modifier = modifier.background(AppColors.jadeInset),
+            modifier = modifier.background(socialInsetColor()),
             contentAlignment = Alignment.Center,
         ) {
             Text(
@@ -459,7 +497,7 @@ fun SocialEntryCard(onClick: () -> Unit, modifier: Modifier = Modifier) {
                 style = MaterialTheme.typography.body2.copy(
                     fontWeight = FontWeight.SemiBold,
                 ),
-                color = AppColors.accentDark,
+                color = socialAccentTextColor(),
             )
         }
     }
@@ -471,7 +509,7 @@ fun SocialEntryPill(onClick: () -> Unit) {
     Box(
         modifier = Modifier
             .clip(RoundedCornerShape(50))
-            .background(AppColors.accentLight)
+            .background(socialSelectedColor())
             .border(1.dp, AppColors.accent, RoundedCornerShape(50))
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 7.dp),
@@ -480,7 +518,7 @@ fun SocialEntryPill(onClick: () -> Unit) {
             text = L10n.t("💬 社交"),
             fontSize = 13.sp,
             fontWeight = FontWeight.Bold,
-            color = AppColors.accentDark,
+            color = socialAccentTextColor(),
         )
     }
 }

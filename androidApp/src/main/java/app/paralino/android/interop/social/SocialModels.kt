@@ -73,6 +73,8 @@ data class SocialUser(
     val masked: String? = null,
     /** 我给对方设置的备注（服务器同步，只有我能看到）。 */
     val remark: String? = null,
+    /** 个人主页背景图（第5轮）；null = 没设置。 */
+    val coverUrl: String? = null,
 ) {
     val displayName: String get() = remark?.takeIf { it.isNotBlank() } ?: nickname
 }
@@ -91,6 +93,11 @@ data class DmMessage(
     val imageUrl: String? = null,
     val fileName: String? = null,
     val fileUrl: String? = null,
+    /** 文件预览信息（第5轮）：大小/类型，旧服务器为 null。 */
+    val fileSize: Long? = null,
+    val fileMime: String? = null,
+    /** 语音转文字未开通时为 "not_enabled"，明示不假装。 */
+    val transcriptStatus: String? = null,
     val voiceUrl: String? = null,
     val voiceMs: Long? = null,
     val sticker: String? = null,
@@ -269,6 +276,35 @@ data class FriendGroup(
 )
 
 /** 定时私信（第4轮）：到点服务器自动发出。 */
+/** 服务器草稿（第5轮）：多份、换机还在、可定时发布。 */
+data class SocialDraft(
+    val id: String,
+    val text: String,
+    val visibility: PostVisibility = PostVisibility.FRIENDS,
+    val publishAtMs: Long? = null,
+    /** draft / scheduled / published / failed */
+    val status: String = "draft",
+    val postId: String? = null,
+    val updatedAtMs: Long? = null,
+)
+
+/** 个人主页信息（第5轮）：背景图 + 计数。 */
+data class SocialProfileInfo(
+    val user: SocialUser,
+    val coverUrl: String? = null,
+    val postCount: Int = 0,
+    val videoCount: Int = 0,
+    val followerCount: Int = 0,
+    val followingCount: Int = 0,
+)
+
+/** 消息搜索结果一条（第5轮）。 */
+data class DmSearchHit(
+    val message: DmMessage,
+    val peerAccountId: String,
+    val peerName: String,
+)
+
 data class ScheduledDm(
     val id: String,
     val toAccountId: String,

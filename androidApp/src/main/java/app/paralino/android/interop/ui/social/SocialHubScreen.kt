@@ -176,7 +176,7 @@ fun SocialHubScreen(
             modifier = Modifier
                 .fillMaxWidth()
                 .background(MaterialTheme.colors.surface)
-                .border(1.dp, AppColors.jadeBorder)
+                .border(1.dp, socialBorderColor())
                 .navigationBarsPadding()
                 .padding(vertical = 6.dp),
             verticalAlignment = Alignment.CenterVertically,
@@ -260,7 +260,7 @@ private fun DiscoverScreen(
                 modifier = Modifier.weight(1f),
             )
             androidx.compose.material.TextButton(onClick = onBackHome) {
-                Text(L10n.t("← 回家人"), color = AppColors.accentDark)
+                Text(L10n.t("← 回家人"), color = socialAccentTextColor())
             }
         }
         Column(
@@ -308,7 +308,7 @@ private fun DiscoverEntry(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colors.surface)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(16.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -317,7 +317,7 @@ private fun DiscoverEntry(
             modifier = Modifier
                 .size(52.dp)
                 .clip(CircleShape)
-                .background(AppColors.accentLight)
+                .background(socialSelectedColor())
                 .border(1.dp, AppColors.accent, CircleShape),
             contentAlignment = Alignment.Center,
         ) {

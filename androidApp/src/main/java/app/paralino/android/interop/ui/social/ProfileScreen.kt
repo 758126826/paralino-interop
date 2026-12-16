@@ -40,7 +40,11 @@ import app.paralino.android.interop.social.SocialLocalStore
 import app.paralino.android.interop.social.SocialPost
 import app.paralino.android.interop.social.SocialResult
 import app.paralino.android.interop.social.SocialUser
+import app.paralino.android.interop.social.SocialDraft
 import app.paralino.android.interop.social.SocialVideo
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
 import app.paralino.core.ui.theme.AppColors
 import kotlinx.coroutines.launch
 
@@ -68,6 +72,63 @@ fun ProfileScreen(
     var listMode by remember { mutableStateOf<String?>(null) } // following|followers|drafts
     val scope = rememberCoroutineScope()
     var draftRefresh by remember { mutableStateOf(0) }
+    // 第5轮：背景图 / 服务器草稿 / 数据导出。
+    var coverUrl by remember { mutableStateOf<String?>(null) }
+    var serverDrafts by remember {
+        mutableStateOf<List<SocialDraft>>(emptyList())
+    }
+    var exporting by remember { mutableStateOf(false) }
+    val profileContext = LocalContext.current
+    val coverPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val dataUrl = imageUriToDataUrl(profileContext, uri)
+                if (dataUrl == null) {
+                    error = L10n.t("这张图片读不了或太大了，换一张")
+                } else {
+                    when (val result = client.setProfileCover(dataUrl)) {
+                        is SocialResult.Success -> {
+                            coverUrl = result.data
+                            notice = L10n.t("主页背景图已换好")
+                        }
+                        is SocialResult.Failed -> error = result.message
+                    }
+                }
+            }
+        }
+    }
+    val exportSaver = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument("application/json"),
+    ) { uri ->
+        if (uri != null && !exporting) {
+            exporting = true
+            scope.launch {
+                when (val result = client.exportSocial()) {
+                    is SocialResult.Success -> {
+                        val written = runCatching {
+                            profileContext.contentResolver
+                                .openOutputStream(uri)?.use { out ->
+                                    out.write(
+                                        result.data.toByteArray(
+                                            Charsets.UTF_8,
+                                        ),
+                                    )
+                                } ?: error("no stream")
+                        }.isSuccess
+                        if (written) {
+                            notice = L10n.t("社交数据已导出到你选的文件里")
+                        } else {
+                            error = L10n.t("文件写不进去，换个位置再试")
+                        }
+                    }
+                    is SocialResult.Failed -> error = result.message
+                }
+                exporting = false
+            }
+        }
+    }
     val drafts = remember(refreshKey, listMode, draftRefresh) {
         localStore.allDrafts()
     }
@@ -87,6 +148,14 @@ fun ProfileScreen(
             // 时回退时间线筛选。
             val mine = myAccountId
             if (mine != null) {
+                when (val result = client.userProfile(mine)) {
+                    is SocialResult.Success -> coverUrl = result.data.coverUrl
+                    is SocialResult.Failed -> Unit
+                }
+                when (val result = client.drafts()) {
+                    is SocialResult.Success -> serverDrafts = result.data
+                    is SocialResult.Failed -> Unit
+                }
                 when (val result = client.userVideos(mine)) {
                     is SocialResult.Success -> myVideos = result.data
                     is SocialResult.Failed -> Unit
@@ -136,7 +205,7 @@ fun ProfileScreen(
                 Text(
                     text = it,
                     style = MaterialTheme.typography.body2,
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
                 )
             }
@@ -147,7 +216,120 @@ fun ProfileScreen(
             }
             when (mode) {
                 "drafts" -> {
-                    if (drafts.isEmpty()) {
+                    Column(modifier = Modifier.fillMaxSize()) {
+                    if (serverDrafts.isNotEmpty()) {
+                        Text(
+                            L10n.t("服务器草稿（换手机还在，可定时发布）"),
+                            fontWeight = FontWeight.Bold,
+                            color = socialAccentTextColor(),
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 6.dp,
+                            ),
+                        )
+                        LazyColumn(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(horizontal = 16.dp),
+                            verticalArrangement = Arrangement.spacedBy(10.dp),
+                        ) {
+                            items(serverDrafts, key = { it.id }) { draft ->
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(14.dp))
+                                        .background(MaterialTheme.colors.surface)
+                                        .border(
+                                            1.dp, socialBorderColor(),
+                                            RoundedCornerShape(14.dp),
+                                        )
+                                        .padding(14.dp),
+                                    verticalAlignment =
+                                        Alignment.CenterVertically,
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Text(
+                                            when (draft.status) {
+                                                "scheduled" -> L10n.tp(
+                                                    L10n.t("🕐 定时发布 · "),
+                                                    socialTimeText(
+                                                        draft.publishAtMs,
+                                                    ),
+                                                )
+                                                "published" ->
+                                                    L10n.t("✅ 已发布")
+                                                "failed" ->
+                                                    L10n.t("⚠ 发布失败（被限制或含违规词）")
+                                                else -> L10n.t("📝 草稿")
+                                            },
+                                            fontWeight = FontWeight.SemiBold,
+                                            style = MaterialTheme
+                                                .typography.body2,
+                                            color = socialAccentTextColor(),
+                                        )
+                                        Spacer(Modifier.height(3.dp))
+                                        Text(
+                                            draft.text,
+                                            maxLines = 3,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                    if (draft.status != "published") {
+                                        TextButton(onClick = {
+                                            scope.launch {
+                                                when (
+                                                    val result = client
+                                                        .publishDraft(draft.id)
+                                                ) {
+                                                    is SocialResult.Success -> {
+                                                        notice = L10n.t("草稿已发布")
+                                                        refresh()
+                                                    }
+                                                    is SocialResult.Failed ->
+                                                        error = result.message
+                                                }
+                                            }
+                                        }) {
+                                            Text(
+                                                L10n.t("发布"),
+                                                color = socialAccentTextColor(),
+                                                fontWeight = FontWeight.Bold,
+                                            )
+                                        }
+                                    }
+                                    TextButton(onClick = {
+                                        scope.launch {
+                                            when (
+                                                val result = client
+                                                    .deleteDraft(draft.id)
+                                            ) {
+                                                is SocialResult.Success -> {
+                                                    notice = L10n.t("草稿已删除")
+                                                    refresh()
+                                                }
+                                                is SocialResult.Failed ->
+                                                    error = result.message
+                                            }
+                                        }
+                                    }) {
+                                        Text(
+                                            L10n.t("删除"),
+                                            color = AppColors.roseStrong,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            L10n.t("本机草稿（只在这台手机）"),
+                            fontWeight = FontWeight.Bold,
+                            color = socialAccentTextColor(),
+                            modifier = Modifier.padding(
+                                horizontal = 16.dp, vertical = 6.dp,
+                            ),
+                        )
+                    }
+                    if (drafts.isEmpty() && serverDrafts.isEmpty()) {
                         SocialEmpty(
                             L10n.t("草稿箱是空的。发动态、评论、聊天时没发完的文字") +
                                 L10n.t("会自动存在这里（只在这台手机）。"),
@@ -167,7 +349,7 @@ fun ProfileScreen(
                                         .background(MaterialTheme.colors.surface)
                                         .border(
                                             1.dp,
-                                            AppColors.jadeBorder,
+                                            socialBorderColor(),
                                             RoundedCornerShape(14.dp),
                                         )
                                         .padding(14.dp),
@@ -178,7 +360,7 @@ fun ProfileScreen(
                                             draftLabel(key),
                                             fontWeight = FontWeight.SemiBold,
                                             style = MaterialTheme.typography.body2,
-                                            color = AppColors.accentDark,
+                                            color = socialAccentTextColor(),
                                         )
                                         Spacer(Modifier.height(3.dp))
                                         Text(
@@ -201,6 +383,7 @@ fun ProfileScreen(
                             }
                             item { Spacer(Modifier.height(16.dp)) }
                         }
+                    }
                     }
                 }
                 else -> {
@@ -228,7 +411,7 @@ fun ProfileScreen(
                                         .background(MaterialTheme.colors.surface)
                                         .border(
                                             1.dp,
-                                            AppColors.jadeBorder,
+                                            socialBorderColor(),
                                             RoundedCornerShape(14.dp),
                                         )
                                         .padding(14.dp),
@@ -264,7 +447,7 @@ fun ProfileScreen(
                                                 } else {
                                                     L10n.t("＋ 关注")
                                                 },
-                                                color = AppColors.accentDark,
+                                                color = socialAccentTextColor(),
                                                 fontWeight = FontWeight.Bold,
                                             )
                                         }
@@ -288,6 +471,69 @@ fun ProfileScreen(
     ) {
         item {
             Column(modifier = Modifier.padding(top = 16.dp)) {
+                // 第5轮：个人主页背景图（好友和访客都能看到）。
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(130.dp)
+                        .clip(RoundedCornerShape(16.dp))
+                        .background(socialInsetColor())
+                        .border(
+                            1.dp, socialBorderColor(),
+                            RoundedCornerShape(16.dp),
+                        ),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    val cover = coverUrl
+                    if (cover != null) {
+                        SocialRemoteImage(
+                            client = client,
+                            imageUrl = cover,
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = androidx.compose.ui.layout
+                                .ContentScale.Crop,
+                        )
+                    } else {
+                        Text(
+                            L10n.t("还没有主页背景图"),
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.55f),
+                            style = MaterialTheme.typography.body2,
+                        )
+                    }
+                }
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    TextButton(onClick = { coverPicker.launch("image/*") }) {
+                        Text(
+                            L10n.t("🖼 换背景图"),
+                            color = socialAccentTextColor(),
+                            fontWeight = FontWeight.Bold,
+                        )
+                    }
+                    if (coverUrl != null) {
+                        TextButton(onClick = {
+                            scope.launch {
+                                when (
+                                    val result =
+                                        client.setProfileCover(null)
+                                ) {
+                                    is SocialResult.Success -> {
+                                        coverUrl = null
+                                        notice = L10n.t("背景图已去掉")
+                                    }
+                                    is SocialResult.Failed ->
+                                        error = result.message
+                                }
+                            }
+                        }) {
+                            Text(
+                                L10n.t("去掉背景图"),
+                                color = AppColors.roseStrong,
+                            )
+                        }
+                    }
+                }
+                Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     SocialAvatar(L10n.t("我"), sizeDp = 64)
                     Spacer(Modifier.width(14.dp))
@@ -340,7 +586,7 @@ fun ProfileScreen(
                 Text(
                     text = message,
                     style = MaterialTheme.typography.body2,
-                    color = AppColors.accentDark,
+                    color = socialAccentTextColor(),
                 )
             }
         }
@@ -360,10 +606,29 @@ fun ProfileScreen(
                 icon = "📝",
                 title = L10n.t("草稿箱"),
                 subtitle = L10n.tp(
+                    L10n.t("服务器 "),
+                    serverDrafts.count { it.status != "published" },
+                    L10n.t(" 条 · 本机 "),
                     drafts.size,
-                    L10n.t(" 条没发完的草稿 · 只在这台手机"),
+                    L10n.t(" 条"),
                 ),
                 onClick = { listMode = "drafts" },
+            )
+        }
+        item {
+            ProfileEntry(
+                icon = "⬇",
+                title = L10n.t("导出我的社交数据"),
+                subtitle = if (exporting) {
+                    L10n.t("正在导出…")
+                } else {
+                    L10n.t("动态/草稿/聊天记录存成一个文件（图片视频只列名字）")
+                },
+                onClick = {
+                    if (!exporting) {
+                        exportSaver.launch("mylove-social-export.json")
+                    }
+                },
             )
         }
         item {
@@ -394,9 +659,9 @@ fun ProfileScreen(
                             .clip(RoundedCornerShape(50))
                             .background(
                                 if (selected) {
-                                    AppColors.accentLight
+                                    socialSelectedColor()
                                 } else {
-                                    AppColors.jadeInset
+                                    socialInsetColor()
                                 },
                             )
                             .border(
@@ -404,7 +669,7 @@ fun ProfileScreen(
                                 if (selected) {
                                     AppColors.accent
                                 } else {
-                                    AppColors.jadeBorder
+                                    socialBorderColor()
                                 },
                                 RoundedCornerShape(50),
                             )
@@ -413,7 +678,7 @@ fun ProfileScreen(
                     ) {
                         Text(
                             text = label,
-                            color = AppColors.accentDark,
+                            color = socialAccentTextColor(),
                             fontWeight = if (selected) {
                                 FontWeight.Bold
                             } else {
@@ -445,7 +710,7 @@ fun ProfileScreen(
                                 .background(MaterialTheme.colors.surface)
                                 .border(
                                     1.dp,
-                                    AppColors.jadeBorder,
+                                    socialBorderColor(),
                                     RoundedCornerShape(12.dp),
                                 )
                                 .padding(6.dp),
@@ -468,7 +733,7 @@ fun ProfileScreen(
                                         .fillMaxWidth()
                                         .height(120.dp)
                                         .clip(RoundedCornerShape(8.dp))
-                                        .background(AppColors.jadeInset),
+                                        .background(socialInsetColor()),
                                     contentAlignment = Alignment.Center,
                                 ) {
                                     Text("🎬", fontSize = 32.sp)
@@ -555,8 +820,8 @@ private fun StatCell(
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(14.dp))
-            .background(AppColors.jadeInset)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(14.dp))
+            .background(socialInsetColor())
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(14.dp))
             .clickable(onClick = onClick)
             .padding(vertical = 12.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
@@ -565,7 +830,7 @@ private fun StatCell(
             text = value.toString(),
             fontSize = 20.sp,
             fontWeight = FontWeight.Bold,
-            color = AppColors.accentDark,
+            color = socialAccentTextColor(),
         )
         Text(
             text = label,
@@ -587,12 +852,12 @@ private fun ProfileEntry(
             .fillMaxWidth()
             .clip(RoundedCornerShape(16.dp))
             .background(MaterialTheme.colors.surface)
-            .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
+            .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
             .clickable(onClick = onClick)
             .padding(14.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        Text(icon, fontSize = 20.sp, color = AppColors.accentDark)
+        Text(icon, fontSize = 20.sp, color = socialAccentTextColor())
         Spacer(Modifier.width(12.dp))
         Column(modifier = Modifier.weight(1f)) {
             Text(title, fontWeight = FontWeight.Bold)
@@ -644,7 +909,7 @@ fun FavoritesScreen(
                             .background(MaterialTheme.colors.surface)
                             .border(
                                 1.dp,
-                                AppColors.jadeBorder,
+                                socialBorderColor(),
                                 RoundedCornerShape(14.dp),
                             )
                             .padding(14.dp),
