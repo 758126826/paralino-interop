@@ -41,6 +41,11 @@ import org.maplibre.spatialk.geojson.toJson
  * 卫星图上加白描边衬底保证看得清。
  */
 
+fun oviSketchColor(colorHex: String): Color =
+    runCatching {
+        Color(android.graphics.Color.parseColor(colorHex))
+    }.getOrDefault(AppColors.roseStrong)
+
 private fun LatLng.pos(): Position =
     toMapLatLng().let { Position(longitude = it.lng, latitude = it.lat) }
 
@@ -100,7 +105,9 @@ fun OviMapContentLayers(
                         id = "ovi-sketch-point-${sketch.id}",
                         source = source,
                         iconImage = image(
-                            rememberComposeImageBitmap("ovi-sketch-dot") { OviDotContent() },
+                            rememberComposeImageBitmap(
+                                "ovi-sketch-dot-${sketch.colorHex}",
+                            ) { OviDotContent(oviSketchColor(sketch.colorHex)) },
                         ),
                         iconAllowOverlap = const(true),
                         iconIgnorePlacement = const(true),
@@ -128,7 +135,7 @@ fun OviMapContentLayers(
                     LineLayer(
                         id = "ovi-sketch-line-${sketch.id}",
                         source = source,
-                        color = const(AppColors.accentDark),
+                        color = const(oviSketchColor(sketch.colorHex)),
                         width = const(3.5.dp),
                         cap = const(LineCap.Round),
                         join = const(LineJoin.Round),
@@ -146,14 +153,14 @@ fun OviMapContentLayers(
                     FillLayer(
                         id = "ovi-sketch-poly-fill-${sketch.id}",
                         source = source,
-                        color = const(AppColors.accent.copy(alpha = 0.28f)),
+                        color = const(oviSketchColor(sketch.colorHex).copy(alpha = 0.28f)),
                         outlineColor = const(Color.Transparent),
                         sortKey = const(11f),
                     )
                     LineLayer(
                         id = "ovi-sketch-poly-line-${sketch.id}",
                         source = source,
-                        color = const(AppColors.accentDark),
+                        color = const(oviSketchColor(sketch.colorHex)),
                         width = const(3.dp),
                         cap = const(LineCap.Round),
                         join = const(LineJoin.Round),
@@ -271,10 +278,10 @@ fun OviMapContentLayers(
 }
 
 @Composable
-private fun OviDotContent() {
+private fun OviDotContent(dotColor: Color = AppColors.roseStrong) {
     Canvas(modifier = Modifier.size(22.dp)) {
         drawCircle(color = Color.White, radius = size.minDimension * 0.42f)
-        drawCircle(color = AppColors.roseStrong, radius = size.minDimension * 0.30f)
+        drawCircle(color = dotColor, radius = size.minDimension * 0.30f)
         drawCircle(color = Color.White, radius = size.minDimension * 0.12f)
     }
 }

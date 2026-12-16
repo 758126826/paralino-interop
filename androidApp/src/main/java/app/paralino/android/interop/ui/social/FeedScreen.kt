@@ -308,6 +308,7 @@ fun PostCard(
 ) {
     val scope = rememberCoroutineScope()
     var confirmDelete by remember(post.id) { mutableStateOf(false) }
+    var showReport by remember(post.id) { mutableStateOf(false) }
     var favorited by remember(post.id) {
         mutableStateOf(localStore.isFavorite("post:${post.id}"))
     }
@@ -340,6 +341,10 @@ fun PostCard(
                         if (post.repostOfId != null) {
                             Spacer(Modifier.width(6.dp))
                             SocialChip(L10n.t("转发"))
+                        }
+                        if (post.pinned) {
+                            Spacer(Modifier.width(6.dp))
+                            SocialChip(L10n.t("📌 置顶"))
                         }
                     }
                 }
@@ -491,6 +496,50 @@ fun PostCard(
                             fontSize = 17.sp,
                         )
                     }
+                    if (mine && post.replyTo == null &&
+                        post.repostOfId == null
+                    ) {
+                        TextButton(onClick = {
+                            val target = !post.pinned
+                            scope.launch {
+                                when (
+                                    val result =
+                                        client.pinPost(post.id, target)
+                                ) {
+                                    is SocialResult.Success -> {
+                                        onPostChanged(result.data)
+                                        onNotice(
+                                            if (target) {
+                                                L10n.t("已置顶到个人页")
+                                            } else {
+                                                L10n.t("已取消置顶")
+                                            },
+                                        )
+                                    }
+                                    is SocialResult.Failed ->
+                                        onError(result.message)
+                                }
+                            }
+                        }) {
+                            Text(
+                                if (post.pinned) {
+                                    L10n.t("取消置顶")
+                                } else {
+                                    L10n.t("📌 置顶")
+                                },
+                                color = AppColors.accentDark,
+                            )
+                        }
+                    }
+                    if (!mine) {
+                        TextButton(onClick = { showReport = true }) {
+                            Text(
+                                L10n.t("举报"),
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.55f),
+                            )
+                        }
+                    }
                     if (mine) {
                         TextButton(onClick = { confirmDelete = true }) {
                             Text(
@@ -504,6 +553,16 @@ fun PostCard(
         }
     }
 
+    if (showReport) {
+        SocialReportDialog(
+            client = client,
+            targetType = "post",
+            targetId = post.id,
+            onDismiss = { showReport = false },
+            onNotice = onNotice,
+            onError = onError,
+        )
+    }
     if (confirmDelete) {
         AlertDialog(
             onDismissRequest = { confirmDelete = false },

@@ -1,0 +1,63 @@
+package app.paralino.android.utils
+
+/** 第2轮（举报/封禁/置顶/撤回/引用/备注/视频限额/标绘改色）英文词条。 */
+internal fun round2Chunk(m: MutableMap<String, String>) {
+    m["举报这条内容"] = "Report this content"
+    m["选择举报原因，提交后管理员会核实处理；多人举报的内容会先自动隐藏。"] =
+        "Pick a reason. An admin will review it; content reported by several people is hidden automatically first."
+    m["广告刷屏"] = "Spam / ads"
+    m["诈骗/虚假信息"] = "Fraud / false information"
+    m["辱骂骚扰"] = "Abuse / harassment"
+    m["色情低俗"] = "Sexual content"
+    m["暴力血腥"] = "Violence"
+    m["其他违规"] = "Other violation"
+    m["举报"] = "Report"
+    m["举报这个用户"] = "Report this user"
+    m["举报已提交，我们会尽快核实处理"] =
+        "Report submitted. We will review it as soon as possible."
+    m["举报失败，请稍后重试"] = "Report failed. Please try again later."
+    m["📌 置顶"] = "📌 Pinned"
+    m["已置顶到个人页"] = "Pinned to your profile"
+    m["取消置顶"] = "Unpin"
+    m["[已撤回的消息]"] = "[Recalled message]"
+    m["你撤回了一条消息"] = "You recalled a message"
+    m["对方撤回了一条消息"] = "The other person recalled a message"
+    m["撤回这条消息（2 分钟内）"] = "Recall this message (within 2 minutes)"
+    m["消息已撤回"] = "Message recalled"
+    m["撤回失败，请稍后重试"] = "Recall failed. Please try again later."
+    m["撤回失败，请刷新后重试"] = "Recall failed. Refresh and try again."
+    m["↩ 引用回复"] = "↩ Quote reply"
+    m["已引用，在下方输入回复"] = "Quoted. Type your reply below."
+    m["引用："] = "Quote: "
+    m["取消引用"] = "Cancel quote"
+    m["[图片/文件/语音]"] = "[Photo/file/voice]"
+    m["✏ 设置备注（同步到社交区）"] = "✏ Set remark (syncs to social)"
+    m["给「"] = "Set a remark for \""
+    m["」设置备注"] = "\""
+    m["备注名（清空=取消备注）"] = "Remark name (clear to remove)"
+    m["备注保存在服务器，消息、朋友圈、短视频里都显示备注名；只有你能看到。"] =
+        "Remarks are saved on the server and shown in Messages, Moments and Videos. Only you can see them."
+    m["备注已保存"] = "Remark saved"
+    m["备注已清除"] = "Remark removed"
+    m["备注保存失败，请稍后重试"] = "Could not save remark. Try again later."
+    m["备注加载失败"] = "Could not load remarks"
+    m["视频最长 3 分钟、不超过 30MB（mp4），每天最多发 10 条，封面自动截取。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"] =
+        "Videos: up to 3 minutes, 30 MB (mp4), max 10 per day, cover captured automatically. Friends: only friends and you. Public: all signed-in users."
+    m["视频太长了，最长 3 分钟，剪短一点再发"] =
+        "Video is too long (max 3 minutes). Trim it and try again."
+    m[" · 上下滑看更多，点画面暂停，双击点赞"] =
+        " · Swipe for more, tap to pause, double-tap to like"
+    m["标绘改名/改色"] = "Rename / recolor sketch"
+    m["改名/改色"] = "Rename/color"
+    m["标绘名称"] = "Sketch name"
+    m["颜色"] = "Color"
+    m["深玫红"] = "Deep rose"
+    m["嫩粉"] = "Soft pink"
+    m["翠绿"] = "Green"
+    m["湖蓝"] = "Blue"
+    m["紫色"] = "Purple"
+    m["橙色"] = "Orange"
+    m["青色"] = "Teal"
+    m["黑色"] = "Black"
+    m["保存"] = "Save"
+}

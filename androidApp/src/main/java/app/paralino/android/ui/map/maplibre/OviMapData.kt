@@ -35,7 +35,22 @@ data class OviSketch(
     val kind: OviSketchKind,
     val points: List<LatLng>,
     val createdAtMs: Long,
+    /** 标绘颜色 #RRGGBB（可改名改色，旧数据默认深玫红）。 */
+    val colorHex: String = OVI_SKETCH_DEFAULT_COLOR,
 )
+
+/** 标绘可选颜色（名称走 L10n，色值存盘）。 */
+val OVI_SKETCH_COLORS: List<Pair<String, String>> = listOf(
+    "#C2185B" to "深玫红",
+    "#E75480" to "嫩粉",
+    "#2E7D32" to "翠绿",
+    "#1565C0" to "湖蓝",
+    "#6A1B9A" to "紫色",
+    "#EF6C00" to "橙色",
+    "#00838F" to "青色",
+    "#212121" to "黑色",
+)
+const val OVI_SKETCH_DEFAULT_COLOR = "#C2185B"
 
 data class OviFavorite(
     val id: String,
@@ -97,6 +112,9 @@ class OviMapStore(context: Context) {
                         LatLng(p.optDouble("lat"), p.optDouble("lng"))
                     },
                     createdAtMs = o.optLong("createdAtMs"),
+                    colorHex = o.optString("colorHex")
+                        .takeIf { it.matches(Regex("#[0-9A-Fa-f]{6}")) }
+                        ?: OVI_SKETCH_DEFAULT_COLOR,
                 )
             },
             tracks = root.optJSONArray("tracks").mapObjects { o ->
@@ -143,6 +161,7 @@ class OviMapStore(context: Context) {
                     put(JSONObject().apply {
                         put("id", s.id); put("name", s.name)
                         put("kind", s.kind.name); put("createdAtMs", s.createdAtMs)
+                        put("colorHex", s.colorHex)
                         put("points", JSONArray().apply {
                             s.points.forEach { p ->
                                 put(JSONObject().apply {

@@ -80,11 +80,20 @@ fun ProfileScreen(
                 is SocialResult.Success -> followers = result.data
                 is SocialResult.Failed -> Unit
             }
-            // 我的动态：时间线里筛自己发的（合同无单独接口）。
-            when (val result = client.feed(limit = 50)) {
-                is SocialResult.Success -> myPosts =
-                    result.data.posts.filter { it.authorId == myAccountId }
-                is SocialResult.Failed -> error = result.message
+            // 我的动态：个人页接口（置顶在前）；旧服务器无此接口
+            // 时回退时间线筛选。
+            val mine = myAccountId
+            if (mine != null) {
+                when (val result = client.userPosts(mine)) {
+                    is SocialResult.Success -> myPosts = result.data
+                    is SocialResult.Failed ->
+                        when (val feed = client.feed(limit = 50)) {
+                            is SocialResult.Success -> myPosts =
+                                feed.data.posts
+                                    .filter { it.authorId == mine }
+                            is SocialResult.Failed -> error = feed.message
+                        }
+                }
             }
         }
     }
@@ -216,11 +225,11 @@ fun ProfileScreen(
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    SocialAvatar(user.nickname, sizeDp = 44)
+                                    SocialAvatar(user.displayName, sizeDp = 44)
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
-                                            user.nickname,
+                                            user.displayName,
                                             fontWeight = FontWeight.Bold,
                                         )
                                         user.masked?.let {
@@ -377,7 +386,7 @@ fun ProfileScreen(
                 onPostChanged = { updated ->
                     myPosts = myPosts.map {
                         if (it.id == updated.id) updated else it
-                    }
+                    }.sortedByDescending { it.pinned }
                 },
                 onPostDeleted = { deletedId ->
                     myPosts = myPosts.filterNot { it.id == deletedId }

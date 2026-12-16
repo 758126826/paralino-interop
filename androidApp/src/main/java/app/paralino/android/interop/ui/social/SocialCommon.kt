@@ -55,6 +55,7 @@ import java.util.Calendar
 import java.util.Date
 import java.util.Locale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
@@ -478,4 +479,75 @@ fun SocialEntryPill(onClick: () -> Unit) {
             color = AppColors.accentDark,
         )
     }
+}
+
+/**
+ * 举报弹窗（动态/视频/频道/用户共用）：选原因即提交，
+ * 服务器记录并在多人举报时自动隐藏内容等待管理员处理。
+ */
+@Composable
+fun SocialReportDialog(
+    client: SocialClient,
+    targetType: String,
+    targetId: String,
+    onDismiss: () -> Unit,
+    onNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = androidx.compose.runtime.rememberCoroutineScope()
+    var sending by androidx.compose.runtime.remember {
+        androidx.compose.runtime.mutableStateOf(false)
+    }
+    val reasons = listOf(
+        "spam" to L10n.t("广告刷屏"),
+        "fraud" to L10n.t("诈骗/虚假信息"),
+        "abuse" to L10n.t("辱骂骚扰"),
+        "porn" to L10n.t("色情低俗"),
+        "violence" to L10n.t("暴力血腥"),
+        "other" to L10n.t("其他违规"),
+    )
+    androidx.compose.material.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(L10n.t("举报这条内容")) },
+        text = {
+            Column {
+                Text(
+                    L10n.t("选择举报原因，提交后管理员会核实处理；多人举报的内容会先自动隐藏。"),
+                    style = MaterialTheme.typography.body2,
+                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                )
+                Spacer(Modifier.height(8.dp))
+                reasons.forEach { (wire, label) ->
+                    androidx.compose.material.TextButton(
+                        enabled = !sending,
+                        onClick = {
+                            sending = true
+                            scope.launch {
+                                when (
+                                    val result =
+                                        client.report(targetType, targetId, wire)
+                                ) {
+                                    is app.paralino.android.interop.social
+                                        .SocialResult.Success ->
+                                        onNotice(result.data)
+                                    is app.paralino.android.interop.social
+                                        .SocialResult.Failed ->
+                                        onError(result.message)
+                                }
+                                sending = false
+                                onDismiss()
+                            }
+                        },
+                    ) {
+                        Text(label, color = AppColors.roseStrong)
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material.TextButton(onClick = onDismiss) {
+                Text(L10n.t("取消"))
+            }
+        },
+    )
 }

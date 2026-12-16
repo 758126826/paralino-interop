@@ -135,6 +135,7 @@ fun SocialHubScreen(
                 )
                 SocialRoute.Tabs -> when (tab) {
                     SocialTab.MESSAGES -> MessagesScreen(
+                        client = client,
                         localStore = localStore,
                         onOpenDm = { accountId, name ->
                             route = SocialRoute.Dm(accountId, name)

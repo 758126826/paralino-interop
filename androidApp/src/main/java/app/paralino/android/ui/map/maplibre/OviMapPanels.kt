@@ -3,6 +3,9 @@ package app.paralino.android.ui.map.maplibre
 import app.paralino.android.utils.L10n
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -87,6 +90,7 @@ fun OviEditPanel(
     onLocateSketch: (OviSketch) -> Unit,
     onLocateTrack: (OviTrack) -> Unit,
 ) {
+    var editingSketch by remember { mutableStateOf<OviSketch?>(null) }
     OviPanelCard(
         title = L10n.t("编辑 · 标绘与测量"),
         onClose = { state.panel = OviPanel.NONE },
@@ -195,13 +199,18 @@ fun OviEditPanel(
                     subtitle = detail,
                     onClick = { onLocateSketch(sketch) },
                 ) {
-                    TextButton(onClick = {
-                        state.update {
-                            it.copy(sketches = it.sketches.filterNot { s ->
-                                s.id == sketch.id
-                            })
+                    Row {
+                        TextButton(onClick = { editingSketch = sketch }) {
+                            Text(L10n.t("改名/改色"), fontSize = 14.sp)
                         }
-                    }) { Text(L10n.t("删除"), fontSize = 14.sp) }
+                        TextButton(onClick = {
+                            state.update {
+                                it.copy(sketches = it.sketches.filterNot { s ->
+                                    s.id == sketch.id
+                                })
+                            }
+                        }) { Text(L10n.t("删除"), fontSize = 14.sp) }
+                    }
                 }
             }
         }
@@ -232,6 +241,101 @@ fun OviEditPanel(
                 }
             }
         }
+    }
+    editingSketch?.let { sketch ->
+        var name by remember(sketch.id) { mutableStateOf(sketch.name) }
+        var colorHex by remember(sketch.id) {
+            mutableStateOf(sketch.colorHex)
+        }
+        androidx.compose.material.AlertDialog(
+            onDismissRequest = { editingSketch = null },
+            title = { Text(L10n.t("标绘改名/改色")) },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = name,
+                        onValueChange = { name = it.take(40) },
+                        placeholder = { Text(L10n.t("标绘名称")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        L10n.t("颜色"),
+                        fontWeight = FontWeight.Bold,
+                        color = AppColors.accentDark,
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    OVI_SKETCH_COLORS.chunked(4).forEach { rowColors ->
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(10.dp),
+                        ) {
+                            rowColors.forEach { (hex, label) ->
+                                Column(
+                                    horizontalAlignment =
+                                        androidx.compose.ui.Alignment
+                                            .CenterHorizontally,
+                                ) {
+                                    Box(
+                                        modifier = Modifier
+                                            .size(36.dp)
+                                            .clip(CircleShape)
+                                            .background(oviSketchColor(hex))
+                                            .border(
+                                                width = if (colorHex == hex) {
+                                                    3.dp
+                                                } else {
+                                                    1.dp
+                                                },
+                                                color = if (colorHex == hex) {
+                                                    AppColors.accentDark
+                                                } else {
+                                                    AppColors.jadeBorder
+                                                },
+                                                shape = CircleShape,
+                                            )
+                                            .clickable { colorHex = hex },
+                                    )
+                                    Text(
+                                        L10n.t(label),
+                                        fontSize = 11.sp,
+                                    )
+                                }
+                            }
+                        }
+                        Spacer(Modifier.height(6.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val newName = name.trim().ifBlank { sketch.name }
+                    state.update { data ->
+                        data.copy(
+                            sketches = data.sketches.map { s ->
+                                if (s.id == sketch.id) {
+                                    s.copy(
+                                        name = newName,
+                                        colorHex = colorHex,
+                                    )
+                                } else {
+                                    s
+                                }
+                            },
+                        )
+                    }
+                    editingSketch = null
+                }) {
+                    Text(L10n.t("保存"), color = AppColors.accentDark)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingSketch = null }) {
+                    Text(L10n.t("取消"))
+                }
+            },
+        )
     }
 }
 

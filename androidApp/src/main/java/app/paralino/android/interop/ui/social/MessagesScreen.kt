@@ -61,6 +61,7 @@ import kotlinx.coroutines.launch
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MessagesScreen(
+    client: SocialClient,
     localStore: SocialLocalStore,
     onOpenDm: (accountId: String, name: String) -> Unit,
     onOpenChannels: () -> Unit,
@@ -73,6 +74,10 @@ fun MessagesScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var pinned by remember { mutableStateOf(localStore.pinnedConversations()) }
     var menuFriend by remember { mutableStateOf<FriendPeer?>(null) }
+    var remarks by remember { mutableStateOf<Map<String, String>>(emptyMap()) }
+    var notice by remember { mutableStateOf<String?>(null) }
+    var remarkFriend by remember { mutableStateOf<FriendPeer?>(null) }
+    var reportFriend by remember { mutableStateOf<FriendPeer?>(null) }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -84,6 +89,11 @@ fun MessagesScreen(
                     error = null
                 }
                 is FriendResult.Failed -> error = result.message
+            }
+            // 好友备注（服务器同步，社交区统一显示备注名）。
+            when (val result = client.remarks()) {
+                is SocialResult.Success -> remarks = result.data
+                is SocialResult.Failed -> Unit
             }
             loading = false
         }
@@ -115,6 +125,14 @@ fun MessagesScreen(
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 SocialErrorBar(it) { refresh() }
             }
+        }
+        notice?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.body2,
+                color = AppColors.accentDark,
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp),
+            )
         }
         LazyColumn(
             modifier = Modifier
@@ -150,6 +168,8 @@ fun MessagesScreen(
             }
             items(ordered, key = { it.accountId }) { friend ->
                 val draft = localStore.draft("dm:${friend.accountId}")
+                val shownName = remarks[friend.accountId]
+                    ?.takeIf { it.isNotBlank() } ?: friend.displayTitle
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -158,7 +178,7 @@ fun MessagesScreen(
                         .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(16.dp))
                         .combinedClickable(
                             onClick = {
-                                onOpenDm(friend.accountId, friend.displayTitle)
+                                onOpenDm(friend.accountId, shownName)
                             },
                             onLongClick = { menuFriend = friend },
                         )
@@ -166,7 +186,7 @@ fun MessagesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
-                        SocialAvatar(friend.displayTitle, sizeDp = 48)
+                        SocialAvatar(shownName, sizeDp = 48)
                         if (friend.online) {
                             Box(
                                 modifier = Modifier
@@ -182,7 +202,7 @@ fun MessagesScreen(
                     Column(modifier = Modifier.weight(1f)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Text(
-                                text = friend.displayTitle,
+                                text = shownName,
                                 fontWeight = FontWeight.Bold,
                                 style = MaterialTheme.typography.body1,
                             )
@@ -243,9 +263,32 @@ fun MessagesScreen(
                     }
                     TextButton(onClick = {
                         menuFriend = null
-                        onOpenDm(friend.accountId, friend.displayTitle)
+                        onOpenDm(
+                            friend.accountId,
+                            remarks[friend.accountId]
+                                ?.takeIf { it.isNotBlank() }
+                                ?: friend.displayTitle,
+                        )
                     }) {
                         Text(L10n.t("发消息"), color = AppColors.accentDark)
+                    }
+                    TextButton(onClick = {
+                        remarkFriend = friend
+                        menuFriend = null
+                    }) {
+                        Text(
+                            L10n.t("✏ 设置备注（同步到社交区）"),
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = {
+                        reportFriend = friend
+                        menuFriend = null
+                    }) {
+                        Text(
+                            L10n.t("举报这个用户"),
+                            color = AppColors.roseStrong,
+                        )
                     }
                 }
             },
@@ -254,6 +297,83 @@ fun MessagesScreen(
                     Text(L10n.t("关闭"))
                 }
             },
+        )
+    }
+    remarkFriend?.let { friend ->
+        var input by remember(friend.accountId) {
+            mutableStateOf(remarks[friend.accountId] ?: "")
+        }
+        AlertDialog(
+            onDismissRequest = { remarkFriend = null },
+            title = {
+                Text(
+                    L10n.tp(
+                        L10n.t("给「"),
+                        friend.displayTitle,
+                        L10n.t("」设置备注"),
+                    ),
+                )
+            },
+            text = {
+                Column {
+                    OutlinedTextField(
+                        value = input,
+                        onValueChange = { input = it.take(30) },
+                        placeholder = { Text(L10n.t("备注名（清空=取消备注）")) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Text(
+                        L10n.t("备注保存在服务器，消息、朋友圈、短视频里都显示备注名；只有你能看到。"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface
+                            .copy(alpha = 0.6f),
+                    )
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    val value = input.trim()
+                    remarkFriend = null
+                    scope.launch {
+                        when (
+                            val result =
+                                client.setRemark(friend.accountId, value)
+                        ) {
+                            is SocialResult.Success -> {
+                                remarks = if (value.isBlank()) {
+                                    remarks - friend.accountId
+                                } else {
+                                    remarks + (friend.accountId to value)
+                                }
+                                notice = if (value.isBlank()) {
+                                    L10n.t("备注已清除")
+                                } else {
+                                    L10n.t("备注已保存")
+                                }
+                            }
+                            is SocialResult.Failed -> error = result.message
+                        }
+                    }
+                }) {
+                    Text(L10n.t("保存"), color = AppColors.accentDark)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { remarkFriend = null }) {
+                    Text(L10n.t("取消"))
+                }
+            },
+        )
+    }
+    reportFriend?.let { friend ->
+        SocialReportDialog(
+            client = client,
+            targetType = "user",
+            targetId = friend.accountId,
+            onDismiss = { reportFriend = null },
+            onNotice = { notice = it },
+            onError = { error = it },
         )
     }
 }

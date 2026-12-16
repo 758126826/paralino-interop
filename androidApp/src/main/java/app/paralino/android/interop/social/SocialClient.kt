@@ -11,7 +11,9 @@ import app.paralino.android.interop.billing.stringOrNull
 import java.io.IOException
 import java.net.URLEncoder
 import java.time.Instant
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonArray
@@ -52,7 +54,7 @@ class SocialClient(
     suspend fun feed(
         cursor: String? = null,
         limit: Int = 30,
-    ): SocialResult<SocialFeedPage> = runSocial(L10n.t("动态加载失败，请稍后重试")) {
+    ): SocialResult<SocialFeedPage> = runSocialRetry(L10n.t("动态加载失败，请稍后重试")) {
         val query = buildString {
             append("?limit=").append(limit)
             if (!cursor.isNullOrBlank()) append("&cursor=").append(enc(cursor))
@@ -85,7 +87,7 @@ class SocialClient(
     }
 
     suspend fun postDetail(postId: String): SocialResult<SocialPostDetail> =
-        runSocial(L10n.t("动态加载失败，请稍后重试")) {
+        runSocialRetry(L10n.t("动态加载失败，请稍后重试")) {
             val response = http.getJson("/social/posts/${encPath(postId)}")
             val post = parsePost(response.postObject())
                 ?: throw SocialParseException(L10n.t("这条动态不存在或已删除"))
@@ -100,7 +102,7 @@ class SocialClient(
     suspend fun likePost(
         postId: String,
         like: Boolean,
-    ): SocialResult<Pair<Int, Boolean>> = runSocial(L10n.t("操作失败，请稍后重试")) {
+    ): SocialResult<Pair<Int, Boolean>> = runSocialRetry(L10n.t("操作失败，请稍后重试")) {
         val response = http.postJson(
             "/social/posts/${encPath(postId)}/like",
             buildJsonObject { put("like", like) },
@@ -129,7 +131,7 @@ class SocialClient(
     suspend fun follow(
         accountId: String,
         follow: Boolean,
-    ): SocialResult<Unit> = runSocial(L10n.t("操作失败，请稍后重试")) {
+    ): SocialResult<Unit> = runSocialRetry(L10n.t("操作失败，请稍后重试")) {
         http.postJson(
             "/social/follow",
             buildJsonObject {
@@ -142,17 +144,17 @@ class SocialClient(
 
     /** 我关注的人（accountId 集合，动态/视频关注按钮状态用）。 */
     suspend fun following(): SocialResult<List<SocialUser>> =
-        runSocial(L10n.t("关注列表加载失败，请稍后重试")) {
+        runSocialRetry(L10n.t("关注列表加载失败，请稍后重试")) {
             parseUsers(http.getJson("/social/following"), "following")
         }
 
     suspend fun followers(): SocialResult<List<SocialUser>> =
-        runSocial(L10n.t("粉丝列表加载失败，请稍后重试")) {
+        runSocialRetry(L10n.t("粉丝列表加载失败，请稍后重试")) {
             parseUsers(http.getJson("/social/followers"), "followers")
         }
 
     suspend fun search(query: String): SocialResult<SocialSearchResult> =
-        runSocial(L10n.t("搜索失败，请稍后重试")) {
+        runSocialRetry(L10n.t("搜索失败，请稍后重试")) {
             val response = http.getJson("/social/search?q=${enc(query.trim())}")
             SocialSearchResult(
                 users = parseUsers(response, "users"),
@@ -172,6 +174,7 @@ class SocialClient(
         voiceDataUrl: String? = null,
         voiceMs: Long? = null,
         sticker: String? = null,
+        quoteId: String? = null,
     ): SocialResult<DmMessage> = runSocial(L10n.t("发送失败，请稍后重试")) {
         val response = http.postJson(
             "/im/dm",
@@ -184,6 +187,7 @@ class SocialClient(
                 if (voiceDataUrl != null) put("voiceDataUrl", voiceDataUrl)
                 if (voiceMs != null) put("voiceMs", voiceMs)
                 if (sticker != null) put("sticker", sticker)
+                if (quoteId != null) put("quoteId", quoteId)
             },
         )
         parseDm(response.messageObject())
@@ -193,7 +197,7 @@ class SocialClient(
     suspend fun dmHistory(
         peerAccountId: String,
         cursor: String? = null,
-    ): SocialResult<DmPage> = runSocial(L10n.t("消息加载失败，请稍后重试")) {
+    ): SocialResult<DmPage> = runSocialRetry(L10n.t("消息加载失败，请稍后重试")) {
         val query = if (cursor.isNullOrBlank()) "" else "?cursor=${enc(cursor)}"
         val response = http.getJson("/im/dm/${encPath(peerAccountId)}$query")
         DmPage(
@@ -207,7 +211,7 @@ class SocialClient(
     suspend fun markDmRead(
         peerAccountId: String,
         upToId: String,
-    ): SocialResult<Unit> = runSocial(L10n.t("已读同步失败")) {
+    ): SocialResult<Unit> = runSocialRetry(L10n.t("已读同步失败")) {
         http.postJson(
             "/im/dm/read",
             buildJsonObject {
@@ -239,7 +243,7 @@ class SocialClient(
 
     /** mine=true 我的频道（创建+订阅），false 发现公开频道。 */
     suspend fun channels(mine: Boolean): SocialResult<List<SocialChannel>> =
-        runSocial(L10n.t("频道加载失败，请稍后重试")) {
+        runSocialRetry(L10n.t("频道加载失败，请稍后重试")) {
             val query = if (mine) "?mine=1" else "?discover=1"
             val response = http.getJson("/im/channels$query")
             response.arrayOrNull("channels").orEmpty()
@@ -249,7 +253,7 @@ class SocialClient(
     suspend fun subscribeChannel(
         channelId: String,
         subscribe: Boolean,
-    ): SocialResult<Unit> = runSocial(L10n.t("操作失败，请稍后重试")) {
+    ): SocialResult<Unit> = runSocialRetry(L10n.t("操作失败，请稍后重试")) {
         http.postJson(
             "/im/channels/${encPath(channelId)}/subscribe",
             buildJsonObject { put("subscribe", subscribe) },
@@ -259,7 +263,7 @@ class SocialClient(
 
     suspend fun channelPosts(
         channelId: String,
-    ): SocialResult<List<SocialPost>> = runSocial(L10n.t("频道动态加载失败，请稍后重试")) {
+    ): SocialResult<List<SocialPost>> = runSocialRetry(L10n.t("频道动态加载失败，请稍后重试")) {
         val response = http.getJson("/im/channels/${encPath(channelId)}/posts")
         response.arrayOrNull("posts").orEmpty()
             .mapNotNull { (it as? JsonObject)?.let(::parsePost) }
@@ -285,7 +289,7 @@ class SocialClient(
 
     suspend fun videoFeed(
         cursor: String? = null,
-    ): SocialResult<SocialVideoPage> = runSocial(L10n.t("视频加载失败，请稍后重试")) {
+    ): SocialResult<SocialVideoPage> = runSocialRetry(L10n.t("视频加载失败，请稍后重试")) {
         val query = if (cursor.isNullOrBlank()) "" else "?cursor=${enc(cursor)}"
         val response = http.getJson("/social/videos/feed$query")
         SocialVideoPage(
@@ -299,6 +303,8 @@ class SocialClient(
         caption: String,
         videoDataUrl: String,
         visibility: PostVisibility = PostVisibility.FRIENDS,
+        durationMs: Long? = null,
+        coverDataUrl: String? = null,
     ): SocialResult<SocialVideo> = runSocial(L10n.t("发布失败，请稍后重试")) {
         val response = http.postJson(
             "/social/videos",
@@ -306,6 +312,8 @@ class SocialClient(
                 put("caption", caption)
                 put("videoDataUrl", videoDataUrl)
                 put("visibility", visibility.wire)
+                if (durationMs != null) put("durationMs", durationMs)
+                if (coverDataUrl != null) put("coverDataUrl", coverDataUrl)
             },
         )
         parseVideo(response.videoObject())
@@ -315,7 +323,7 @@ class SocialClient(
     suspend fun likeVideo(
         videoId: String,
         like: Boolean,
-    ): SocialResult<Pair<Int, Boolean>> = runSocial(L10n.t("操作失败，请稍后重试")) {
+    ): SocialResult<Pair<Int, Boolean>> = runSocialRetry(L10n.t("操作失败，请稍后重试")) {
         val response = http.postJson(
             "/social/videos/${encPath(videoId)}/like",
             buildJsonObject { put("like", like) },
@@ -326,7 +334,7 @@ class SocialClient(
 
     suspend fun videoComments(
         videoId: String,
-    ): SocialResult<List<VideoComment>> = runSocial(L10n.t("评论加载失败，请稍后重试")) {
+    ): SocialResult<List<VideoComment>> = runSocialRetry(L10n.t("评论加载失败，请稍后重试")) {
         val response = http.getJson("/social/videos/${encPath(videoId)}/comments")
         val array = response.arrayOrNull("comments")
             ?: response.arrayOrNull("posts")
@@ -348,6 +356,93 @@ class SocialClient(
             ?: throw SocialParseException(L10n.t("已评论，但服务器返回不完整，请刷新确认"))
     }
 
+
+    // ---------------- 第2轮：置顶/举报/备注/撤回/个人页 ----------------
+
+    suspend fun pinPost(
+        postId: String,
+        pin: Boolean,
+    ): SocialResult<SocialPost> =
+        runSocialRetry(L10n.t("操作失败，请稍后重试")) {
+            val response = http.postJson(
+                "/social/posts/${encPath(postId)}/pin",
+                buildJsonObject { put("pin", pin) },
+            )
+            parsePost(response.postObject())
+                ?: throw SocialParseException(L10n.t("操作失败，请刷新后重试"))
+        }
+
+    /** 某人的动态（个人页，置顶在前）。 */
+    suspend fun userPosts(
+        accountId: String,
+    ): SocialResult<List<SocialPost>> =
+        runSocialRetry(L10n.t("动态加载失败，请稍后重试")) {
+            val response = http.getJson(
+                "/social/users/${encPath(accountId)}/posts?limit=50",
+            )
+            response.arrayOrNull("posts").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parsePost) }
+        }
+
+    /** 举报动态/视频/频道/用户，reason 见服务器枚举。 */
+    suspend fun report(
+        targetType: String,
+        targetId: String,
+        reason: String,
+    ): SocialResult<String> = runSocial(L10n.t("举报失败，请稍后重试")) {
+        val response = http.postJson(
+            "/social/report",
+            buildJsonObject {
+                put("targetType", targetType)
+                put("targetId", targetId)
+                put("reason", reason)
+            },
+        )
+        response.stringOrNull("message")
+            ?: L10n.t("举报已提交，我们会尽快核实处理")
+    }
+
+    /** 设置/清除好友备注（空字符串=清除，服务器同步）。 */
+    suspend fun setRemark(
+        accountId: String,
+        remark: String,
+    ): SocialResult<Unit> =
+        runSocialRetry(L10n.t("备注保存失败，请稍后重试")) {
+            http.postJson(
+                "/social/remark",
+                buildJsonObject {
+                    put("accountId", accountId)
+                    put("remark", remark)
+                },
+            )
+            Unit
+        }
+
+    suspend fun remarks(): SocialResult<Map<String, String>> =
+        runSocialRetry(L10n.t("备注加载失败")) {
+            val response = http.getJson("/social/remarks")
+            response.arrayOrNull("remarks").orEmpty()
+                .mapNotNull { element ->
+                    val obj = element as? JsonObject ?: return@mapNotNull null
+                    val id = obj.stringOrNull("accountId")
+                        ?: return@mapNotNull null
+                    val remark = obj.stringOrNull("remark")
+                        ?: return@mapNotNull null
+                    id to remark
+                }.toMap()
+        }
+
+    /** 撤回自己发的消息（2 分钟内，服务器删内容）。 */
+    suspend fun recallDm(messageId: String): SocialResult<DmMessage> =
+        runSocialRetry(L10n.t("撤回失败，请稍后重试")) {
+            val response = http.postJson(
+                "/im/dm/recall",
+                buildJsonObject { put("messageId", messageId) },
+            )
+            parseDm(response.messageObject())
+                ?: throw SocialParseException(L10n.t("撤回失败，请刷新后重试"))
+        }
+
     // ---------------- 二进制（图片/文件/语音，带鉴权） ----------------
 
     /**
@@ -356,13 +451,20 @@ class SocialClient(
      */
     suspend fun fetchBytes(urlOrPath: String): ByteArray? =
         withContext(Dispatchers.IO) {
-            runCatching {
-                val request = authedRequest(resolveUrl(urlOrPath)).build()
-                rawClient.newCall(request).execute().use { response ->
-                    if (!response.isSuccessful) null
-                    else response.body?.bytes()
-                }
-            }.getOrNull()
+            // 弱网重试一次（图片/封面/语音都是只读下载，安全）。
+            var result: ByteArray? = null
+            for (attempt in 0..1) {
+                result = runCatching {
+                    val request = authedRequest(resolveUrl(urlOrPath)).build()
+                    rawClient.newCall(request).execute().use { response ->
+                        if (!response.isSuccessful) null
+                        else response.body?.bytes()
+                    }
+                }.getOrNull()
+                if (result != null) break
+                if (attempt == 0) delay(700L)
+            }
+            result
         }
 
     /** 绝对播放地址（VideoView 带 Authorization 头打开）。 */
@@ -454,6 +556,7 @@ class SocialClient(
             replyTo = obj.stringOrNull("replyTo"),
             hashtags = obj.stringList("hashtags"),
             mentions = obj.stringList("mentions"),
+            pinned = obj.booleanOrNull("pinned") ?: false,
             createdAtMs = obj.timeMsOrNull("createdAt"),
         )
     }
@@ -474,6 +577,18 @@ class SocialClient(
             voiceUrl = obj.stringOrNull("voiceUrl"),
             voiceMs = obj.longOrNull("voiceMs"),
             sticker = obj.stringOrNull("sticker"),
+            quote = (obj["quote"] as? JsonObject)?.let { q ->
+                q.idOrNull()?.let { quoteId ->
+                    DmQuote(
+                        id = quoteId,
+                        fromAccountId = q.stringOrNull("from"),
+                        text = q.stringOrNull("text"),
+                        recalled = q.booleanOrNull("recalled") ?: false,
+                        hasMedia = q.booleanOrNull("hasMedia") ?: false,
+                    )
+                }
+            },
+            recalled = obj.booleanOrNull("recalled") ?: false,
             readAtMs = obj.timeMsOrNull("readAt"),
             createdAtMs = obj.timeMsOrNull("createdAt"),
         )
@@ -521,6 +636,9 @@ class SocialClient(
             likeCount = obj.longOrNull("likeCount")?.toInt() ?: 0,
             liked = obj.booleanOrNull("liked") ?: false,
             commentCount = obj.longOrNull("commentCount")?.toInt() ?: 0,
+            coverUrl = obj.stringOrNull("coverUrl"),
+            durationMs = obj.longOrNull("durationMs"),
+            sizeBytes = obj.longOrNull("sizeBytes"),
             createdAtMs = obj.timeMsOrNull("createdAt"),
         )
     }
@@ -557,6 +675,7 @@ class SocialClient(
                             ?: element.stringOrNull("displayName")
                             ?: element.stringOrNull("masked")
                             ?: L10n.t("家人"),
+                        remark = element.stringOrNull("remark"),
                         masked = element.stringOrNull("masked")
                             ?: element.stringOrNull("emailMasked")
                             ?: element.stringOrNull("phoneTail")
@@ -584,6 +703,37 @@ class SocialClient(
 
     private class SocialParseException(message: String) : Exception(message)
 
+    /**
+     * 弱网重试：只用于只读/幂等请求（GET、点赞、关注、置顶、
+     * 备注、已读、撤回）。断网或 502/503/504 时退避重试 2 次
+     * （约 0.8s、1.6s + 抖动）；业务错误（4xx/限流）不重试，
+     * 避免重复发布。发送/发布类不走这里，防重复内容。
+     */
+    private suspend fun <T> runSocialRetry(
+        fallback: String,
+        block: suspend () -> T,
+    ): SocialResult<T> {
+        var lastError: BillingApiException? = null
+        for (attempt in 0..2) {
+            try {
+                return SocialResult.Success(block())
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: SocialParseException) {
+                return SocialResult.Failed(error.message ?: fallback)
+            } catch (error: BillingApiException) {
+                lastError = error
+                val retryable = error.serverCode == "network_error"
+                    || error.httpCode in setOf(502, 503, 504)
+                if (!retryable || attempt == 2) break
+                delay((800L shl attempt) + (0..300).random())
+            }
+        }
+        return SocialResult.Failed(
+            lastError?.let { mapError(it, fallback) } ?: fallback,
+        )
+    }
+
     private suspend fun <T> runSocial(
         fallback: String,
         block: suspend () -> T,
@@ -606,6 +756,11 @@ class SocialClient(
                     ?: L10n.t("没有权限这样做（可能不是好友，或不是频道主）")
             error.httpCode == 404 -> L10n.t("内容不存在或已删除")
             error.httpCode == 413 -> L10n.t("文件太大，换个小一点的再试")
+            error.serverCode in setOf(
+                "sensitive_word", "account_banned", "video_daily_limit",
+                "video_too_long", "pin_limit", "recall_window_expired",
+                "cannot_report_self",
+            ) -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
             else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
         }
 

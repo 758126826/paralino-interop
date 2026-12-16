@@ -45,6 +45,8 @@ data class SocialPost(
     val replyTo: String? = null,
     val hashtags: List<String> = emptyList(),
     val mentions: List<String> = emptyList(),
+    /** 个人页置顶（作者自己置顶，最多 3 条）。 */
+    val pinned: Boolean = false,
     val createdAtMs: Long? = null,
 )
 
@@ -65,7 +67,11 @@ data class SocialUser(
     val accountId: String,
     val nickname: String,
     val masked: String? = null,
-)
+    /** 我给对方设置的备注（服务器同步，只有我能看到）。 */
+    val remark: String? = null,
+) {
+    val displayName: String get() = remark?.takeIf { it.isNotBlank() } ?: nickname
+}
 
 data class SocialSearchResult(
     val users: List<SocialUser>,
@@ -84,6 +90,10 @@ data class DmMessage(
     val voiceUrl: String? = null,
     val voiceMs: Long? = null,
     val sticker: String? = null,
+    /** 引用回复指向的消息摘要；null = 不是引用回复。 */
+    val quote: DmQuote? = null,
+    /** 已撤回（内容已被服务器删除，只剩占位）。 */
+    val recalled: Boolean = false,
     /** 对方已读时间；null = 对方还没看（自己发的才展示）。 */
     val readAtMs: Long? = null,
     val createdAtMs: Long? = null,
@@ -94,6 +104,7 @@ data class DmMessage(
     /** 收藏/置顶条里的一行摘要。 */
     val summary: String
         get() = when {
+            recalled -> L10n.t("[已撤回的消息]")
             !text.isNullOrBlank() -> text
             !sticker.isNullOrBlank() -> sticker
             imageUrl != null -> L10n.t("[图片]")
@@ -102,6 +113,15 @@ data class DmMessage(
             else -> L10n.t("[消息]")
         }
 }
+
+/** 引用回复里被引用消息的摘要。 */
+data class DmQuote(
+    val id: String,
+    val fromAccountId: String?,
+    val text: String?,
+    val recalled: Boolean = false,
+    val hasMedia: Boolean = false,
+)
 
 data class DmPage(
     val messages: List<DmMessage>,
@@ -132,6 +152,10 @@ data class SocialVideo(
     val likeCount: Int = 0,
     val liked: Boolean = false,
     val commentCount: Int = 0,
+    /** 封面图（发布时自动截第一帧上传）；null = 无封面。 */
+    val coverUrl: String? = null,
+    val durationMs: Long? = null,
+    val sizeBytes: Long? = null,
     val createdAtMs: Long? = null,
 )
 

@@ -105,6 +105,9 @@ fun DmScreen(
         mutableStateOf(localStore.pinnedMessages(conversationKey))
     }
     var menuMessage by remember { mutableStateOf<DmMessage?>(null) }
+    var quoteMessage by remember(peerAccountId) {
+        mutableStateOf<DmMessage?>(null)
+    }
     var playingId by remember { mutableStateOf<String?>(null) }
     val listState = rememberLazyListState()
     val mediaPlayer = remember { MediaPlayer() }
@@ -125,24 +128,40 @@ fun DmScreen(
         scope.launch { client.markDmRead(peerAccountId, lastPeer.id) }
     }
 
-    // 打开拉历史，之后每 5 秒增量刷新（与群聊同节奏）。
+    // 打开拉历史，之后增量刷新。耗电优化：有新消息 5 秒一轮，
+    // 无新消息逐步退避到 30 秒，失败退避到 60 秒；新消息一到
+    // 立刻回到 5 秒。已读只在有未读时同步，不再每轮都发。
     LaunchedEffect(peerAccountId) {
+        var intervalMs = 5_000L
         while (true) {
             when (val result = client.dmHistory(peerAccountId)) {
                 is SocialResult.Success -> {
+                    val knownIds = messages.map { it.id }.toSet()
+                    val hasNew = result.data.messages
+                        .any { it.id !in knownIds }
                     merge(result.data.messages)
                     if (nextCursor == null) {
                         nextCursor = result.data.nextCursor
                     }
                     error = null
-                    markRead(result.data.messages)
+                    val lastPeer = result.data.messages
+                        .lastOrNull { !it.isMine(myAccountId) }
+                    if (lastPeer != null && lastPeer.readAtMs == null) {
+                        markRead(result.data.messages)
+                    }
+                    intervalMs = if (hasNew) {
+                        5_000L
+                    } else {
+                        (intervalMs * 2).coerceAtMost(30_000L)
+                    }
                 }
                 is SocialResult.Failed -> {
                     if (messages.isEmpty()) error = result.message
+                    intervalMs = (intervalMs * 2).coerceAtMost(60_000L)
                 }
             }
             loading = false
-            delay(5_000L)
+            delay(intervalMs)
         }
     }
     LaunchedEffect(messages.size) {
@@ -172,10 +191,12 @@ fun DmScreen(
                     voiceDataUrl = voiceDataUrl,
                     voiceMs = voiceMs,
                     sticker = sticker,
+                    quoteId = quoteMessage?.id,
                 )
             ) {
                 is SocialResult.Success -> {
                     merge(listOf(result.data))
+                    quoteMessage = null
                     error = null
                 }
                 is SocialResult.Failed -> error = result.message
@@ -466,6 +487,31 @@ fun DmScreen(
                 }
             }
         }
+        quoteMessage?.let { quoted ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(AppColors.jadeInset)
+                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(10.dp))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = L10n.tp(
+                        L10n.t("引用："),
+                        quoted.summary,
+                    ),
+                    style = MaterialTheme.typography.body2,
+                    maxLines = 1,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(onClick = { quoteMessage = null }) {
+                    Text(L10n.t("取消引用"), color = AppColors.roseStrong)
+                }
+            }
+        }
         if (showStickers) {
             Column(
                 modifier = Modifier
@@ -618,6 +664,41 @@ fun DmScreen(
                             color = AppColors.accentDark,
                         )
                     }
+                    if (!message.recalled) {
+                        TextButton(onClick = {
+                            quoteMessage = message
+                            menuMessage = null
+                            notice = L10n.t("已引用，在下方输入回复")
+                        }) {
+                            Text(
+                                L10n.t("↩ 引用回复"),
+                                color = AppColors.accentDark,
+                            )
+                        }
+                    }
+                    if (message.isMine(myAccountId) && !message.recalled) {
+                        TextButton(onClick = {
+                            menuMessage = null
+                            scope.launch {
+                                when (
+                                    val result =
+                                        client.recallDm(message.id)
+                                ) {
+                                    is SocialResult.Success -> {
+                                        merge(listOf(result.data))
+                                        notice = L10n.t("消息已撤回")
+                                    }
+                                    is SocialResult.Failed ->
+                                        error = result.message
+                                }
+                            }
+                        }) {
+                            Text(
+                                L10n.t("撤回这条消息（2 分钟内）"),
+                                color = AppColors.roseStrong,
+                            )
+                        }
+                    }
                     if (!message.text.isNullOrBlank()) {
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString(message.text))
@@ -688,6 +769,51 @@ private fun DmBubble(
                     .padding(horizontal = 12.dp, vertical = 8.dp),
             ) {
                 Column {
+                    if (message.recalled) {
+                        Text(
+                            text = if (mine) {
+                                L10n.t("你撤回了一条消息")
+                            } else {
+                                L10n.t("对方撤回了一条消息")
+                            },
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.55f),
+                        )
+                    }
+                    message.quote?.let { quote ->
+                        if (!message.recalled) {
+                            Text(
+                                text = L10n.tp(
+                                    L10n.t("引用："),
+                                    when {
+                                        quote.recalled ->
+                                            L10n.t("[已撤回的消息]")
+                                        !quote.text.isNullOrBlank() ->
+                                            quote.text
+                                        quote.hasMedia ->
+                                            L10n.t("[图片/文件/语音]")
+                                        else -> L10n.t("[消息]")
+                                    },
+                                ),
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.6f),
+                                maxLines = 2,
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(
+                                        MaterialTheme.colors.surface
+                                            .copy(alpha = 0.55f),
+                                    )
+                                    .padding(
+                                        horizontal = 8.dp,
+                                        vertical = 4.dp,
+                                    ),
+                            )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
                     when {
                         !message.sticker.isNullOrBlank() -> Text(
                             message.sticker,

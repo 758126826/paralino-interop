@@ -2,13 +2,18 @@ package app.paralino.android.interop.ui.social
 
 import app.paralino.android.utils.L10n
 
+import android.graphics.Bitmap
+import android.media.MediaMetadataRetriever
 import android.net.Uri
+import android.util.Base64
 import android.widget.VideoView
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -44,6 +49,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -59,7 +66,9 @@ import app.paralino.android.interop.social.SocialVideo
 import app.paralino.android.interop.social.VideoComment
 import app.paralino.core.ui.theme.AppColors
 import java.io.File
+import java.io.ByteArrayOutputStream
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -267,6 +276,61 @@ private fun VideoPage(
     var paused by remember(video.id) { mutableStateOf(false) }
     var videoView by remember(video.id) { mutableStateOf<VideoView?>(null) }
     var playError by remember(video.id) { mutableStateOf<String?>(null) }
+    var showReport by remember(video.id) { mutableStateOf(false) }
+    var heartBurst by remember(video.id) { mutableStateOf(false) }
+    var progress by remember(video.id) { mutableStateOf(0f) }
+    var prepared by remember(video.id) { mutableStateOf(false) }
+
+    fun setLiked(target: Boolean) {
+        if (video.liked == target) return
+        onVideoChanged(
+            video.copy(
+                liked = target,
+                likeCount = (video.likeCount +
+                    if (target) 1 else -1).coerceAtLeast(0),
+            ),
+        )
+        scope.launch {
+            when (val result = client.likeVideo(video.id, target)) {
+                is SocialResult.Success -> onVideoChanged(
+                    video.copy(
+                        liked = result.data.second,
+                        likeCount = if (result.data.first >= 0) {
+                            result.data.first
+                        } else {
+                            (video.likeCount +
+                                if (target) 1 else -1).coerceAtLeast(0)
+                        },
+                    ),
+                )
+                is SocialResult.Failed -> {
+                    onVideoChanged(video)
+                    onError(result.message)
+                }
+            }
+        }
+    }
+
+    // 进度条：只在当前页播放时每 500ms 读一次位置（省电）。
+    LaunchedEffect(isCurrent, paused, videoView) {
+        val view = videoView ?: return@LaunchedEffect
+        while (isCurrent && !paused) {
+            val duration = runCatching { view.duration }.getOrDefault(0)
+            val position = runCatching { view.currentPosition }
+                .getOrDefault(0)
+            if (duration > 0) {
+                progress = (position.toFloat() / duration)
+                    .coerceIn(0f, 1f)
+            }
+            delay(500L)
+        }
+    }
+    LaunchedEffect(heartBurst) {
+        if (heartBurst) {
+            delay(650L)
+            heartBurst = false
+        }
+    }
 
     LaunchedEffect(isCurrent, paused, videoView) {
         val view = videoView ?: return@LaunchedEffect
@@ -301,6 +365,7 @@ private fun VideoPage(
                         )
                         setOnPreparedListener { player ->
                             player.isLooping = true
+                            prepared = true
                             if (isCurrent && !paused) start()
                         }
                         setOnErrorListener { _, _, _ ->
@@ -313,14 +378,33 @@ private fun VideoPage(
                 modifier = Modifier.fillMaxSize(),
             )
         }
-        // 点画面暂停/继续（透明层在视频上、按钮下）。
+        // 封面：视频没准备好前先显示封面图，不黑屏干等。
+        if (!prepared && video.coverUrl != null) {
+            SocialRemoteImage(
+                client = client,
+                imageUrl = video.coverUrl,
+                modifier = Modifier.fillMaxSize(),
+                contentScale = ContentScale.Crop,
+            )
+        }
+        // 单击暂停/继续，双击点赞（透明层在视频上、按钮下）。
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .clickable { paused = !paused },
+                .pointerInput(video.id) {
+                    detectTapGestures(
+                        onTap = { paused = !paused },
+                        onDoubleTap = {
+                            heartBurst = true
+                            setLiked(true)
+                        },
+                    )
+                },
             contentAlignment = Alignment.Center,
         ) {
-            if (paused) {
+            if (heartBurst) {
+                Text("♥", fontSize = 96.sp, color = AppColors.rose)
+            } else if (paused) {
                 Text("▶", fontSize = 64.sp, color = Color.White)
             }
             playError?.let {
@@ -343,36 +427,7 @@ private fun VideoPage(
                 icon = if (video.liked) "♥" else "♡",
                 label = video.likeCount.toString(),
                 tint = if (video.liked) AppColors.rose else Color.White,
-            ) {
-                val target = !video.liked
-                onVideoChanged(
-                    video.copy(
-                        liked = target,
-                        likeCount = (video.likeCount +
-                            if (target) 1 else -1).coerceAtLeast(0),
-                    ),
-                )
-                scope.launch {
-                    when (val result = client.likeVideo(video.id, target)) {
-                        is SocialResult.Success -> onVideoChanged(
-                            video.copy(
-                                liked = result.data.second,
-                                likeCount = if (result.data.first >= 0) {
-                                    result.data.first
-                                } else {
-                                    (video.likeCount +
-                                        if (target) 1 else -1)
-                                        .coerceAtLeast(0)
-                                },
-                            ),
-                        )
-                        is SocialResult.Failed -> {
-                            onVideoChanged(video)
-                            onError(result.message)
-                        }
-                    }
-                }
-            }
+            ) { setLiked(!video.liked) }
             VideoAction(
                 icon = "💬",
                 label = video.commentCount.toString(),
@@ -384,6 +439,24 @@ private fun VideoPage(
                 label = L10n.t("收藏"),
                 tint = if (favorited) AppColors.accent else Color.White,
                 onClick = onToggleFavorite,
+            )
+            if (!mine) {
+                VideoAction(
+                    icon = "⚑",
+                    label = L10n.t("举报"),
+                    tint = Color.White,
+                    onClick = { showReport = true },
+                )
+            }
+        }
+        if (showReport) {
+            SocialReportDialog(
+                client = client,
+                targetType = "video",
+                targetId = video.id,
+                onDismiss = { showReport = false },
+                onNotice = { onError(it) },
+                onError = onError,
             )
         }
         // 左下作者 + 标题 + 关注。
@@ -436,9 +509,25 @@ private fun VideoPage(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = socialTimeText(video.createdAtMs) +
-                    L10n.t(" · 上下滑看更多，点画面暂停"),
+                    L10n.t(" · 上下滑看更多，点画面暂停，双击点赞"),
                 color = Color.White.copy(alpha = 0.75f),
                 style = MaterialTheme.typography.caption,
+            )
+        }
+
+        // 底部播放进度条（嫩粉）。
+        Box(
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .height(3.dp)
+                .background(Color.White.copy(alpha = 0.25f)),
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxHeight()
+                    .fillMaxWidth(progress)
+                    .background(AppColors.rose),
             )
         }
     }
@@ -727,7 +816,7 @@ private fun PublishVideoDialog(
                     }
                 }
                 Text(
-                    L10n.t("视频不超过 30MB（mp4）。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"),
+                    L10n.t("视频最长 3 分钟、不超过 30MB（mp4），每天最多发 10 条，封面自动截取。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                     modifier = Modifier.padding(top = 8.dp),
@@ -749,6 +838,61 @@ private fun PublishVideoDialog(
                     val uri = pickedUri ?: return@TextButton
                     publishing = true
                     scope.launch {
+                        // 本地先查时长/大小并截封面，超限不浪费流量上传。
+                        val meta = withContext(Dispatchers.IO) {
+                            runCatching {
+                                val retriever = MediaMetadataRetriever()
+                                try {
+                                    retriever.setDataSource(context, uri)
+                                    val duration = retriever.extractMetadata(
+                                        MediaMetadataRetriever
+                                            .METADATA_KEY_DURATION,
+                                    )?.toLongOrNull()
+                                    val frame = retriever.getFrameAtTime(
+                                        0L,
+                                        MediaMetadataRetriever
+                                            .OPTION_CLOSEST_SYNC,
+                                    )
+                                    val cover = frame?.let { bmp ->
+                                        val scaled =
+                                            if (bmp.width > 720) {
+                                                Bitmap.createScaledBitmap(
+                                                    bmp,
+                                                    720,
+                                                    (bmp.height * 720 /
+                                                        bmp.width)
+                                                        .coerceAtLeast(1),
+                                                    true,
+                                                )
+                                            } else {
+                                                bmp
+                                            }
+                                        val out = ByteArrayOutputStream()
+                                        scaled.compress(
+                                            Bitmap.CompressFormat.JPEG,
+                                            80,
+                                            out,
+                                        )
+                                        "data:image/jpeg;base64," +
+                                            Base64.encodeToString(
+                                                out.toByteArray(),
+                                                Base64.NO_WRAP,
+                                            )
+                                    }
+                                    duration to cover
+                                } finally {
+                                    retriever.release()
+                                }
+                            }.getOrNull()
+                        }
+                        val durationMs = meta?.first
+                        if (durationMs != null && durationMs > 180_000L) {
+                            publishing = false
+                            onError(
+                                L10n.t("视频太长了，最长 3 分钟，剪短一点再发"),
+                            )
+                            return@launch
+                        }
                         val dataUrl = withContext(Dispatchers.IO) {
                             runCatching {
                                 val bytes = context.contentResolver
@@ -772,6 +916,8 @@ private fun PublishVideoDialog(
                                 caption = caption.trim(),
                                 videoDataUrl = dataUrl,
                                 visibility = visibility,
+                                durationMs = durationMs,
+                                coverDataUrl = meta?.second,
                             )
                         ) {
                             is SocialResult.Success -> {
