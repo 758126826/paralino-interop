@@ -1,5 +1,7 @@
 package app.paralino.android.interop.billing
 
+import app.paralino.android.BuildConfig
+
 /**
  * 付费功能全局开关（阶段44-2 定版，Young 明确要求启用收费）。
  *
@@ -23,6 +25,10 @@ package app.paralino.android.interop.billing
  */
 object BillingFeatureSwitch {
 
-    /** true = 启用 ¥50 分档收费（阶段44-2 定版）；false = 全免费。 */
-    const val ENABLED: Boolean = true
+    /**
+     * true = 启用 ¥50 分档收费；false = 全免费。
+     * 免费上架版构建传 -PstoreFree=true（BuildConfig.storeFreeEdition），
+     * 付费分档与个人收款码入口随之关闭；默认构建不变。
+     */
+    val ENABLED: Boolean = !BuildConfig.storeFreeEdition
 }

@@ -6,6 +6,7 @@ import android.content.ContextWrapper
 import android.os.Build
 import androidx.appcompat.app.AppCompatDelegate
 import androidx.core.os.LocaleListCompat
+import app.paralino.android.BuildConfig
 
 /**
  * 应用语言（per-app locale）机制。
@@ -19,7 +20,11 @@ import androidx.core.os.LocaleListCompat
  * 与「明确选择跟随系统」——两者在 AppCompat 里都是空 LocaleList，
  * 不备份就无法做到「首次默认中文、之后尊重跟随系统」。
  *
- * 默认值：首次启动（备份里无记录）默认简体中文 zh-CN 并立即生效；
+ * 默认值：首次启动（备份里无记录）中文直装版默认简体中文
+ * zh-CN、英文商店版（-PstoreEnglish=true）默认 English，
+ * 并立即生效；有记录后一律尊重用户选择，两版都可在
+ * 法律页/引导页/设置页改选。英文版引导图走 drawable-en
+ * 英文图，法律/引导文案走 base 英文 strings_mylove。
  * 之后只在用户于设置页改选时才写入，不在每次启动时重申，
  * 避免覆盖用户在系统设置（Android 13+）里改的语言。
  * 升级用户同样视为首次（无记录 → 默认中文一次，可在设置里改回）。
@@ -78,6 +83,10 @@ object AppLanguageManager {
     private const val KEY_LANGUAGE = "language_tag"
     private const val VALUE_SYSTEM = "system"
 
+    /** 首次启动默认语言：英文商店版 English，其余简体中文。 */
+    private val defaultLanguage: AppLanguage
+        get() = if (BuildConfig.storeEnglishEdition) AppLanguage.EN else AppLanguage.ZH_CN
+
     /**
      * AppClass.onCreate 早期调用：无记录时默认中文；有记录时
      * 校验 AppCompat/系统实际 locale 与记录是否一致，不一致
@@ -94,7 +103,7 @@ object AppLanguageManager {
     fun applyDefaultIfNeeded(context: Context) {
         val prefs = prefs(context)
         if (!prefs.contains(KEY_LANGUAGE)) {
-            set(context, AppLanguage.ZH_CN)
+            set(context, defaultLanguage)
             return
         }
         val saved = savedLanguage(context)
@@ -155,7 +164,7 @@ object AppLanguageManager {
         return if (prefs(context).contains(KEY_LANGUAGE)) {
             savedLanguage(context)
         } else {
-            AppLanguage.ZH_CN
+            defaultLanguage
         }
     }
 
@@ -182,7 +191,7 @@ object AppLanguageManager {
             ?: AppLanguage.entries.firstOrNull {
                 it.tag?.substringBefore('-') == tag?.substringBefore('-')
             }
-            ?: AppLanguage.ZH_CN
+            ?: defaultLanguage
     }
 
     private fun Context.findActivity(): Activity? {

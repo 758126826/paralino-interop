@@ -55,6 +55,7 @@ import app.paralino.android.interop.billing.InviteStatus
 import app.paralino.android.interop.billing.InviteStatusResult
 import app.paralino.android.interop.billing.ParasodiumEntitlementVerifier
 import app.paralino.android.interop.billing.PayProvider as BillingPayProvider
+import app.paralino.android.interop.billing.BillingFeatureSwitch
 import app.paralino.android.interop.billing.PaywallGate
 import app.paralino.android.interop.billing.RedeemFailureKind
 import app.paralino.android.interop.billing.RedeemResult
@@ -138,6 +139,8 @@ fun PaywallEntryCard(
     modifier: Modifier = Modifier,
     inviteDiscountText: String? = null,
 ) {
+    // 免费上架版不显示付费入口（个人收款码不进商店包界面）。
+    if (!BillingFeatureSwitch.ENABLED) return
     val contentColor = if (MaterialTheme.colors.isLight) {
         AppColors.accentDark.copy(alpha = 0.82f)
     } else {

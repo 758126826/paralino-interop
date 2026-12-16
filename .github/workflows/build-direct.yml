@@ -4,6 +4,13 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      storeEnglish:
+        type: string
+        default: ''
+      storePackage:
+        type: string
+        default: ''
 
 jobs:
   build:
@@ -47,7 +54,7 @@ jobs:
             gradle-${{ runner.os }}-
 
       - name: Build direct releaseLocal APK
-        run: ./gradlew :androidApp:assembleDirectReleaseLocal --console=plain --build-cache --continue -Dorg.gradle.jvmargs='-Xmx4g -Dfile.encoding=UTF-8' -Dkotlin.daemon.jvm.options='-Xmx2g'
+        run: ./gradlew :androidApp:assembleDirectReleaseLocal ${{ inputs.storeEnglish && '-PstoreEnglish=true' || '' }} ${{ inputs.storePackage && format('-PstorePackage={0}', inputs.storePackage) || '' }} --console=plain --build-cache --continue -Dorg.gradle.jvmargs='-Xmx4g -Dfile.encoding=UTF-8' -Dkotlin.daemon.jvm.options='-Xmx2g'
 
       - name: Upload APK
         uses: actions/upload-artifact@v4

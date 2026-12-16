@@ -54,6 +54,16 @@ tasks.whenTaskAdded {
     }
 }
 
+// 商店版开关（默认全关，中文直装版不变）：
+// -PstoreEnglish=true 英文版首次默认英文；
+// -PstorePackage=com.mylove.family 商店全新包名（原包名属原作者、已被商店认领）。
+// 两者可同传：./gradlew :androidApp:assembleDirectReleaseLocal -PstoreEnglish=true -PstorePackage=com.mylove.family
+val storeEnglishEdition = project.findProperty("storeEnglish")?.toString() == "true"
+val storePackageName = project.findProperty("storePackage")?.toString()?.takeIf { it.isNotBlank() }
+require(storePackageName == null || Regex("^[a-z][a-z0-9_]*(\\.[a-z][a-z0-9_]*)+$").matches(storePackageName)) {
+    "storePackage must be a valid applicationId, e.g. com.mylove.family"
+}
+
 android {
     namespace = "app.paralino.android"
     compileSdk = libs.versions.compileSdk.get().toInt()
@@ -79,7 +89,7 @@ android {
     }
 
     defaultConfig {
-        applicationId = "app.paralino.android"
+        applicationId = storePackageName ?: "app.paralino.android"
         minSdk = libs.versions.minSdk.get().toInt()
         targetSdk = libs.versions.targetSdk.get().toInt()
         versionCode = 1
@@ -148,6 +158,9 @@ android {
 
             buildConfigField("boolean", "internalTesting", "false")
             buildConfigField("boolean", "forceLogToSystem", "false")
+            // 免费上架版：-PstoreFree=true 时隐藏个人收款码/付费分档（默认关）
+            buildConfigField("boolean", "storeFreeEdition", (project.findProperty("storeFree")?.toString() == "true").toString())
+            buildConfigField("boolean", "storeEnglishEdition", storeEnglishEdition.toString())
 
             signingConfigs.findByName("releaseConfig")
                 ?.takeIf { it.storeFile != null }
@@ -165,6 +178,8 @@ android {
 
             buildConfigField("boolean", "internalTesting", "true")
             buildConfigField("boolean", "forceLogToSystem", "true")
+            buildConfigField("boolean", "storeFreeEdition", (project.findProperty("storeFree")?.toString() == "true").toString())
+            buildConfigField("boolean", "storeEnglishEdition", storeEnglishEdition.toString())
 
             val userProps = loadUserProperties(rootProject.rootDir)
             buildConfigField("String", "devServerUrl", userProps?.getProperty("devServerUrl") ?: "\"\"")

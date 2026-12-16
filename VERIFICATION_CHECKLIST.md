@@ -2193,3 +2193,55 @@ ECS（与 SOS 坐标同口径），不宣称端到端加密；仅
   单测断言同步（AccountRecoverTest，未运行），
   未提交未编译未部署未真机；需装新包 + 部署新
   relay 后查验（信号积累、设备令牌现取、倒计时）。
+
+## 68. 上架准备（无软著/无备案）
+
+资料在 ~/workspace/your_files/MyLove-上架资料/：
+隐私政策/用户协议 privacy.html（已放下载站源码，
+待部署到 /mylove/privacy.html）、敏感权限说明、
+商店文案/截图清单/审核说明、免费上架版方案。
+免费版开关已实现：构建 -PstoreFree=true 后
+BillingFeatureSwitch 关闭、付费入口卡隐藏、全功能
+免费；默认构建不变。收款码图片仍在资源里（界面
+不可达），正式商店包需删资源并搜文案残留。
+无软著/备案国内商店大概率被拒，先海外/直装。
+
+- [ ] 部署后打开 /mylove/privacy.html 正常显示
+- [ ] -PstoreFree=true 编译装机：无付费入口卡、
+      相册不限 6 张、麦克风可发起、无收款码
+- [ ] 默认构建装机：¥50 分档与付费入口照常
+- 注：静态检查，未提交未编译未部署。
+
+## 69. 英文商店版 + 新包名 + Aurora 路径
+
+构建开关（默认全关，中文直装版不变）：
+-PstoreEnglish=true 英文版首次默认 English（有记录
+尊重用户选择，法律/引导/设置可改选）；引导图走
+drawable-en-nodpi 英文图 8 张（注册/群组/地图/
+发起/同意/查看/安全/保险库），法律/引导文案走
+base 英文 strings_mylove（121 条与中文一一对应）。
+-PstorePackage=com.mylove.family 商店全新包名
+（原 app.paralino.android 属原作者、已被 APKPure
+认领）；namespace/R 不变，FileProvider 等授权名随
+applicationId 自动变。新包名是全新应用：与旧包可
+同装、数据不迁移、需重新登录授权。
+同传示例：assembleDirectReleaseLocal
+-PstoreEnglish=true -PstorePackage=com.mylove.family
+Aurora Store 是 Google Play 第三方客户端、没有
+开发者后台不能上传；上 Google Play 后 Aurora 自动
+能下（匿名仅免费、内购需登录付款）。F-Droid 主仓
+需全开源无专有库且不能收费；自建 F-Droid 仓库可
+原样放收费版但用户需手动加源。详见上架资料
+Aurora商店路径.md。
+边界直说：互通界面仍有大量硬编码中文（interop/ui
+约 3500 处字符串），英文版登录/功能面板等仍会显
+中文，完整英文化需逐文件抽字符串，未在本阶段完成；
+引导/法律/上游界面/设置语言卡为英文。
+
+- [ ] 英文新包名版全新安装：首开法律页英文、
+      引导 8 页英文文案+英文图、默认 English
+- [ ] 英文版改选简体中文：引导图回中文图、文案中文
+- [ ] 默认构建全新安装：仍默认中文、原包名不变
+- [ ] 新旧包同装互不覆盖；新包重新登录建群正常
+- 注：静态检查 + relay 冒烟，未提交未编译未部署；
+  英文图为程序绘制示意图，需真机看排版。
