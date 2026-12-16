@@ -309,6 +309,7 @@ fun PostCard(
     val scope = rememberCoroutineScope()
     var confirmDelete by remember(post.id) { mutableStateOf(false) }
     var showReport by remember(post.id) { mutableStateOf(false) }
+    var showShare by remember(post.id) { mutableStateOf(false) }
     var favorited by remember(post.id) {
         mutableStateOf(localStore.isFavorite("post:${post.id}"))
     }
@@ -395,17 +396,9 @@ fun PostCard(
                     }
                 }
             }
-            post.imageUrl?.let { url ->
+            if (post.imageUrls.isNotEmpty()) {
                 Spacer(Modifier.height(8.dp))
-                SocialRemoteImage(
-                    client = client,
-                    imageUrl = url,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .heightIn(max = 320.dp)
-                        .clip(RoundedCornerShape(12.dp)),
-                    contentScale = ContentScale.FillWidth,
-                )
+                SocialImageGrid(client = client, imageUrls = post.imageUrls)
             }
             if (showActions) {
                 Spacer(Modifier.height(8.dp))
@@ -468,6 +461,13 @@ fun PostCard(
                         Text(
                             text = L10n.tp(L10n.t("↻ "), post.repostCount),
                             color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                        )
+                    }
+                    TextButton(onClick = { showShare = true }) {
+                        Text(
+                            L10n.t("↗ 分享"),
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.7f),
                         )
                     }
                     Spacer(Modifier.weight(1f))
@@ -553,6 +553,28 @@ fun PostCard(
         }
     }
 
+    if (showShare) {
+        FriendPickerDialog(
+            title = L10n.t("分享这条动态给好友"),
+            onDismiss = { showShare = false },
+            onPick = { accountId, name ->
+                showShare = false
+                scope.launch {
+                    when (
+                        val result = client.sendDm(
+                            toAccountId = accountId,
+                            sharedPostId = post.id,
+                        )
+                    ) {
+                        is SocialResult.Success -> onNotice(
+                            L10n.tp(L10n.t("已分享给 "), name),
+                        )
+                        is SocialResult.Failed -> onError(result.message)
+                    }
+                }
+            },
+        )
+    }
     if (showReport) {
         SocialReportDialog(
             client = client,
@@ -779,22 +801,29 @@ fun ComposePostDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var text by remember { mutableStateOf(localStore.draft("post")) }
-    var imageDataUrl by remember { mutableStateOf<String?>(null) }
+    var imageDataUrls by remember { mutableStateOf<List<String>>(emptyList()) }
     var visibility by remember { mutableStateOf(PostVisibility.FRIENDS) }
     var publishing by remember { mutableStateOf(false) }
     var showMentionPicker by remember { mutableStateOf(false) }
     var friendNames by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val imagePicker = rememberLauncherForActivityResult(
-        ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
+        ActivityResultContracts.GetMultipleContents(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                val dataUrl = imageUriToDataUrl(context, uri)
-                if (dataUrl == null) {
-                    onError(L10n.t("这张图片读不了或太大了，换一张试试"))
-                } else {
-                    imageDataUrl = dataUrl
+                val picked = mutableListOf<String>()
+                for (uri in uris.take(9 - imageDataUrls.size)) {
+                    val dataUrl = imageUriToDataUrl(context, uri)
+                    if (dataUrl == null) {
+                        onError(L10n.t("有一张图片读不了或太大了，已跳过"))
+                    } else {
+                        picked += dataUrl
+                    }
+                }
+                imageDataUrls = (imageDataUrls + picked).take(9)
+                if (uris.size + imageDataUrls.size > 9) {
+                    onError(L10n.t("一次最多发 9 张图片"))
                 }
             }
         }
@@ -872,18 +901,25 @@ fun ComposePostDialog(
                 }
                 Spacer(Modifier.height(6.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    TextButton(onClick = { imagePicker.launch("image/*") }) {
+                    TextButton(
+                        enabled = imageDataUrls.size < 9,
+                        onClick = { imagePicker.launch("image/*") },
+                    ) {
                         Text(
-                            if (imageDataUrl == null) {
-                                L10n.t("🖼 加图片")
+                            if (imageDataUrls.isEmpty()) {
+                                L10n.t("🖼 加图片（最多 9 张）")
                             } else {
-                                L10n.t("🖼 已选图片（点换一张）")
+                                L10n.tp(
+                                    L10n.t("🖼 已选 "),
+                                    imageDataUrls.size,
+                                    L10n.t(" 张（点继续加）"),
+                                )
                             },
                             color = AppColors.accentDark,
                         )
                     }
-                    if (imageDataUrl != null) {
-                        TextButton(onClick = { imageDataUrl = null }) {
+                    if (imageDataUrls.isNotEmpty()) {
+                        TextButton(onClick = { imageDataUrls = emptyList() }) {
                             Text(L10n.t("去掉图片"), color = AppColors.roseStrong)
                         }
                     }
@@ -943,14 +979,14 @@ fun ComposePostDialog(
         confirmButton = {
             TextButton(
                 enabled = !publishing &&
-                    (text.isNotBlank() || imageDataUrl != null),
+                    (text.isNotBlank() || imageDataUrls.isNotEmpty()),
                 onClick = {
                     publishing = true
                     scope.launch {
                         when (
                             val result = client.createPost(
                                 text = text.trim(),
-                                imageDataUrl = imageDataUrl,
+                                imageDataUrls = imageDataUrls,
                                 visibility = visibility,
                             )
                         ) {
@@ -1005,8 +1041,21 @@ fun SocialSearchScreen(
         SocialLocalStore(searchContext)
     }
 
+    var history by remember { mutableStateOf(localStore.searchHistory()) }
+    var hot by remember {
+        mutableStateOf<List<app.paralino.android.interop.social.HotTopic>>(
+            emptyList(),
+        )
+    }
+    LaunchedEffect(Unit) {
+        when (val result = client.hotTopics()) {
+            is SocialResult.Success -> hot = result.data
+            is SocialResult.Failed -> Unit
+        }
+    }
     fun runSearch(keyword: String) {
         if (keyword.isBlank()) return
+        history = localStore.addSearchHistory(keyword)
         loading = true
         scope.launch {
             when (val result = client.search(keyword)) {
@@ -1048,6 +1097,89 @@ fun SocialSearchScreen(
         error?.let {
             Box(modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)) {
                 SocialErrorBar(it)
+            }
+        }
+        if (!searched && !loading) {
+            Column(
+                modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            ) {
+                if (history.isNotEmpty()) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            L10n.t("搜索历史"),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.subtitle1,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(onClick = {
+                            history = localStore.clearSearchHistory()
+                        }) {
+                            Text(
+                                L10n.t("清空"),
+                                color = AppColors.roseStrong,
+                            )
+                        }
+                    }
+                    history.forEach { word ->
+                        Text(
+                            text = word,
+                            color = AppColors.accentDark,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    query = word
+                                    runSearch(word)
+                                }
+                                .padding(vertical = 7.dp),
+                        )
+                    }
+                }
+                if (hot.isNotEmpty()) {
+                    Spacer(Modifier.height(10.dp))
+                    Text(
+                        L10n.t("🔥 热门话题"),
+                        fontWeight = FontWeight.Bold,
+                        style = MaterialTheme.typography.subtitle1,
+                    )
+                    hot.forEachIndexed { index, topic ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable {
+                                    query = "#" + topic.tag
+                                    runSearch("#" + topic.tag)
+                                }
+                                .padding(vertical = 7.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(
+                                text = (index + 1).toString(),
+                                fontWeight = FontWeight.Bold,
+                                color = if (index < 3) {
+                                    AppColors.roseStrong
+                                } else {
+                                    MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.55f)
+                                },
+                            )
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                text = "#" + topic.tag,
+                                modifier = Modifier.weight(1f),
+                                maxLines = 1,
+                            )
+                            Text(
+                                text = L10n.tp(
+                                    topic.count,
+                                    L10n.t(" 条"),
+                                ),
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.55f),
+                            )
+                        }
+                    }
+                }
             }
         }
         when {

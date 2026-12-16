@@ -553,3 +553,116 @@ fun SocialReportDialog(
         },
     )
 }
+
+/**
+ * 选好友弹窗（分享动态/视频到私信、多选转发共用）：
+ * 列出好友，点一个即回调。好友名单走既有好友接口。
+ */
+@Composable
+fun FriendPickerDialog(
+    title: String,
+    onDismiss: () -> Unit,
+    onPick: (accountId: String, name: String) -> Unit,
+) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    var friends by remember {
+        mutableStateOf<List<Pair<String, String>>?>(null)
+    }
+    androidx.compose.runtime.LaunchedEffect(Unit) {
+        friends = when (
+            val result = app.paralino.android.interop.ServerConfig
+                .friendClient(context).list()
+        ) {
+            is app.paralino.android.interop.friend.FriendResult.Success ->
+                result.data.friends.map { it.accountId to it.displayTitle }
+            is app.paralino.android.interop.friend.FriendResult.Failed ->
+                emptyList()
+        }
+    }
+    androidx.compose.material.AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(title) },
+        text = {
+            Column {
+                val list = friends
+                when {
+                    list == null -> Text(L10n.t("好友加载中…"))
+                    list.isEmpty() -> Text(
+                        L10n.t("还没有好友。先去通讯录添加好友，对方同意后就能分享了。"),
+                        style = MaterialTheme.typography.body2,
+                    )
+                    else -> list.forEach { (accountId, name) ->
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onPick(accountId, name) }
+                                .padding(vertical = 8.dp),
+                            verticalAlignment =
+                                androidx.compose.ui.Alignment.CenterVertically,
+                        ) {
+                            SocialAvatar(name, sizeDp = 38)
+                            Spacer(Modifier.width(10.dp))
+                            Text(
+                                name,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material.TextButton(onClick = onDismiss) {
+                Text(L10n.t("取消"))
+            }
+        },
+    )
+}
+
+/** 九宫格多图（1 张大图、2-4 张两列、5-9 张三列，微信式）。 */
+@Composable
+fun SocialImageGrid(
+    client: SocialClient,
+    imageUrls: List<String>,
+) {
+    val urls = imageUrls.take(9)
+    if (urls.isEmpty()) return
+    if (urls.size == 1) {
+        SocialRemoteImage(
+            client = client,
+            imageUrl = urls[0],
+            modifier = Modifier
+                .fillMaxWidth()
+                .heightIn(max = 320.dp)
+                .clip(RoundedCornerShape(12.dp)),
+            contentScale = ContentScale.FillWidth,
+        )
+        return
+    }
+    val columns = if (urls.size <= 4) 2 else 3
+    Column(verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp)) {
+        urls.chunked(columns).forEach { rowUrls ->
+            Row(
+                horizontalArrangement =
+                    androidx.compose.foundation.layout.Arrangement.spacedBy(4.dp),
+            ) {
+                rowUrls.forEach { url ->
+                    SocialRemoteImage(
+                        client = client,
+                        imageUrl = url,
+                        modifier = Modifier
+                            .weight(1f)
+                            .height(if (columns == 2) 150.dp else 100.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        contentScale = ContentScale.Crop,
+                    )
+                }
+                repeat(columns - rowUrls.size) {
+                    Spacer(Modifier.weight(1f))
+                }
+            }
+        }
+    }
+}

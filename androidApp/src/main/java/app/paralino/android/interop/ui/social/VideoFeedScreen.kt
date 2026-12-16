@@ -277,6 +277,7 @@ private fun VideoPage(
     var videoView by remember(video.id) { mutableStateOf<VideoView?>(null) }
     var playError by remember(video.id) { mutableStateOf<String?>(null) }
     var showReport by remember(video.id) { mutableStateOf(false) }
+    var showShare by remember(video.id) { mutableStateOf(false) }
     var heartBurst by remember(video.id) { mutableStateOf(false) }
     var progress by remember(video.id) { mutableStateOf(0f) }
     var prepared by remember(video.id) { mutableStateOf(false) }
@@ -435,6 +436,12 @@ private fun VideoPage(
                 onClick = onOpenComments,
             )
             VideoAction(
+                icon = "↗",
+                label = L10n.t("分享"),
+                tint = Color.White,
+                onClick = { showShare = true },
+            )
+            VideoAction(
                 icon = if (favorited) "★" else "☆",
                 label = L10n.t("收藏"),
                 tint = if (favorited) AppColors.accent else Color.White,
@@ -448,6 +455,32 @@ private fun VideoPage(
                     onClick = { showReport = true },
                 )
             }
+        }
+        if (showShare) {
+            FriendPickerDialog(
+                title = L10n.t("分享这条视频给好友"),
+                onDismiss = { showShare = false },
+                onPick = { accountId, name ->
+                    showShare = false
+                    scope.launch {
+                        when (
+                            val result = client.sendDm(
+                                toAccountId = accountId,
+                                sharedVideoId = video.id,
+                            )
+                        ) {
+                            is app.paralino.android.interop.social
+                                .SocialResult.Success ->
+                                onError(
+                                    L10n.tp(L10n.t("已分享给 "), name),
+                                )
+                            is app.paralino.android.interop.social
+                                .SocialResult.Failed ->
+                                onError(result.message)
+                        }
+                    }
+                },
+            )
         }
         if (showReport) {
             SocialReportDialog(

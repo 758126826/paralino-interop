@@ -128,6 +128,23 @@ class SocialLocalStore(context: Context) {
             }
             .sortedBy { it.first }
 
+    // ---------------- 搜索历史（本机） ----------------
+
+    fun searchHistory(): List<String> = loadIds(KEY_SEARCH_HISTORY)
+
+    fun addSearchHistory(keyword: String): List<String> {
+        val word = keyword.trim().take(60)
+        if (word.isBlank()) return searchHistory()
+        return saveIds(
+            KEY_SEARCH_HISTORY,
+            (listOf(word) + searchHistory().filterNot { it == word })
+                .take(MAX_SEARCH_HISTORY),
+        )
+    }
+
+    fun clearSearchHistory(): List<String> =
+        saveIds(KEY_SEARCH_HISTORY, emptyList())
+
     // ---------------- 内部 ----------------
 
     private fun loadIds(key: String): List<String> =
@@ -153,6 +170,8 @@ class SocialLocalStore(context: Context) {
         const val KEY_FAVORITES = "favorites"
         const val KEY_DRAFT_PREFIX = "draft:"
         const val MAX_FAVORITES = 500
+        const val KEY_SEARCH_HISTORY = "search_history"
+        const val MAX_SEARCH_HISTORY = 12
     }
 }
 

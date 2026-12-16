@@ -34,6 +34,8 @@ data class SocialPost(
     val authorName: String,
     val text: String,
     val imageUrl: String? = null,
+    /** 九宫格多图（≤9）；旧服务器只有 imageUrl 时为单图列表。 */
+    val imageUrls: List<String> = emptyList(),
     val visibility: PostVisibility = PostVisibility.FRIENDS,
     val likeCount: Int = 0,
     val liked: Boolean = false,
@@ -92,6 +94,8 @@ data class DmMessage(
     val sticker: String? = null,
     /** 引用回复指向的消息摘要；null = 不是引用回复。 */
     val quote: DmQuote? = null,
+    /** 分享到私信的动态/视频卡片；null = 普通消息。 */
+    val shared: DmSharedCard? = null,
     /** 已撤回（内容已被服务器删除，只剩占位）。 */
     val recalled: Boolean = false,
     /** 对方已读时间；null = 对方还没看（自己发的才展示）。 */
@@ -105,6 +109,11 @@ data class DmMessage(
     val summary: String
         get() = when {
             recalled -> L10n.t("[已撤回的消息]")
+            shared != null -> when {
+                !shared.available -> L10n.t("[分享的内容已不可见]")
+                shared.type == "video" -> L10n.t("[分享的短视频]")
+                else -> L10n.t("[分享的动态]")
+            }
             !text.isNullOrBlank() -> text
             !sticker.isNullOrBlank() -> sticker
             imageUrl != null -> L10n.t("[图片]")
@@ -177,3 +186,24 @@ sealed interface SocialResult<out T> {
     data class Success<T>(val data: T) : SocialResult<T>
     data class Failed(val message: String) : SocialResult<Nothing>
 }
+
+/** 私信里的分享卡片（动态/短视频）。available=false 时只显占位。 */
+data class DmSharedCard(
+    val type: String,
+    val id: String,
+    val available: Boolean = true,
+    val authorName: String? = null,
+    val text: String? = null,
+    val imageUrl: String? = null,
+    val coverUrl: String? = null,
+)
+
+/** 会话偏好（服务器同步）：免打扰 / 删除会话隐藏。 */
+data class ConvPref(
+    val peerAccountId: String,
+    val muted: Boolean = false,
+    val hidden: Boolean = false,
+)
+
+/** 热门话题榜一条。 */
+data class HotTopic(val tag: String, val count: Int)

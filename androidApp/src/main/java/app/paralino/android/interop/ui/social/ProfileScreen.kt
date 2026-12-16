@@ -40,6 +40,7 @@ import app.paralino.android.interop.social.SocialLocalStore
 import app.paralino.android.interop.social.SocialPost
 import app.paralino.android.interop.social.SocialResult
 import app.paralino.android.interop.social.SocialUser
+import app.paralino.android.interop.social.SocialVideo
 import app.paralino.core.ui.theme.AppColors
 import kotlinx.coroutines.launch
 
@@ -60,6 +61,8 @@ fun ProfileScreen(
     var following by remember { mutableStateOf<List<SocialUser>>(emptyList()) }
     var followers by remember { mutableStateOf<List<SocialUser>>(emptyList()) }
     var myPosts by remember { mutableStateOf<List<SocialPost>>(emptyList()) }
+    var myVideos by remember { mutableStateOf<List<SocialVideo>>(emptyList()) }
+    var worksTab by remember { mutableStateOf("posts") }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var listMode by remember { mutableStateOf<String?>(null) } // following|followers|drafts
@@ -83,6 +86,12 @@ fun ProfileScreen(
             // 我的动态：个人页接口（置顶在前）；旧服务器无此接口
             // 时回退时间线筛选。
             val mine = myAccountId
+            if (mine != null) {
+                when (val result = client.userVideos(mine)) {
+                    is SocialResult.Success -> myVideos = result.data
+                    is SocialResult.Failed -> Unit
+                }
+            }
             if (mine != null) {
                 when (val result = client.userPosts(mine)) {
                     is SocialResult.Success -> myPosts = result.data
@@ -314,7 +323,12 @@ fun ProfileScreen(
                         value = myPosts.size,
                         label = L10n.t("动态"),
                         modifier = Modifier.weight(1f),
-                    ) { }
+                    ) { worksTab = "posts" }
+                    StatCell(
+                        value = myVideos.size,
+                        label = L10n.t("视频"),
+                        modifier = Modifier.weight(1f),
+                    ) { worksTab = "videos" }
                 }
             }
         }
@@ -361,41 +375,162 @@ fun ProfileScreen(
             )
         }
         item {
-            Text(
-                text = L10n.t("我的动态"),
-                fontWeight = FontWeight.Bold,
-                style = MaterialTheme.typography.subtitle1,
-                modifier = Modifier.padding(top = 6.dp),
-            )
-        }
-        if (myPosts.isEmpty()) {
-            item {
-                SocialEmpty(
-                    L10n.t("还没发过动态。去「发现 → 朋友圈」发第一条吧。"),
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = L10n.t("我的作品"),
+                    fontWeight = FontWeight.Bold,
+                    style = MaterialTheme.typography.subtitle1,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(top = 6.dp),
                 )
+                listOf(
+                    "posts" to L10n.t("动态"),
+                    "videos" to L10n.t("视频"),
+                ).forEach { (tab, label) ->
+                    val selected = worksTab == tab
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(50))
+                            .background(
+                                if (selected) {
+                                    AppColors.accentLight
+                                } else {
+                                    AppColors.jadeInset
+                                },
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) {
+                                    AppColors.accent
+                                } else {
+                                    AppColors.jadeBorder
+                                },
+                                RoundedCornerShape(50),
+                            )
+                            .clickable { worksTab = tab }
+                            .padding(horizontal = 16.dp, vertical = 7.dp),
+                    ) {
+                        Text(
+                            text = label,
+                            color = AppColors.accentDark,
+                            fontWeight = if (selected) {
+                                FontWeight.Bold
+                            } else {
+                                FontWeight.Normal
+                            },
+                        )
+                    }
+                    Spacer(Modifier.width(8.dp))
+                }
             }
         }
-        items(myPosts, key = { it.id }) { post ->
-            PostCard(
-                client = client,
-                post = post,
-                myAccountId = myAccountId,
-                isFollowing = false,
-                onToggleFollow = {},
-                onOpenDetail = {},
-                onPostChanged = { updated ->
-                    myPosts = myPosts.map {
-                        if (it.id == updated.id) updated else it
-                    }.sortedByDescending { it.pinned }
-                },
-                onPostDeleted = { deletedId ->
-                    myPosts = myPosts.filterNot { it.id == deletedId }
-                },
-                onHashtag = {},
-                onError = { error = it },
-                onNotice = { notice = it },
-                localStore = localStore,
-            )
+        if (worksTab == "videos") {
+            if (myVideos.isEmpty()) {
+                item {
+                    SocialEmpty(
+                        L10n.t("还没发过短视频。去「发现 → 短视频」发第一条吧。"),
+                    )
+                }
+            }
+            items(myVideos.chunked(3)) { rowVideos ->
+                Row(
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
+                    rowVideos.forEach { video ->
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(MaterialTheme.colors.surface)
+                                .border(
+                                    1.dp,
+                                    AppColors.jadeBorder,
+                                    RoundedCornerShape(12.dp),
+                                )
+                                .padding(6.dp),
+                        ) {
+                            if (video.coverUrl != null) {
+                                SocialRemoteImage(
+                                    client = client,
+                                    imageUrl = video.coverUrl,
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp)
+                                        .clip(RoundedCornerShape(8.dp)),
+                                    contentScale =
+                                        androidx.compose.ui.layout
+                                            .ContentScale.Crop,
+                                )
+                            } else {
+                                Box(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(120.dp)
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .background(AppColors.jadeInset),
+                                    contentAlignment = Alignment.Center,
+                                ) {
+                                    Text("🎬", fontSize = 32.sp)
+                                }
+                            }
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = video.caption.ifBlank {
+                                    L10n.t("[短视频]")
+                                },
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.caption,
+                            )
+                            Text(
+                                text = L10n.tp(
+                                    L10n.t("♥ "),
+                                    video.likeCount,
+                                    L10n.t(" · 💬 "),
+                                    video.commentCount,
+                                ),
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.6f),
+                            )
+                        }
+                    }
+                    repeat(3 - rowVideos.size) {
+                        Spacer(Modifier.weight(1f))
+                    }
+                }
+            }
+        } else {
+            if (myPosts.isEmpty()) {
+                item {
+                    SocialEmpty(
+                        L10n.t("还没发过动态。去「发现 → 朋友圈」发第一条吧。"),
+                    )
+                }
+            }
+            items(myPosts, key = { it.id }) { post ->
+                PostCard(
+                    client = client,
+                    post = post,
+                    myAccountId = myAccountId,
+                    isFollowing = false,
+                    onToggleFollow = {},
+                    onOpenDetail = {},
+                    onPostChanged = { updated ->
+                        myPosts = myPosts.map {
+                            if (it.id == updated.id) updated else it
+                        }.sortedByDescending { it.pinned }
+                    },
+                    onPostDeleted = { deletedId ->
+                        myPosts = myPosts.filterNot { it.id == deletedId }
+                    },
+                    onHashtag = {},
+                    onError = { error = it },
+                    onNotice = { notice = it },
+                    localStore = localStore,
+                )
+            }
         }
         item { Spacer(Modifier.height(16.dp)) }
     }

@@ -78,6 +78,12 @@ fun MessagesScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var remarkFriend by remember { mutableStateOf<FriendPeer?>(null) }
     var reportFriend by remember { mutableStateOf<FriendPeer?>(null) }
+    var convPrefs by remember {
+        mutableStateOf<Map<String, app.paralino.android.interop.social.ConvPref>>(
+            emptyMap(),
+        )
+    }
+    var confirmHideFriend by remember { mutableStateOf<FriendPeer?>(null) }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -95,14 +101,21 @@ fun MessagesScreen(
                 is SocialResult.Success -> remarks = result.data
                 is SocialResult.Failed -> Unit
             }
+            when (val result = client.convPrefs()) {
+                is SocialResult.Success -> convPrefs =
+                    result.data.associateBy { it.peerAccountId }
+                is SocialResult.Failed -> Unit
+            }
             loading = false
         }
     }
     LaunchedEffect(refreshKey) { refresh() }
 
-    val ordered = remember(friends, pinned) {
+    val ordered = remember(friends, pinned, convPrefs) {
         val rank = pinned.withIndex().associate { it.value to it.index }
-        friends.sortedBy { rank[it.accountId] ?: Int.MAX_VALUE }
+        friends
+            .filterNot { convPrefs[it.accountId]?.hidden == true }
+            .sortedBy { rank[it.accountId] ?: Int.MAX_VALUE }
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -210,6 +223,10 @@ fun MessagesScreen(
                                 Spacer(Modifier.width(6.dp))
                                 SocialChip(L10n.t("📌 置顶"))
                             }
+                            if (convPrefs[friend.accountId]?.muted == true) {
+                                Spacer(Modifier.width(6.dp))
+                                SocialChip(L10n.t("🔕 免打扰"))
+                            }
                         }
                         Spacer(Modifier.height(2.dp))
                         Text(
@@ -279,6 +296,49 @@ fun MessagesScreen(
                         Text(
                             L10n.t("✏ 设置备注（同步到社交区）"),
                             color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = {
+                        val target =
+                            convPrefs[friend.accountId]?.muted != true
+                        menuFriend = null
+                        scope.launch {
+                            when (
+                                val result = client.setConvPref(
+                                    friend.accountId,
+                                    muted = target,
+                                )
+                            ) {
+                                is SocialResult.Success -> {
+                                    convPrefs = convPrefs +
+                                        (friend.accountId to result.data)
+                                    notice = if (target) {
+                                        L10n.t("已开启免打扰（不再提醒）")
+                                    } else {
+                                        L10n.t("已关闭免打扰")
+                                    }
+                                }
+                                is SocialResult.Failed ->
+                                    error = result.message
+                            }
+                        }
+                    }) {
+                        Text(
+                            if (convPrefs[friend.accountId]?.muted == true) {
+                                L10n.t("🔔 关闭免打扰")
+                            } else {
+                                L10n.t("🔕 消息免打扰")
+                            },
+                            color = AppColors.accentDark,
+                        )
+                    }
+                    TextButton(onClick = {
+                        confirmHideFriend = friend
+                        menuFriend = null
+                    }) {
+                        Text(
+                            L10n.t("删除这个会话"),
+                            color = AppColors.roseStrong,
                         )
                     }
                     TextButton(onClick = {
@@ -361,6 +421,45 @@ fun MessagesScreen(
             },
             dismissButton = {
                 TextButton(onClick = { remarkFriend = null }) {
+                    Text(L10n.t("取消"))
+                }
+            },
+        )
+    }
+    confirmHideFriend?.let { friend ->
+        AlertDialog(
+            onDismissRequest = { confirmHideFriend = null },
+            title = { Text(L10n.t("删除这个会话？")) },
+            text = {
+                Text(
+                    L10n.t("你这边的聊天记录会清空，会话从列表消失；对方那边还在。对方再发新消息，会话会重新出现，只显示新消息。"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmHideFriend = null
+                    scope.launch {
+                        when (
+                            val result = client.setConvPref(
+                                friend.accountId,
+                                hide = true,
+                            )
+                        ) {
+                            is SocialResult.Success -> {
+                                convPrefs = convPrefs +
+                                    (friend.accountId to result.data)
+                                notice = L10n.t("会话已删除")
+                            }
+                            is SocialResult.Failed ->
+                                error = result.message
+                        }
+                    }
+                }) {
+                    Text(L10n.t("删除"), color = AppColors.roseStrong)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmHideFriend = null }) {
                     Text(L10n.t("取消"))
                 }
             },

@@ -109,6 +109,11 @@ fun DmScreen(
         mutableStateOf<DmMessage?>(null)
     }
     var playingId by remember { mutableStateOf<String?>(null) }
+    var selectMode by remember(peerAccountId) { mutableStateOf(false) }
+    var selectedIds by remember(peerAccountId) {
+        mutableStateOf<Set<String>>(emptySet())
+    }
+    var showForwardPicker by remember { mutableStateOf(false) }
     val listState = rememberLazyListState()
     val mediaPlayer = remember { MediaPlayer() }
     DisposableEffect(Unit) {
@@ -379,7 +384,71 @@ fun DmScreen(
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        SocialTopBar(title = peerName, onBack = onBack)
+        SocialTopBar(title = peerName, onBack = onBack) {
+            if (!selectMode) {
+                TextButton(onClick = {
+                    selectMode = true
+                    selectedIds = emptySet()
+                }) {
+                    Text(L10n.t("多选"), color = AppColors.accentDark)
+                }
+            }
+        }
+        if (selectMode) {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 4.dp)
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(AppColors.jadeInset)
+                    .border(1.dp, AppColors.jadeBorder, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Text(
+                    text = L10n.tp(
+                        L10n.t("已选 "),
+                        selectedIds.size,
+                        L10n.t(" 条"),
+                    ),
+                    fontWeight = FontWeight.Bold,
+                    modifier = Modifier.weight(1f),
+                )
+                TextButton(
+                    enabled = selectedIds.isNotEmpty(),
+                    onClick = { showForwardPicker = true },
+                ) { Text(L10n.t("转发"), color = AppColors.accentDark) }
+                TextButton(
+                    enabled = selectedIds.isNotEmpty(),
+                    onClick = {
+                        val ids = selectedIds.toList()
+                        scope.launch {
+                            when (
+                                val result =
+                                    client.deleteDmMessages(ids)
+                            ) {
+                                is SocialResult.Success -> {
+                                    messages = messages.filterNot {
+                                        it.id in ids
+                                    }
+                                    notice = L10n.t(
+                                        "已删除（只删你这边，对方还在）",
+                                    )
+                                }
+                                is SocialResult.Failed ->
+                                    error = result.message
+                            }
+                            selectMode = false
+                            selectedIds = emptySet()
+                        }
+                    },
+                ) { Text(L10n.t("删除"), color = AppColors.roseStrong) }
+                TextButton(onClick = {
+                    selectMode = false
+                    selectedIds = emptySet()
+                }) { Text(L10n.t("取消")) }
+            }
+        }
         // 置顶条：本机置顶的消息摘要，点条跳到该消息附近（列表定位）。
         val pinnedMessages = messages.filter { it.id in pinnedIds }
         if (pinnedMessages.isNotEmpty()) {
@@ -471,6 +540,29 @@ fun DmScreen(
                     verticalArrangement = Arrangement.spacedBy(10.dp),
                 ) {
                     items(messages, key = { it.id }) { message ->
+                      Row(verticalAlignment = Alignment.CenterVertically) {
+                        if (selectMode) {
+                            Text(
+                                text = if (message.id in selectedIds) {
+                                    "☑"
+                                } else {
+                                    "☐"
+                                },
+                                fontSize = 22.sp,
+                                color = AppColors.accentDark,
+                                modifier = Modifier
+                                    .combinedClickable {
+                                        selectedIds =
+                                            if (message.id in selectedIds) {
+                                                selectedIds - message.id
+                                            } else {
+                                                selectedIds + message.id
+                                            }
+                                    }
+                                    .padding(end = 8.dp),
+                            )
+                        }
+                        Box(modifier = Modifier.weight(1f)) {
                         DmBubble(
                             client = client,
                             message = message,
@@ -478,10 +570,23 @@ fun DmScreen(
                             peerName = peerName,
                             pinned = message.id in pinnedIds,
                             playing = playingId == message.id,
-                            onLongClick = { menuMessage = message },
+                            onLongClick = {
+                                if (selectMode) {
+                                    selectedIds =
+                                        if (message.id in selectedIds) {
+                                            selectedIds - message.id
+                                        } else {
+                                            selectedIds + message.id
+                                        }
+                                } else {
+                                    menuMessage = message
+                                }
+                            },
                             onPlayVoice = { playVoice(message) },
                             onOpenFile = { openFile(message) },
                         )
+                        }
+                      }
                     }
                     item { Spacer(Modifier.height(8.dp)) }
                 }
@@ -699,6 +804,40 @@ fun DmScreen(
                             )
                         }
                     }
+                    TextButton(onClick = {
+                        selectMode = true
+                        selectedIds = setOf(message.id)
+                        menuMessage = null
+                        notice = L10n.t("点消息前面的框多选，可转发或删除")
+                    }) {
+                        Text(L10n.t("☑ 多选"), color = AppColors.accentDark)
+                    }
+                    TextButton(onClick = {
+                        menuMessage = null
+                        scope.launch {
+                            when (
+                                val result = client.deleteDmMessages(
+                                    listOf(message.id),
+                                )
+                            ) {
+                                is SocialResult.Success -> {
+                                    messages = messages.filterNot {
+                                        it.id == message.id
+                                    }
+                                    notice = L10n.t(
+                                        "已删除（只删你这边，对方还在）",
+                                    )
+                                }
+                                is SocialResult.Failed ->
+                                    error = result.message
+                            }
+                        }
+                    }) {
+                        Text(
+                            L10n.t("删除这条（只删我这边）"),
+                            color = AppColors.roseStrong,
+                        )
+                    }
                     if (!message.text.isNullOrBlank()) {
                         TextButton(onClick = {
                             clipboard.setText(AnnotatedString(message.text))
@@ -713,6 +852,57 @@ fun DmScreen(
             confirmButton = {
                 TextButton(onClick = { menuMessage = null }) {
                     Text(L10n.t("关闭"))
+                }
+            },
+        )
+    }
+    if (showForwardPicker) {
+        FriendPickerDialog(
+            title = L10n.t("转发给好友"),
+            onDismiss = { showForwardPicker = false },
+            onPick = { accountId, name ->
+                showForwardPicker = false
+                val chosen = messages.filter { it.id in selectedIds }
+                scope.launch {
+                    var failed: String? = null
+                    for (message in chosen) {
+                        val shared = message.shared
+                        val result = when {
+                            shared != null && shared.available &&
+                                shared.type == "post" ->
+                                client.sendDm(
+                                    toAccountId = accountId,
+                                    sharedPostId = shared.id,
+                                )
+                            shared != null && shared.available &&
+                                shared.type == "video" ->
+                                client.sendDm(
+                                    toAccountId = accountId,
+                                    sharedVideoId = shared.id,
+                                )
+                            else -> client.sendDm(
+                                toAccountId = accountId,
+                                text = L10n.tp(
+                                    L10n.t("[转发] "),
+                                    message.summary,
+                                ),
+                            )
+                        }
+                        if (result is SocialResult.Failed) {
+                            failed = result.message
+                            break
+                        }
+                    }
+                    if (failed == null) {
+                        notice = L10n.tp(
+                            L10n.t("已转发给 "),
+                            name,
+                        )
+                    } else {
+                        error = failed
+                    }
+                    selectMode = false
+                    selectedIds = emptySet()
                 }
             },
         )
@@ -811,6 +1001,77 @@ private fun DmBubble(
                                         vertical = 4.dp,
                                     ),
                             )
+                            Spacer(Modifier.height(4.dp))
+                        }
+                    }
+                    message.shared?.let { shared ->
+                        if (!message.recalled) {
+                            Column(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(
+                                        MaterialTheme.colors.surface
+                                            .copy(alpha = 0.65f),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        AppColors.jadeBorder,
+                                        RoundedCornerShape(10.dp),
+                                    )
+                                    .padding(10.dp),
+                            ) {
+                                Text(
+                                    text = when {
+                                        !shared.available ->
+                                            L10n.t("[分享的内容已不可见]")
+                                        shared.type == "video" ->
+                                            L10n.t("🎬 分享的短视频")
+                                        else -> L10n.t("🌸 分享的动态")
+                                    },
+                                    fontWeight = FontWeight.Bold,
+                                    color = AppColors.accentDark,
+                                    style = MaterialTheme.typography.body2,
+                                )
+                                if (shared.available) {
+                                    shared.authorName?.let { author ->
+                                        Text(
+                                            text = L10n.tp(
+                                                L10n.t("@"),
+                                                author,
+                                            ),
+                                            style = MaterialTheme
+                                                .typography.caption,
+                                            color = MaterialTheme.colors
+                                                .onSurface.copy(alpha = 0.65f),
+                                        )
+                                    }
+                                    val cover = shared.coverUrl
+                                        ?: shared.imageUrl
+                                    if (cover != null) {
+                                        Spacer(Modifier.height(6.dp))
+                                        SocialRemoteImage(
+                                            client = client,
+                                            imageUrl = cover,
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .height(140.dp)
+                                                .clip(
+                                                    RoundedCornerShape(8.dp),
+                                                ),
+                                            contentScale = ContentScale.Crop,
+                                        )
+                                    }
+                                    if (!shared.text.isNullOrBlank()) {
+                                        Spacer(Modifier.height(6.dp))
+                                        Text(
+                                            text = shared.text,
+                                            style = MaterialTheme
+                                                .typography.body2,
+                                            maxLines = 3,
+                                        )
+                                    }
+                                }
+                            }
                             Spacer(Modifier.height(4.dp))
                         }
                     }

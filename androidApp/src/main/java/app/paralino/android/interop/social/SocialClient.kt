@@ -70,6 +70,7 @@ class SocialClient(
     suspend fun createPost(
         text: String,
         imageDataUrl: String? = null,
+        imageDataUrls: List<String> = emptyList(),
         visibility: PostVisibility = PostVisibility.FRIENDS,
         replyTo: String? = null,
     ): SocialResult<SocialPost> = runSocial(L10n.t("发布失败，请稍后重试")) {
@@ -78,6 +79,16 @@ class SocialClient(
             buildJsonObject {
                 put("text", text)
                 if (imageDataUrl != null) put("imageDataUrl", imageDataUrl)
+                if (imageDataUrls.isNotEmpty()) {
+                    put(
+                        "imageDataUrls",
+                        kotlinx.serialization.json.JsonArray(
+                            imageDataUrls.take(9).map {
+                                kotlinx.serialization.json.JsonPrimitive(it)
+                            },
+                        ),
+                    )
+                }
                 put("visibility", visibility.wire)
                 if (replyTo != null) put("replyTo", replyTo)
             },
@@ -175,6 +186,8 @@ class SocialClient(
         voiceMs: Long? = null,
         sticker: String? = null,
         quoteId: String? = null,
+        sharedPostId: String? = null,
+        sharedVideoId: String? = null,
     ): SocialResult<DmMessage> = runSocial(L10n.t("发送失败，请稍后重试")) {
         val response = http.postJson(
             "/im/dm",
@@ -188,6 +201,10 @@ class SocialClient(
                 if (voiceMs != null) put("voiceMs", voiceMs)
                 if (sticker != null) put("sticker", sticker)
                 if (quoteId != null) put("quoteId", quoteId)
+                if (sharedPostId != null) put("sharedPostId", sharedPostId)
+                if (sharedVideoId != null) {
+                    put("sharedVideoId", sharedVideoId)
+                }
             },
         )
         parseDm(response.messageObject())
@@ -443,6 +460,100 @@ class SocialClient(
                 ?: throw SocialParseException(L10n.t("撤回失败，请刷新后重试"))
         }
 
+    // ---------------- 第3轮：删本地/会话偏好/作品墙/热门 ----------------
+
+    /** 删除自己这边的消息（对方还在），一次 ≤50 条。 */
+    suspend fun deleteDmMessages(
+        messageIds: List<String>,
+    ): SocialResult<Int> = runSocialRetry(
+        L10n.t("删除失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/im/dm/delete",
+            buildJsonObject {
+                put(
+                    "messageIds",
+                    kotlinx.serialization.json.JsonArray(
+                        messageIds.take(50).map {
+                            kotlinx.serialization.json.JsonPrimitive(it)
+                        },
+                    ),
+                )
+            },
+        )
+        response.longOrNull("deleted")?.toInt() ?: messageIds.size
+    }
+
+    suspend fun convPrefs(): SocialResult<List<ConvPref>> =
+        runSocialRetry(L10n.t("会话设置加载失败")) {
+            http.getJson("/im/conversations/prefs")
+                .arrayOrNull("prefs").orEmpty()
+                .mapNotNull { element ->
+                    val obj = element as? JsonObject
+                        ?: return@mapNotNull null
+                    val peer = obj.stringOrNull("peerAccountId")
+                        ?: return@mapNotNull null
+                    ConvPref(
+                        peerAccountId = peer,
+                        muted = obj.booleanOrNull("muted") ?: false,
+                        hidden = obj.booleanOrNull("hidden") ?: false,
+                    )
+                }
+        }
+
+    /** 免打扰开关 / 删除会话（hide=true 清空自己这边历史并隐藏）。 */
+    suspend fun setConvPref(
+        peerAccountId: String,
+        muted: Boolean? = null,
+        hide: Boolean? = null,
+    ): SocialResult<ConvPref> = runSocialRetry(
+        L10n.t("操作失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/im/conversations/pref",
+            buildJsonObject {
+                put("peerAccountId", peerAccountId)
+                if (muted != null) put("muted", muted)
+                if (hide != null) put("hide", hide)
+            },
+        )
+        val obj = (response["pref"] as? JsonObject) ?: response
+        ConvPref(
+            peerAccountId = obj.stringOrNull("peerAccountId")
+                ?: peerAccountId,
+            muted = obj.booleanOrNull("muted") ?: (muted ?: false),
+            hidden = obj.booleanOrNull("hidden") ?: (hide ?: false),
+        )
+    }
+
+    /** 个人主页作品墙：某人的短视频。 */
+    suspend fun userVideos(
+        accountId: String,
+    ): SocialResult<List<SocialVideo>> =
+        runSocialRetry(L10n.t("视频加载失败，请稍后重试")) {
+            http.getJson(
+                "/social/users/${encPath(accountId)}/videos?limit=50",
+            ).arrayOrNull("videos").orEmpty()
+                .mapNotNull { (it as? JsonObject)?.let(::parseVideo) }
+        }
+
+    /** 热门话题榜（按你能看到的动态/视频统计）。 */
+    suspend fun hotTopics(): SocialResult<List<HotTopic>> =
+        runSocialRetry(L10n.t("热门话题加载失败")) {
+            http.getJson("/social/hot?limit=20")
+                .arrayOrNull("topics").orEmpty()
+                .mapNotNull { element ->
+                    val obj = element as? JsonObject
+                        ?: return@mapNotNull null
+                    val tag = obj.stringOrNull("tag")
+                        ?: return@mapNotNull null
+                    HotTopic(
+                        tag = tag,
+                        count = obj.longOrNull("count")?.toInt() ?: 0,
+                    )
+                }
+        }
+
     // ---------------- 二进制（图片/文件/语音，带鉴权） ----------------
 
     /**
@@ -545,6 +656,9 @@ class SocialClient(
                 ?: L10n.t("家人"),
             text = obj.stringOrNull("text") ?: "",
             imageUrl = obj.stringOrNull("imageUrl"),
+            imageUrls = obj.stringList("imageUrls").ifEmpty {
+                listOfNotNull(obj.stringOrNull("imageUrl"))
+            },
             visibility = PostVisibility.fromWire(obj.stringOrNull("visibility")),
             likeCount = obj.longOrNull("likeCount")?.toInt() ?: 0,
             liked = obj.booleanOrNull("liked") ?: false,
@@ -587,6 +701,18 @@ class SocialClient(
                         hasMedia = q.booleanOrNull("hasMedia") ?: false,
                     )
                 }
+            },
+            shared = (obj["shared"] as? JsonObject)?.let { sh ->
+                val sid = sh.idOrNull() ?: return@let null
+                DmSharedCard(
+                    type = sh.stringOrNull("type") ?: "post",
+                    id = sid,
+                    available = sh.booleanOrNull("available") ?: true,
+                    authorName = sh.stringOrNull("authorName"),
+                    text = sh.stringOrNull("text"),
+                    imageUrl = sh.stringOrNull("imageUrl"),
+                    coverUrl = sh.stringOrNull("coverUrl"),
+                )
             },
             recalled = obj.booleanOrNull("recalled") ?: false,
             readAtMs = obj.timeMsOrNull("readAt"),
@@ -759,7 +885,8 @@ class SocialClient(
             error.serverCode in setOf(
                 "sensitive_word", "account_banned", "video_daily_limit",
                 "video_too_long", "pin_limit", "recall_window_expired",
-                "cannot_report_self",
+                "cannot_report_self", "share_not_visible",
+                "too_many_images",
             ) -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
             else -> error.userMessage.takeIf { it.isNotBlank() } ?: fallback
         }
