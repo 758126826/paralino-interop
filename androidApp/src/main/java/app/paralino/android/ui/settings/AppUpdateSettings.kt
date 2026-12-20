@@ -96,7 +96,7 @@ fun parseAppVersionInfo(body: String): AppVersionInfo? = runCatching {
         latestVersionCode = code,
         latestVersionName = stringOrNull("latestVersionName"),
         downloadUrl = stringOrNull("downloadUrl")
-            ?.takeIf { it.startsWith("https://") },
+            ?.takeIf { it.startsWith("https://") || it.startsWith("http://121.43.61.114/mylove/") },
         releaseNotes = stringOrNull("releaseNotes"),
         minSupportedVersionCode =
             (root["minSupportedVersionCode"] as? JsonPrimitive)?.intOrNull,
@@ -223,7 +223,7 @@ fun AppUpdateSettingsCard() {
                     },
                     style = MaterialTheme.typography.body2,
                 )
-                val downloadUrl = current.info.downloadUrl
+                val downloadUrl = current.info.downloadUrl ?: "http://121.43.61.114/mylove/"
                 if (downloadUrl != null) {
                     TextButton(onClick = {
                         runCatching {

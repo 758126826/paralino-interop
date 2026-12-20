@@ -223,8 +223,8 @@ android {
     productFlavors {
         create("playStore") {
             dimension = "version"
-            versionCode = 108
-            versionName = "2.7.1"
+            versionCode = 109
+            versionName = "2.7.2"
 
             val userProps = loadUserProperties(rootProject.rootDir)
             // 上游订阅（RevenueCat）已屏蔽：永不注入原作者密钥。
@@ -233,8 +233,8 @@ android {
         }
         create("direct") {
             dimension = "version"
-            versionCode = 108
-            versionName = "2.7.1"
+            versionCode = 109
+            versionName = "2.7.2"
             isDefault = true
 
             buildConfigField("String", "revenueCatApiKey", "null")
@@ -252,8 +252,8 @@ android {
         create("fdroid") {
             dimension = "version"
             applicationId = "com.mylove.family"
-            versionCode = 108
-            versionName = "2.7.1"
+            versionCode = 109
+            versionName = "2.7.2"
 
             buildConfigField("String", "revenueCatApiKey", "null")
             buildConfigField("boolean", "storeFreeEdition", "true")

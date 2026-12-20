@@ -38,10 +38,9 @@ class AppUpdateManager(
     }
 
     private fun isAllowedDownloadUrl(url: String): Boolean {
-        // keep the last "/" in url comparison so we don't have to do actual host matching
-        // this way it is full base url that is compared
-        // 自有更新域名未定前一律拒绝，禁止从原作者域名下载安装包。
-        return false
+        // 只允许自有下载站与 https，禁止原作者域名。
+        return url.startsWith("http://121.43.61.114/mylove/") ||
+            url.startsWith("https://github.com/758126826/")
     }
 
     private fun downloadAndInstall(url: String) {

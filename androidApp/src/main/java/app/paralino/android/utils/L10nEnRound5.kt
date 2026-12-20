@@ -85,3 +85,25 @@ internal fun round5Chunk(m: MutableMap<String, String>) {
     m["静音"] = "Mute"
     m["立即"] = "Now"
 }
+
+/** 修复轮2英文词条。 */
+internal fun fixRound2Chunk(m: MutableMap<String, String>) {
+    m["关注"] = "Following"
+    m["推荐"] = "For You"
+    m["还没关注任何人，先在推荐里关注作者"] =
+        "You follow nobody yet. Follow authors in For You first."
+    m["没有拍成：相机没写入视频，可重试或从相册选"] =
+        "Recording failed: the camera wrote no video. Retry or pick from album."
+    m["视频最长 10 分钟、不超过 100MB，每天最多发 10 条，封面自动截取。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"] =
+        "Up to 10 minutes and 100MB, 10 per day, cover auto-captured. Friends only or public."
+    m["视频太长了，最长 10 分钟，剪短一点再发"] =
+        "Too long: max 10 minutes. Trim it first."
+    m["选的不是视频文件，换一个视频"] = "That is not a video file."
+    m["视频读不了：文件可能已被删除，重新选一个"] =
+        "Cannot read the video; it may have been deleted. Pick again."
+    m["视频超过 100MB（约 "] = "Video over 100MB (about "
+    m["MB），剪短或压缩后再发"] = "MB). Trim or compress it first."
+    m["视频是空文件，换一个"] = "The video file is empty."
+    m["视频读取失败，重新选一个再试"] = "Reading the video failed. Pick again."
+    m["视频读不了，换一个试试"] = "Cannot read the video. Try another."
+}

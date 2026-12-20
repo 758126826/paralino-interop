@@ -92,6 +92,7 @@ fun VideoFeedScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showPublish by remember { mutableStateOf(false) }
+    var feedTab by remember { mutableStateOf(1) } // 0关注 1推荐
     var showCollections by remember { mutableStateOf(false) }
     var collectionTitle by remember { mutableStateOf<String?>(null) }
     var commentVideo by remember { mutableStateOf<SocialVideo?>(null) }
@@ -104,7 +105,14 @@ fun VideoFeedScreen(
         scope.launch {
             when (val result = client.videoFeed()) {
                 is SocialResult.Success -> {
-                    videos = result.data.videos
+                    videos = if (feedTab == 0) {
+                        result.data.videos.filter {
+                            it.authorId in followingIds ||
+                                it.authorId == myAccountId
+                        }
+                    } else {
+                        result.data.videos
+                    }
                     nextCursor = result.data.nextCursor
                     error = null
                 }
@@ -160,26 +168,72 @@ fun VideoFeedScreen(
         }
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
-        SocialTopBar(
-            title = collectionTitle?.let {
-                L10n.tp(L10n.t("合集 · "), it)
-            } ?: L10n.t("短视频"),
-            onBack = onBack,
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(Color.Black),
+    ) {
+        // 抖音式顶栏：黑底，左返回，中「关注 / 推荐」，右合集/发布。
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 8.dp, vertical = 10.dp),
+            verticalAlignment = Alignment.CenterVertically,
         ) {
-            TextButton(onClick = { showCollections = true }) {
-                Text(L10n.t("🎬 合集"), color = socialAccentTextColor())
+            TextButton(onClick = onBack) {
+                Text("‹", color = Color.White, fontSize = 26.sp)
             }
-            TextButton(onClick = { refresh() }) {
-                Text(L10n.t("刷新"), color = socialAccentTextColor())
+            Spacer(Modifier.weight(1f))
+            listOf(L10n.t("关注"), L10n.t("推荐")).forEachIndexed { idx, label ->
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text(
+                        label,
+                        color = if (feedTab == idx) Color.White
+                        else Color.White.copy(alpha = 0.55f),
+                        fontSize = 17.sp,
+                        fontWeight = if (feedTab == idx) FontWeight.Bold
+                        else FontWeight.Normal,
+                        modifier = Modifier
+                            .clickable {
+                                feedTab = idx
+                                if (idx == 0 && followingIds.isEmpty()) {
+                                    notice = L10n.t("还没关注任何人，先在推荐里关注作者")
+                                }
+                                refresh()
+                            }
+                            .padding(horizontal = 14.dp, vertical = 4.dp),
+                    )
+                    Box(
+                        Modifier
+                            .size(width = 28.dp, height = 3.dp)
+                            .background(
+                                if (feedTab == idx) AppColors.rose
+                                else Color.Transparent,
+                                RoundedCornerShape(2.dp),
+                            ),
+                    )
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            TextButton(onClick = { showCollections = true }) {
+                Text("🎬", fontSize = 18.sp)
             }
             TextButton(onClick = { showPublish = true }) {
                 Text(
-                    L10n.t("＋ 发布"),
-                    color = socialAccentTextColor(),
+                    "＋",
+                    color = Color.White,
+                    fontSize = 24.sp,
                     fontWeight = FontWeight.Bold,
                 )
             }
+        }
+        collectionTitle?.let {
+            Text(
+                L10n.tp(L10n.t("合集 · "), it),
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.padding(horizontal = 16.dp),
+                style = MaterialTheme.typography.body2,
+            )
         }
         notice?.let {
             Text(
@@ -895,7 +949,26 @@ private fun PublishVideoDialog(
                             "${context.packageName}.fileprovider",
                             file,
                         )
-                        runCatching { cameraCapture.launch(uri) }
+                        // CaptureVideo 不自动给相机写权限，必须显式授权，
+                        // 否则三星相机拍完写不进文件、回 success=false。
+                        runCatching {
+                            val intent = android.content.Intent(
+                                android.provider.MediaStore.ACTION_VIDEO_CAPTURE,
+                            )
+                            context.packageManager
+                                .queryIntentActivities(intent, 0)
+                                .forEach { info ->
+                                    context.grantUriPermission(
+                                        info.activityInfo.packageName,
+                                        uri,
+                                        android.content.Intent
+                                            .FLAG_GRANT_WRITE_URI_PERMISSION or
+                                            android.content.Intent
+                                                .FLAG_GRANT_READ_URI_PERMISSION,
+                                    )
+                                }
+                            cameraCapture.launch(uri)
+                        }
                             .onFailure {
                                 onError(L10n.t("打不开相机，可改从相册选视频"))
                             }
@@ -904,7 +977,7 @@ private fun PublishVideoDialog(
                     SocialPrimaryButton(
                         text = L10n.t("🖼 相册上传"),
                         modifier = Modifier.weight(1f),
-                    ) { albumPicker.launch("video/mp4") }
+                    ) { albumPicker.launch("video/*") }
                 }
                 pickedLabel?.let {
                     Spacer(Modifier.height(8.dp))
@@ -972,7 +1045,7 @@ private fun PublishVideoDialog(
                     }
                 }
                 Text(
-                    L10n.t("视频最长 3 分钟、不超过 30MB（mp4），每天最多发 10 条，封面自动截取。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"),
+                    L10n.t("视频最长 10 分钟、不超过 100MB，每天最多发 10 条，封面自动截取。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"),
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                     modifier = Modifier.padding(top = 8.dp),
@@ -1042,28 +1115,78 @@ private fun PublishVideoDialog(
                             }.getOrNull()
                         }
                         val durationMs = meta?.first
-                        if (durationMs != null && durationMs > 180_000L) {
+                        if (durationMs != null && durationMs > 600_000L) {
                             publishing = false
                             onError(
-                                L10n.t("视频太长了，最长 3 分钟，剪短一点再发"),
+                                L10n.t("视频太长了，最长 10 分钟，剪短一点再发"),
                             )
                             return@launch
                         }
+                        // 流式分片读+编码，避免整文件进内存爆掉；
+                        // 失败分清：读不了 / 超过100MB / 格式不对。
+                        var readError: String? = null
                         val dataUrl = withContext(Dispatchers.IO) {
                             runCatching {
-                                val bytes = context.contentResolver
-                                    .openInputStream(uri)?.use { it.readBytes() }
-                                    ?: return@runCatching null
-                                if (bytes.size > 30 * 1024 * 1024) {
+                                val mime = context.contentResolver
+                                    .getType(uri) ?: "video/mp4"
+                                if (!mime.startsWith("video/")) {
+                                    readError = L10n.t("选的不是视频文件，换一个视频")
                                     return@runCatching null
                                 }
-                                bytesToDataUrl("video/mp4", bytes)
-                            }.getOrNull()
+                                val input = context.contentResolver
+                                    .openInputStream(uri)
+                                if (input == null) {
+                                    readError = L10n.t("视频读不了：文件可能已被删除，重新选一个")
+                                    return@runCatching null
+                                }
+                                input.use { stream ->
+                                    val out = StringBuilder(
+                                        "data:video/mp4;base64,",
+                                    )
+                                    val buf = ByteArray(3 * 1024 * 1024)
+                                    var total = 0L
+                                    while (true) {
+                                        var filled = 0
+                                        while (filled < buf.size) {
+                                            val n = stream.read(
+                                                buf, filled, buf.size - filled,
+                                            )
+                                            if (n < 0) break
+                                            filled += n
+                                        }
+                                        if (filled == 0) break
+                                        total += filled
+                                        if (total > 100L * 1024 * 1024) {
+                                            readError = L10n.tp(
+                                                L10n.t("视频超过 100MB（约 "),
+                                                (total / 1024 / 1024).toString(),
+                                                L10n.t("MB），剪短或压缩后再发"),
+                                            )
+                                            return@runCatching null
+                                        }
+                                        out.append(
+                                            Base64.encodeToString(
+                                                buf, 0, filled, Base64.NO_WRAP,
+                                            ),
+                                        )
+                                        if (filled < buf.size) break
+                                    }
+                                    if (total == 0L) {
+                                        readError = L10n.t("视频是空文件，换一个")
+                                        return@runCatching null
+                                    }
+                                    out.toString()
+                                }
+                            }.getOrElse {
+                                readError = L10n.t("视频读取失败，重新选一个再试")
+                                null
+                            }
                         }
                         if (dataUrl == null) {
                             publishing = false
                             onError(
-                                L10n.t("视频读不了或超过 30MB，换个短一点的"),
+                                readError
+                                    ?: L10n.t("视频读不了，换一个试试"),
                             )
                             return@launch
                         }
