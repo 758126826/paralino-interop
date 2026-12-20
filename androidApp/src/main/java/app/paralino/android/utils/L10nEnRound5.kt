@@ -107,3 +107,45 @@ internal fun fixRound2Chunk(m: MutableMap<String, String>) {
     m["视频读取失败，重新选一个再试"] = "Reading the video failed. Pick again."
     m["视频读不了，换一个试试"] = "Cannot read the video. Try another."
 }
+
+/** 修复轮5英文词条（内置 CameraX 录制）。 */
+internal fun fixRound5Chunk(m: MutableMap<String, String>) {
+    m["没给相机权限，拍不了。点圆钮可再申请，或从相册选视频；也可在系统设置里给本应用打开相机权限。"] =
+        "No camera permission, so recording is off. Tap the round " +
+            "button to ask again, pick a video from your album, or " +
+            "allow camera access for this app in system settings."
+    m["没给麦克风权限，录的视频没有声音，可继续拍或从相册选"] =
+        "No microphone permission: recordings will have no sound. " +
+            "You can still record or pick from your album."
+    m["相机打开失败（可能被其他应用占用，或这个摄像头不可用）。关掉其他相机应用后点翻转重试，或从相册选视频。"] =
+        "Could not open the camera (another app may be using it, or " +
+            "this camera is unavailable). Close other camera apps, " +
+            "tap Flip to retry, or pick a video from your album."
+    m["相机还在准备，稍等一下再点；一直打不开就从相册选视频"] =
+        "The camera is still starting. Wait a moment and tap again; " +
+            "if it never opens, pick a video from your album."
+    m["录得太短，没有保存。再拍一次，或从相册选视频"] =
+        "Too short, nothing was saved. Record again or pick from " +
+            "your album."
+    m["手机存储空间不够，清理后再拍，或从相册选视频"] =
+        "Not enough storage on this phone. Free up space and record " +
+            "again, or pick from your album."
+    m["没有拍成：录制失败，可重试或从相册选视频"] =
+        "Recording failed. Retry or pick a video from your album."
+    m["没有拍成：录制启动失败，可重试或从相册选视频"] =
+        "Recording could not start. Retry or pick a video from " +
+            "your album."
+    m["需要相机权限才能拍摄，点下方圆钮申请，或从相册选视频"] =
+        "Camera permission is needed to record. Tap the round button " +
+            "below to ask, or pick a video from your album."
+    m["录制中不能翻转，先点圆钮停止"] =
+        "Cannot flip while recording. Tap the round button to stop first."
+    m["·前"] = " · front"
+    m["·开"] = " · on"
+    m["点圆钮开始录制，再点一次停止，最长 10 分钟"] =
+        "Tap the round button to start, tap again to stop. " +
+            "Up to 10 minutes."
+    m["录制中，先点圆钮停止再选相册"] =
+        "Recording: tap the round button to stop before picking " +
+            "from your album."
+}

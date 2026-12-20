@@ -586,14 +586,22 @@ fun OviToolsOverlay(
 
     val bottomBarBottom = mapContentPadding.calculateBottomPadding() + 84.dp
     val topBarTop = mapContentPadding.calculateTopPadding() + 2.dp
+    // 上下状态框共用同一个左右边距，保证同宽、左右边缘对齐，
+    // 改一处两处一起变，不再跑偏（原来上栏右边距 56dp 比下栏短一截）。
+    val barHorizontalPadding = 8.dp
 
     Box(modifier = modifier.fillMaxSize()) {
-        // 顶部半透明栏（右侧给原卫星缩略图钮留位，左右对齐不重叠）。
+        // 顶部半透明栏（与底部栏同宽同左右边距；上方群组/社交/设置
+        // 一行在栏外，不重叠）。
         Column(
             modifier = Modifier
                 .align(Alignment.TopStart)
                 .fillMaxWidth()
-                .padding(top = topBarTop, start = 8.dp, end = 56.dp),
+                .padding(
+                    top = topBarTop,
+                    start = barHorizontalPadding,
+                    end = barHorizontalPadding,
+                ),
             verticalArrangement = Arrangement.spacedBy(8.dp),
         ) {
             OviTopBar(
@@ -785,6 +793,8 @@ fun OviToolsOverlay(
                 ),
             verticalAlignment = Alignment.Bottom,
         ) {
+            // 点读数直接复制地图中心经纬度到剪贴板并提示已复制
+            //（格式与「更多」面板复制一致，粘回搜索框可直接定位）。
             OviMapReadout(
                 text = L10n.tp(
                     customSources.firstOrNull { it.id == selectedCustomId }
@@ -795,6 +805,21 @@ fun OviToolsOverlay(
                         String.format(Locale.US, " · %.5f, %.5f", it.lat, it.lng)
                     } ?: "",
                 ),
+                onClick = centerGcj?.let { center ->
+                    {
+                        clipboard.setText(
+                            AnnotatedString(
+                                String.format(
+                                    Locale.US,
+                                    "%.6f,%.6f",
+                                    center.lat,
+                                    center.lng,
+                                ),
+                            ),
+                        )
+                        state.status = L10n.t("已复制地图中心坐标。")
+                    }
+                },
                 modifier = Modifier.weight(1f, fill = false),
             )
             Spacer(Modifier.weight(1f))
@@ -821,7 +846,11 @@ fun OviToolsOverlay(
             onMore = { state.togglePanel(OviPanel.MORE) },
             modifier = Modifier
                 .align(Alignment.BottomCenter)
-                .padding(start = 8.dp, end = 8.dp, bottom = bottomBarBottom),
+                .padding(
+                    start = barHorizontalPadding,
+                    end = barHorizontalPadding,
+                    bottom = bottomBarBottom,
+                ),
         )
 
         // 工具面板（底栏上方展开）。

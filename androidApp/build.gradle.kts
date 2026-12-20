@@ -223,8 +223,8 @@ android {
     productFlavors {
         create("playStore") {
             dimension = "version"
-            versionCode = 111
-            versionName = "2.7.4"
+            versionCode = 112
+            versionName = "2.7.5"
 
             val userProps = loadUserProperties(rootProject.rootDir)
             // 上游订阅（RevenueCat）已屏蔽：永不注入原作者密钥。
@@ -233,8 +233,8 @@ android {
         }
         create("direct") {
             dimension = "version"
-            versionCode = 111
-            versionName = "2.7.4"
+            versionCode = 112
+            versionName = "2.7.5"
             isDefault = true
 
             buildConfigField("String", "revenueCatApiKey", "null")
@@ -252,8 +252,8 @@ android {
         create("fdroid") {
             dimension = "version"
             applicationId = "com.mylove.family"
-            versionCode = 111
-            versionName = "2.7.4"
+            versionCode = 112
+            versionName = "2.7.5"
 
             buildConfigField("String", "revenueCatApiKey", "null")
             buildConfigField("boolean", "storeFreeEdition", "true")
@@ -423,6 +423,14 @@ dependencies {
     // 互通：WebRTC 实时屏幕/摄像头/麦克风 + DataChannel（DTLS-SRTP 默认加密）。
     // 体积大、多 ABI .so：direct 已限 arm64-v8a/x86_64；playStore 靠 AAB 分包。
     implementation(libs.webrtc.android)
+    // 内置录制（修复轮5）：短视频拍摄改 CameraX（预览/录制/翻转），
+    // 不再依赖系统相机 Intent（三星上点圆钮无反应）。Apache-2.0，
+    // 全 flavor（含 fdroid）可用；CAMERA/RECORD_AUDIO 清单已有。
+    implementation(libs.camerax.core)
+    implementation(libs.camerax.camera2)
+    implementation(libs.camerax.lifecycle)
+    implementation(libs.camerax.video)
+    implementation(libs.camerax.view)
     // 互通：敏感内容屏蔽 OCR（捆绑中文模型，约数 MB/ABI，离线、无 GMS 依赖）。
     // ML Kit 闭源：只进 direct/playStore，fdroid 免费版不引入（占位整屏屏蔽）。
     directImplementation(libs.mlkit.text.recognition.chinese)

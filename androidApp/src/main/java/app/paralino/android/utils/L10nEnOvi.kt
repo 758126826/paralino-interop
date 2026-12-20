@@ -52,6 +52,7 @@ internal fun oviMapChunk(m: MutableMap<String, String>) {
     m["坐标标记"] = "Coordinate marker"
     m["坐标没认出来：请按「纬度,经度」输入，如 39.90,116.40。"] = "Coordinates not recognized. Enter \"latitude,longitude\", e.g. 39.90,116.40."
     m["复制坐标"] = "Copy coordinates"
+    m["复制经纬度"] = "Copy coordinates"
     m["外部扫码"] = "External scanner"
     m["存为标绘"] = "Save as sketch"
     m["完成保存"] = "Finish and save"

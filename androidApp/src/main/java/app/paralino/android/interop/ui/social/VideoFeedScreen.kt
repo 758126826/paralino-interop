@@ -2,6 +2,11 @@ package app.paralino.android.interop.ui.social
 
 import app.paralino.android.utils.L10n
 
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.pm.PackageManager
 import android.graphics.Bitmap
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -56,7 +61,21 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
-import androidx.core.content.FileProvider
+import androidx.camera.core.CameraSelector
+import androidx.camera.core.Preview
+import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.video.FallbackStrategy
+import androidx.camera.video.FileOutputOptions
+import androidx.camera.video.Quality
+import androidx.camera.video.QualitySelector
+import androidx.camera.video.Recorder
+import androidx.camera.video.Recording
+import androidx.camera.video.VideoCapture
+import androidx.camera.video.VideoRecordEvent
+import androidx.camera.view.PreviewView
+import androidx.core.content.ContextCompat
+import androidx.lifecycle.LifecycleOwner
+import androidx.lifecycle.ProcessLifecycleOwner
 import app.paralino.android.interop.social.PostVisibility
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialFavorite
@@ -889,7 +908,466 @@ private fun VideoCommentsDialog(
     )
 }
 
-/** 抖音式发布：全屏拍摄页（翻转/美颜/滤镜/相册）→ 发布页（标题#话题@定位谁能看）。 */
+/**
+ * 内置录制页（修复轮5）：CameraX 预览 + 点圆钮开始/停止录制。
+ *
+ * 原系统相机 Intent 链路在三星上点红圆钮无反应（相机应用不接
+ * EXTRA_OUTPUT / 包可见性等），改为应用内直接录：PreviewView
+ * 预览、翻转前后摄、计时、录完进发布页。权限/相机被占用/录制
+ * 失败都在本页明示原因（旧版错误发到弹窗后面的视频流，看不见，
+ * 表现为「点了没反应」），相册入口始终保留。
+ */
+@SuppressLint("MissingPermission") // 录音只在已授予 RECORD_AUDIO 时开启，见 startRecording
+@Composable
+private fun BuiltinRecordPage(
+    onClose: () -> Unit,
+    onAlbum: () -> Unit,
+    onRecorded: (Uri) -> Unit,
+) {
+    val context = LocalContext.current
+    var frontCamera by remember { mutableStateOf(false) }
+    var beauty by remember { mutableStateOf(true) }
+    var filterIndex by remember { mutableStateOf(0) }
+    val filterNames = listOf(
+        L10n.t("原图"), L10n.t("清新"), L10n.t("暖阳"), L10n.t("胶片"),
+    )
+    val filterTints = listOf(
+        Color.Transparent,
+        Color(0x2233CCFF), Color(0x33FF9933), Color(0x33443322),
+    )
+    fun hasPermission(permission: String): Boolean =
+        ContextCompat.checkSelfPermission(context, permission) ==
+            PackageManager.PERMISSION_GRANTED
+    var cameraGranted by remember {
+        mutableStateOf(hasPermission(Manifest.permission.CAMERA))
+    }
+    var audioGranted by remember {
+        mutableStateOf(hasPermission(Manifest.permission.RECORD_AUDIO))
+    }
+    var cameraError by remember { mutableStateOf<String?>(null) }
+    var cameraReady by remember { mutableStateOf(false) }
+    var recording by remember { mutableStateOf(false) }
+    var elapsedSec by remember { mutableStateOf(0) }
+    val videoCaptureRef = remember {
+        mutableStateOf<VideoCapture<Recorder>?>(null)
+    }
+    val recordingRef = remember { mutableStateOf<Recording?>(null) }
+    val providerRef = remember {
+        mutableStateOf<ProcessCameraProvider?>(null)
+    }
+    // 绑定序号：翻转/退出后旧的异步绑定回调直接作废，不抢新绑定。
+    val bindToken = remember { mutableStateOf(0) }
+    val disposedRef = remember { mutableStateOf(false) }
+    val previewView = remember {
+        PreviewView(context).apply {
+            scaleType = PreviewView.ScaleType.FILL_CENTER
+            // TextureView：弹窗内叠加按钮/滤镜色罩更稳（SurfaceView 易盖层）。
+            implementationMode = PreviewView.ImplementationMode.COMPATIBLE
+        }
+    }
+
+    val permissionLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestMultiplePermissions(),
+    ) { result ->
+        cameraGranted = result[Manifest.permission.CAMERA] == true ||
+            hasPermission(Manifest.permission.CAMERA)
+        audioGranted = result[Manifest.permission.RECORD_AUDIO] == true ||
+            hasPermission(Manifest.permission.RECORD_AUDIO)
+        cameraError = when {
+            !cameraGranted -> L10n.t(
+                "没给相机权限，拍不了。点圆钮可再申请，或从相册选视频；" +
+                    "也可在系统设置里给本应用打开相机权限。",
+            )
+            !audioGranted -> L10n.t(
+                "没给麦克风权限，录的视频没有声音，可继续拍或从相册选",
+            )
+            else -> null
+        }
+    }
+    // 进拍摄页就申请（相机+麦克风一起）；已授权则直接开预览。
+    LaunchedEffect(Unit) {
+        if (!cameraGranted) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.RECORD_AUDIO,
+                ),
+            )
+        }
+    }
+
+    // 绑定预览+录制；翻转前后摄即重新绑定（录制中禁止翻转）。
+    LaunchedEffect(frontCamera, cameraGranted) {
+        if (!cameraGranted) return@LaunchedEffect
+        val token = bindToken.value + 1
+        bindToken.value = token
+        cameraReady = false
+        val future = ProcessCameraProvider.getInstance(context)
+        future.addListener(
+            {
+                if (bindToken.value != token || disposedRef.value) {
+                    return@addListener
+                }
+                runCatching {
+                    val provider = future.get()
+                    providerRef.value = provider
+                    val preview = Preview.Builder().build().also {
+                        it.surfaceProvider = previewView.surfaceProvider
+                    }
+                    val recorder = Recorder.Builder()
+                        .setQualitySelector(
+                            QualitySelector.from(
+                                Quality.HD,
+                                FallbackStrategy
+                                    .higherQualityOrLowerThan(Quality.HD),
+                            ),
+                        )
+                        // 限码率：10 分钟也尽量压在发布上限 100MB 内。
+                        .setTargetVideoEncodingBitRate(2_000_000)
+                        .build()
+                    val capture = VideoCapture.withOutput(recorder)
+                    val selector = if (frontCamera) {
+                        CameraSelector.DEFAULT_FRONT_CAMERA
+                    } else {
+                        CameraSelector.DEFAULT_BACK_CAMERA
+                    }
+                    provider.unbindAll()
+                    provider.bindToLifecycle(
+                        findLifecycleOwner(context)
+                            ?: ProcessLifecycleOwner.get(),
+                        selector,
+                        preview,
+                        capture,
+                    )
+                    videoCaptureRef.value = capture
+                    cameraReady = true
+                    if (audioGranted) cameraError = null
+                }.onFailure {
+                    cameraReady = false
+                    videoCaptureRef.value = null
+                    cameraError = L10n.t(
+                        "相机打开失败（可能被其他应用占用，或这个摄像头" +
+                            "不可用）。关掉其他相机应用后点翻转重试，" +
+                            "或从相册选视频。",
+                    )
+                }
+            },
+            ContextCompat.getMainExecutor(context),
+        )
+    }
+    DisposableEffect(Unit) {
+        onDispose {
+            disposedRef.value = true
+            bindToken.value += 1
+            runCatching { recordingRef.value?.stop() }
+            recordingRef.value = null
+            runCatching { providerRef.value?.unbindAll() }
+            videoCaptureRef.value = null
+        }
+    }
+    // 计时：录满 10 分钟自动停（与发布上限一致）。
+    LaunchedEffect(recording) {
+        if (!recording) return@LaunchedEffect
+        elapsedSec = 0
+        while (elapsedSec < 600) {
+            delay(1000L)
+            elapsedSec += 1
+        }
+        runCatching { recordingRef.value?.stop() }
+    }
+
+    fun startRecording() {
+        if (!cameraGranted) {
+            permissionLauncher.launch(
+                arrayOf(
+                    Manifest.permission.CAMERA,
+                    Manifest.permission.RECORD_AUDIO,
+                ),
+            )
+            return
+        }
+        val capture = videoCaptureRef.value
+        if (!cameraReady || capture == null) {
+            cameraError = L10n.t(
+                "相机还在准备，稍等一下再点；一直打不开就从相册选视频",
+            )
+            return
+        }
+        val dir = File(context.cacheDir, "social-capture")
+            .apply { mkdirs() }
+        val file = File(dir, "video_${System.currentTimeMillis()}.mp4")
+        cameraError = null
+        runCatching {
+            var pending = capture.output.prepareRecording(
+                context,
+                FileOutputOptions.Builder(file)
+                    .setDurationLimitMillis(600_000L)
+                    .setFileSizeLimit(95L * 1024 * 1024)
+                    .build(),
+            )
+            if (audioGranted) pending = pending.withAudioEnabled()
+            recordingRef.value = pending.start(
+                ContextCompat.getMainExecutor(context),
+            ) { event ->
+                when (event) {
+                    is VideoRecordEvent.Start -> {
+                        recording = true
+                        elapsedSec = 0
+                    }
+                    is VideoRecordEvent.Finalize -> {
+                        recording = false
+                        recordingRef.value = null
+                        if (disposedRef.value) {
+                            file.delete()
+                            return@start
+                        }
+                        // 到时长/大小上限自动停的，文件仍可用，照常进发布页。
+                        val usable = file.length() > 0 && (
+                            !event.hasError() ||
+                                event.error ==
+                                VideoRecordEvent.Finalize
+                                    .ERROR_DURATION_LIMIT ||
+                                event.error ==
+                                VideoRecordEvent.Finalize
+                                    .ERROR_FILE_SIZE_LIMIT_REACHED
+                            )
+                        if (usable) {
+                            onRecorded(Uri.fromFile(file))
+                        } else {
+                            file.delete()
+                            cameraError = when (event.error) {
+                                VideoRecordEvent.Finalize
+                                    .ERROR_NO_VALID_DATA -> L10n.t(
+                                    "录得太短，没有保存。再拍一次，或从相册选视频",
+                                )
+                                VideoRecordEvent.Finalize
+                                    .ERROR_INSUFFICIENT_STORAGE -> L10n.t(
+                                    "手机存储空间不够，清理后再拍，或从相册选视频",
+                                )
+                                else -> L10n.t(
+                                    "没有拍成：录制失败，可重试或从相册选视频",
+                                )
+                            }
+                        }
+                    }
+                }
+            }
+        }.onFailure {
+            recording = false
+            recordingRef.value = null
+            file.delete()
+            cameraError = L10n.t(
+                "没有拍成：录制启动失败，可重试或从相册选视频",
+            )
+        }
+    }
+
+    Box(Modifier.fillMaxSize().background(Color.Black)) {
+        if (cameraGranted) {
+            AndroidView(
+                factory = { previewView },
+                modifier = Modifier.fillMaxSize(),
+            )
+        } else {
+            Box(
+                Modifier.fillMaxSize().background(
+                    androidx.compose.ui.graphics.Brush.verticalGradient(
+                        listOf(Color(0xFF2A1020), Color.Black),
+                    ),
+                ),
+            )
+            Text(
+                L10n.t("需要相机权限才能拍摄，点下方圆钮申请，或从相册选视频"),
+                color = Color.White.copy(alpha = 0.85f),
+                modifier = Modifier.align(Alignment.Center)
+                    .padding(horizontal = 32.dp),
+            )
+        }
+        if (filterTints[filterIndex] != Color.Transparent) {
+            Box(
+                Modifier.fillMaxSize()
+                    .background(filterTints[filterIndex]),
+            )
+        }
+        TextButton(
+            onClick = onClose,
+            modifier = Modifier.align(Alignment.TopStart)
+                .padding(12.dp),
+        ) { Text("✕", color = Color.White, fontSize = 22.sp) }
+        if (recording) {
+            Row(
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 18.dp)
+                    .clip(RoundedCornerShape(50))
+                    .background(Color.Black.copy(alpha = 0.45f))
+                    .padding(horizontal = 14.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Box(
+                    Modifier.size(10.dp).clip(CircleShape)
+                        .background(AppColors.rose),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    "%d:%02d".format(elapsedSec / 60, elapsedSec % 60),
+                    color = Color.White,
+                    fontWeight = FontWeight.Bold,
+                    fontSize = 16.sp,
+                )
+            }
+        } else {
+            Text(
+                L10n.t("拍视频"),
+                color = Color.White, fontWeight = FontWeight.Bold,
+                fontSize = 17.sp,
+                modifier = Modifier.align(Alignment.TopCenter)
+                    .padding(top = 18.dp),
+            )
+        }
+        Column(
+            modifier = Modifier.align(Alignment.CenterEnd)
+                .padding(end = 14.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+            verticalArrangement = Arrangement.spacedBy(18.dp),
+        ) {
+            listOf(
+                "🔄" to L10n.t("翻转"),
+                "✨" to L10n.t("美颜"),
+                "🎨" to filterNames[filterIndex],
+            ).forEachIndexed { idx, (icon, label) ->
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable {
+                        when (idx) {
+                            0 -> if (recording) {
+                                cameraError = L10n.t(
+                                    "录制中不能翻转，先点圆钮停止",
+                                )
+                            } else {
+                                frontCamera = !frontCamera
+                            }
+                            1 -> beauty = !beauty
+                            else -> filterIndex =
+                                (filterIndex + 1) % filterNames.size
+                        }
+                    },
+                ) {
+                    Text(icon, fontSize = 24.sp)
+                    Text(
+                        label + when {
+                            idx == 0 && frontCamera -> L10n.t("·前")
+                            idx == 1 && beauty -> L10n.t("·开")
+                            else -> ""
+                        },
+                        color = Color.White, fontSize = 11.sp,
+                    )
+                }
+            }
+        }
+        Column(
+            modifier = Modifier.align(Alignment.BottomCenter)
+                .fillMaxWidth().padding(bottom = 36.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            cameraError?.let {
+                Text(
+                    it,
+                    color = Color(0xFFFFC9D6),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(
+                        horizontal = 24.dp, vertical = 8.dp,
+                    ),
+                )
+            }
+            if (!recording && cameraGranted && !audioGranted &&
+                cameraError == null
+            ) {
+                Text(
+                    L10n.t("没给麦克风权限，录的视频没有声音，可继续拍或从相册选"),
+                    color = Color(0xFFFFC9D6),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(
+                        horizontal = 24.dp, vertical = 8.dp,
+                    ),
+                )
+            }
+            if (!recording) {
+                Text(
+                    L10n.t("点圆钮开始录制，再点一次停止，最长 10 分钟"),
+                    color = Color.White.copy(alpha = 0.8f),
+                    fontSize = 13.sp,
+                    modifier = Modifier.padding(bottom = 14.dp),
+                )
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceEvenly,
+            ) {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.clickable {
+                        if (recording) {
+                            cameraError = L10n.t(
+                                "录制中，先点圆钮停止再选相册",
+                            )
+                        } else {
+                            onAlbum()
+                        }
+                    },
+                ) {
+                    Text("🖼", fontSize = 28.sp)
+                    Text(L10n.t("相册"), color = Color.White, fontSize = 12.sp)
+                }
+                // 红圆钮：闲置=红圆（开始），录制中=红方块（停止）。
+                // 任何状态都可点：没权限申请权限、没准备好明示原因，
+                // 不再出现点了没反应。
+                Box(
+                    modifier = Modifier.size(76.dp)
+                        .clip(CircleShape)
+                        .border(4.dp, Color.White, CircleShape)
+                        .clickable {
+                            if (recording) {
+                                runCatching {
+                                    recordingRef.value?.stop()
+                                }
+                            } else {
+                                startRecording()
+                            }
+                        }
+                        .padding(6.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    Box(
+                        Modifier
+                            .size(if (recording) 30.dp else 60.dp)
+                            .clip(
+                                if (recording) {
+                                    RoundedCornerShape(8.dp)
+                                } else {
+                                    CircleShape
+                                },
+                            )
+                            .background(AppColors.rose),
+                    )
+                }
+                Spacer(Modifier.size(48.dp))
+            }
+        }
+    }
+}
+
+/** 从弹窗 context 往上找宿主 Activity（LifecycleOwner）。 */
+private fun findLifecycleOwner(context: Context): LifecycleOwner? {
+    var current: Context? = context
+    while (current != null) {
+        if (current is LifecycleOwner) return current
+        current = (current as? ContextWrapper)?.baseContext
+    }
+    return null
+}
+
+/** 抖音式发布：全屏内置录制页（预览/翻转/美颜/滤镜/相册）→ 发布页（标题#话题@定位谁能看）。 */
 @Composable
 private fun PublishVideoDialog(
     client: SocialClient,
@@ -906,79 +1384,9 @@ private fun PublishVideoDialog(
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
     var publishing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
-    var frontCamera by remember { mutableStateOf(false) }
-    var beauty by remember { mutableStateOf(true) }
-    var filterIndex by remember { mutableStateOf(0) }
-    val filterNames = listOf(
-        L10n.t("原图"), L10n.t("清新"), L10n.t("暖阳"), L10n.t("胶片"),
-    )
-    val filterTints = listOf(
-        Color.Transparent,
-        Color(0x2233CCFF), Color(0x33FF9933), Color(0x33443322),
-    )
-
     val albumPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri -> if (uri != null) pickedUri = uri }
-
-    var captureFile by remember { mutableStateOf<File?>(null) }
-    // 系统相机全链路：显式 Intent + EXTRA_OUTPUT + ClipData 授权，
-    // 并给所有相机应用 grantUriPermission（包可见性已在清单声明）。
-    val cameraCapture = rememberLauncherForActivityResult(
-        ActivityResultContracts.StartActivityForResult(),
-    ) { result ->
-        val file = captureFile
-        when {
-            file != null && file.length() > 0 ->
-                pickedUri = Uri.fromFile(file)
-            result.resultCode == android.app.Activity.RESULT_OK ->
-                onError(L10n.t("相机没把视频写回来，换相册上传或重试拍摄"))
-            else -> {
-                file?.delete()
-                onError(L10n.t("已取消拍摄，可点相册选视频"))
-            }
-        }
-    }
-    fun launchCamera() {
-        val dir = File(context.cacheDir, "social-capture").apply { mkdirs() }
-        val file = File(dir, "video_${System.currentTimeMillis()}.mp4")
-        captureFile = file
-        val uri = FileProvider.getUriForFile(
-            context, "${context.packageName}.fileprovider", file,
-        )
-        val intent = android.content.Intent(
-            android.provider.MediaStore.ACTION_VIDEO_CAPTURE,
-        ).apply {
-            putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
-            putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
-            putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 600)
-            if (frontCamera) {
-                putExtra("android.intent.extras.CAMERA_FACING", 1)
-                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
-            }
-            addFlags(
-                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-            )
-            clipData = android.content.ClipData.newRawUri("video", uri)
-        }
-        runCatching {
-            context.packageManager.queryIntentActivities(intent, 0)
-                .forEach { info ->
-                    context.grantUriPermission(
-                        info.activityInfo.packageName, uri,
-                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
-                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
-                    )
-                }
-            if (intent.resolveActivity(context.packageManager) == null) {
-                error("no camera")
-            }
-            cameraCapture.launch(intent)
-        }.onFailure {
-            onError(L10n.t("打不开相机：手机没有可用的相机应用，可改从相册选视频"))
-        }
-    }
 
     fun publish() {
         val uri = pickedUri ?: return
@@ -1122,95 +1530,12 @@ private fun PublishVideoDialog(
                 .background(Color.Black),
         ) {
             if (pickedUri == null) {
-                // ---- 拍摄页 ----
-                Box(
-                    Modifier.fillMaxSize()
-                        .background(
-                            androidx.compose.ui.graphics.Brush.verticalGradient(
-                                listOf(Color(0xFF2A1020), Color.Black),
-                            ),
-                        ),
+                // ---- 拍摄页：内置 CameraX 录制（修复轮5） ----
+                BuiltinRecordPage(
+                    onClose = onDismiss,
+                    onAlbum = { albumPicker.launch("video/*") },
+                    onRecorded = { uri -> pickedUri = uri },
                 )
-                if (filterTints[filterIndex] != Color.Transparent) {
-                    Box(Modifier.fillMaxSize().background(filterTints[filterIndex]))
-                }
-                TextButton(
-                    onClick = onDismiss,
-                    modifier = Modifier.align(Alignment.TopStart)
-                        .padding(12.dp),
-                ) { Text("✕", color = Color.White, fontSize = 22.sp) }
-                Text(
-                    L10n.t("拍视频"),
-                    color = Color.White, fontWeight = FontWeight.Bold,
-                    fontSize = 17.sp,
-                    modifier = Modifier.align(Alignment.TopCenter)
-                        .padding(top = 18.dp),
-                )
-                Column(
-                    modifier = Modifier.align(Alignment.CenterEnd)
-                        .padding(end = 14.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.spacedBy(18.dp),
-                ) {
-                    listOf(
-                        "🔄" to L10n.t("翻转"),
-                        "✨" to L10n.t("美颜"),
-                        "🎨" to filterNames[filterIndex],
-                    ).forEachIndexed { idx, (icon, label) ->
-                        Column(
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            modifier = Modifier.clickable {
-                                when (idx) {
-                                    0 -> frontCamera = !frontCamera
-                                    1 -> beauty = !beauty
-                                    else -> filterIndex =
-                                        (filterIndex + 1) % filterNames.size
-                                }
-                            },
-                        ) {
-                            Text(icon, fontSize = 24.sp)
-                            Text(
-                                label + when {
-                                    idx == 0 && frontCamera -> L10n.t("·前")
-                                    idx == 1 && beauty -> L10n.t("·开")
-                                    else -> ""
-                                },
-                                color = Color.White, fontSize = 11.sp,
-                            )
-                        }
-                    }
-                }
-                Text(
-                    L10n.t("点下方圆钮打开相机拍摄，最长 10 分钟"),
-                    color = Color.White.copy(alpha = 0.75f),
-                    modifier = Modifier.align(Alignment.Center),
-                )
-                Row(
-                    modifier = Modifier.align(Alignment.BottomCenter)
-                        .fillMaxWidth().padding(bottom = 36.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceEvenly,
-                ) {
-                    Column(
-                        horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.clickable {
-                            albumPicker.launch("video/*")
-                        },
-                    ) {
-                        Text("🖼", fontSize = 28.sp)
-                        Text(L10n.t("相册"), color = Color.White, fontSize = 12.sp)
-                    }
-                    Box(
-                        modifier = Modifier.size(76.dp)
-                            .clip(CircleShape)
-                            .border(4.dp, Color.White, CircleShape)
-                            .clickable { launchCamera() }
-                            .padding(6.dp)
-                            .clip(CircleShape)
-                            .background(AppColors.rose),
-                    )
-                    Spacer(Modifier.size(48.dp))
-                }
             } else {
                 // ---- 发布页 ----
                 Column(

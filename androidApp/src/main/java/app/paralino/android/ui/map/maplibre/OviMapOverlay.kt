@@ -308,9 +308,17 @@ fun OviScaleBar(scale: OviGeo.ScaleBar?, modifier: Modifier = Modifier) {
     }
 }
 
-/** 左下读数：当前图层 + 缩放级（对应参考图左下 Custom(207) 位）。 */
+/**
+ * 左下读数：当前图层 + 缩放级 + 地图中心经纬度（对应参考图左下
+ * Custom(207) 位）。[onClick] 非空时整条可点（复制经纬度），
+ * 为空（地图还没加载出中心坐标）时只是普通读数。
+ */
 @Composable
-fun OviMapReadout(text: String, modifier: Modifier = Modifier) {
+fun OviMapReadout(
+    text: String,
+    modifier: Modifier = Modifier,
+    onClick: (() -> Unit)? = null,
+) {
     Text(
         text = text,
         fontSize = 12.sp,
@@ -321,6 +329,17 @@ fun OviMapReadout(text: String, modifier: Modifier = Modifier) {
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
             .background(Color(0xFF2B1A20).copy(alpha = 0.45f))
+            .then(
+                if (onClick != null) {
+                    Modifier
+                        .clickable(role = Role.Button, onClick = onClick)
+                        .semantics {
+                            contentDescription = L10n.t("复制经纬度")
+                        }
+                } else {
+                    Modifier
+                },
+            )
             .padding(horizontal = 8.dp, vertical = 4.dp),
     )
 }
