@@ -146,6 +146,58 @@ fun InteropSessionHost(loggedIn: Boolean) {
         )
     }
 
+    // 好友申请明显提醒：15 秒轮询，红点计数 + 新申请弹窗 + 系统通知。
+    var friendAlert by remember {
+        mutableStateOf<app.paralino.android.interop.friend.FriendRequestItem?>(null)
+    }
+    LaunchedEffect(loggedIn) {
+        if (!loggedIn) return@LaunchedEffect
+        val seen = mutableSetOf<String>()
+        var first = true
+        while (true) {
+            val result = runCatching {
+                app.paralino.android.interop.ServerConfig
+                    .friendClient(context.applicationContext).list()
+            }.getOrNull()
+            if (result is app.paralino.android.interop.friend.FriendResult.Success) {
+                val incoming = result.data.incomingRequests
+                app.paralino.android.interop.friend.FriendRequestBadge
+                    .pendingCount.value = incoming.size
+                val fresh = incoming.filter { it.requestId !in seen }
+                seen += incoming.map { it.requestId }
+                if (!first && fresh.isNotEmpty()) {
+                    friendAlert = fresh.first()
+                    notifyFriendRequest(context, fresh.first())
+                } else if (first && incoming.isNotEmpty()) {
+                    friendAlert = incoming.first()
+                }
+                first = false
+            }
+            delay(15_000)
+        }
+    }
+    friendAlert?.let { request ->
+        AlertDialog(
+            onDismissRequest = { friendAlert = null },
+            title = { Text(L10n.t("🔴 新的好友申请")) },
+            text = {
+                Text(
+                    L10n.tp(
+                        request.peer.displayTitle,
+                        L10n.t(" 想加你为好友"),
+                    ) + (request.note?.takeIf { it.isNotBlank() }
+                        ?.let { "\n「$it」" } ?: "") +
+                        L10n.t("\n到通讯录「新的朋友」里同意或拒绝。"),
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { friendAlert = null }) {
+                    Text(L10n.t("知道了"))
+                }
+            },
+        )
+    }
+
     if (!loggedIn) return
 
     val state by InteropSessionManager.state.collectAsState()
@@ -477,5 +529,35 @@ fun CrashLogSettingsCard() {
                 }
             },
         )
+    }
+}
+
+private fun notifyFriendRequest(
+    context: Context,
+    request: app.paralino.android.interop.friend.FriendRequestItem,
+) {
+    runCatching {
+        val manager = context.getSystemService(Context.NOTIFICATION_SERVICE)
+            as android.app.NotificationManager
+        val channelId = "friend_requests"
+        if (manager.getNotificationChannel(channelId) == null) {
+            manager.createNotificationChannel(
+                android.app.NotificationChannel(
+                    channelId, L10n.t("好友申请"),
+                    android.app.NotificationManager.IMPORTANCE_HIGH,
+                ),
+            )
+        }
+        val notification = androidx.core.app.NotificationCompat
+            .Builder(context, channelId)
+            .setSmallIcon(android.R.drawable.ic_dialog_info)
+            .setContentTitle(L10n.t("新的好友申请"))
+            .setContentText(
+                L10n.tp(request.peer.displayTitle, L10n.t(" 想加你为好友")),
+            )
+            .setPriority(androidx.core.app.NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+        manager.notify(request.requestId.hashCode(), notification)
     }
 }

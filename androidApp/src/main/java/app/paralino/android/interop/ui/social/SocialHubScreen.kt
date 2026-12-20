@@ -23,6 +23,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -89,6 +90,8 @@ fun SocialHubScreen(
     var tab by remember { mutableStateOf(SocialTab.MESSAGES) }
     var route by remember { mutableStateOf<SocialRoute>(SocialRoute.Tabs) }
     var refreshKey by remember { mutableStateOf(0) }
+    val friendPending by app.paralino.android.interop.friend
+        .FriendRequestBadge.pendingCount.collectAsState()
 
     fun backToTabs() {
         route = SocialRoute.Tabs
@@ -209,7 +212,25 @@ fun SocialHubScreen(
                         .padding(vertical = 4.dp),
                     horizontalAlignment = Alignment.CenterHorizontally,
                 ) {
-                    Text(item.icon, fontSize = 20.sp)
+                    Box {
+                        Text(item.icon, fontSize = 20.sp)
+                        if (item == SocialTab.CONTACTS && friendPending > 0) {
+                            Box(
+                                modifier = Modifier.align(Alignment.TopEnd)
+                                    .size(18.dp).clip(CircleShape)
+                                    .background(androidx.compose.ui.graphics.Color.Red),
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                Text(
+                                    if (friendPending > 99) "99"
+                                    else friendPending.toString(),
+                                    color = androidx.compose.ui.graphics.Color.White,
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                )
+                            }
+                        }
+                    }
                     Text(
                         text = item.label,
                         fontSize = 11.sp,

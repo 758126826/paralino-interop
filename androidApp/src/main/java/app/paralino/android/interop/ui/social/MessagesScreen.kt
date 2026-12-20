@@ -784,7 +784,7 @@ fun ContactsScreen(
                 item {
                     Text(
                         text = L10n.tp(
-                            L10n.t("新的朋友（"),
+                            L10n.t("🔴 新的朋友（"),
                             friendList.incomingRequests.size,
                             L10n.t("）"),
                         ),
