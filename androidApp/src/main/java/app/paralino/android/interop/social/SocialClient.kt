@@ -346,9 +346,10 @@ class SocialClient(
     suspend fun publishVideo(
         caption: String,
         videoDataUrl: String,
-        visibility: PostVisibility = PostVisibility.FRIENDS,
+        visibility: VideoVisibility = VideoVisibility.PUBLIC,
         durationMs: Long? = null,
         coverDataUrl: String? = null,
+        collectionId: String? = null,
         onProgress: (Float) -> Unit = {},
     ): SocialResult<SocialVideo> = runSocial(L10n.t("发布失败，请稍后重试")) {
         // 大视频专用通道：普通请求整单 30 秒超时会把大视频
@@ -361,6 +362,7 @@ class SocialClient(
             put("visibility", visibility.wire)
             if (durationMs != null) put("durationMs", durationMs)
             if (coverDataUrl != null) put("coverDataUrl", coverDataUrl)
+            if (collectionId != null) put("collectionId", collectionId)
         }.toString()
         val bytes = payload.toByteArray(Charsets.UTF_8)
         val countingBody = object : okhttp3.RequestBody() {
@@ -445,6 +447,23 @@ class SocialClient(
                     L10n.t("已发布，但服务器返回不完整，请刷新确认"),
                 )
         }
+    }
+
+    /** 作者修改已发布短视频的可见范围（公开/好友/仅自己/隐藏）。 */
+    suspend fun setVideoVisibility(
+        videoId: String,
+        visibility: VideoVisibility,
+    ): SocialResult<SocialVideo> = runSocial(
+        L10n.t("可见范围修改失败，请稍后重试"),
+    ) {
+        val response = http.postJson(
+            "/social/videos/${encPath(videoId)}/visibility",
+            buildJsonObject { put("visibility", visibility.wire) },
+        )
+        parseVideo(response.videoObject())
+            ?: throw SocialParseException(
+                L10n.t("已修改，但服务器返回不完整，请刷新确认"),
+            )
     }
 
     suspend fun likeVideo(
@@ -1387,7 +1406,7 @@ class SocialClient(
             videoUrl = obj.stringOrNull("videoUrl")
                 ?: obj.stringOrNull("fileUrl")
                 ?: "/social/videos/file/$id",
-            visibility = PostVisibility.fromWire(obj.stringOrNull("visibility")),
+            visibility = VideoVisibility.fromWire(obj.stringOrNull("visibility")),
             likeCount = obj.longOrNull("likeCount")?.toInt() ?: 0,
             liked = obj.booleanOrNull("liked") ?: false,
             commentCount = obj.longOrNull("commentCount")?.toInt() ?: 0,

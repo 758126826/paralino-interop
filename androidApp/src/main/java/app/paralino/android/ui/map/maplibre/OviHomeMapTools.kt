@@ -24,6 +24,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.AlertDialog
@@ -696,7 +697,7 @@ fun OviToolsOverlay(
                     ),
                 shape = RoundedCornerShape(14.dp),
                 elevation = 4.dp,
-                backgroundColor = MaterialTheme.colors.surface.copy(alpha = 0.96f),
+                backgroundColor = androidx.compose.ui.graphics.Color(0xFFFFFBF7),
             ) {
                 Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                     Text(
@@ -781,8 +782,9 @@ fun OviToolsOverlay(
             }
         }
 
-        // 左下读数 + 右下比例尺（同一行左右对齐，底栏上方）。
-        Row(
+        // 左下读数 + 右下比例尺（同一行左右对齐，底栏上方；
+        // 面板打开时隐藏，免得压住面板和输入框）。
+        if (state.panel == OviPanel.NONE) Row(
             modifier = Modifier
                 .align(Alignment.BottomStart)
                 .fillMaxWidth()
@@ -859,9 +861,11 @@ fun OviToolsOverlay(
                 modifier = Modifier
                     .align(Alignment.BottomCenter)
                     .fillMaxWidth()
+                    .imePadding()
                     .padding(
                         start = 12.dp,
                         end = 12.dp,
+                        top = topBarTop + 64.dp,
                         bottom = bottomBarBottom + 64.dp,
                     ),
             ) {

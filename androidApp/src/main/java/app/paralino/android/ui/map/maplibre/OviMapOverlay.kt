@@ -67,8 +67,8 @@ enum class OviEditMode {
     NONE, SKETCH_POINT, SKETCH_LINE, SKETCH_POLYGON, MEASURE_DISTANCE, MEASURE_AREA,
 }
 
-private val OviBarBackground = Color(0xFF2B1A20).copy(alpha = 0.58f)
-private val OviBarBackgroundBottom = Color(0xFF2B1A20).copy(alpha = 0.66f)
+private val OviBarBackground = Color(0xFF2B1A20).copy(alpha = 0.80f)
+private val OviBarBackgroundBottom = Color(0xFF2B1A20).copy(alpha = 0.86f)
 
 @Composable
 private fun OviBarItem(
@@ -273,7 +273,7 @@ fun OviScaleBar(scale: OviGeo.ScaleBar?, modifier: Modifier = Modifier) {
     Column(
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF2B1A20).copy(alpha = 0.45f))
+            .background(Color(0xFF2B1A20).copy(alpha = 0.72f))
             .padding(horizontal = 6.dp, vertical = 3.dp),
         horizontalAlignment = Alignment.End,
     ) {
@@ -328,7 +328,7 @@ fun OviMapReadout(
         overflow = TextOverflow.Ellipsis,
         modifier = modifier
             .clip(RoundedCornerShape(6.dp))
-            .background(Color(0xFF2B1A20).copy(alpha = 0.45f))
+            .background(Color(0xFF2B1A20).copy(alpha = 0.72f))
             .then(
                 if (onClick != null) {
                     Modifier
@@ -340,7 +340,7 @@ fun OviMapReadout(
                     Modifier
                 },
             )
-            .padding(horizontal = 8.dp, vertical = 4.dp),
+            .padding(horizontal = 10.dp, vertical = 8.dp),
     )
 }
 
@@ -359,7 +359,7 @@ fun OviCompass(
             .size(48.dp)
             .shadow(elevation = 3.dp, shape = CircleShape)
             .clip(CircleShape)
-            .background(Color(0xFF2B1A20).copy(alpha = 0.58f))
+            .background(Color(0xFF2B1A20).copy(alpha = 0.80f))
             .border(1.dp, AppColors.accent.copy(alpha = 0.45f), CircleShape)
             .clickable(role = Role.Button, onClick = onClick)
             .semantics {
@@ -416,7 +416,7 @@ fun OviPanelCard(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(20.dp),
         elevation = 5.dp,
-        backgroundColor = MaterialTheme.colors.surface.copy(alpha = 0.97f),
+        backgroundColor = Color(0xFFFFFBF7),
     ) {
         Column(
             modifier = Modifier
@@ -443,13 +443,13 @@ fun OviPanelCard(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable(role = Role.Button, onClick = onClose)
-                        .padding(horizontal = 8.dp, vertical = 4.dp),
+                        .padding(horizontal = 10.dp, vertical = 8.dp),
                 )
             }
             Spacer(Modifier.height(8.dp))
             Column(
                 modifier = Modifier
-                    .heightIn(max = 380.dp)
+                    .heightIn(max = 460.dp)
                     .verticalScroll(rememberScrollState()),
                 verticalArrangement = Arrangement.spacedBy(8.dp),
             ) {

@@ -5741,6 +5741,7 @@ internal object L10nEn {
             round3Chunk(m)
             round4Chunk(m)
             round5Chunk(m)
+            round6Chunk(m)
             fixRound2Chunk(m)
             fixRound5Chunk(m)
         }

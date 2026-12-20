@@ -232,6 +232,7 @@ fun HomeMapLayerMenu(
         modifier = modifier.fillMaxWidth(),
         shape = RoundedCornerShape(16.dp),
         elevation = 3.dp,
+        backgroundColor = androidx.compose.ui.graphics.Color(0xFFFFFBF7),
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Text(
@@ -252,6 +253,7 @@ fun HomeMapLayerMenu(
                             .weight(1f)
                             .heightIn(min = 48.dp),
                         shape = RoundedCornerShape(12.dp),
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(0.dp),
                         elevation = ButtonDefaults.elevation(
                             defaultElevation = 0.dp,
                             pressedElevation = 0.dp,
@@ -282,7 +284,11 @@ fun HomeMapLayerMenu(
                             } else {
                                 FontWeight.Normal
                             },
+                            maxLines = 1,
                         )
+                        if (selected) {
+                            Text(" ✓", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        }
                     }
                 }
             }

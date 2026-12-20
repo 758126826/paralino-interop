@@ -185,6 +185,40 @@ data class ChannelPostsPage(
     val pinnedPost: SocialPost?,
 )
 
+/** 短视频可见范围：发布默认公开；作者发布后可改。 */
+enum class VideoVisibility(val wire: String) {
+    PUBLIC("public"),
+    FRIENDS("friends"),
+    PRIVATE("private"),
+    HIDDEN("hidden"),
+    ;
+
+    val label: String
+        get() = when (this) {
+            PUBLIC -> L10n.t("公开")
+            FRIENDS -> L10n.t("好友可见")
+            PRIVATE -> L10n.t("仅自己可见")
+            HIDDEN -> L10n.t("隐藏")
+        }
+
+    val detail: String
+        get() = when (this) {
+            PUBLIC -> L10n.t("所有登录用户都能看")
+            FRIENDS -> L10n.t("只有好友和你自己能看")
+            PRIVATE -> L10n.t("只有你自己能看")
+            HIDDEN -> L10n.t("不在公开和好友列表里显示，只有你自己能看")
+        }
+
+    companion object {
+        fun fromWire(value: String?): VideoVisibility = when (value) {
+            "friends" -> FRIENDS
+            "private" -> PRIVATE
+            "hidden" -> HIDDEN
+            else -> PUBLIC
+        }
+    }
+}
+
 /** 一条短视频（抖音式竖屏流）。 */
 data class SocialVideo(
     val id: String,
@@ -192,7 +226,7 @@ data class SocialVideo(
     val authorName: String,
     val caption: String,
     val videoUrl: String?,
-    val visibility: PostVisibility = PostVisibility.FRIENDS,
+    val visibility: VideoVisibility = VideoVisibility.PUBLIC,
     val likeCount: Int = 0,
     val liked: Boolean = false,
     val commentCount: Int = 0,

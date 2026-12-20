@@ -5,6 +5,7 @@ import app.paralino.android.utils.L10n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -67,6 +68,7 @@ fun ProfileScreen(
     var myPosts by remember { mutableStateOf<List<SocialPost>>(emptyList()) }
     var myVideos by remember { mutableStateOf<List<SocialVideo>>(emptyList()) }
     var worksTab by remember { mutableStateOf("posts") }
+    var visibilityVideo by remember { mutableStateOf<SocialVideo?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
     var notice by remember { mutableStateOf<String?>(null) }
     var listMode by remember { mutableStateOf<String?>(null) } // following|followers|drafts
@@ -713,6 +715,12 @@ fun ProfileScreen(
                                     socialBorderColor(),
                                     RoundedCornerShape(12.dp),
                                 )
+                                .combinedClickable(
+                                    onClick = { visibilityVideo = video },
+                                    onLongClick = {
+                                        visibilityVideo = video
+                                    },
+                                )
                                 .padding(6.dp),
                         ) {
                             if (video.coverUrl != null) {
@@ -759,6 +767,22 @@ fun ProfileScreen(
                                 color = MaterialTheme.colors.onSurface
                                     .copy(alpha = 0.6f),
                             )
+                            Row(
+                                verticalAlignment =
+                                    Alignment.CenterVertically,
+                            ) {
+                                SocialChip(video.visibility.label)
+                                Spacer(Modifier.weight(1f))
+                                Text(
+                                    "⋯",
+                                    fontSize = 20.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = socialAccentTextColor(),
+                                    modifier = Modifier.clickable {
+                                        visibilityVideo = video
+                                    }.padding(horizontal = 6.dp),
+                                )
+                            }
                         }
                     }
                     repeat(3 - rowVideos.size) {
@@ -798,6 +822,20 @@ fun ProfileScreen(
             }
         }
         item { Spacer(Modifier.height(16.dp)) }
+    }
+    visibilityVideo?.let { video ->
+        VideoVisibilityDialog(
+            client = client,
+            video = video,
+            onDismiss = { visibilityVideo = null },
+            onChanged = { updated ->
+                myVideos = myVideos.map {
+                    if (it.id == updated.id) updated else it
+                }
+            },
+            onNotice = { notice = it },
+            onError = { error = it },
+        )
     }
 }
 

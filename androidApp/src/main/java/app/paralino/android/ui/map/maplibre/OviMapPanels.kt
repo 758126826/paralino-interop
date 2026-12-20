@@ -5,6 +5,8 @@ import app.paralino.android.utils.L10n
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -21,6 +23,7 @@ import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
+import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -29,7 +32,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -258,6 +267,9 @@ fun OviEditPanel(
                         placeholder = { Text(L10n.t("标绘名称")) },
                         singleLine = true,
                         shape = RoundedCornerShape(12.dp),
+                        colors = TextFieldDefaults.outlinedTextFieldColors(
+                            backgroundColor = Color.White,
+                        ),
                     )
                     Spacer(Modifier.height(10.dp))
                     Text(
@@ -490,6 +502,14 @@ fun OviMorePanel(
                 onValueChange = { coordinateInput = it },
                 placeholder = { Text(L10n.t("纬度,经度 如 39.90,116.40")) },
                 singleLine = true,
+                shape = RoundedCornerShape(12.dp),
+                colors = TextFieldDefaults.outlinedTextFieldColors(
+                    backgroundColor = Color.White,
+                ),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Decimal,
+                    imeAction = ImeAction.Done,
+                ),
                 modifier = Modifier.weight(1f),
             )
             OviToolButton(label = L10n.t("定位"), active = true) {
@@ -727,6 +747,10 @@ private fun CustomMapSourceSection(
     var nameInput by remember { mutableStateOf("") }
     var templateInput by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
+    var manualExpanded by remember { mutableStateOf(false) }
+    val nameFocus = remember { FocusRequester() }
+    val templateFocus = remember { FocusRequester() }
+    val focusManager = LocalFocusManager.current
 
     fun tryAdd(name: String, raw: String) {
         val error = onAdd(name, raw)
@@ -737,6 +761,8 @@ private fun CustomMapSourceSection(
             errorText = null
             nameInput = ""
             templateInput = ""
+            manualExpanded = false
+            focusManager.clearFocus()
         }
     }
 
@@ -752,38 +778,113 @@ private fun CustomMapSourceSection(
             L10n.t("提醒：本应用按国内坐标展示，国外图源（如 OSM）可能偏移几百米；") +
             L10n.t("http 图源不加密，只取地图图片。"),
     )
-    OviToolButton(
-        label = L10n.t("一键粘贴添加"),
-        active = true,
-        modifier = Modifier.fillMaxWidth(),
-    ) {
-        val pasted = clipboard.getText()?.text.orEmpty()
-        if (pasted.isBlank()) {
-            errorText = L10n.t("剪贴板是空的：先复制瓦片模板，再点一键粘贴添加。")
-            onStatus(errorText!!)
-        } else {
-            templateInput = pasted
-            tryAdd(nameInput, pasted)
+    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        OviToolButton(
+            label = L10n.t("一键粘贴添加"),
+            active = true,
+            modifier = Modifier.weight(1f),
+        ) {
+            val pasted = clipboard.getText()?.text.orEmpty()
+            if (pasted.isBlank()) {
+                errorText = L10n.t("剪贴板是空的：先复制瓦片模板，再点一键粘贴添加；也可以点「手动添加」自己填。")
+                manualExpanded = true
+                onStatus(errorText!!)
+            } else {
+                templateInput = pasted
+                val error = onAdd(nameInput, pasted)
+                if (error != null) {
+                    // 粘贴内容不对时展开手动表单，填好内容改完再保存。
+                    errorText = error
+                    manualExpanded = true
+                    onStatus(error)
+                } else {
+                    errorText = null
+                    nameInput = ""
+                    templateInput = ""
+                    manualExpanded = false
+                    focusManager.clearFocus()
+                }
+            }
+        }
+        OviToolButton(
+            label = L10n.t("手动添加"),
+            active = manualExpanded,
+            modifier = Modifier.weight(1f),
+        ) {
+            manualExpanded = !manualExpanded
+            if (manualExpanded) {
+                runCatching { nameFocus.requestFocus() }
+            } else {
+                focusManager.clearFocus()
+            }
         }
     }
-    OutlinedTextField(
-        value = nameInput,
-        onValueChange = { nameInput = it },
-        label = { Text(L10n.t("名称（可不填）")) },
-        singleLine = true,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OutlinedTextField(
-        value = templateInput,
-        onValueChange = { templateInput = it },
-        label = { Text(L10n.t("瓦片模板，如 https://…/{z}/{x}/{y}.png")) },
-        singleLine = false,
-        modifier = Modifier.fillMaxWidth(),
-    )
-    OviToolButton(
-        label = L10n.t("添加并切换到这个地图源"),
-        modifier = Modifier.fillMaxWidth(),
-    ) { tryAdd(nameInput, templateInput) }
+    if (manualExpanded) {
+        Text(
+            text = L10n.t("手动添加地图源"),
+            fontWeight = FontWeight.Bold,
+            color = AppColors.accentDark,
+        )
+        OutlinedTextField(
+            value = nameInput,
+            onValueChange = { nameInput = it.take(40) },
+            label = { Text(L10n.t("名称（可不填）")) },
+            placeholder = { Text(L10n.t("如 我的卫星图")) },
+            singleLine = true,
+            shape = RoundedCornerShape(12.dp),
+            colors = TextFieldDefaults.outlinedTextFieldColors(
+                backgroundColor = Color.White,
+            ),
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+            keyboardActions = KeyboardActions(
+                onNext = { templateFocus.requestFocus() },
+            ),
+            modifier = Modifier.fillMaxWidth().focusRequester(nameFocus),
+        )
+        OutlinedTextField(
+            value = templateInput,
+            onValueChange = { templateInput = it },
+            label = { Text(L10n.t("瓦片模板")) },
+            placeholder = {
+                Text("https://…/{z}/{x}/{y}.png")
+            },
+            singleLine = false,
+            minLines = 2,
+            maxLines = 4,
+            shape = RoundedCornerShape(12.dp),
+            colors = TextFieldDefaults.outlinedTextFieldColors(
+                backgroundColor = Color.White,
+            ),
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Uri,
+                autoCorrect = false,
+                imeAction = ImeAction.Done,
+            ),
+            keyboardActions = KeyboardActions(
+                onDone = { tryAdd(nameInput, templateInput) },
+            ),
+            modifier = Modifier.fillMaxWidth().focusRequester(templateFocus),
+        )
+        OviPanelNote(
+            L10n.t("模板里要有 {z}、{x}、{y}（或奥维的 {\$z}、{\$x}、{\$y}），保存后立即切换到这个地图源。"),
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OviToolButton(
+                label = L10n.t("取消"),
+                modifier = Modifier.weight(1f),
+            ) {
+                manualExpanded = false
+                errorText = null
+                focusManager.clearFocus()
+            }
+            OviToolButton(
+                label = L10n.t("保存并切换"),
+                active = true,
+                enabled = templateInput.isNotBlank(),
+                modifier = Modifier.weight(1f),
+            ) { tryAdd(nameInput, templateInput) }
+        }
+    }
     if (errorText != null) {
         Text(
             text = errorText!!,

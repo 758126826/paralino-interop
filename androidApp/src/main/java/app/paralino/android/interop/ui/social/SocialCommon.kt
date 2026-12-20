@@ -52,6 +52,9 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.paralino.android.interop.social.SocialClient
+import app.paralino.android.interop.social.SocialResult
+import app.paralino.android.interop.social.SocialVideo
+import app.paralino.android.interop.social.VideoVisibility
 import app.paralino.core.ui.theme.AppColors
 import java.io.ByteArrayOutputStream
 import java.text.SimpleDateFormat
@@ -593,6 +596,112 @@ fun SocialReportDialog(
             androidx.compose.material.TextButton(onClick = onDismiss) {
                 Text(L10n.t("取消"))
             }
+        },
+    )
+}
+
+/** 作者修改已发布短视频可见范围：公开/好友/仅自己/隐藏。 */
+@Composable
+fun VideoVisibilityDialog(
+    client: SocialClient,
+    video: SocialVideo,
+    onDismiss: () -> Unit,
+    onChanged: (SocialVideo) -> Unit,
+    onNotice: (String) -> Unit,
+    onError: (String) -> Unit,
+) {
+    val scope = rememberCoroutineScope()
+    var saving by remember { mutableStateOf(false) }
+    androidx.compose.material.AlertDialog(
+        onDismissRequest = { if (!saving) onDismiss() },
+        title = { Text(L10n.t("谁能看这条作品")) },
+        text = {
+            Column {
+                VideoVisibility.entries.forEach { option ->
+                    val selected = video.visibility == option
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(
+                                if (selected) socialSelectedColor()
+                                else socialInsetColor(),
+                            )
+                            .border(
+                                1.dp,
+                                if (selected) AppColors.accent
+                                else socialBorderColor(),
+                                RoundedCornerShape(12.dp),
+                            )
+                            .clickable(enabled = !saving) {
+                                if (selected) {
+                                    onDismiss()
+                                } else {
+                                    saving = true
+                                    scope.launch {
+                                        when (
+                                            val result = client
+                                                .setVideoVisibility(
+                                                    video.id, option,
+                                                )
+                                        ) {
+                                            is SocialResult.Success -> {
+                                                onChanged(result.data)
+                                                onNotice(
+                                                    L10n.tp(
+                                                        L10n.t("已改为"),
+                                                        option.label,
+                                                    ),
+                                                )
+                                                onDismiss()
+                                            }
+                                            is SocialResult.Failed -> {
+                                                saving = false
+                                                onError(result.message)
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(
+                                option.label,
+                                fontWeight = FontWeight.Bold,
+                                color = socialAccentTextColor(),
+                            )
+                            Text(
+                                option.detail,
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.65f),
+                            )
+                        }
+                        if (selected) {
+                            Text(
+                                "✓",
+                                color = socialAccentTextColor(),
+                                fontWeight = FontWeight.Bold,
+                            )
+                        }
+                    }
+                    Spacer(Modifier.height(8.dp))
+                }
+                if (saving) {
+                    Text(
+                        L10n.t("正在保存…"),
+                        style = MaterialTheme.typography.caption,
+                    )
+                }
+            }
+        },
+        confirmButton = {
+            androidx.compose.material.TextButton(
+                enabled = !saving,
+                onClick = onDismiss,
+            ) { Text(L10n.t("取消")) }
         },
     )
 }

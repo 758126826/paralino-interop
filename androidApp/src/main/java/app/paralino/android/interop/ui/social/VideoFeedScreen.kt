@@ -17,6 +17,8 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.Arrangement
@@ -54,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
@@ -76,7 +79,7 @@ import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
-import app.paralino.android.interop.social.PostVisibility
+import app.paralino.android.interop.social.VideoVisibility
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialFavorite
 import app.paralino.android.interop.social.SocialLocalStore
@@ -354,6 +357,7 @@ fun VideoFeedScreen(
                 notice = L10n.t("短视频已发布")
             },
             onError = { error = it },
+            onNotice = { notice = it },
         )
     }
     commentVideo?.let { video ->
@@ -392,6 +396,7 @@ private fun VideoPage(
     var showReport by remember(video.id) { mutableStateOf(false) }
     var showShare by remember(video.id) { mutableStateOf(false) }
     var showAddToCollection by remember(video.id) { mutableStateOf(false) }
+    var showVisibility by remember(video.id) { mutableStateOf(false) }
     var heartBurst by remember(video.id) { mutableStateOf(false) }
     var progress by remember(video.id) { mutableStateOf(0f) }
     var prepared by remember(video.id) { mutableStateOf(false) }
@@ -535,6 +540,9 @@ private fun VideoPage(
                             heartBurst = true
                             setLiked(true)
                         },
+                        onLongPress = {
+                            if (mine) showVisibility = true
+                        },
                     )
                 },
             contentAlignment = Alignment.Center,
@@ -634,6 +642,14 @@ private fun VideoPage(
                     ),
                 )
             }
+            if (mine) {
+                VideoAction(
+                    icon = "⋯",
+                    label = L10n.t("谁能看"),
+                    tint = Color.White,
+                    onClick = { showVisibility = true },
+                )
+            }
             if (!mine) {
                 VideoAction(
                     icon = "⚑",
@@ -688,6 +704,16 @@ private fun VideoPage(
                 onError = onError,
             )
         }
+        if (showVisibility && mine) {
+            VideoVisibilityDialog(
+                client = client,
+                video = video,
+                onDismiss = { showVisibility = false },
+                onChanged = onVideoChanged,
+                onNotice = onNotice,
+                onError = onError,
+            )
+        }
         // 左下作者 + 标题 + 关注。
         Column(
             modifier = Modifier
@@ -738,6 +764,14 @@ private fun VideoPage(
             Spacer(Modifier.height(4.dp))
             Text(
                 text = socialTimeText(video.createdAtMs) +
+                    (if (mine) {
+                        L10n.tp(
+                            L10n.t(" · "),
+                            video.visibility.label,
+                        )
+                    } else {
+                        ""
+                    }) +
                     L10n.t(" · 上下滑看更多，点画面暂停，双击点赞"),
                 color = Color.White.copy(alpha = 0.75f),
                 style = MaterialTheme.typography.caption,
@@ -1367,7 +1401,7 @@ private fun findLifecycleOwner(context: Context): LifecycleOwner? {
     return null
 }
 
-/** 抖音式发布：全屏内置录制页（预览/翻转/美颜/滤镜/相册）→ 发布页（标题#话题@定位谁能看）。 */
+/** 抖音/快手式发布：录制页 → 发布页（封面/标题/位置/谁能看/合集/草稿）。 */
 @Composable
 private fun PublishVideoDialog(
     client: SocialClient,
@@ -1375,24 +1409,69 @@ private fun PublishVideoDialog(
     onDismiss: () -> Unit,
     onPublished: (SocialVideo) -> Unit,
     onError: (String) -> Unit,
+    onNotice: (String) -> Unit = onError,
 ) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
-    var caption by remember { mutableStateOf(localStore.draft("video")) }
-    var locationText by remember { mutableStateOf("") }
-    var visibility by remember { mutableStateOf(PostVisibility.FRIENDS) }
-    var pickedUri by remember { mutableStateOf<Uri?>(null) }
+    val savedDraft = remember {
+        runCatching {
+            org.json.JSONObject(localStore.draft("videoPublish"))
+        }.getOrNull()
+    }
+    var caption by remember {
+        mutableStateOf(
+            savedDraft?.optString("caption")?.takeIf { it.isNotBlank() }
+                ?: localStore.draft("video"),
+        )
+    }
+    var locationText by remember {
+        mutableStateOf(savedDraft?.optString("location").orEmpty())
+    }
+    var visibility by remember {
+        mutableStateOf(
+            VideoVisibility.fromWire(savedDraft?.optString("visibility"))
+                .takeIf { savedDraft != null } ?: VideoVisibility.PUBLIC,
+        )
+    }
+    var pickedUri by remember {
+        mutableStateOf(
+            savedDraft?.optString("uri")?.takeIf { it.isNotBlank() }
+                ?.let { runCatching { Uri.parse(it) }.getOrNull() },
+        )
+    }
     var publishing by remember { mutableStateOf(false) }
     var progress by remember { mutableStateOf(0f) }
+    var coverBitmap by remember { mutableStateOf<Bitmap?>(null) }
+    var durationMs by remember { mutableStateOf<Long?>(null) }
+    var collections by remember {
+        mutableStateOf<List<VideoCollection>>(emptyList())
+    }
+    var selectedCollectionId by remember {
+        mutableStateOf(
+            savedDraft?.optString("collectionId")
+                ?.takeIf { it.isNotBlank() },
+        )
+    }
+    var showVisibilityPicker by remember { mutableStateOf(false) }
+    var showCollectionPicker by remember { mutableStateOf(false) }
+    var newCollectionTitle by remember { mutableStateOf("") }
+    var creatingCollection by remember { mutableStateOf(false) }
     val albumPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri -> if (uri != null) pickedUri = uri }
 
-    fun publish() {
-        val uri = pickedUri ?: return
-        publishing = true
-        progress = 0f
-        scope.launch {
+    LaunchedEffect(Unit) {
+        when (val result = client.videoCollections()) {
+            is SocialResult.Success -> collections =
+                result.data.filter { it.mine }
+            is SocialResult.Failed -> Unit
+        }
+    }
+    LaunchedEffect(pickedUri) {
+        val uri = pickedUri
+        coverBitmap = null
+        durationMs = null
+        if (uri != null) {
             val meta = withContext(Dispatchers.IO) {
                 runCatching {
                     val retriever = MediaMetadataRetriever()
@@ -1404,31 +1483,57 @@ private fun PublishVideoDialog(
                         val frame = retriever.getFrameAtTime(
                             0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
                         )
-                        val cover = frame?.let { bmp ->
-                            val scaled = if (bmp.width > 720) {
-                                Bitmap.createScaledBitmap(
-                                    bmp, 720,
-                                    (bmp.height * 720 / bmp.width)
-                                        .coerceAtLeast(1), true,
-                                )
-                            } else bmp
-                            val out = ByteArrayOutputStream()
-                            scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
-                            "data:image/jpeg;base64," + Base64.encodeToString(
-                                out.toByteArray(), Base64.NO_WRAP,
-                            )
-                        }
-                        duration to cover
+                        duration to frame
                     } finally {
                         retriever.release()
                     }
                 }.getOrNull()
             }
-            val durationMs = meta?.first
-            if (durationMs != null && durationMs > 600_000L) {
+            durationMs = meta?.first
+            coverBitmap = meta?.second
+        }
+    }
+
+    fun saveDraftAndClose() {
+        val json = org.json.JSONObject()
+            .put("caption", caption)
+            .put("location", locationText)
+            .put("visibility", visibility.wire)
+            .put("collectionId", selectedCollectionId ?: "")
+            .put("uri", pickedUri?.toString() ?: "")
+        localStore.saveDraft("videoPublish", json.toString())
+        localStore.saveDraft("video", caption)
+        onNotice(L10n.t("已存草稿，下次点发布接着发"))
+        onDismiss()
+    }
+
+    fun publish() {
+        val uri = pickedUri ?: return
+        publishing = true
+        progress = 0f
+        scope.launch {
+            if (durationMs != null && durationMs!! > 600_000L) {
                 publishing = false
                 onError(L10n.t("视频太长了，最长 10 分钟，剪短一点再发"))
                 return@launch
+            }
+            val coverDataUrl = withContext(Dispatchers.IO) {
+                coverBitmap?.let { bmp ->
+                    runCatching {
+                        val scaled = if (bmp.width > 720) {
+                            Bitmap.createScaledBitmap(
+                                bmp, 720,
+                                (bmp.height * 720 / bmp.width)
+                                    .coerceAtLeast(1), true,
+                            )
+                        } else bmp
+                        val out = ByteArrayOutputStream()
+                        scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                        "data:image/jpeg;base64," + Base64.encodeToString(
+                            out.toByteArray(), Base64.NO_WRAP,
+                        )
+                    }.getOrNull()
+                }
             }
             var readError: String? = null
             val dataUrl = withContext(Dispatchers.IO) {
@@ -1453,7 +1558,9 @@ private fun PublishVideoDialog(
                         while (true) {
                             var filled = 0
                             while (filled < buf.size) {
-                                val n = stream.read(buf, filled, buf.size - filled)
+                                val n = stream.read(
+                                    buf, filled, buf.size - filled,
+                                )
                                 if (n < 0) break
                                 filled += n
                             }
@@ -1503,12 +1610,14 @@ private fun PublishVideoDialog(
                     videoDataUrl = dataUrl,
                     visibility = visibility,
                     durationMs = durationMs,
-                    coverDataUrl = meta?.second,
+                    coverDataUrl = coverDataUrl,
+                    collectionId = selectedCollectionId,
                     onProgress = { progress = it },
                 )
             ) {
                 is SocialResult.Success -> {
                     localStore.clearDraft("video")
+                    localStore.clearDraft("videoPublish")
                     onPublished(result.data)
                 }
                 is SocialResult.Failed -> {
@@ -1530,144 +1639,448 @@ private fun PublishVideoDialog(
                 .background(Color.Black),
         ) {
             if (pickedUri == null) {
-                // ---- 拍摄页：内置 CameraX 录制（修复轮5） ----
                 BuiltinRecordPage(
                     onClose = onDismiss,
                     onAlbum = { albumPicker.launch("video/*") },
                     onRecorded = { uri -> pickedUri = uri },
                 )
             } else {
-                // ---- 发布页 ----
                 Column(
                     modifier = Modifier.fillMaxSize()
-                        .background(MaterialTheme.colors.background)
-                        .padding(16.dp),
+                        .background(MaterialTheme.colors.background),
                 ) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onClick = { pickedUri = null }) {
-                            Text("‹", fontSize = 24.sp)
-                        }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .padding(horizontal = 8.dp, vertical = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        TextButton(
+                            enabled = !publishing,
+                            onClick = { pickedUri = null },
+                        ) { Text("‹", fontSize = 26.sp) }
                         Text(
-                            L10n.t("发布"),
+                            L10n.t("发布作品"),
                             fontWeight = FontWeight.Bold, fontSize = 18.sp,
                             modifier = Modifier.weight(1f),
                         )
                         TextButton(
                             enabled = !publishing,
-                            onClick = { publish() },
+                            onClick = { saveDraftAndClose() },
+                        ) {
+                            Text(
+                                L10n.t("存草稿"),
+                                color = socialAccentTextColor(),
+                            )
+                        }
+                    }
+                    Column(
+                        modifier = Modifier.weight(1f)
+                            .verticalScroll(rememberScrollState())
+                            .padding(horizontal = 16.dp),
+                    ) {
+                        Row {
+                            Box(
+                                modifier = Modifier.width(96.dp)
+                                    .height(128.dp)
+                                    .clip(RoundedCornerShape(12.dp))
+                                    .background(Color.Black)
+                                    .clickable(enabled = !publishing) {
+                                        albumPicker.launch("video/*")
+                                    },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                val cover = coverBitmap
+                                if (cover != null) {
+                                    androidx.compose.foundation.Image(
+                                        bitmap = cover.asImageBitmap(),
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop,
+                                    )
+                                } else {
+                                    Text("🎬", fontSize = 34.sp)
+                                }
+                                Column(
+                                    modifier = Modifier
+                                        .align(Alignment.BottomCenter)
+                                        .fillMaxWidth()
+                                        .background(
+                                            Color.Black.copy(alpha = 0.45f),
+                                        )
+                                        .padding(vertical = 4.dp),
+                                    horizontalAlignment =
+                                        Alignment.CenterHorizontally,
+                                ) {
+                                    Text(
+                                        L10n.t("▶ 封面预览"),
+                                        color = Color.White, fontSize = 11.sp,
+                                    )
+                                    durationMs?.let { ms ->
+                                        Text(
+                                            "${ms / 60000}:" +
+                                                (ms % 60000 / 1000)
+                                                    .toString()
+                                                    .padStart(2, '0'),
+                                            color = Color.White,
+                                            fontSize = 11.sp,
+                                        )
+                                    }
+                                }
+                            }
+                            Spacer(Modifier.width(12.dp))
+                            OutlinedTextField(
+                                value = caption,
+                                onValueChange = {
+                                    caption = it.take(500)
+                                    localStore.saveDraft("video", caption)
+                                },
+                                placeholder = {
+                                    Text(
+                                        L10n.t("添加标题…用 #话题 @好友"),
+                                    )
+                                },
+                                modifier = Modifier.weight(1f)
+                                    .height(128.dp),
+                                shape = RoundedCornerShape(12.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            horizontalArrangement =
+                                Arrangement.spacedBy(8.dp),
+                        ) {
+                            listOf("#日常", "#家人", "@好友").forEach { tag ->
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(50))
+                                        .background(socialInsetColor())
+                                        .clickable {
+                                            caption = (caption + " " + tag)
+                                                .take(500)
+                                            localStore.saveDraft(
+                                                "video", caption,
+                                            )
+                                        }
+                                        .padding(
+                                            horizontal = 12.dp,
+                                            vertical = 6.dp,
+                                        ),
+                                ) { Text(tag, fontSize = 13.sp) }
+                            }
+                            Spacer(Modifier.weight(1f))
+                            Text(
+                                "${caption.length}/500",
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.55f),
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                        PublishSettingRow(
+                            icon = "📍",
+                            title = L10n.t("添加位置"),
+                            value = locationText.ifBlank {
+                                L10n.t("可不填")
+                            },
+                        ) { }
+                        OutlinedTextField(
+                            value = locationText,
+                            onValueChange = {
+                                locationText = it.take(60)
+                            },
+                            placeholder = {
+                                Text(L10n.t("输入位置名称（可不填）"))
+                            },
+                            singleLine = true,
+                            modifier = Modifier.fillMaxWidth()
+                                .padding(start = 40.dp, bottom = 8.dp),
+                            shape = RoundedCornerShape(12.dp),
+                        )
+                        PublishSettingRow(
+                            icon = "👁",
+                            title = L10n.t("谁能看"),
+                            value = visibility.label,
+                        ) { showVisibilityPicker = true }
+                        PublishSettingRow(
+                            icon = "🎬",
+                            title = L10n.t("加入合集"),
+                            value = collections.firstOrNull {
+                                it.id == selectedCollectionId
+                            }?.title ?: L10n.t("不加入合集"),
+                        ) { showCollectionPicker = true }
+                        Text(
+                            L10n.t("默认公开。发布后还能在作品页或「我的作品」里改成好友可见、仅自己可见或隐藏。视频最长 10 分钟、不超过 100MB，每天最多发 10 条，封面自动截取。"),
+                            style = MaterialTheme.typography.caption,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.6f),
+                            modifier = Modifier.padding(vertical = 14.dp),
+                        )
+                        if (publishing) {
+                            Box(
+                                Modifier.fillMaxWidth().height(6.dp)
+                                    .clip(RoundedCornerShape(3.dp))
+                                    .background(socialInsetColor()),
+                            ) {
+                                Box(
+                                    Modifier
+                                        .fillMaxWidth(
+                                            progress.coerceIn(0f, 1f),
+                                        )
+                                        .height(6.dp)
+                                        .background(AppColors.rose),
+                                )
+                            }
+                            Text(
+                                L10n.tp(
+                                    L10n.t("正在上传 "),
+                                    (progress * 100).toInt(),
+                                    L10n.t("%，别关页面；失败会说明原因可重试"),
+                                ),
+                                style = MaterialTheme.typography.caption,
+                                modifier = Modifier.padding(top = 6.dp),
+                            )
+                        }
+                        Spacer(Modifier.height(16.dp))
+                    }
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .background(MaterialTheme.colors.surface)
+                            .padding(16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp),
+                    ) {
+                        Box(
+                            modifier = Modifier.weight(1f).height(52.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(socialInsetColor())
+                                .border(
+                                    1.dp, socialBorderColor(),
+                                    RoundedCornerShape(50),
+                                )
+                                .clickable(enabled = !publishing) {
+                                    saveDraftAndClose()
+                                },
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            Text(
+                                L10n.t("存草稿"),
+                                fontWeight = FontWeight.Bold,
+                                color = socialAccentTextColor(),
+                            )
+                        }
+                        Box(
+                            modifier = Modifier.weight(1.4f).height(52.dp)
+                                .clip(RoundedCornerShape(50))
+                                .background(
+                                    if (publishing) {
+                                        AppColors.accent
+                                    } else {
+                                        AppColors.rose
+                                    },
+                                )
+                                .clickable(enabled = !publishing) {
+                                    publish()
+                                },
+                            contentAlignment = Alignment.Center,
                         ) {
                             Text(
                                 if (publishing) {
                                     L10n.tp(
                                         L10n.t("发布中 "),
-                                        (progress * 100).toInt().toString(),
+                                        (progress * 100).toInt(),
                                         "%",
                                     )
                                 } else {
                                     L10n.t("发布")
                                 },
-                                color = AppColors.rose,
+                                color = Color.White,
                                 fontWeight = FontWeight.Bold,
+                                fontSize = 17.sp,
                             )
                         }
                     }
-                    if (publishing) {
-                        Spacer(Modifier.height(8.dp))
-                        Box(
-                            Modifier.fillMaxWidth().height(6.dp)
-                                .clip(RoundedCornerShape(3.dp))
-                                .background(socialInsetColor()),
-                        ) {
-                            Box(
-                                Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
-                                    .height(6.dp)
-                                    .background(AppColors.rose),
-                            )
-                        }
-                        Text(
-                            L10n.t("正在上传，别关页面；失败会说明原因可重试"),
-                            style = MaterialTheme.typography.caption,
-                            modifier = Modifier.padding(top = 6.dp),
-                        )
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = caption,
-                        onValueChange = {
-                            caption = it.take(500)
-                            localStore.saveDraft("video", caption)
-                        },
-                        placeholder = {
-                            Text(L10n.t("添加标题…用 #话题 @好友"))
-                        },
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf("#日常", "#家人", "@").forEach { tag ->
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(50))
-                                    .background(socialInsetColor())
-                                    .clickable {
-                                        caption = (caption + " " + tag).take(500)
-                                    }
-                                    .padding(horizontal = 12.dp, vertical = 6.dp),
-                            ) { Text(tag, fontSize = 13.sp) }
-                        }
-                    }
-                    Spacer(Modifier.height(12.dp))
-                    OutlinedTextField(
-                        value = locationText,
-                        onValueChange = { locationText = it.take(60) },
-                        placeholder = { Text(L10n.t("📍 添加位置（可不填）")) },
-                        singleLine = true,
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(12.dp),
-                    )
-                    Spacer(Modifier.height(16.dp))
-                    Text(L10n.t("谁能看"), fontWeight = FontWeight.SemiBold)
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        PostVisibility.entries.forEach { option ->
-                            val selected = visibility == option
-                            Box(
-                                modifier = Modifier.clip(RoundedCornerShape(50))
-                                    .background(
-                                        if (selected) socialSelectedColor()
-                                        else socialInsetColor(),
-                                    )
-                                    .border(
-                                        1.dp,
-                                        if (selected) AppColors.accent
-                                        else socialBorderColor(),
-                                        RoundedCornerShape(50),
-                                    )
-                                    .clickable { visibility = option }
-                                    .padding(horizontal = 14.dp, vertical = 7.dp),
-                            ) {
-                                Text(
-                                    option.label,
-                                    color = socialAccentTextColor(),
-                                    fontWeight = if (selected) {
-                                        FontWeight.Bold
-                                    } else {
-                                        FontWeight.Normal
-                                    },
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        L10n.t("视频最长 10 分钟、不超过 100MB，每天最多发 10 条，封面自动截取。"),
-                        style = MaterialTheme.typography.caption,
-                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
-                        modifier = Modifier.padding(top = 12.dp),
-                    )
                 }
             }
         }
     }
+    if (showVisibilityPicker) {
+        AlertDialog(
+            onDismissRequest = { showVisibilityPicker = false },
+            title = { Text(L10n.t("谁能看")) },
+            text = {
+                Column {
+                    VideoVisibility.entries.forEach { option ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth()
+                                .clip(RoundedCornerShape(12.dp))
+                                .background(
+                                    if (visibility == option) {
+                                        socialSelectedColor()
+                                    } else {
+                                        socialInsetColor()
+                                    },
+                                )
+                                .clickable {
+                                    visibility = option
+                                    showVisibilityPicker = false
+                                }
+                                .padding(14.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    option.label,
+                                    fontWeight = FontWeight.Bold,
+                                    color = socialAccentTextColor(),
+                                )
+                                Text(
+                                    option.detail,
+                                    style =
+                                        MaterialTheme.typography.caption,
+                                )
+                            }
+                            if (visibility == option) Text("✓")
+                        }
+                        Spacer(Modifier.height(8.dp))
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showVisibilityPicker = false },
+                ) { Text(L10n.t("取消")) }
+            },
+        )
+    }
+    if (showCollectionPicker) {
+        AlertDialog(
+            onDismissRequest = { showCollectionPicker = false },
+            title = { Text(L10n.t("加入合集")) },
+            text = {
+                Column(
+                    modifier = Modifier.verticalScroll(
+                        rememberScrollState(),
+                    ),
+                ) {
+                    PublishSettingRow(
+                        icon = "○",
+                        title = L10n.t("不加入合集"),
+                        value = if (selectedCollectionId == null) {
+                            "✓"
+                        } else {
+                            ""
+                        },
+                    ) {
+                        selectedCollectionId = null
+                        showCollectionPicker = false
+                    }
+                    collections.forEach { collection ->
+                        PublishSettingRow(
+                            icon = "🎬",
+                            title = collection.title,
+                            value = if (
+                                selectedCollectionId == collection.id
+                            ) {
+                                "✓"
+                            } else {
+                                L10n.tp(
+                                    collection.videoCount,
+                                    L10n.t(" 条"),
+                                )
+                            },
+                        ) {
+                            selectedCollectionId = collection.id
+                            showCollectionPicker = false
+                        }
+                    }
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = newCollectionTitle,
+                        onValueChange = {
+                            newCollectionTitle = it.take(64)
+                        },
+                        placeholder = { Text(L10n.t("新建合集名")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    SocialPrimaryButton(
+                        text = if (creatingCollection) {
+                            L10n.t("创建中…")
+                        } else {
+                            L10n.t("新建并加入")
+                        },
+                        enabled = !creatingCollection &&
+                            newCollectionTitle.isNotBlank(),
+                        modifier = Modifier.fillMaxWidth(),
+                    ) {
+                        creatingCollection = true
+                        scope.launch {
+                            when (
+                                val result = client
+                                    .createVideoCollection(
+                                        newCollectionTitle.trim(),
+                                    )
+                            ) {
+                                is SocialResult.Success -> {
+                                    collections = listOf(result.data) +
+                                        collections
+                                    selectedCollectionId = result.data.id
+                                    newCollectionTitle = ""
+                                    showCollectionPicker = false
+                                    onNotice(L10n.t("合集已创建"))
+                                }
+                                is SocialResult.Failed ->
+                                    onError(result.message)
+                            }
+                            creatingCollection = false
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = { showCollectionPicker = false },
+                ) { Text(L10n.t("取消")) }
+            },
+        )
+    }
+}
+
+@Composable
+private fun PublishSettingRow(
+    icon: String,
+    title: String,
+    value: String,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier.fillMaxWidth()
+            .clickable(onClick = onClick)
+            .padding(vertical = 14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(icon, fontSize = 18.sp, modifier = Modifier.width(40.dp))
+        Text(
+            title,
+            fontWeight = FontWeight.SemiBold,
+            modifier = Modifier.weight(1f),
+        )
+        Text(
+            value,
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+            maxLines = 1,
+        )
+        Text(
+            " ›",
+            color = MaterialTheme.colors.onSurface.copy(alpha = 0.45f),
+            fontSize = 20.sp,
+        )
+    }
+    Box(
+        Modifier.fillMaxWidth().height(1.dp)
+            .background(socialBorderColor().copy(alpha = 0.55f)),
+    )
 }
 
 
