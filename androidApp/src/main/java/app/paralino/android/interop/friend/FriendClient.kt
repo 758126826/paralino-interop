@@ -88,6 +88,11 @@ class FriendClient(
                     obj.stringOrNull("relationship"),
                 ),
                 requestId = obj.stringOrNull("requestId"),
+                displayName = obj.stringOrNull("displayName"),
+                avatarEmoji = obj.stringOrNull("avatarEmoji"),
+                gender = obj.stringOrNull("gender"),
+                online = obj.booleanOrNull("online") ?: false,
+                deviceCount = obj.longOrNull("deviceCount")?.toInt() ?: 0,
             )
         }
         return FriendResult.Success(hits)
@@ -342,7 +347,15 @@ data class FriendSearchHit(
     val emailMasked: String? = null,
     val relationship: FriendRelationship = FriendRelationship.NONE,
     val requestId: String? = null,
+    val displayName: String? = null,
+    val avatarEmoji: String? = null,
+    val gender: String? = null,
+    val online: Boolean = false,
+    val deviceCount: Int = 0,
 ) {
+    val displayTitle: String
+        get() = displayName?.takeIf { it.isNotBlank() } ?: maskedIdentifier
+
     /** 脱敏展示：手机号尾号 / 脱敏邮箱。 */
     val maskedIdentifier: String
         get() = emailMasked

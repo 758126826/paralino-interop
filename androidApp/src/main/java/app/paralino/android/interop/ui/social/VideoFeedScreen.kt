@@ -889,7 +889,7 @@ private fun VideoCommentsDialog(
     )
 }
 
-/** 发布短视频：拍摄/相册上传 + 标题草稿 + 可见范围（≤30MB mp4）。 */
+/** 抖音式发布：全屏拍摄页（翻转/美颜/滤镜/相册）→ 发布页（标题#话题@定位谁能看）。 */
 @Composable
 private fun PublishVideoDialog(
     client: SocialClient,
@@ -901,327 +901,448 @@ private fun PublishVideoDialog(
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var caption by remember { mutableStateOf(localStore.draft("video")) }
+    var locationText by remember { mutableStateOf("") }
     var visibility by remember { mutableStateOf(PostVisibility.FRIENDS) }
     var pickedUri by remember { mutableStateOf<Uri?>(null) }
-    var pickedLabel by remember { mutableStateOf<String?>(null) }
     var publishing by remember { mutableStateOf(false) }
+    var progress by remember { mutableStateOf(0f) }
+    var frontCamera by remember { mutableStateOf(false) }
+    var beauty by remember { mutableStateOf(true) }
+    var filterIndex by remember { mutableStateOf(0) }
+    val filterNames = listOf(
+        L10n.t("原图"), L10n.t("清新"), L10n.t("暖阳"), L10n.t("胶片"),
+    )
+    val filterTints = listOf(
+        Color.Transparent,
+        Color(0x2233CCFF), Color(0x33FF9933), Color(0x33443322),
+    )
 
     val albumPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
-    ) { uri ->
-        if (uri != null) {
-            pickedUri = uri
-            pickedLabel = L10n.t("已从相册选好视频")
+    ) { uri -> if (uri != null) pickedUri = uri }
+
+    var captureFile by remember { mutableStateOf<File?>(null) }
+    // 系统相机全链路：显式 Intent + EXTRA_OUTPUT + ClipData 授权，
+    // 并给所有相机应用 grantUriPermission（包可见性已在清单声明）。
+    val cameraCapture = rememberLauncherForActivityResult(
+        ActivityResultContracts.StartActivityForResult(),
+    ) { result ->
+        val file = captureFile
+        when {
+            file != null && file.length() > 0 ->
+                pickedUri = Uri.fromFile(file)
+            result.resultCode == android.app.Activity.RESULT_OK ->
+                onError(L10n.t("相机没把视频写回来，换相册上传或重试拍摄"))
+            else -> {
+                file?.delete()
+                onError(L10n.t("已取消拍摄，可点相册选视频"))
+            }
         }
     }
-    var captureFile by remember { mutableStateOf<File?>(null) }
-    val cameraCapture = rememberLauncherForActivityResult(
-        ActivityResultContracts.CaptureVideo(),
-    ) { success ->
-        val file = captureFile
-        if (success && file != null && file.length() > 0) {
-            pickedUri = Uri.fromFile(file)
-            pickedLabel = L10n.t("已拍好视频")
-        } else if (file != null) {
-            file.delete()
+    fun launchCamera() {
+        val dir = File(context.cacheDir, "social-capture").apply { mkdirs() }
+        val file = File(dir, "video_${System.currentTimeMillis()}.mp4")
+        captureFile = file
+        val uri = FileProvider.getUriForFile(
+            context, "${context.packageName}.fileprovider", file,
+        )
+        val intent = android.content.Intent(
+            android.provider.MediaStore.ACTION_VIDEO_CAPTURE,
+        ).apply {
+            putExtra(android.provider.MediaStore.EXTRA_OUTPUT, uri)
+            putExtra(android.provider.MediaStore.EXTRA_VIDEO_QUALITY, 1)
+            putExtra(android.provider.MediaStore.EXTRA_DURATION_LIMIT, 600)
+            if (frontCamera) {
+                putExtra("android.intent.extras.CAMERA_FACING", 1)
+                putExtra("android.intent.extra.USE_FRONT_CAMERA", true)
+            }
+            addFlags(
+                android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+            )
+            clipData = android.content.ClipData.newRawUri("video", uri)
+        }
+        runCatching {
+            context.packageManager.queryIntentActivities(intent, 0)
+                .forEach { info ->
+                    context.grantUriPermission(
+                        info.activityInfo.packageName, uri,
+                        android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION or
+                            android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION,
+                    )
+                }
+            if (intent.resolveActivity(context.packageManager) == null) {
+                error("no camera")
+            }
+            cameraCapture.launch(intent)
+        }.onFailure {
+            onError(L10n.t("打不开相机：手机没有可用的相机应用，可改从相册选视频"))
         }
     }
 
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = { Text(L10n.t("发布短视频")) },
-        text = {
-            Column {
-                Row {
-                    SocialPrimaryButton(
-                        text = L10n.t("🎥 拍摄"),
-                        modifier = Modifier.weight(1f),
-                    ) {
-                        val dir = File(context.cacheDir, "social-capture")
-                            .apply { mkdirs() }
-                        val file = File(
-                            dir,
-                            "video_${System.currentTimeMillis()}.mp4",
+    fun publish() {
+        val uri = pickedUri ?: return
+        publishing = true
+        progress = 0f
+        scope.launch {
+            val meta = withContext(Dispatchers.IO) {
+                runCatching {
+                    val retriever = MediaMetadataRetriever()
+                    try {
+                        retriever.setDataSource(context, uri)
+                        val duration = retriever.extractMetadata(
+                            MediaMetadataRetriever.METADATA_KEY_DURATION,
+                        )?.toLongOrNull()
+                        val frame = retriever.getFrameAtTime(
+                            0L, MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
                         )
-                        captureFile = file
-                        val uri = FileProvider.getUriForFile(
-                            context,
-                            "${context.packageName}.fileprovider",
-                            file,
-                        )
-                        // CaptureVideo 不自动给相机写权限，必须显式授权，
-                        // 否则三星相机拍完写不进文件、回 success=false。
-                        runCatching {
-                            val intent = android.content.Intent(
-                                android.provider.MediaStore.ACTION_VIDEO_CAPTURE,
+                        val cover = frame?.let { bmp ->
+                            val scaled = if (bmp.width > 720) {
+                                Bitmap.createScaledBitmap(
+                                    bmp, 720,
+                                    (bmp.height * 720 / bmp.width)
+                                        .coerceAtLeast(1), true,
+                                )
+                            } else bmp
+                            val out = ByteArrayOutputStream()
+                            scaled.compress(Bitmap.CompressFormat.JPEG, 80, out)
+                            "data:image/jpeg;base64," + Base64.encodeToString(
+                                out.toByteArray(), Base64.NO_WRAP,
                             )
-                            context.packageManager
-                                .queryIntentActivities(intent, 0)
-                                .forEach { info ->
-                                    context.grantUriPermission(
-                                        info.activityInfo.packageName,
-                                        uri,
-                                        android.content.Intent
-                                            .FLAG_GRANT_WRITE_URI_PERMISSION or
-                                            android.content.Intent
-                                                .FLAG_GRANT_READ_URI_PERMISSION,
-                                    )
-                                }
-                            cameraCapture.launch(uri)
                         }
-                            .onFailure {
-                                onError(L10n.t("打不开相机，可改从相册选视频"))
-                            }
+                        duration to cover
+                    } finally {
+                        retriever.release()
                     }
-                    Spacer(Modifier.width(10.dp))
-                    SocialPrimaryButton(
-                        text = L10n.t("🖼 相册上传"),
-                        modifier = Modifier.weight(1f),
-                    ) { albumPicker.launch("video/*") }
+                }.getOrNull()
+            }
+            val durationMs = meta?.first
+            if (durationMs != null && durationMs > 600_000L) {
+                publishing = false
+                onError(L10n.t("视频太长了，最长 10 分钟，剪短一点再发"))
+                return@launch
+            }
+            var readError: String? = null
+            val dataUrl = withContext(Dispatchers.IO) {
+                runCatching {
+                    val mime = context.contentResolver.getType(uri)
+                        ?: "video/mp4"
+                    if (!mime.startsWith("video/") &&
+                        uri.scheme != "file"
+                    ) {
+                        readError = L10n.t("选的不是视频文件，换一个视频")
+                        return@runCatching null
+                    }
+                    val input = context.contentResolver.openInputStream(uri)
+                    if (input == null) {
+                        readError = L10n.t("视频读不了：文件可能已被删除，重新选一个")
+                        return@runCatching null
+                    }
+                    input.use { stream ->
+                        val out = StringBuilder("data:video/mp4;base64,")
+                        val buf = ByteArray(3 * 1024 * 1024)
+                        var total = 0L
+                        while (true) {
+                            var filled = 0
+                            while (filled < buf.size) {
+                                val n = stream.read(buf, filled, buf.size - filled)
+                                if (n < 0) break
+                                filled += n
+                            }
+                            if (filled == 0) break
+                            total += filled
+                            if (total > 100L * 1024 * 1024) {
+                                readError = L10n.tp(
+                                    L10n.t("视频超过 100MB（约 "),
+                                    (total / 1024 / 1024).toString(),
+                                    L10n.t("MB），剪短或压缩后再发"),
+                                )
+                                return@runCatching null
+                            }
+                            out.append(
+                                Base64.encodeToString(
+                                    buf, 0, filled, Base64.NO_WRAP,
+                                ),
+                            )
+                            if (filled < buf.size) break
+                        }
+                        if (total == 0L) {
+                            readError = L10n.t("视频是空文件，换一个")
+                            return@runCatching null
+                        }
+                        out.toString()
+                    }
+                }.getOrElse {
+                    readError = L10n.t("视频读取失败，重新选一个再试")
+                    null
                 }
-                pickedLabel?.let {
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        text = L10n.tp(L10n.t("✓ "), it),
-                        color = socialAccentTextColor(),
-                        fontWeight = FontWeight.SemiBold,
-                    )
+            }
+            if (dataUrl == null) {
+                publishing = false
+                onError(readError ?: L10n.t("视频读不了，换一个试试"))
+                return@launch
+            }
+            val fullCaption = buildString {
+                append(caption.trim())
+                if (locationText.isNotBlank()) {
+                    if (isNotEmpty()) append(" ")
+                    append("📍").append(locationText.trim())
                 }
-                Spacer(Modifier.height(10.dp))
-                OutlinedTextField(
-                    value = caption,
-                    onValueChange = {
-                        caption = it.take(500)
-                        localStore.saveDraft("video", caption)
-                    },
-                    placeholder = { Text(L10n.t("给视频写个标题…（可不填）")) },
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(12.dp),
-                    maxLines = 3,
+            }
+            when (
+                val result = client.publishVideo(
+                    caption = fullCaption,
+                    videoDataUrl = dataUrl,
+                    visibility = visibility,
+                    durationMs = durationMs,
+                    coverDataUrl = meta?.second,
+                    onProgress = { progress = it },
                 )
-                Spacer(Modifier.height(10.dp))
+            ) {
+                is SocialResult.Success -> {
+                    localStore.clearDraft("video")
+                    onPublished(result.data)
+                }
+                is SocialResult.Failed -> {
+                    publishing = false
+                    onError(result.message)
+                }
+            }
+        }
+    }
+
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = { if (!publishing) onDismiss() },
+        properties = androidx.compose.ui.window.DialogProperties(
+            usePlatformDefaultWidth = false,
+        ),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize()
+                .background(Color.Black),
+        ) {
+            if (pickedUri == null) {
+                // ---- 拍摄页 ----
+                Box(
+                    Modifier.fillMaxSize()
+                        .background(
+                            androidx.compose.ui.graphics.Brush.verticalGradient(
+                                listOf(Color(0xFF2A1020), Color.Black),
+                            ),
+                        ),
+                )
+                if (filterTints[filterIndex] != Color.Transparent) {
+                    Box(Modifier.fillMaxSize().background(filterTints[filterIndex]))
+                }
+                TextButton(
+                    onClick = onDismiss,
+                    modifier = Modifier.align(Alignment.TopStart)
+                        .padding(12.dp),
+                ) { Text("✕", color = Color.White, fontSize = 22.sp) }
                 Text(
-                    L10n.t("谁能看"),
-                    fontWeight = FontWeight.SemiBold,
-                    style = MaterialTheme.typography.body2,
+                    L10n.t("拍视频"),
+                    color = Color.White, fontWeight = FontWeight.Bold,
+                    fontSize = 17.sp,
+                    modifier = Modifier.align(Alignment.TopCenter)
+                        .padding(top = 18.dp),
                 )
-                Spacer(Modifier.height(6.dp))
-                Row {
-                    PostVisibility.entries.forEach { option ->
-                        val selected = visibility == option
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(50))
-                                .background(
-                                    if (selected) {
-                                        socialSelectedColor()
-                                    } else {
-                                        socialInsetColor()
-                                    },
-                                )
-                                .border(
-                                    1.dp,
-                                    if (selected) {
-                                        AppColors.accent
-                                    } else {
-                                        socialBorderColor()
-                                    },
-                                    RoundedCornerShape(50),
-                                )
-                                .clickable { visibility = option }
-                                .padding(horizontal = 14.dp, vertical = 7.dp),
+                Column(
+                    modifier = Modifier.align(Alignment.CenterEnd)
+                        .padding(end = 14.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.spacedBy(18.dp),
+                ) {
+                    listOf(
+                        "🔄" to L10n.t("翻转"),
+                        "✨" to L10n.t("美颜"),
+                        "🎨" to filterNames[filterIndex],
+                    ).forEachIndexed { idx, (icon, label) ->
+                        Column(
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            modifier = Modifier.clickable {
+                                when (idx) {
+                                    0 -> frontCamera = !frontCamera
+                                    1 -> beauty = !beauty
+                                    else -> filterIndex =
+                                        (filterIndex + 1) % filterNames.size
+                                }
+                            },
+                        ) {
+                            Text(icon, fontSize = 24.sp)
+                            Text(
+                                label + when {
+                                    idx == 0 && frontCamera -> L10n.t("·前")
+                                    idx == 1 && beauty -> L10n.t("·开")
+                                    else -> ""
+                                },
+                                color = Color.White, fontSize = 11.sp,
+                            )
+                        }
+                    }
+                }
+                Text(
+                    L10n.t("点下方圆钮打开相机拍摄，最长 10 分钟"),
+                    color = Color.White.copy(alpha = 0.75f),
+                    modifier = Modifier.align(Alignment.Center),
+                )
+                Row(
+                    modifier = Modifier.align(Alignment.BottomCenter)
+                        .fillMaxWidth().padding(bottom = 36.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceEvenly,
+                ) {
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.clickable {
+                            albumPicker.launch("video/*")
+                        },
+                    ) {
+                        Text("🖼", fontSize = 28.sp)
+                        Text(L10n.t("相册"), color = Color.White, fontSize = 12.sp)
+                    }
+                    Box(
+                        modifier = Modifier.size(76.dp)
+                            .clip(CircleShape)
+                            .border(4.dp, Color.White, CircleShape)
+                            .clickable { launchCamera() }
+                            .padding(6.dp)
+                            .clip(CircleShape)
+                            .background(AppColors.rose),
+                    )
+                    Spacer(Modifier.size(48.dp))
+                }
+            } else {
+                // ---- 发布页 ----
+                Column(
+                    modifier = Modifier.fillMaxSize()
+                        .background(MaterialTheme.colors.background)
+                        .padding(16.dp),
+                ) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        TextButton(onClick = { pickedUri = null }) {
+                            Text("‹", fontSize = 24.sp)
+                        }
+                        Text(
+                            L10n.t("发布"),
+                            fontWeight = FontWeight.Bold, fontSize = 18.sp,
+                            modifier = Modifier.weight(1f),
+                        )
+                        TextButton(
+                            enabled = !publishing,
+                            onClick = { publish() },
                         ) {
                             Text(
-                                option.label,
-                                color = socialAccentTextColor(),
-                                fontWeight = if (selected) {
-                                    FontWeight.Bold
+                                if (publishing) {
+                                    L10n.tp(
+                                        L10n.t("发布中 "),
+                                        (progress * 100).toInt().toString(),
+                                        "%",
+                                    )
                                 } else {
-                                    FontWeight.Normal
+                                    L10n.t("发布")
                                 },
+                                color = AppColors.rose,
+                                fontWeight = FontWeight.Bold,
                             )
                         }
-                        Spacer(Modifier.width(8.dp))
                     }
-                }
-                Text(
-                    L10n.t("视频最长 10 分钟、不超过 100MB，每天最多发 10 条，封面自动截取。好友可见：只有好友和你自己能看；公开：所有登录用户都能看。"),
-                    style = MaterialTheme.typography.caption,
-                    color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
-                    modifier = Modifier.padding(top = 8.dp),
-                )
-                if (publishing) {
+                    if (publishing) {
+                        Spacer(Modifier.height(8.dp))
+                        Box(
+                            Modifier.fillMaxWidth().height(6.dp)
+                                .clip(RoundedCornerShape(3.dp))
+                                .background(socialInsetColor()),
+                        ) {
+                            Box(
+                                Modifier.fillMaxWidth(progress.coerceIn(0f, 1f))
+                                    .height(6.dp)
+                                    .background(AppColors.rose),
+                            )
+                        }
+                        Text(
+                            L10n.t("正在上传，别关页面；失败会说明原因可重试"),
+                            style = MaterialTheme.typography.caption,
+                            modifier = Modifier.padding(top = 6.dp),
+                        )
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = caption,
+                        onValueChange = {
+                            caption = it.take(500)
+                            localStore.saveDraft("video", caption)
+                        },
+                        placeholder = {
+                            Text(L10n.t("添加标题…用 #话题 @好友"))
+                        },
+                        modifier = Modifier.fillMaxWidth().heightIn(min = 96.dp),
+                        shape = RoundedCornerShape(12.dp),
+                    )
                     Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        listOf("#日常", "#家人", "@").forEach { tag ->
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(socialInsetColor())
+                                    .clickable {
+                                        caption = (caption + " " + tag).take(500)
+                                    }
+                                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                            ) { Text(tag, fontSize = 13.sp) }
+                        }
+                    }
+                    Spacer(Modifier.height(12.dp))
+                    OutlinedTextField(
+                        value = locationText,
+                        onValueChange = { locationText = it.take(60) },
+                        placeholder = { Text(L10n.t("📍 添加位置（可不填）")) },
+                        singleLine = true,
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                    )
+                    Spacer(Modifier.height(16.dp))
+                    Text(L10n.t("谁能看"), fontWeight = FontWeight.SemiBold)
+                    Spacer(Modifier.height(8.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        PostVisibility.entries.forEach { option ->
+                            val selected = visibility == option
+                            Box(
+                                modifier = Modifier.clip(RoundedCornerShape(50))
+                                    .background(
+                                        if (selected) socialSelectedColor()
+                                        else socialInsetColor(),
+                                    )
+                                    .border(
+                                        1.dp,
+                                        if (selected) AppColors.accent
+                                        else socialBorderColor(),
+                                        RoundedCornerShape(50),
+                                    )
+                                    .clickable { visibility = option }
+                                    .padding(horizontal = 14.dp, vertical = 7.dp),
+                            ) {
+                                Text(
+                                    option.label,
+                                    color = socialAccentTextColor(),
+                                    fontWeight = if (selected) {
+                                        FontWeight.Bold
+                                    } else {
+                                        FontWeight.Normal
+                                    },
+                                )
+                            }
+                        }
+                    }
                     Text(
-                        L10n.t("正在上传，视频大时要等一会儿，别关页面…"),
-                        color = socialAccentTextColor(),
-                        style = MaterialTheme.typography.body2,
+                        L10n.t("视频最长 10 分钟、不超过 100MB，每天最多发 10 条，封面自动截取。"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                        modifier = Modifier.padding(top = 12.dp),
                     )
                 }
             }
-        },
-        confirmButton = {
-            TextButton(
-                enabled = pickedUri != null && !publishing,
-                onClick = {
-                    val uri = pickedUri ?: return@TextButton
-                    publishing = true
-                    scope.launch {
-                        // 本地先查时长/大小并截封面，超限不浪费流量上传。
-                        val meta = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val retriever = MediaMetadataRetriever()
-                                try {
-                                    retriever.setDataSource(context, uri)
-                                    val duration = retriever.extractMetadata(
-                                        MediaMetadataRetriever
-                                            .METADATA_KEY_DURATION,
-                                    )?.toLongOrNull()
-                                    val frame = retriever.getFrameAtTime(
-                                        0L,
-                                        MediaMetadataRetriever
-                                            .OPTION_CLOSEST_SYNC,
-                                    )
-                                    val cover = frame?.let { bmp ->
-                                        val scaled =
-                                            if (bmp.width > 720) {
-                                                Bitmap.createScaledBitmap(
-                                                    bmp,
-                                                    720,
-                                                    (bmp.height * 720 /
-                                                        bmp.width)
-                                                        .coerceAtLeast(1),
-                                                    true,
-                                                )
-                                            } else {
-                                                bmp
-                                            }
-                                        val out = ByteArrayOutputStream()
-                                        scaled.compress(
-                                            Bitmap.CompressFormat.JPEG,
-                                            80,
-                                            out,
-                                        )
-                                        "data:image/jpeg;base64," +
-                                            Base64.encodeToString(
-                                                out.toByteArray(),
-                                                Base64.NO_WRAP,
-                                            )
-                                    }
-                                    duration to cover
-                                } finally {
-                                    retriever.release()
-                                }
-                            }.getOrNull()
-                        }
-                        val durationMs = meta?.first
-                        if (durationMs != null && durationMs > 600_000L) {
-                            publishing = false
-                            onError(
-                                L10n.t("视频太长了，最长 10 分钟，剪短一点再发"),
-                            )
-                            return@launch
-                        }
-                        // 流式分片读+编码，避免整文件进内存爆掉；
-                        // 失败分清：读不了 / 超过100MB / 格式不对。
-                        var readError: String? = null
-                        val dataUrl = withContext(Dispatchers.IO) {
-                            runCatching {
-                                val mime = context.contentResolver
-                                    .getType(uri) ?: "video/mp4"
-                                if (!mime.startsWith("video/")) {
-                                    readError = L10n.t("选的不是视频文件，换一个视频")
-                                    return@runCatching null
-                                }
-                                val input = context.contentResolver
-                                    .openInputStream(uri)
-                                if (input == null) {
-                                    readError = L10n.t("视频读不了：文件可能已被删除，重新选一个")
-                                    return@runCatching null
-                                }
-                                input.use { stream ->
-                                    val out = StringBuilder(
-                                        "data:video/mp4;base64,",
-                                    )
-                                    val buf = ByteArray(3 * 1024 * 1024)
-                                    var total = 0L
-                                    while (true) {
-                                        var filled = 0
-                                        while (filled < buf.size) {
-                                            val n = stream.read(
-                                                buf, filled, buf.size - filled,
-                                            )
-                                            if (n < 0) break
-                                            filled += n
-                                        }
-                                        if (filled == 0) break
-                                        total += filled
-                                        if (total > 100L * 1024 * 1024) {
-                                            readError = L10n.tp(
-                                                L10n.t("视频超过 100MB（约 "),
-                                                (total / 1024 / 1024).toString(),
-                                                L10n.t("MB），剪短或压缩后再发"),
-                                            )
-                                            return@runCatching null
-                                        }
-                                        out.append(
-                                            Base64.encodeToString(
-                                                buf, 0, filled, Base64.NO_WRAP,
-                                            ),
-                                        )
-                                        if (filled < buf.size) break
-                                    }
-                                    if (total == 0L) {
-                                        readError = L10n.t("视频是空文件，换一个")
-                                        return@runCatching null
-                                    }
-                                    out.toString()
-                                }
-                            }.getOrElse {
-                                readError = L10n.t("视频读取失败，重新选一个再试")
-                                null
-                            }
-                        }
-                        if (dataUrl == null) {
-                            publishing = false
-                            onError(
-                                readError
-                                    ?: L10n.t("视频读不了，换一个试试"),
-                            )
-                            return@launch
-                        }
-                        when (
-                            val result = client.publishVideo(
-                                caption = caption.trim(),
-                                videoDataUrl = dataUrl,
-                                visibility = visibility,
-                                durationMs = durationMs,
-                                coverDataUrl = meta?.second,
-                            )
-                        ) {
-                            is SocialResult.Success -> {
-                                localStore.clearDraft("video")
-                                onPublished(result.data)
-                            }
-                            is SocialResult.Failed -> {
-                                publishing = false
-                                onError(result.message)
-                            }
-                        }
-                    }
-                },
-            ) {
-                Text(
-                    if (publishing) L10n.t("发布中…") else L10n.t("发布"),
-                    color = socialAccentTextColor(),
-                    fontWeight = FontWeight.Bold,
-                )
-            }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text(L10n.t("取消")) }
-        },
-    )
+        }
+    }
 }
 
 

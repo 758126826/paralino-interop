@@ -89,22 +89,10 @@ fun InteropSessionHost(loggedIn: Boolean) {
             app.paralino.android.interop.borrowed.FenceWatchMonitor.stop()
         }
     }
-    // ---- 崩溃日志（界面可看）：上次闪退未确认则启动自动弹窗，
-    // 右下角常驻小按钮随时查看/复制/清除。未登录也显示，
-    // 闪退证据不能等登录后才给看。日志只存本机，不上传。
+    // 崩溃日志：主界面不放常驻按钮（易误触，Young 2026-12-20），
+    // 入口在设置→外观与更多；仅上次闪退未确认时启动自动弹窗一次。
     var showCrashLog by remember {
         mutableStateOf(CrashLog.pendingCrashText(context) != null)
-    }
-    Box(modifier = Modifier.fillMaxSize()) {
-        TextButton(
-            onClick = { showCrashLog = true },
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .navigationBarsPadding()
-                .padding(horizontal = 4.dp, vertical = 2.dp),
-        ) {
-            Text(text = L10n.t("崩溃日志"), fontSize = 11.sp)
-        }
     }
     if (showCrashLog) {
         val pending = remember { CrashLog.pendingCrashText(context) }
@@ -441,6 +429,53 @@ fun InteropSessionHost(loggedIn: Boolean) {
         VaultFullScreenDialog(
             initialType = type,
             onDismiss = { vaultTypeToOpen = null },
+        )
+    }
+}
+
+/** 设置里的崩溃日志入口卡：查看/复制/清除，主界面不常驻。 */
+@Composable
+fun CrashLogSettingsCard() {
+    val context = LocalContext.current
+    var show by remember { mutableStateOf(false) }
+    androidx.compose.foundation.layout.Column(
+        modifier = Modifier
+            .padding(horizontal = 20.dp)
+            .padding(top = 16.dp)
+            .androidx.compose.foundation.layout.fillMaxWidth()
+            .padding(horizontal = 16.dp, vertical = 14.dp),
+    ) {
+        Text(L10n.t("崩溃日志"), fontWeight = androidx.compose.ui.text.font.FontWeight.Bold)
+        Text(
+            L10n.t("软件闪退后在这里查看、复制记录，发给排查的人。日志只存本机，不上传。"),
+            fontSize = 13.sp,
+        )
+        TextButton(onClick = { show = true }) { Text(L10n.t("查看崩溃日志")) }
+    }
+    if (show) {
+        val logText = remember { CrashLog.readLog(context) }
+        AlertDialog(
+            onDismissRequest = { show = false },
+            title = { Text(L10n.t("崩溃日志")) },
+            text = {
+                Column(
+                    modifier = Modifier.heightIn(max = 420.dp)
+                        .verticalScroll(rememberScrollState()),
+                ) { Text(logText, fontSize = 11.sp, fontFamily = FontFamily.Monospace) }
+            },
+            confirmButton = {
+                TextButton(onClick = { show = false }) { Text(L10n.t("知道了")) }
+            },
+            dismissButton = {
+                Row {
+                    TextButton(onClick = {
+                        ClipboardGuard.writeClipboardText(context, logText, label = L10n.t("My Love 崩溃日志"))
+                    }) { Text(L10n.t("复制")) }
+                    TextButton(onClick = { CrashLog.clear(context); show = false }) {
+                        Text(L10n.t("清除"))
+                    }
+                }
+            },
         )
     }
 }

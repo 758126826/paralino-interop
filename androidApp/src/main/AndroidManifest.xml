@@ -108,6 +108,11 @@
             <action android:name="android.intent.action.VIEW" />
             <data android:scheme="geo" />
         </intent>
+        <!-- 短视频拍摄：声明后才能 query 到系统相机并给它授
+             FileProvider 写权限，否则拍完写不进文件。 -->
+        <intent>
+            <action android:name="android.media.action.VIDEO_CAPTURE" />
+        </intent>
     </queries>
 
     <application

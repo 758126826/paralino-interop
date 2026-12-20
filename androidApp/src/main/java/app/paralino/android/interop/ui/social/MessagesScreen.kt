@@ -113,7 +113,13 @@ fun MessagesScreen(
             loading = false
         }
     }
-    LaunchedEffect(refreshKey) { refresh() }
+    LaunchedEffect(refreshKey) {
+        refresh()
+        while (true) {
+            kotlinx.coroutines.delay(10_000)
+            refresh()
+        }
+    }
 
     val ordered = remember(friends, pinned, convPrefs) {
         val rank = pinned.withIndex().associate { it.value to it.index }
@@ -563,6 +569,7 @@ fun ContactsScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var searchInput by remember { mutableStateOf("") }
     var searching by remember { mutableStateOf(false) }
+    var searchHit by remember { mutableStateOf<app.paralino.android.interop.friend.FriendSearchHit?>(null) }
     var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var actionFriend by remember { mutableStateOf<FriendPeer?>(null) }
     var friendGroups by remember {
@@ -668,7 +675,7 @@ fun ContactsScreen(
                     )
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        L10n.t("填对方注册时用的手机号或邮箱，精确搜索，只显示脱敏信息。"),
+                        L10n.t("填对方注册时用的手机号或邮箱，精确搜索，显示对方昵称头像确认本人。"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                     )
@@ -721,28 +728,53 @@ fun ContactsScreen(
                                                 notice = L10n.t(
                                                     "对方已经向你发了申请，在下方同意即可",
                                                 )
-                                            else -> when (
-                                                val request =
-                                                    friendClient.requestFriend(
-                                                        hit.accountId,
-                                                    )
-                                            ) {
-                                                is FriendResult.Success -> {
-                                                    notice = L10n.t(
-                                                        "好友申请已发出，等对方同意",
-                                                    )
-                                                    searchInput = ""
-                                                    refresh()
-                                                }
-                                                is FriendResult.Failed ->
-                                                    error = request.message
-                                            }
+                                            else -> searchHit = hit
                                         }
                                     }
                                     is FriendResult.Failed ->
                                         error = result.message
                                 }
                                 searching = false
+                            }
+                        }
+                    }
+                }
+            }
+            searchHit?.let { hit ->
+                item {
+                    Row(
+                        modifier = Modifier.fillMaxWidth()
+                            .clip(RoundedCornerShape(16.dp))
+                            .background(socialInsetColor())
+                            .border(1.dp, socialBorderColor(), RoundedCornerShape(16.dp))
+                            .padding(14.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(hit.avatarEmoji?.takeIf { it.isNotBlank() } ?: "🙂", fontSize = 40.sp)
+                        Spacer(Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(hit.displayTitle, fontWeight = FontWeight.Bold)
+                            Text(
+                                listOfNotNull(
+                                    L10n.tp(L10n.t("账号 "), searchInput.trim()),
+                                    if (hit.online) L10n.t("在线") else L10n.t("离线"),
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
+                            )
+                        }
+                        SocialPrimaryButton(text = L10n.t("添加好友")) {
+                            scope.launch {
+                                when (val r = ServerConfig.friendClient(context)
+                                    .requestFriend(hit.accountId)) {
+                                    is FriendResult.Success -> {
+                                        notice = L10n.t("好友申请已发出，等对方同意")
+                                        searchHit = null
+                                        searchInput = ""
+                                        refresh()
+                                    }
+                                    is FriendResult.Failed -> error = r.message
+                                }
                             }
                         }
                     }

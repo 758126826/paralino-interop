@@ -349,19 +349,102 @@ class SocialClient(
         visibility: PostVisibility = PostVisibility.FRIENDS,
         durationMs: Long? = null,
         coverDataUrl: String? = null,
+        onProgress: (Float) -> Unit = {},
     ): SocialResult<SocialVideo> = runSocial(L10n.t("发布失败，请稍后重试")) {
-        val response = http.postJson(
-            "/social/videos",
-            buildJsonObject {
-                put("caption", caption)
-                put("videoDataUrl", videoDataUrl)
-                put("visibility", visibility.wire)
-                if (durationMs != null) put("durationMs", durationMs)
-                if (coverDataUrl != null) put("coverDataUrl", coverDataUrl)
-            },
-        )
-        parseVideo(response.videoObject())
-            ?: throw SocialParseException(L10n.t("已发布，但服务器返回不完整，请刷新确认"))
+        // 大视频专用通道：普通请求整单 30 秒超时会把大视频
+        // 上传掐死、界面一直「发布中」。这里单独放宽到
+        // 写/读各 10 分钟、无整单超时，并回调真实上传进度；
+        // 服务器仍是旧版（30MB 上限）时 413 明示原因。
+        val payload = buildJsonObject {
+            put("caption", caption)
+            put("videoDataUrl", videoDataUrl)
+            put("visibility", visibility.wire)
+            if (durationMs != null) put("durationMs", durationMs)
+            if (coverDataUrl != null) put("coverDataUrl", coverDataUrl)
+        }.toString()
+        val bytes = payload.toByteArray(Charsets.UTF_8)
+        val countingBody = object : okhttp3.RequestBody() {
+            override fun contentType() =
+                okhttp3.MediaType.Companion.run {
+                    "application/json; charset=utf-8".toMediaTypeOrNull()
+                }
+            override fun contentLength() = bytes.size.toLong()
+            override fun writeTo(sink: okio.BufferedSink) {
+                var offset = 0
+                while (offset < bytes.size) {
+                    val chunk = minOf(256 * 1024, bytes.size - offset)
+                    sink.write(bytes, offset, chunk)
+                    offset += chunk
+                    onProgress(offset.toFloat() / bytes.size)
+                }
+            }
+        }
+        val client = rawClient.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
+            .readTimeout(10, java.util.concurrent.TimeUnit.MINUTES)
+            .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(serverConfig.baseUrl.trimEnd('/') + "/social/videos")
+            .post(countingBody)
+            .apply {
+                serverConfig.authTokenProvider()?.let {
+                    header("Authorization", "Bearer $it")
+                }
+            }
+            .build()
+        val response = withContext(Dispatchers.IO) {
+            try {
+                client.newCall(request).execute()
+            } catch (e: java.net.SocketTimeoutException) {
+                throw BillingApiException(
+                    httpCode = 0, serverCode = "network_error",
+                    message = L10n.t("上传超时：网络太慢，换个网络或剪短视频再发"),
+                )
+            } catch (e: IOException) {
+                throw BillingApiException(
+                    httpCode = 0, serverCode = "network_error",
+                    message = L10n.t("上传中断：网络连接失败，检查网络后重试"),
+                )
+            }
+        }
+        response.use { resp ->
+            val text = resp.body.string().orEmpty()
+            if (!resp.isSuccessful) {
+                val msg = runCatching {
+                    val obj = kotlinx.serialization.json.Json
+                        .parseToJsonElement(text) as? JsonObject
+                    (obj?.get("message") as? JsonPrimitive)?.content
+                        ?: (obj?.get("error") as? JsonPrimitive)?.content
+                }.getOrNull()
+                throw BillingApiException(
+                    httpCode = resp.code,
+                    serverCode = if (resp.code == 413) {
+                        "video_too_large"
+                    } else {
+                        "http_${resp.code}"
+                    },
+                    message = when {
+                        resp.code == 413 -> L10n.t(
+                            "视频超过服务器上限。服务器可能还是旧版（30MB），" +
+                                "请先更新服务器，或换 30MB 以内的视频再发",
+                        )
+                        !msg.isNullOrBlank() -> msg
+                        else -> L10n.t("发布失败，请稍后重试")
+                    },
+                )
+            }
+            val obj = kotlinx.serialization.json.Json
+                .parseToJsonElement(text) as? JsonObject
+                ?: throw SocialParseException(
+                    L10n.t("已发布，但服务器返回不完整，请刷新确认"),
+                )
+            parseVideo(obj.videoObject())
+                ?: throw SocialParseException(
+                    L10n.t("已发布，但服务器返回不完整，请刷新确认"),
+                )
+        }
     }
 
     suspend fun likeVideo(
@@ -1427,7 +1510,7 @@ class SocialClient(
                 error.userMessage.takeIf { it.isNotBlank() }
                     ?: L10n.t("没有权限这样做（可能不是好友，或不是频道主）")
             error.httpCode == 404 -> L10n.t("内容不存在或已删除")
-            error.httpCode == 413 -> L10n.t("文件太大，换个小一点的再试")
+            error.httpCode == 413 -> error.userMessage.takeIf { it.isNotBlank() } ?: L10n.t("文件太大，换个小一点的再试")
             error.serverCode in setOf(
                 "sensitive_word", "account_banned", "video_daily_limit",
                 "video_too_long", "pin_limit", "recall_window_expired",

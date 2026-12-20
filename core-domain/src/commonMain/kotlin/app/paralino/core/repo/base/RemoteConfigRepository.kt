@@ -131,42 +131,12 @@ class RemoteConfigRepository(
     }
 
     private fun getNewAppVersionUpdateType(configData: ConfigData): AppUpdateType {
-        val currentVersion = deviceApiProvider.appVersionCode
-        val minVersion = when (deviceApiProvider.deviceType) {
-            DeviceType.Android -> configData.minVersionAndroid
-            DeviceType.iOS -> configData.minVersionIOS
-        }
-        val minUiVersion = when (deviceApiProvider.deviceType) {
-            DeviceType.Android -> configData.minUiVersionAndroid
-            DeviceType.iOS -> configData.minUiVersionIOS
-        }
-        val minSoftVersion = when (deviceApiProvider.deviceType) {
-            DeviceType.Android -> configData.minSoftVersionAndroid
-            DeviceType.iOS -> configData.minSoftVersionIOS
-        }
-        val newSoftVersion = when (deviceApiProvider.deviceType) {
-            DeviceType.Android -> configData.newSoftVersionAndroid
-            DeviceType.iOS -> configData.newSoftVersionIOS
-        }
-        val newVersion = when (deviceApiProvider.deviceType) {
-            DeviceType.Android -> configData.newVersionAndroid
-            DeviceType.iOS -> configData.newVersionIOS
-        }
-
-        return when {
-            currentVersion < minVersion -> AppUpdateType.FORCE_AND_CANCEL(configData)
-            currentVersion < minUiVersion -> AppUpdateType.FORCE(configData)
-            currentVersion < minSoftVersion -> AppUpdateType.SOFT_CONSTANT(configData)
-            currentVersion < newVersion -> {
-                if (newVersion > appPrefs.dismissedAppVersion){
-                    AppUpdateType.SOFT(configData)
-                } else {
-                    AppUpdateType.PASSIVE(configData)
-                }
-            }
-            currentVersion < newSoftVersion -> AppUpdateType.PASSIVE(configData)
-            else -> AppUpdateType.NONE(configData)
-        }
+        // My Love 自有更新口径：原作者远程配置的版本号与本软件
+        // 版本号不在同一体系（原作者版号远大于本软件），照它判定
+        // 会永远误报「新应用更新」且点更新无处下载。启动不弹窗；
+        // 真新版只在设置→版本更新手动检查自有 relay /app/version，
+        // 有新版且有下载地址才提示。
+        return AppUpdateType.NONE(configData)
     }
 }
 

@@ -207,7 +207,15 @@ fun FriendsScreen(
         loading = false
     }
 
-    LaunchedEffect(client) { refresh(showLoading = true) }
+    LaunchedEffect(client) {
+        refresh(showLoading = true)
+        // 申请送达靠轮询：对方发来申请后本页 10 秒内自动刷新显示，
+        // 不用手动点刷新（服务器无推送通道时的兜底）。
+        while (true) {
+            kotlinx.coroutines.delay(10_000)
+            refresh(showLoading = false)
+        }
+    }
 
     fun runAction(
         successText: String,
@@ -340,12 +348,47 @@ fun FriendsScreen(
             val hit = searchHit
             if (searched && hit != null) {
                 Spacer(Modifier.height(14.dp))
-                Text(
-                    text = hit.maskedIdentifier,
-                    style = MaterialTheme.typography.subtitle1.copy(
-                        fontWeight = FontWeight.SemiBold,
-                    ),
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Text(
+                        text = hit.avatarEmoji?.takeIf { it.isNotBlank() }
+                            ?: "🙂",
+                        fontSize = 40.sp,
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Column {
+                        Text(
+                            text = hit.displayTitle,
+                            style = MaterialTheme.typography.subtitle1.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Text(
+                            text = listOfNotNull(
+                                L10n.tp(L10n.t("账号 "), searchInput.trim()),
+                                hit.gender?.let {
+                                    when (it) {
+                                        "male" -> L10n.t("男")
+                                        "female" -> L10n.t("女")
+                                        else -> null
+                                    }
+                                },
+                                if (hit.online) L10n.t("在线")
+                                else L10n.t("离线"),
+                                if (hit.deviceCount > 0) {
+                                    L10n.tp(
+                                        hit.deviceCount.toString(),
+                                        L10n.t(" 台设备"),
+                                    )
+                                } else {
+                                    L10n.t("还没在手机登录过")
+                                },
+                            ).joinToString(" · "),
+                            style = MaterialTheme.typography.body2,
+                            color = MaterialTheme.colors.onSurface
+                                .copy(alpha = 0.7f),
+                        )
+                    }
+                }
                 Spacer(Modifier.height(4.dp))
                 Text(
                     text = when (hit.relationship) {

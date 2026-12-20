@@ -96,6 +96,7 @@ fun AppSettingsScreen(
                 DataExportSettingsCard()
                 ShortcutSettingsCard()
                 AppUpdateSettingsCard()
+                app.paralino.android.interop.ui.CrashLogSettingsCard()
             }
         }
         return
