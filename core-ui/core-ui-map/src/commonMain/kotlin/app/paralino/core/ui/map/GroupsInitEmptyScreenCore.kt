@@ -41,6 +41,10 @@ fun GroupsInitEmptyScreenContent(
     // 「创建新群组」下方附加内容（安卓主页功能宫格，与群组页一致）；
     // 默认空，iOS 等旧调用方不受影响。
     extraContent: @Composable () -> Unit = {},
+    // 合并群组入口（安卓主页「我的群组」单卡）：非空时替代
+    // 「加入群组」+「创建新群组」两张卡，点进去仍是原创建/
+    // 加入内容；默认空保持原两卡，旧调用方不受影响。
+    groupsEntryContent: (@Composable () -> Unit)? = null,
 ) {
 
     state.alertDialog?.let { dialog ->
@@ -75,7 +79,25 @@ fun GroupsInitEmptyScreenContent(
         Spacer(modifier = Modifier.size(20.dp))
 
         val personalCode = state.personalCode
-        if (personalCode != null) {
+        if (groupsEntryContent != null) {
+            // 合并入口：个人码（若有）原样保留，其下只一张
+            // 「我的群组」卡，创建/加入都在点进去的原页面里。
+            if (personalCode != null) {
+                PersonalCodeItemWithHints {
+                    PersonalCodeItem(
+                        modifier = this,
+                        state = personalCode,
+                        onCopy = {
+                            onEvent(GroupsInitEmptyScreenUiEvent.CopyPersonalCode)
+                        },
+                        onShare = { onEvent(GroupsInitEmptyScreenUiEvent.SharePersonalCode(it)) },
+                        onDelete = {}
+                    )
+                }
+                Spacer(modifier = Modifier.size(20.dp))
+            }
+            groupsEntryContent()
+        } else if (personalCode != null) {
             PersonalCodeItemWithHints {
                 PersonalCodeItem(
                     modifier = this,
@@ -111,14 +133,14 @@ fun GroupsInitEmptyScreenContent(
             Spacer(modifier = Modifier.size(20.dp))
         }
 
-        if (state.personalCode != null) {
+        if (groupsEntryContent == null && state.personalCode != null) {
             SettingsSectionHeader(
                 modifier = Modifier.padding(horizontal = 20.dp),
                 name = stringResource(MR.strings.dashboard_groups_create_info)
             )
         }
 
-        LargeSeekbarSwitch(
+        if (groupsEntryContent == null) LargeSeekbarSwitch(
             modifier = Modifier
                 .padding(horizontal = 20.dp)
                 .height(LargeSwitchDefaults.minHeight)
@@ -139,7 +161,7 @@ fun GroupsInitEmptyScreenContent(
             }
         )
 
-        // 功能宫格同步到主页「创建新群组」下面（与群组页一致）。
+        // 群组入口下方附加内容（安卓主页：社交专区卡 + 功能宫格）。
         extraContent()
 
         Spacer(modifier = Modifier.size(80.dp))

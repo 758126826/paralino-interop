@@ -1126,7 +1126,7 @@ private fun BuiltinRecordPage(
                             !event.hasError() ||
                                 event.error ==
                                 VideoRecordEvent.Finalize
-                                    .ERROR_DURATION_LIMIT ||
+                                    .ERROR_DURATION_LIMIT_REACHED ||
                                 event.error ==
                                 VideoRecordEvent.Finalize
                                     .ERROR_FILE_SIZE_LIMIT_REACHED

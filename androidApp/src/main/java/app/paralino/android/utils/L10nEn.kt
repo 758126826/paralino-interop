@@ -5646,6 +5646,7 @@ internal object L10nEn {
         m["短视频"] = "Videos"
         m["短视频已发布"] = "Video published"
         m["短视频标题草稿"] = "Video caption draft"
+        m["我的群组"] = "My Groups"
         m["社交专区"] = "Social"
         m["社交专区和家人互通是两个界面：这里聊天、看动态；"] = "Social and Family are two separate spaces: chat and posts live here. "
         m["社交专区账号（与家人互通同一个账号）"] = "Social account (same account as Family)"

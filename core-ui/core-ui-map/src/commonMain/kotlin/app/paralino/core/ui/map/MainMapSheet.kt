@@ -31,8 +31,11 @@ fun MainMapSheet(
     mapUiState: MapHomeScreenState,
     onEvent: (MapHomeScreenUiEvent) -> Unit,
     screenContent: @Composable () -> Unit,
-    // 主页无群组空状态「创建新群组」下方附加内容（安卓功能宫格）。
+    // 主页无群组空状态群组入口下方附加内容（安卓社交卡+功能宫格）。
     emptyStateExtraContent: @Composable () -> Unit = {},
+    // 主页无群组空状态合并群组入口（安卓「我的群组」单卡，
+    // 替代加入/创建两卡）；默认空保持原两卡。
+    emptyStateGroupsEntryContent: (@Composable () -> Unit)? = null,
 ) {
     LaunchedEffect(mapUiState.defaultSheetPosition) {
         snapshotFlow { mapUiState.defaultSheetPosition }
@@ -84,6 +87,7 @@ fun MainMapSheet(
                                 onEvent(MapHomeScreenUiEvent.OnGroupsEmptyStateEvent(it))
                             },
                             extraContent = emptyStateExtraContent,
+                            groupsEntryContent = emptyStateGroupsEntryContent,
                         )
                     }
                 }
