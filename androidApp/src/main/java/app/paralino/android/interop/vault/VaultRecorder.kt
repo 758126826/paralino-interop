@@ -22,7 +22,7 @@ import kotlinx.serialization.Serializable
  * - 录制产物先写应用私有目录的临时文件，save() 成功后调用方删除临时明文文件，
  *   不得把明文录制文件留在共享存储。
  * - 真实编码（阶段44-3 已补接屏幕/摄像头画面）：观看端远端轨帧经
- *   [RemoteVideoVaultRecorder] 编 H.264 MP4（只录画面、无声音）入库；
+ *   [RemoteVideoVaultRecorder] 编 H.264 MP4 入库，声音旁路合并（见 RemoteAudioVaultRecorder）；
  *   本文件接口/占位实现保留作契约与录音占位——麦克风录音（M4A）仍
  *   未接通，占位 start() 抛 UnsupportedOperationException，
  *   不假装录制、不生成空文件冒充产物。

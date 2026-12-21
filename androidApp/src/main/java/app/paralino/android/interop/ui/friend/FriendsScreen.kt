@@ -53,6 +53,7 @@ import app.paralino.android.interop.chat.ChatPinStore
 import app.paralino.android.interop.chat.ChatPinning
 import app.paralino.android.interop.contact.ContactDisplay
 import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.parity.LocationPolicyStore
 import app.paralino.android.interop.ui.contact.ContactAvatar
 import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.friend.FriendList
@@ -597,7 +598,17 @@ fun FriendsScreen(
                                 runAction(
                                     L10n.t("已取消拉黑。好友关系不会自动恢复，") +
                                         L10n.t("需要重新申请并经对方同意"),
-                                ) { client.unblock(peer.accountId) }
+                                ) {
+                                    // 统一拉黑名单：本机拦截同步解除。
+                                    (peer.devices.map { it.deviceId } +
+                                        listOfNotNull(peer.deviceId))
+                                        .forEach {
+                                            LocationPolicyStore.removeBlocked(
+                                                context.applicationContext, it,
+                                            )
+                                        }
+                                    client.unblock(peer.accountId)
+                                }
                             },
                             enabled = !busy,
                             shape = RoundedCornerShape(10.dp),
@@ -666,7 +677,19 @@ fun FriendsScreen(
                 TextButton(
                     onClick = {
                         blockTarget = null
-                        runAction(L10n.t("已拉黑")) { client.block(friend.accountId) }
+                        runAction(L10n.t("已拉黑")) {
+                            // 统一拉黑名单：好友拉黑同步本机设备
+                            // 名单，互通请求立刻静默拒绝（与群
+                            // 管理/绑定页拉黑同一份）。
+                            (friend.devices.map { it.deviceId } +
+                                listOfNotNull(friend.deviceId))
+                                .forEach {
+                                    LocationPolicyStore.addBlocked(
+                                        context.applicationContext, it,
+                                    )
+                                }
+                            client.block(friend.accountId)
+                        }
                     },
                 ) { Text(L10n.t("拉黑")) }
             },

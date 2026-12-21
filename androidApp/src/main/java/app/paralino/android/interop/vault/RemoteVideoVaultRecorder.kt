@@ -22,14 +22,14 @@ import org.webrtc.VideoSink
  * start/stopVaultRecording + 观看页录制按钮把屏幕/摄像头画面录制接通。
  *
  * 诚实边界：
- * - 只录画面、不录声音：远端音频轨在 google-webrtc 里没有 sink 接口
- *   （由 ADM 直接播放），录声音需自研 ADM 播放采样旁路，未做；
- *   麦克风会话录音（AUDIO_RECORD）同样未接通，保险库音频文件夹
- *   目前不会有新条目。界面文案明示「录制画面（无声音）」。
+ * - 本类只录画面；声音由 RemoteAudioVaultRecorder 经 ADM
+ *   PlaybackSamplesReadyCallback 旁路 PCM 录制，停录后合并进
+ *   同一 MP4（合并失败回退只存画面并明示无声音）。麦克风
+ *   会话录音（AUDIO_RECORD）同样走该旁路存 m4a。
  * - 屏蔽：录的是对方采集端发出的帧，本机不再二次打码。屏幕画面
  *   在源头已打码（整帧/区域屏蔽，见 masking 链路），录到的就是
- *   屏蔽后的画面；摄像头画面源头不打码（阶段44-5 诚实边界，
- *   见 masking/MASKING.md），摄像头录像即原文保存，界面/同意
+ *   屏蔽后的画面；摄像头画面默认不打码，主人可在屏蔽设置
+ *   打开「摄像头画面马赛克遮蔽」整帧马赛克后再发出，界面/同意
  *   文案不得宣称摄像头录像已打码。
  * - 同意门禁不在本类：上层启动前必须核对 saveAllowed 与票据，
  *   入库时 FileVaultRepository 再强制复核（双重门禁，同 VaultRecorder

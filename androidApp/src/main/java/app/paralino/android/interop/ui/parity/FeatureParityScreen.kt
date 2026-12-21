@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,7 +63,21 @@ import app.paralino.android.interop.group.OwnGroup
 import app.paralino.android.interop.group.OwnGroupMember
 import app.paralino.android.interop.presence.Gender
 import app.paralino.android.interop.presence.GenderStore
+import app.paralino.android.interop.contact.AvatarChange
+import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.parity.BatteryAlertChecker
+import app.paralino.android.interop.ui.contact.ContactAvatar
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.launch
+import app.paralino.android.interop.parity.DeviceStatusReporter
+import app.paralino.android.interop.parity.LocationPolicyStore
+import app.paralino.android.interop.parity.OfflineQueue
+import app.paralino.android.interop.parity.OfflineSync
 import app.paralino.android.interop.parity.ParityClient
+import app.paralino.android.interop.parity.readBattery
+import app.paralino.android.interop.ui.borrowed.ElevationProfileChart
+import app.paralino.android.interop.ui.borrowed.elevationSamples
 import app.paralino.android.interop.parity.ParityDeviceStatus
 import app.paralino.android.interop.parity.ParityHistoryRecord
 import app.paralino.android.interop.parity.ParityKind
@@ -300,6 +315,42 @@ fun FeatureParityScreen(
         }
         unwrap(client.personalSpaceSummary()) { summary = it }
         }
+        // 设置播种本机上报层：服务器记录是备份源，本机镜像才是
+        // 上报时真正生效的那份（开关/模糊/到期/隐私区/假位置/
+        // 电量阈值/拉黑）。刷新即同步，换机登录后打开本页恢复。
+        val appContext = context.applicationContext
+        LocationPolicyStore.saveKnownGroups(appContext, groups.map { it.groupId })
+        LocationPolicyStore.seedFromRecords(
+            appContext, zones, falseLocations, blocklist,
+        )
+        if (gid != null) {
+            sharingContract?.payload?.let { payload ->
+                LocationPolicyStore.saveContract(
+                    appContext,
+                    LocationPolicyStore.contractFromPayload(
+                        gid, payload,
+                        members.flatMap { it.deviceIds },
+                        sharingContract?.updatedAtMs ?: 0L,
+                    ),
+                )
+            }
+            batteryAlert?.payload?.let { payload ->
+                LocationPolicyStore.saveBatteryAlert(
+                    appContext, gid,
+                    LocationPolicyStore.BatteryAlert(
+                        enabled = payload.parityBoolean("enabled", true),
+                        thresholdPercent = payload.parityInt("thresholdPercent") ?: 15,
+                    ),
+                )
+            }
+            // 电量阈值真生效：按用户阈值判定并提醒（去重在 checker 内）。
+            BatteryAlertChecker.check(
+                appContext, gid, statuses,
+                members.associate { it.deviceId to (it.displayName ?: it.deviceId.take(12)) },
+                client.myDeviceId(),
+            )
+        }
+        OfflineSync.flushQueueAsync(appContext)
         localFences = borrowedStore.loadLocalFences()
         } catch (error: Exception) {
             if (error is kotlinx.coroutines.CancellationException) throw error
@@ -484,18 +535,41 @@ fun FeatureParityScreen(
                     style = MaterialTheme.typography.body2,
                 )
             } else {
+                val withCoords = history.filter { it.lat != null && it.lng != null }
                 Text(
-                    L10n.tp(L10n.t("共 "), (history.size), L10n.t(" 条（最近在前）。坐标是群密文，群密钥接通前")) +
-                        L10n.t("只显示时间和设备，不画假轨迹。"),
+                    L10n.tp(L10n.t("共 "), (history.size), L10n.t(" 条（最近在前）")) +
+                        if (withCoords.isEmpty()) {
+                            L10n.t("。旧记录没有坐标，只显示时间和设备；新上报会带坐标与海拔。")
+                        } else {
+                            L10n.t("。成员开启位置共享后自动上报（隐私区/假位置不进历史，模糊设置同样生效）。")
+                        },
                     style = MaterialTheme.typography.body2,
                 )
                 history.take(20).forEach { rec ->
                     val name = members.firstOrNull { it.deviceId == rec.deviceId }
                         ?.displayName ?: rec.deviceId.take(12)
+                    val coordText = if (rec.lat != null && rec.lng != null) {
+                        "  %.5f, %.5f".format(rec.lat, rec.lng) +
+                            (rec.altitudeMeters?.let {
+                                L10n.tp(L10n.t(" 海拔"), (it.toInt()), L10n.t("米"))
+                            } ?: "") +
+                            (rec.batteryLevel?.let { "  $it%" } ?: "")
+                    } else {
+                        ""
+                    }
                     Text(
-                        "· $name  ${formatTime(rec.capturedAtMs)}",
+                        "· $name  ${formatTime(rec.capturedAtMs)}$coordText",
                         style = MaterialTheme.typography.body2,
                     )
+                }
+                // 海拔剖面：按时间正序的带坐标记录算累计距离。
+                val samples = elevationSamples(
+                    withCoords.sortedBy { it.capturedAtMs ?: 0L }
+                        .map { Triple(it.lat!!, it.lng!!, it.altitudeMeters) },
+                )
+                if (samples.size >= 2) {
+                    Spacer(Modifier.height(8.dp))
+                    ElevationProfileChart(samples)
                 }
             }
             if (gid != null) {
@@ -731,6 +805,12 @@ fun FeatureParityScreen(
                     if (value == null || value !in 1..100) {
                         show(L10n.t("阈值请填 1 到 100 之间的数字"), isError = true)
                     } else {
+                        // 本机先落阈值立刻生效，再同步服务器备份；
+                        // 同步失败进离线队列，阈值在本机照常判定。
+                        LocationPolicyStore.saveBatteryAlert(
+                            context.applicationContext, gid,
+                            LocationPolicyStore.BatteryAlert(alertEnabled, value),
+                        )
                         runBusy {
                             val payload = buildJsonObject {
                                 put("enabled", alertEnabled)
@@ -741,7 +821,14 @@ fun FeatureParityScreen(
                                     ParityKind.BATTERY_ALERT, "group", gid, payload,
                                     recordId = batteryAlert?.recordId,
                                 ),
-                            ) { show(L10n.t("电量提醒设置已保存")) }
+                            ) {
+                                show(
+                                    L10n.tp(
+                                        L10n.t("电量提醒已生效：成员电量≤"),
+                                        (value), L10n.t("%且未充电时提醒你"),
+                                    ),
+                                )
+                            }
                             refreshAll()
                         }
                     }
@@ -766,12 +853,15 @@ fun FeatureParityScreen(
                         false -> L10n.t("未充电")
                         null -> ""
                     }
+                    val lowByThreshold = BatteryAlertChecker.isLow(
+                        context.applicationContext, gid, st,
+                    )
                     Text(
                         "· $name：$battery $charging ${statusLabel(st.statusType)}" +
-                            (if (st.lowBattery) L10n.t("（低电量）") else "") +
+                            (if (lowByThreshold) L10n.t("（低电量）") else "") +
                             "  ${formatTime(st.reportedAtMs)}",
                         style = MaterialTheme.typography.body2,
-                        color = if (st.lowBattery) {
+                        color = if (lowByThreshold) {
                             MaterialTheme.colors.error
                         } else {
                             MaterialTheme.colors.onSurface
@@ -829,6 +919,57 @@ fun FeatureParityScreen(
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth(),
             )
+            // 图片头像：选图存本机立刻显示（与联系人头像同一存储，
+            // 键 self:<deviceId>）；服务器资料接口只有表情头像，
+            // 图片头像家人手机上看不到，明示不冒充已同步。
+            val selfAvatarStore = remember(context) {
+                ContactProfileStore(context.applicationContext)
+            }
+            val selfAvatarVersion by ContactProfileStore.versionFlow
+                .collectAsState()
+            val selfAvatarScope = rememberCoroutineScope()
+            val selfAvatarPicker = rememberLauncherForActivityResult(
+                ActivityResultContracts.GetContent(),
+            ) { uri ->
+                if (uri != null) {
+                    selfAvatarScope.launch {
+                        val error = selfAvatarStore.save(
+                            keys = listOf("self:" + client.myDeviceId()),
+                            remark = "",
+                            avatarChange = AvatarChange.Replace(uri),
+                        )
+                        show(
+                            error ?: L10n.t("图片头像已保存（只存这台手机；家人看到的是下方表情头像）"),
+                            isError = error != null,
+                        )
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                check(selfAvatarVersion >= 0)
+                ContactAvatar(
+                    displayName = nickname.ifBlank { L10n.t("我") },
+                    avatarFile = selfAvatarStore.avatarFile(
+                        listOf("self:" + client.myDeviceId()),
+                    ),
+                    size = 52.dp,
+                    emoji = avatarEmoji.ifBlank { null },
+                )
+                Spacer(Modifier.width(12.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    OutlinedButton(
+                        onClick = { selfAvatarPicker.launch("image/*") },
+                        modifier = Modifier.heightIn(min = 44.dp),
+                        shape = RoundedCornerShape(10.dp),
+                    ) { Text(L10n.t("选图片做头像")) }
+                    Text(
+                        L10n.t("图片头像只存这台手机；同步给家人的是下方表情头像。"),
+                        style = MaterialTheme.typography.caption,
+                        color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
+                    )
+                }
+            }
             Spacer(Modifier.height(8.dp))
             OutlinedTextField(
                 value = avatarEmoji,
@@ -1160,13 +1301,32 @@ fun FeatureParityScreen(
                 if (gid == null) {
                     show(L10n.t("共享设置按群保存，请先加入群组"), isError = true)
                 } else {
+                    // 本机合同立刻生效（上报层读这份），保存时刻
+                    // 写进载荷供共享时长到期判定；服务器同步失败
+                    // 进离线队列，本机设置不受影响。
+                    val savedAt = System.currentTimeMillis()
+                    val stamped = buildJsonObject {
+                        payload.forEach { (k, v) -> put(k, v) }
+                        put("savedAtMs", savedAt.toString())
+                    }
+                    LocationPolicyStore.saveContract(
+                        context.applicationContext,
+                        LocationPolicyStore.contractFromPayload(
+                            gid, stamped,
+                            members.flatMap { it.deviceIds }, savedAt,
+                        ),
+                    )
                     runBusy {
                         unwrap(
                             client.upsertRecord(
-                                ParityKind.SHARING_CONTRACT, "group", gid, payload,
+                                ParityKind.SHARING_CONTRACT, "group", gid, stamped,
                                 recordId = sharingContract?.recordId,
                             ),
-                        ) { show(L10n.t("共享时长与精度设置已保存")) }
+                        ) {
+                            show(
+                                L10n.t("共享设置已生效：开关/时长/模糊/速度海拔立刻作用于位置上报"),
+                            )
+                        }
                         refreshAll()
                     }
                 }
@@ -1195,8 +1355,10 @@ fun FeatureParityScreen(
                 members = members,
                 isOwner = isOwner,
                 busy = busy,
-                blockedIds = blocklist?.payload.parityString("blockedDeviceIds")
-                    ?.split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty(),
+                blockedIds = LocationPolicyStore.blockedIds(
+                    context.applicationContext,
+                ) + (blocklist?.payload.parityString("blockedDeviceIds")
+                    ?.split(",")?.filter { it.isNotBlank() }?.toSet().orEmpty()),
                 onRename = { name ->
                     runBusy {
                         unwrap(client.renameGroup(gid, name)) { show(L10n.tp(L10n.t("群名已改为「"), (name), "」")) }
@@ -1230,22 +1392,55 @@ fun FeatureParityScreen(
                 },
                 onToggleBlock = { member, blocked ->
                     runBusy {
-                        val current = blocklist?.payload.parityString("blockedDeviceIds")
-                            ?.split(",")?.filter { it.isNotBlank() }?.toMutableSet()
-                            ?: mutableSetOf()
-                        if (blocked) current.remove(member.deviceId)
-                        else current.add(member.deviceId)
+                        // 统一自有好友拉黑：与绑定页/好友页同一套
+                        // 设备拉黑接口（/bind/block），本机名单同步
+                        // 落盘供互通请求拦截，parity 记录只作备份。
+                        val appContext = context.applicationContext
+                        val bindResult = if (blocked) {
+                            client.unblockDevice(member.deviceId)
+                        } else {
+                            client.blockDevice(member.deviceId)
+                        }
+                        val current = LocationPolicyStore.blockedIds(appContext)
+                            .toMutableSet()
+                        if (blocked) {
+                            current.removeAll(member.deviceIds.toSet())
+                            member.deviceIds.forEach {
+                                LocationPolicyStore.removeBlocked(appContext, it)
+                            }
+                        } else {
+                            current.addAll(member.deviceIds)
+                            member.deviceIds.forEach {
+                                LocationPolicyStore.addBlocked(appContext, it)
+                            }
+                            // 正在共享的立刻停，不等会话结束。
+                            ConsentScope.entries.forEach { scope ->
+                                InteropSessionManager.stopSession(
+                                    member.deviceId, scope,
+                                )
+                            }
+                        }
                         val payload = buildJsonObject {
                             put("blockedDeviceIds", current.joinToString(","))
                         }
-                        unwrap(
-                            client.upsertRecord(
-                                ParityKind.BLOCKLIST, "personal", null, payload,
-                                recordId = blocklist?.recordId,
-                            ),
-                        ) {
-                            show(
-                                if (blocked) L10n.t("已解除拉黑") else L10n.t("已拉黑，对方不能再向你发起绑定/互通"),
+                        client.upsertRecord(
+                            ParityKind.BLOCKLIST, "personal", null, payload,
+                            recordId = blocklist?.recordId,
+                        )
+                        when (bindResult) {
+                            is ParityResult.Success -> show(
+                                if (blocked) {
+                                    L10n.t("已解除拉黑（与好友/绑定页同一名单）")
+                                } else {
+                                    L10n.t("已拉黑：对方搜不到你、发不了申请，互通请求静默拒绝")
+                                },
+                            )
+                            is ParityResult.Failed -> show(
+                                L10n.tp(
+                                    L10n.t("本机拉黑名单已更新并拦截互通请求；服务器同步失败（"),
+                                    (bindResult.message), L10n.t("），联网后重试"),
+                                ),
+                                isError = true,
                             )
                         }
                         refreshAll()
@@ -2580,15 +2775,3 @@ private fun formatTime(ms: Long?): String {
     return SimpleDateFormat("MM-dd HH:mm", Locale.CHINA).format(Date(ms))
 }
 
-private fun readBattery(context: Context): Pair<Int?, Boolean?> {
-    val intent = context.registerReceiver(
-        null, IntentFilter(Intent.ACTION_BATTERY_CHANGED),
-    ) ?: return null to null
-    val level = intent.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
-    val scale = intent.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
-    val percent = if (level >= 0 && scale > 0) level * 100 / scale else null
-    val status = intent.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-    val charging = status == BatteryManager.BATTERY_STATUS_CHARGING ||
-        status == BatteryManager.BATTERY_STATUS_FULL
-    return percent to charging
-}

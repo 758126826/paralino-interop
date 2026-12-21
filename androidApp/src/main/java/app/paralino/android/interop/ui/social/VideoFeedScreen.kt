@@ -45,6 +45,7 @@ import androidx.compose.material.OutlinedTextField
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -77,6 +78,8 @@ import androidx.camera.video.VideoCapture
 import androidx.camera.video.VideoRecordEvent
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.LifecycleOwner
 import androidx.lifecycle.ProcessLifecycleOwner
 import app.paralino.android.interop.social.VideoVisibility
@@ -118,14 +121,61 @@ fun VideoFeedScreen(
     var showCollections by remember { mutableStateOf(false) }
     var collectionTitle by remember { mutableStateOf<String?>(null) }
     var commentVideo by remember { mutableStateOf<SocialVideo?>(null) }
+    var showLive by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
     val pagerState = rememberPagerState(pageCount = { videos.size })
+    // 多声音根治（大修复A-1）：全屏只允许一个活跃页发声。
+    // 活跃 = 已停稳的页（settledPage，不是滑动中的 currentPage）
+    // 且不在滚动中、没开任何弹窗（发布/合集/评论）、应用在前台。
+    // 其余页一律 pause+静音；prepared 回调不再自行 start，
+    // 启停只由 VideoPage 内统一的 shouldPlay 效应决定，
+    // 过期回调（滑走后才 prepared）没有机会把旧视频启动。
+    val settledPage by remember {
+        derivedStateOf { pagerState.settledPage }
+    }
+    val context = LocalContext.current
+    var appResumed by remember { mutableStateOf(true) }
+    DisposableEffect(context) {
+        val owner = findLifecycleOwner(context)
+        if (owner == null) {
+            onDispose { }
+        } else {
+            appResumed = owner.lifecycle.currentState
+                .isAtLeast(Lifecycle.State.RESUMED)
+            val observer = LifecycleEventObserver { _, event ->
+                appResumed = event == Lifecycle.Event.ON_RESUME ||
+                    (appResumed &&
+                        event != Lifecycle.Event.ON_PAUSE &&
+                        event != Lifecycle.Event.ON_STOP)
+                if (event == Lifecycle.Event.ON_PAUSE ||
+                    event == Lifecycle.Event.ON_STOP
+                ) {
+                    appResumed = false
+                }
+            }
+            owner.lifecycle.addObserver(observer)
+            onDispose { owner.lifecycle.removeObserver(observer) }
+        }
+    }
+    val overlayOpen = showPublish || showCollections ||
+        commentVideo != null || showLive
+    val activeVideoId = if (overlayOpen || !appResumed ||
+        pagerState.isScrollInProgress
+    ) {
+        null
+    } else {
+        videos.getOrNull(settledPage)?.id
+    }
 
     fun refresh() {
         collectionTitle = null
         loading = true
         scope.launch {
-            when (val result = client.videoFeed()) {
+            when (
+                val result = client.videoFeed(
+                    sort = if (feedTab == 1) "recommend" else "latest",
+                )
+            ) {
                 is SocialResult.Success -> {
                     videos = if (feedTab == 0) {
                         result.data.videos.filter {
@@ -157,7 +207,12 @@ fun VideoFeedScreen(
             pagerState.currentPage >= videos.size - 2 &&
             nextCursor != null
         ) {
-            when (val result = client.videoFeed(cursor = nextCursor)) {
+            when (
+                val result = client.videoFeed(
+                    cursor = nextCursor,
+                    sort = if (feedTab == 1) "recommend" else "latest",
+                )
+            ) {
                 is SocialResult.Success -> {
                     val known = videos.map { it.id }.toSet()
                     videos = videos +
@@ -237,6 +292,14 @@ fun VideoFeedScreen(
                 }
             }
             Spacer(Modifier.weight(1f))
+            TextButton(onClick = { showLive = true }) {
+                Text(
+                    L10n.t("🔴 直播"),
+                    color = Color.White,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.Bold,
+                )
+            }
             TextButton(onClick = { showCollections = true }) {
                 Text("🎬", fontSize = 18.sp)
             }
@@ -282,13 +345,16 @@ fun VideoFeedScreen(
                 else -> VerticalPager(
                     state = pagerState,
                     modifier = Modifier.fillMaxSize(),
+                    // 按视频 id 作 key：列表刷新/合集切换时页面
+                    // 不串位复用旧 VideoView（旧声音串台根源之一）。
+                    key = { page -> videos[page].id },
                 ) { page ->
                     val video = videos[page]
                     VideoPage(
                         client = client,
                         localStore = localStore,
                         video = video,
-                        isCurrent = pagerState.currentPage == page,
+                        isActive = activeVideoId == video.id,
                         mine = myAccountId != null &&
                             video.authorId == myAccountId,
                         isFollowing = video.authorId in followingIds,
@@ -371,6 +437,20 @@ fun VideoFeedScreen(
             onError = { error = it },
         )
     }
+    if (showLive) {
+        androidx.compose.ui.window.Dialog(
+            onDismissRequest = { showLive = false },
+            properties = androidx.compose.ui.window.DialogProperties(
+                usePlatformDefaultWidth = false,
+            ),
+        ) {
+            LiveHubScreen(
+                client = client,
+                myAccountId = myAccountId,
+                onClose = { showLive = false },
+            )
+        }
+    }
 }
 
 @Composable
@@ -378,7 +458,8 @@ private fun VideoPage(
     client: SocialClient,
     localStore: SocialLocalStore,
     video: SocialVideo,
-    isCurrent: Boolean,
+    /** 全屏唯一活跃页（父级 settledPage+无弹窗+前台统一裁定）。 */
+    isActive: Boolean,
     mine: Boolean,
     isFollowing: Boolean,
     favorited: Boolean,
@@ -406,6 +487,14 @@ private fun VideoPage(
     var playerRef by remember(video.id) {
         mutableStateOf<android.media.MediaPlayer?>(null)
     }
+    // 本页任一弹窗（分享/举报/合集/谁能看）打开即暂停，
+    // 关掉才恢复；与父级弹窗（评论/发布/合集列表）同口径。
+    val dialogOpen = showShare || showReport ||
+        showAddToCollection || showVisibility
+    // 唯一启停裁定：活跃页 + 已 prepared + 未手动暂停 + 无弹窗。
+    // prepared 只置状态、不 start；滑走后迟到的 prepared
+    // 因 isActive=false 永远进不了这里，旧视频不会复活发声。
+    val shouldPlay = isActive && prepared && !paused && !dialogOpen
     fun applyPlaybackPrefs() {
         val player = playerRef ?: return
         runCatching {
@@ -415,11 +504,14 @@ private fun VideoPage(
             }
         }
         runCatching {
-            if (muted) player.setVolume(0f, 0f)
+            // 非活跃页强制静音（双保险：即使 pause 迟到也不出声）。
+            if (muted || !isActive) player.setVolume(0f, 0f)
             else player.setVolume(1f, 1f)
         }
     }
-    LaunchedEffect(speed, muted, playerRef) { applyPlaybackPrefs() }
+    LaunchedEffect(speed, muted, playerRef, isActive) {
+        applyPlaybackPrefs()
+    }
 
     fun setLiked(target: Boolean) {
         if (video.liked == target) return
@@ -451,10 +543,10 @@ private fun VideoPage(
         }
     }
 
-    // 进度条：只在当前页播放时每 500ms 读一次位置（省电）。
-    LaunchedEffect(isCurrent, paused, videoView) {
+    // 进度条：只在本页真正在播时每 500ms 读一次位置（省电）。
+    LaunchedEffect(shouldPlay, videoView) {
         val view = videoView ?: return@LaunchedEffect
-        while (isCurrent && !paused) {
+        while (shouldPlay) {
             val duration = runCatching { view.duration }.getOrDefault(0)
             val position = runCatching { view.currentPosition }
                 .getOrDefault(0)
@@ -472,16 +564,21 @@ private fun VideoPage(
         }
     }
 
-    LaunchedEffect(isCurrent, paused, videoView) {
+    // 唯一启停点。shouldPlay 任一条件变化（滑走/弹窗/切后台/
+    // 手动暂停/prepared 到达）都重新裁定；非活跃立即 pause。
+    LaunchedEffect(shouldPlay, videoView) {
         val view = videoView ?: return@LaunchedEffect
-        if (isCurrent && !paused) {
+        if (shouldPlay) {
+            applyPlaybackPrefs()
             runCatching { view.start() }
         } else {
             runCatching { view.pause() }
+            runCatching { playerRef?.setVolume(0f, 0f) }
         }
     }
     DisposableEffect(video.id) {
         onDispose {
+            runCatching { videoView?.pause() }
             runCatching { videoView?.stopPlayback() }
         }
     }
@@ -491,11 +588,18 @@ private fun VideoPage(
             .fillMaxSize()
             .background(Color.Black),
     ) {
-        val url = video.videoUrl
+        // 转码档优先（省流量）；转码档播不了自动回退原片一次。
+        var useOriginal by remember(video.id) { mutableStateOf(false) }
+        val url = if (useOriginal) {
+            video.videoUrl
+        } else {
+            video.playbackUrl ?: video.videoUrl
+        }
         if (url != null) {
             AndroidView(
                 factory = { ctx ->
                     VideoView(ctx).apply {
+                        tag = video.id
                         val headers = client.authToken()?.let { token ->
                             mapOf("Authorization" to "Bearer $token")
                         } ?: emptyMap()
@@ -504,18 +608,80 @@ private fun VideoPage(
                             headers,
                         )
                         setOnPreparedListener { player ->
+                            // 过期回调拦截：View 已被复用/释放
+                            // （tag 不再是本视频）直接丢弃，
+                            // 绝不在此 start——启停只归 shouldPlay。
+                            if (tag != video.id) return@setOnPreparedListener
                             player.isLooping = true
                             playerRef = player
-                            applyPlaybackPrefs()
                             prepared = true
-                            if (isCurrent && !paused) start()
+                            applyPlaybackPrefs()
                         }
-                        setOnErrorListener { _, _, _ ->
-                            playError = L10n.t("这条视频播不了，上下滑看下一条")
+                        setOnErrorListener { view, _, _ ->
+                            if (tag == video.id) {
+                                val original = video.videoUrl
+                                if (!useOriginal
+                                    && video.playbackUrl != null
+                                    && original != null
+                                    && original != video.playbackUrl
+                                ) {
+                                    useOriginal = true
+                                    val headers = client.authToken()
+                                        ?.let { token ->
+                                            mapOf(
+                                                "Authorization" to
+                                                    "Bearer $token",
+                                            )
+                                        } ?: emptyMap()
+                                    runCatching {
+                                        view.setVideoURI(
+                                            Uri.parse(
+                                                client.absoluteUrl(
+                                                    original,
+                                                ),
+                                            ),
+                                            headers,
+                                        )
+                                    }
+                                } else {
+                                    playError = L10n.t(
+                                        "这条视频播不了，上下滑看下一条",
+                                    )
+                                }
+                            }
                             true
                         }
                         videoView = this
                     }
+                },
+                update = { view ->
+                    // key 已按 id 隔离，正常不会走到换源；万一
+                    // 复用发生，先停旧源再换，防旧声音残留。
+                    if (view.tag != video.id) {
+                        runCatching { view.stopPlayback() }
+                        view.tag = video.id
+                        prepared = false
+                        playerRef = null
+                        val headers = client.authToken()?.let { token ->
+                            mapOf("Authorization" to "Bearer $token")
+                        } ?: emptyMap()
+                        view.setVideoURI(
+                            Uri.parse(client.absoluteUrl(url)),
+                            headers,
+                        )
+                        videoView = view
+                    }
+                },
+                onRelease = { view ->
+                    // 离开组合（滑远回收/退出页面）立即停播释放，
+                    // 回调先摘掉，迟到 prepared 无处落点。
+                    view.setOnPreparedListener(null)
+                    view.setOnErrorListener(null)
+                    runCatching { view.pause() }
+                    runCatching { view.stopPlayback() }
+                    if (videoView === view) videoView = null
+                    playerRef = null
+                    prepared = false
                 },
                 modifier = Modifier.fillMaxSize(),
             )
@@ -525,6 +691,7 @@ private fun VideoPage(
             SocialRemoteImage(
                 client = client,
                 imageUrl = video.coverUrl,
+                thumbWidth = 720,
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop,
             )
@@ -956,18 +1123,25 @@ private fun VideoCommentsDialog(
 private fun BuiltinRecordPage(
     onClose: () -> Unit,
     onAlbum: () -> Unit,
-    onRecorded: (Uri) -> Unit,
+    /**
+     * 录完回调带上拍摄时选的美颜/滤镜/配乐：发布页据此
+     * 在发布前真处理写入成片（预览色罩只是预览，不再假生效）。
+     */
+    onRecorded: (Uri, VideoEditSpec) -> Unit,
 ) {
     val context = LocalContext.current
     var frontCamera by remember { mutableStateOf(false) }
     var beauty by remember { mutableStateOf(true) }
     var filterIndex by remember { mutableStateOf(0) }
-    val filterNames = listOf(
-        L10n.t("原图"), L10n.t("清新"), L10n.t("暖阳"), L10n.t("胶片"),
-    )
+    var musicUri by remember { mutableStateOf<Uri?>(null) }
+    var musicName by remember { mutableStateOf("") }
+    var showMusicLibrary by remember { mutableStateOf(false) }
+    val filterNames = VideoFilters.names
+    // 预览色罩只作大概预览；真效果发布前由编辑引擎写入成片。
     val filterTints = listOf(
         Color.Transparent,
         Color(0x2233CCFF), Color(0x33FF9933), Color(0x33443322),
+        Color(0x55222222), Color(0x22FF99BB),
     )
     fun hasPermission(permission: String): Boolean =
         ContextCompat.checkSelfPermission(context, permission) ==
@@ -1166,7 +1340,15 @@ private fun BuiltinRecordPage(
                                     .ERROR_FILE_SIZE_LIMIT_REACHED
                             )
                         if (usable) {
-                            onRecorded(Uri.fromFile(file))
+                            onRecorded(
+                                Uri.fromFile(file),
+                                VideoEditSpec(
+                                    filterIndex = filterIndex,
+                                    beauty = beauty,
+                                    musicUri = musicUri,
+                                    musicName = musicName,
+                                ),
+                            )
                         } else {
                             file.delete()
                             cameraError = when (event.error) {
@@ -1268,6 +1450,7 @@ private fun BuiltinRecordPage(
                 "🔄" to L10n.t("翻转"),
                 "✨" to L10n.t("美颜"),
                 "🎨" to filterNames[filterIndex],
+                "🎵" to L10n.t("配乐"),
             ).forEachIndexed { idx, (icon, label) ->
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
@@ -1281,8 +1464,15 @@ private fun BuiltinRecordPage(
                                 frontCamera = !frontCamera
                             }
                             1 -> beauty = !beauty
-                            else -> filterIndex =
+                            2 -> filterIndex =
                                 (filterIndex + 1) % filterNames.size
+                            else -> if (recording) {
+                                cameraError = L10n.t(
+                                    "录制中不能选配乐，先点圆钮停止",
+                                )
+                            } else {
+                                showMusicLibrary = true
+                            }
                         }
                     },
                 ) {
@@ -1291,6 +1481,7 @@ private fun BuiltinRecordPage(
                         label + when {
                             idx == 0 && frontCamera -> L10n.t("·前")
                             idx == 1 && beauty -> L10n.t("·开")
+                            idx == 3 && musicUri != null -> L10n.t("·已选")
                             else -> ""
                         },
                         color = Color.White, fontSize = 11.sp,
@@ -1327,7 +1518,7 @@ private fun BuiltinRecordPage(
             }
             if (!recording) {
                 Text(
-                    L10n.t("点圆钮开始录制，再点一次停止，最长 10 分钟"),
+                    L10n.t("点圆钮开始录制，再点一次停止，最长 10 分钟；美颜/滤镜/配乐发布时写入成片"),
                     color = Color.White.copy(alpha = 0.8f),
                     fontSize = 13.sp,
                     modifier = Modifier.padding(bottom = 14.dp),
@@ -1388,6 +1579,17 @@ private fun BuiltinRecordPage(
                 Spacer(Modifier.size(48.dp))
             }
         }
+    }
+    if (showMusicLibrary) {
+        MusicLibraryDialog(
+            onDismiss = { showMusicLibrary = false },
+            onPick = { uri, name ->
+                musicUri = uri
+                musicName = name
+                showMusicLibrary = false
+                cameraError = null
+            },
+        )
     }
 }
 
@@ -1454,11 +1656,22 @@ private fun PublishVideoDialog(
     }
     var showVisibilityPicker by remember { mutableStateOf(false) }
     var showCollectionPicker by remember { mutableStateOf(false) }
+    // 编辑规格（裁剪/滤镜/美颜/贴纸/配乐）：拍摄页带入或
+    // 编辑器设置；应用编辑立即处理，发布时未处理的先处理。
+    var editSpec by remember { mutableStateOf(VideoEditSpec()) }
+    var showEditor by remember { mutableStateOf(false) }
+    var showMusicLibrary by remember { mutableStateOf(false) }
+    var processingLabel by remember { mutableStateOf<String?>(null) }
     var newCollectionTitle by remember { mutableStateOf("") }
     var creatingCollection by remember { mutableStateOf(false) }
     val albumPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
-    ) { uri -> if (uri != null) pickedUri = uri }
+    ) { uri ->
+        if (uri != null) {
+            pickedUri = uri
+            editSpec = VideoEditSpec()
+        }
+    }
 
     LaunchedEffect(Unit) {
         when (val result = client.videoCollections()) {
@@ -1507,11 +1720,70 @@ private fun PublishVideoDialog(
         onDismiss()
     }
 
-    fun publish() {
+    /** 应用编辑：立即处理写入成片，成功替换待发布视频。 */
+    fun applyEdit(spec: VideoEditSpec) {
         val uri = pickedUri ?: return
+        showEditor = false
+        if (!spec.needsProcessing(durationMs)) {
+            editSpec = spec
+            onNotice(L10n.t("没有需要处理的效果，可直接发布"))
+            return
+        }
+        publishing = true
+        progress = 0f
+        processingLabel = L10n.t("正在处理视频（滤镜/美颜/配乐写入成片）…")
+        scope.launch {
+            val result = runCatching {
+                processVideoEdit(context, uri, spec) { value ->
+                    progress = value
+                }
+            }
+            publishing = false
+            processingLabel = null
+            result.onSuccess { file ->
+                pickedUri = Uri.fromFile(file)
+                editSpec = VideoEditSpec()
+                onNotice(L10n.t("编辑已写入成片，可预览封面后发布"))
+            }.onFailure { error ->
+                editSpec = spec
+                onError(
+                    error.message
+                        ?: L10n.t("视频处理失败，原视频保留，可重试或去掉效果"),
+                )
+            }
+        }
+    }
+
+    fun publish() {
+        var uri = pickedUri ?: return
         publishing = true
         progress = 0f
         scope.launch {
+            // 未应用的编辑（拍摄美颜/滤镜/配乐等）发布前先处理。
+            if (editSpec.needsProcessing(durationMs)) {
+                processingLabel =
+                    L10n.t("正在处理视频（滤镜/美颜/配乐写入成片）…")
+                val processed = runCatching {
+                    processVideoEdit(context, uri, editSpec) { value ->
+                        progress = value
+                    }
+                }
+                processingLabel = null
+                val file = processed.getOrElse { error ->
+                    publishing = false
+                    onError(
+                        error.message
+                            ?: L10n.t("视频处理失败，原视频保留，可重试或去掉效果"),
+                    )
+                    return@launch
+                }
+                uri = Uri.fromFile(file)
+                pickedUri = uri
+                durationMs = (editSpec.trimEndMs ?: durationMs ?: 0L) -
+                    editSpec.trimStartMs
+                editSpec = VideoEditSpec()
+                progress = 0f
+            }
             if (durationMs != null && durationMs!! > 600_000L) {
                 publishing = false
                 onError(L10n.t("视频太长了，最长 10 分钟，剪短一点再发"))
@@ -1642,7 +1914,15 @@ private fun PublishVideoDialog(
                 BuiltinRecordPage(
                     onClose = onDismiss,
                     onAlbum = { albumPicker.launch("video/*") },
-                    onRecorded = { uri -> pickedUri = uri },
+                    onRecorded = { uri, spec ->
+                        pickedUri = uri
+                        editSpec = spec
+                        if (spec.needsProcessing(null)) {
+                            onNotice(
+                                L10n.t("已带上拍摄时的美颜/滤镜/配乐，发布时写入成片；也可在「编辑视频」里改"),
+                            )
+                        }
+                    },
                 )
             } else {
                 Column(
@@ -1777,6 +2057,18 @@ private fun PublishVideoDialog(
                         }
                         Spacer(Modifier.height(16.dp))
                         PublishSettingRow(
+                            icon = "✂️",
+                            title = L10n.t("编辑视频"),
+                            value = editSpec.summary(),
+                        ) { if (!publishing) showEditor = true }
+                        PublishSettingRow(
+                            icon = "🎵",
+                            title = L10n.t("添加配乐"),
+                            value = editSpec.musicName.ifBlank {
+                                L10n.t("音乐库选歌")
+                            },
+                        ) { if (!publishing) showMusicLibrary = true }
+                        PublishSettingRow(
                             icon = "📍",
                             title = L10n.t("添加位置"),
                             value = locationText.ifBlank {
@@ -1831,7 +2123,12 @@ private fun PublishVideoDialog(
                                 )
                             }
                             Text(
-                                L10n.tp(
+                                processingLabel?.let {
+                                    L10n.tp(
+                                        it, " ",
+                                        (progress * 100).toInt(), "%",
+                                    )
+                                } ?: L10n.tp(
                                     L10n.t("正在上传 "),
                                     (progress * 100).toInt(),
                                     L10n.t("%，别关页面；失败会说明原因可重试"),
@@ -1885,7 +2182,11 @@ private fun PublishVideoDialog(
                             Text(
                                 if (publishing) {
                                     L10n.tp(
-                                        L10n.t("发布中 "),
+                                        if (processingLabel != null) {
+                                            L10n.t("处理中 ")
+                                        } else {
+                                            L10n.t("发布中 ")
+                                        },
                                         (progress * 100).toInt(),
                                         "%",
                                     )
@@ -1901,6 +2202,29 @@ private fun PublishVideoDialog(
                 }
             }
         }
+    }
+    if (showEditor) {
+        VideoEditorDialog(
+            durationMs = durationMs,
+            initialSpec = editSpec,
+            onDismiss = { showEditor = false },
+            onApply = { spec -> applyEdit(spec) },
+        )
+    }
+    if (showMusicLibrary) {
+        MusicLibraryDialog(
+            onDismiss = { showMusicLibrary = false },
+            onPick = { uri, name ->
+                editSpec = editSpec.copy(musicUri = uri, musicName = name)
+                showMusicLibrary = false
+                onNotice(
+                    L10n.tp(
+                        L10n.t("已选配乐「"), name,
+                        L10n.t("」，发布时混音写入成片"),
+                    ),
+                )
+            },
+        )
     }
     if (showVisibilityPicker) {
         AlertDialog(
@@ -2206,6 +2530,8 @@ private fun VideoCollectionsDialog(
                                     SocialRemoteImage(
                                         client = client,
                                         imageUrl = collection.coverUrl,
+                                        thumbWidth = 216,
+                                        thumbHeight = 288,
                                         modifier = Modifier
                                             .size(width = 54.dp, height = 72.dp)
                                             .clip(RoundedCornerShape(8.dp)),

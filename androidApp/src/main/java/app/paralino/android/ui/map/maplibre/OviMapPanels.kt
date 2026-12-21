@@ -435,7 +435,7 @@ fun OviMorePanel(
     downloading: Boolean,
     offlineStatus: String?,
     offlineSizeMb: Double,
-    onDownloadOffline: () -> Unit,
+    onDownloadOffline: (radiusTiles: Int) -> Unit,
     onCancelOffline: () -> Unit,
     onClearOffline: () -> Unit,
     onImport: () -> Unit,
@@ -445,7 +445,7 @@ fun OviMorePanel(
     customSources: List<CustomMapSource> = emptyList(),
     selectedCustomId: String? = null,
     onSelectCustom: (CustomMapSource?) -> Unit = {},
-    onAddCustom: (name: String, rawTemplate: String) -> String? = { _, _ -> null },
+    onAddCustom: (name: String, rawTemplate: String, coordSystem: MapCoordSystem) -> String? = { _, _, _ -> null },
     onDeleteCustom: (CustomMapSource) -> Unit = {},
 ) {
     val clipboard = LocalClipboardManager.current
@@ -569,6 +569,25 @@ fun OviMorePanel(
         if (offlineStatus != null) {
             OviPanelNote(offlineStatus)
         }
+        // 离线区域范围选择：半径瓦片数越大覆盖越广、下载越多。
+        var offlineRadius by remember { mutableStateOf(2) }
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            listOf(
+                1 to L10n.t("小区域"),
+                2 to L10n.t("中区域"),
+                4 to L10n.t("大区域"),
+                6 to L10n.t("超大区域"),
+            ).forEach { (radius, label) ->
+                OviToolButton(
+                    label = label,
+                    active = offlineRadius == radius,
+                    modifier = Modifier.weight(1f),
+                ) { offlineRadius = radius }
+            }
+        }
+        OviPanelNote(
+            L10n.t("先把地图移到要下载的区域、缩放到常用级别，再选范围下载；范围越大瓦片越多、占空间越大。"),
+        )
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             OviToolButton(
                 label = if (downloading) {
@@ -579,7 +598,7 @@ fun OviMorePanel(
                 active = !downloading,
                 enabled = !downloading,
                 modifier = Modifier.weight(1f),
-            ) { onDownloadOffline() }
+            ) { onDownloadOffline(offlineRadius) }
             if (downloading) {
                 OviToolButton(
                     label = L10n.t("取消下载"),
@@ -739,7 +758,7 @@ private fun CustomMapSourceSection(
     sources: List<CustomMapSource>,
     selectedId: String?,
     onSelect: (CustomMapSource?) -> Unit,
-    onAdd: (name: String, rawTemplate: String) -> String?,
+    onAdd: (name: String, rawTemplate: String, coordSystem: MapCoordSystem) -> String?,
     onDelete: (CustomMapSource) -> Unit,
     onStatus: (String) -> Unit,
 ) {
@@ -748,12 +767,13 @@ private fun CustomMapSourceSection(
     var templateInput by remember { mutableStateOf("") }
     var errorText by remember { mutableStateOf<String?>(null) }
     var manualExpanded by remember { mutableStateOf(false) }
+    var coordSystem by remember { mutableStateOf(MapCoordSystem.GCJ02) }
     val nameFocus = remember { FocusRequester() }
     val templateFocus = remember { FocusRequester() }
     val focusManager = LocalFocusManager.current
 
     fun tryAdd(name: String, raw: String) {
-        val error = onAdd(name, raw)
+        val error = onAdd(name, raw, coordSystem)
         if (error != null) {
             errorText = error
             onStatus(error)
@@ -775,7 +795,8 @@ private fun CustomMapSourceSection(
     OviPanelNote(
         L10n.t("把瓦片模板粘贴进来就能用，如 https://…/{z}/{x}/{y}.png，") +
             L10n.t("奥维的 {\$z}/{\$x}/{\$y} 写法也认。只影响主页地图。") +
-            L10n.t("提醒：本应用按国内坐标展示，国外图源（如 OSM）可能偏移几百米；") +
+            L10n.t("添加时选对图源坐标系（高德/腾讯 GCJ-02、OSM WGS-84、百度 BD-09），") +
+            L10n.t("标记与定位会自动纠偏；选错会偏移几百米，可重新添加同一模板改坐标系。") +
             L10n.t("http 图源不加密，只取地图图片。"),
     )
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -791,7 +812,7 @@ private fun CustomMapSourceSection(
                 onStatus(errorText!!)
             } else {
                 templateInput = pasted
-                val error = onAdd(nameInput, pasted)
+                val error = onAdd(nameInput, pasted, coordSystem)
                 if (error != null) {
                     // 粘贴内容不对时展开手动表单，填好内容改完再保存。
                     errorText = error
@@ -865,6 +886,20 @@ private fun CustomMapSourceSection(
             ),
             modifier = Modifier.fillMaxWidth().focusRequester(templateFocus),
         )
+        Text(
+            text = L10n.t("图源坐标系"),
+            fontWeight = FontWeight.Bold,
+            color = AppColors.accentDark,
+        )
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            MapCoordSystem.entries.forEach { system ->
+                OviToolButton(
+                    label = system.label,
+                    active = coordSystem == system,
+                    modifier = Modifier.weight(1f),
+                ) { coordSystem = system }
+            }
+        }
         OviPanelNote(
             L10n.t("模板里要有 {z}、{x}、{y}（或奥维的 {\$z}、{\$x}、{\$y}），保存后立即切换到这个地图源。"),
         )
@@ -921,7 +956,7 @@ private fun CustomMapSourceSection(
                     overflow = TextOverflow.Ellipsis,
                 )
                 Text(
-                    text = source.template,
+                    text = source.coordSystem.label + " · " + source.template,
                     style = MaterialTheme.typography.caption,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.6f),
                     maxLines = 1,

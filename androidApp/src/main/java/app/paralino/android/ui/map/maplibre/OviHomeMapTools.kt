@@ -240,8 +240,9 @@ class OviHomeCallbacks(
     val onShareLocation: () -> Unit = {},
     // 自定义地图源：添加返回错误文案（null=成功），其余见面板。
     val onSelectCustomSource: (CustomMapSource?) -> Unit = {},
-    val onAddCustomSource: (name: String, rawTemplate: String) -> String? =
-        { _, _ -> null },
+    val onAddCustomSource: (
+        name: String, rawTemplate: String, coordSystem: MapCoordSystem,
+    ) -> String? = { _, _, _ -> null },
     val onDeleteCustomSource: (CustomMapSource) -> Unit = {},
 )
 
@@ -418,7 +419,7 @@ fun OviToolsOverlay(
         if (state.panel == OviPanel.MORE) refreshOfflineSize()
     }
 
-    fun downloadOfflineArea() {
+    fun downloadOfflineArea(radiusTiles: Int = 2) {
         val center = centerGcj ?: run {
             offlineStatus = L10n.t("地图还没加载好，稍等再下载离线区域。")
             return
@@ -427,7 +428,10 @@ fun OviToolsOverlay(
         downloading = true
         val minZoom = (zoom.toInt() - 2).coerceIn(3, 18)
         val maxZoom = (zoom.toInt() + 2).coerceIn(minZoom, 18)
-        val tiles = OviGeo.offlineTiles(center, minZoom, maxZoom, radiusTiles = 2)
+        val tiles = OviGeo.offlineTiles(
+            center, minZoom, maxZoom,
+            radiusTiles = radiusTiles.coerceIn(1, 6),
+        )
         offlineStatus = L10n.tp(
             L10n.t("正在下载当前区域离线瓦片（缩放 "), minZoom, "-", maxZoom,
             L10n.t(" 级，共 "), tiles.size, L10n.t(" 块）…"),
@@ -916,7 +920,7 @@ fun OviToolsOverlay(
                         downloading = downloading,
                         offlineStatus = offlineStatus,
                         offlineSizeMb = offlineSizeMb,
-                        onDownloadOffline = { downloadOfflineArea() },
+                        onDownloadOffline = { radius -> downloadOfflineArea(radius) },
                         onCancelOffline = {
                             offlineJob?.cancel()
                             downloading = false

@@ -415,7 +415,7 @@ fun VaultHomeScreen(
                                 VaultItemType.CAMERA_RECORD ->
                                     L10n.t("暂无 · 观看对方摄像头时点「录制」，停录后存到这里")
                                 VaultItemType.AUDIO_RECORD ->
-                                    L10n.t("暂无 · 麦克风录音保存尚未接通")
+                                    L10n.t("暂无 · 麦克风会话里点录制可存录音")
                                 VaultItemType.SCREENSHOT ->
                                     L10n.t("暂无 · 保存截屏后存到这里")
                                 VaultItemType.ALBUM_PHOTO ->

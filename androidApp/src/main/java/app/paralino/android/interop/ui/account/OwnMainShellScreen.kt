@@ -28,6 +28,8 @@ import androidx.compose.material.OutlinedButton
 import androidx.compose.material.Text
 import androidx.compose.material.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -39,8 +41,11 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.parity.DeviceStatusReporter
+import app.paralino.android.interop.parity.OfflineSync
 import app.paralino.android.interop.ui.InteropFeature
 import app.paralino.android.interop.ui.billing.PaywallRoute
+import app.paralino.android.interop.ui.invite.InviteHostScreen
 import app.paralino.android.interop.ui.billing.rememberPaidFeaturesUnlockedState
 import app.paralino.android.interop.ui.borrowed.SosHomeSection
 import app.paralino.android.interop.ui.parity.FeatureParityScreen
@@ -82,6 +87,15 @@ fun OwnMainShellScreen(
     onOnboardingClick: () -> Unit = {},
     onSocialClick: () -> Unit = {},
 ) {
+    // 回主壳即补发离线队列（断网时存的设置/位置/状态）并
+    // 自动上报本机设备状态（电量/充电，内部节流与开关判定）。
+    val shellContext = LocalContext.current
+    LaunchedEffect(isGuest) {
+        if (!isGuest) {
+            OfflineSync.flushQueueAsync(shellContext.applicationContext)
+            DeviceStatusReporter.maybeReport(shellContext.applicationContext)
+        }
+    }
     // 游客点击互通功能时的拦截提示（功能名），null 不弹窗。
     var guestBlockedFeature by remember { mutableStateOf<String?>(null) }
     // 功能对照补齐页（位置历史/地点/隐私区/电量/个人空间等）：
@@ -93,6 +107,14 @@ fun OwnMainShellScreen(
     }
     // 主壳底部低调付费入口：已登录直达完整付费页，游客先拦到注册/登录。
     var showPaywall by remember { mutableStateOf(false) }
+    var showInvite by remember { mutableStateOf(false) }
+    if (showInvite && !isGuest) {
+        InviteHostScreen(
+            onBack = { showInvite = false },
+            modifier = modifier,
+        )
+        return
+    }
     var paywallRefreshKey by remember { mutableStateOf(0) }
     val paidUnlocked by rememberPaidFeaturesUnlockedState(paywallRefreshKey)
     if (showPaywall && !isGuest) {
@@ -103,7 +125,7 @@ fun OwnMainShellScreen(
             },
             onOpenInvite = {
                 showPaywall = false
-                onInteropClick()
+                showInvite = true
             },
             onUnlockedChanged = { paywallRefreshKey += 1 },
             modifier = modifier,

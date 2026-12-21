@@ -65,7 +65,14 @@ import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.chat.GroupChatUnreadBadge
 import app.paralino.android.interop.contact.ContactDisplay
 import app.paralino.android.interop.contact.ContactProfileStore
+import app.paralino.android.interop.contact.AvatarChange
 import app.paralino.android.interop.ui.contact.ContactAvatar
+import app.paralino.android.interop.ui.qr.QrCodeImage
+import app.paralino.android.interop.ui.qr.QrInviteCodec
+import app.paralino.android.interop.ui.qr.QrScanDialog
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import kotlinx.coroutines.launch
 import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
 import app.paralino.android.ui.map.SharingStatusCard
@@ -413,6 +420,25 @@ fun OwnGroupsScreen(
                                 modifier = Modifier.heightIn(min = 44.dp),
                                 shape = RoundedCornerShape(10.dp),
                             ) { Text(L10n.t("复制邀请码")) }
+                            Spacer(Modifier.height(12.dp))
+                            // 群邀请二维码：家人扫码自动填邀请码加入。
+                            Column(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                            ) {
+                                QrCodeImage(
+                                    content = QrInviteCodec
+                                        .groupInviteContent(code),
+                                    size = 180.dp,
+                                )
+                                Spacer(Modifier.height(6.dp))
+                                Text(
+                                    text = L10n.t("让家人打开「群组」页点「扫码加入」扫这个码"),
+                                    style = MaterialTheme.typography.body2,
+                                    color = MaterialTheme.colors.onSurface
+                                        .copy(alpha = 0.7f),
+                                )
+                            }
                         }
                     }
                 }
@@ -431,6 +457,37 @@ fun OwnGroupsScreen(
                 modifier = Modifier.fillMaxWidth(),
             )
             Spacer(Modifier.height(12.dp))
+            var showJoinScanner by remember { mutableStateOf(false) }
+            if (showJoinScanner) {
+                QrScanDialog(
+                    title = L10n.t("扫群邀请二维码"),
+                    hint = L10n.t("把家人群组页的邀请二维码放进框里，扫到后自动填邀请码"),
+                    onDismiss = { showJoinScanner = false },
+                    onScanned = { raw ->
+                        showJoinScanner = false
+                        val code = QrInviteCodec.extractGroupCode(raw)
+                        if (code != null) {
+                            joinCode = code
+                            showMessage(
+                                L10n.tp(L10n.t("已扫到邀请码 "), (code), L10n.t("，点下方「加入群组」")),
+                                isError = false,
+                            )
+                        } else {
+                            showMessage(
+                                L10n.t("扫到的不是群邀请二维码，请确认后重试，或手动输入邀请码"),
+                                isError = true,
+                            )
+                        }
+                    },
+                )
+            }
+            OutlinedButton(
+                onClick = { showJoinScanner = true },
+                enabled = !busy,
+                modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                shape = RoundedCornerShape(12.dp),
+            ) { Text(L10n.t("扫码加入"), fontSize = 15.sp) }
+            Spacer(Modifier.height(10.dp))
             Button(
                 onClick = {
                     if (joinCode.isBlank()) {
@@ -832,6 +889,26 @@ private fun GroupCard(
     }
     val contactVersion by ContactProfileStore.versionFlow.collectAsState()
     var editTarget by remember { mutableStateOf<OwnGroupMember?>(null) }
+    // 群头像（图片）：本地选图存本机（与联系人头像同一存储，
+    // 键 group:<id>），群列表立刻显示；服务器暂无群头像图片
+    // 接口，明示只存本机、家人手机上看不到这张图。
+    val groupAvatarScope = rememberCoroutineScope()
+    val groupAvatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            groupAvatarScope.launch {
+                val error = contactStore.save(
+                    keys = listOf("group:" + group.groupId),
+                    remark = "",
+                    avatarChange = AvatarChange.Replace(uri),
+                )
+                onProfileSaved(
+                    error ?: L10n.t("群头像已保存（只存这台手机，家人手机上仍显示群名首字）"),
+                )
+            }
+        }
+    }
     fun memberKeys(member: OwnGroupMember): List<String> =
         ContactDisplay.memberKeys(member.deviceIds)
     fun memberDisplayName(member: OwnGroupMember): String {
@@ -858,17 +935,16 @@ private fun GroupCard(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(44.dp)
                         .clip(CircleShape)
-                        .background(AppColors.accent.copy(alpha = 0.22f)),
-                    contentAlignment = Alignment.Center,
+                        .clickable { groupAvatarPicker.launch("image/*") },
                 ) {
-                    Text(
-                        text = group.name.trim().take(1).ifEmpty { L10n.t("群") },
-                        style = MaterialTheme.typography.subtitle1.copy(
-                            fontWeight = FontWeight.Bold,
-                            color = AppColors.accentDark,
+                    check(contactVersion >= 0)
+                    ContactAvatar(
+                        displayName = group.name,
+                        avatarFile = contactStore.avatarFile(
+                            listOf("group:" + group.groupId),
                         ),
+                        size = 44.dp,
                     )
                 }
                 Spacer(Modifier.width(12.dp))
@@ -883,7 +959,7 @@ private fun GroupCard(
                         text = L10n.tp((group.memberCount), L10n.t(" 位成员 · ")) +
                             (if (group.role == "owner") L10n.t("我是群主") else L10n.t("成员")) +
                             (if (pinned) L10n.t(" · 已置顶") else "") +
-                            L10n.t(" · 点这里看成员"),
+                            L10n.t(" · 点头像换群头像，点这里看成员"),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )

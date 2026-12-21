@@ -51,6 +51,7 @@ import app.paralino.android.interop.social.DmSearchHit
 import app.paralino.android.interop.social.FriendGroup
 import app.paralino.android.interop.social.SocialClient
 import app.paralino.android.interop.social.SocialLocalStore
+import app.paralino.android.interop.social.SocialMention
 import app.paralino.android.interop.social.SocialResult
 import app.paralino.core.ui.theme.AppColors
 import kotlinx.coroutines.launch
@@ -88,6 +89,11 @@ fun MessagesScreen(
     var confirmHideFriend by remember { mutableStateOf<FriendPeer?>(null) }
     // 第5轮：消息搜索（搜自己全部聊天记录）。
     var showDmSearch by remember { mutableStateOf(false) }
+    // 修复轮7：@我的通知（服务器 /social/mentions）。
+    var showMentions by remember { mutableStateOf(false) }
+    var mentions by remember { mutableStateOf<List<SocialMention>>(emptyList()) }
+    var mentionUnread by remember { mutableStateOf(0) }
+    var mentionError by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -104,6 +110,14 @@ fun MessagesScreen(
             when (val result = client.remarks()) {
                 is SocialResult.Success -> remarks = result.data
                 is SocialResult.Failed -> Unit
+            }
+            when (val result = client.mentions()) {
+                is SocialResult.Success -> {
+                    mentions = result.data.mentions
+                    mentionUnread = result.data.unreadCount
+                    mentionError = null
+                }
+                is SocialResult.Failed -> mentionError = result.message
             }
             when (val result = client.convPrefs()) {
                 is SocialResult.Success -> convPrefs =
@@ -167,6 +181,44 @@ fun MessagesScreen(
                 },
             )
         }
+        if (showMentions) {
+            AlertDialog(
+                onDismissRequest = { showMentions = false },
+                title = { Text(L10n.t("@我的通知")) },
+                text = {
+                    Column {
+                        if (mentions.isEmpty()) {
+                            Text(
+                                mentionError ?: L10n.t(
+                                    "还没有人 @你。好友在动态、评论或频道里 @你时会出现在这里。",
+                                ),
+                            )
+                        } else {
+                            mentions.take(30).forEach { mention ->
+                                Text(
+                                    text = L10n.tp(
+                                        mention.fromName.ifBlank {
+                                            L10n.t("好友")
+                                        },
+                                        L10n.t(" @了你："),
+                                        mention.snippet,
+                                    ),
+                                    style = MaterialTheme.typography.body2,
+                                    modifier = Modifier.padding(
+                                        vertical = 6.dp,
+                                    ),
+                                )
+                            }
+                        }
+                    }
+                },
+                confirmButton = {
+                    TextButton(onClick = { showMentions = false }) {
+                        Text(L10n.t("知道了"))
+                    }
+                },
+            )
+        }
         LazyColumn(
             modifier = Modifier
                 .fillMaxSize()
@@ -179,6 +231,30 @@ fun MessagesScreen(
                     title = L10n.t("频道"),
                     subtitle = L10n.t("订阅频道，看频道主发的动态"),
                     onClick = onOpenChannels,
+                )
+            }
+            item {
+                EntryRow(
+                    icon = "🔔",
+                    title = if (mentionUnread > 0) {
+                        L10n.tp(
+                            L10n.t("@我的通知（"),
+                            mentionUnread.toString(),
+                            L10n.t(" 条未读）"),
+                        )
+                    } else {
+                        L10n.t("@我的通知")
+                    },
+                    subtitle = mentionError
+                        ?: L10n.t("谁在动态/评论/频道里 @了你，在这里看"),
+                    onClick = {
+                        showMentions = true
+                        scope.launch {
+                            client.markMentionsRead()
+                            mentionUnread = 0
+                            mentions = mentions.map { it.copy(read = true) }
+                        }
+                    },
                 )
             }
             item {

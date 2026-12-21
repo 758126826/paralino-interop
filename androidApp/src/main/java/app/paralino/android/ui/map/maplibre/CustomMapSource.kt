@@ -32,6 +32,8 @@ data class CustomMapSource(
     val tileSize: Int = 256,
     val minZoom: Int = 0,
     val maxZoom: Int = 19,
+    /** 瓦片坐标系：选错会有几百米偏移，添加时可选、列表可改。 */
+    val coordSystem: MapCoordSystem = MapCoordSystem.GCJ02,
 )
 
 sealed interface CustomMapSourceParse {
@@ -162,6 +164,9 @@ class CustomMapSourceStore(context: Context) {
                                 .coerceIn(128, 1024),
                             minZoom = item.optInt("minZoom", 0).coerceIn(0, 22),
                             maxZoom = item.optInt("maxZoom", 19).coerceIn(0, 22),
+                            coordSystem = MapCoordSystem.fromName(
+                                item.optString("coordSystem"),
+                            ),
                         ),
                     )
                 }
@@ -179,7 +184,8 @@ class CustomMapSourceStore(context: Context) {
                     .put("template", source.template)
                     .put("tileSize", source.tileSize)
                     .put("minZoom", source.minZoom)
-                    .put("maxZoom", source.maxZoom),
+                    .put("maxZoom", source.maxZoom)
+                    .put("coordSystem", source.coordSystem.name),
             )
         }
         prefs.edit().putString(KEY_SOURCES, array.toString()).apply()

@@ -36,6 +36,10 @@ import androidx.compose.material.Surface
 import androidx.compose.material.Text
 import androidx.compose.material.TextFieldDefaults
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -49,6 +53,9 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.paralino.android.interop.ui.qr.QrCodeImage
+import app.paralino.android.interop.ui.qr.QrInviteCodec
+import app.paralino.android.interop.ui.qr.QrScanDialog
 import app.paralino.android.interop.ui.CopyableText
 import app.paralino.android.interop.ui.InteropErrorBanner
 import app.paralino.android.interop.ui.InteropPrimaryButton
@@ -376,6 +383,21 @@ private fun MyInviteCodeCard(code: String) {
                 modifier = Modifier.weight(1f),
             )
         }
+        Spacer(Modifier.height(14.dp))
+        // 邀请链接二维码：好友用本应用扫码即可自动填码，
+        // 不用手输；二维码内容就是邀请链接（mylove://invite）。
+        QrCodeImage(
+            content = QrInviteCodec.friendInviteContent(code),
+            size = 180.dp,
+        )
+        Spacer(Modifier.height(6.dp))
+        Text(
+            text = L10n.t("让好友打开 My Love「邀请好友减免」页扫这个码，邀请码自动填好"),
+            style = MaterialTheme.typography.body2.copy(
+                color = MaterialTheme.colors.onSurface.copy(alpha = 0.62f),
+            ),
+            textAlign = TextAlign.Center,
+        )
         Spacer(Modifier.height(12.dp))
         // 下载链接明示可复制（任务 H）：点按整行复制链接，
         // 与「分享给好友」文案里的链接是同一个。
@@ -649,14 +671,16 @@ fun InviteCodeInputSection(
             .padding(20.dp),
     ) {
         Text(
-            text = L10n.t("填写好友的邀请码（可选）"),
+            text = L10n.t("补填好友的邀请码（注册时没填的在这里补）"),
             style = MaterialTheme.typography.subtitle1.copy(fontWeight = FontWeight.Bold),
         )
         Spacer(Modifier.height(4.dp))
         Text(
-            text = L10n.t("是好友邀请你来的，填好友 ML 开头的邀请码（只算减免）；没有邀请人可不填。") +
-                L10n.t("这里填的不是绑定设备的手机号，绑定设备请到「绑定对方设备」。") +
-                L10n.t("一台手机只能绑定一个邀请码，绑定后不能更改，请核对无误再提交。"),
+            text = L10n.t("注册时没填邀请码不要紧，现在补填一样算减免，步骤：") +
+                L10n.t("① 让邀请你的好友打开他的「邀请好友减免」页；") +
+                L10n.t("② 点下方「扫码填邀请码」扫他的二维码，或粘贴他发的 ML 开头邀请码；") +
+                L10n.t("③ 核对无误点「绑定邀请码」。绑定后不能更改，一台手机只能绑一个；") +
+                L10n.t("没有邀请人可不填。这里填的不是绑定设备的手机号，绑定设备请到「绑定对方设备」。"),
             style = MaterialTheme.typography.body2.copy(
                 fontSize = 12.5.sp,
                 lineHeight = 18.sp,
@@ -741,6 +765,36 @@ fun InviteCodeInputSection(
             is InviteBindUiState.Idle, is InviteBindUiState.Bound -> Unit
         }
 
+        var showScanner by remember { mutableStateOf(false) }
+        var scanMessage by remember { mutableStateOf<String?>(null) }
+        if (showScanner) {
+            QrScanDialog(
+                title = L10n.t("扫好友的邀请二维码"),
+                hint = L10n.t("把好友「邀请好友减免」页的二维码放进框里，扫到后自动填码"),
+                onDismiss = { showScanner = false },
+                onScanned = { raw ->
+                    showScanner = false
+                    val code = QrInviteCodec.extractFriendCode(raw)
+                    if (code != null) {
+                        scanMessage = null
+                        actions.onBindInputChange(code)
+                    } else {
+                        scanMessage =
+                            L10n.t("扫到的不是好友邀请码（ML 开头），请确认扫的是好友的邀请二维码，或手动粘贴邀请码。")
+                    }
+                },
+            )
+        }
+        scanMessage?.let { text ->
+            InteropErrorBanner(text = text)
+            Spacer(Modifier.height(12.dp))
+        }
+        InteropSecondaryButton(
+            text = L10n.t("扫码填邀请码"),
+            onClick = { showScanner = true },
+            modifier = Modifier.fillMaxWidth(),
+        )
+        Spacer(Modifier.height(10.dp))
         InteropPrimaryButton(
             text = if (bindState is InviteBindUiState.Binding) L10n.t("正在绑定…") else L10n.t("绑定邀请码"),
             onClick = actions::onBindSubmit,

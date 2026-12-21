@@ -104,6 +104,12 @@ import app.paralino.android.interop.vault.FileVaultRepository
 import app.paralino.android.interop.vault.KeystoreVaultCrypto
 import app.paralino.android.interop.vault.RemoteVideoVaultRecorder
 import app.paralino.android.interop.vault.VaultItem
+import app.paralino.android.interop.parity.DeviceStatusReporter
+import app.paralino.android.interop.parity.LocationHistoryReporter
+import app.paralino.android.interop.parity.LocationPolicyStore
+import app.paralino.android.interop.vault.RemoteAudioTap
+import app.paralino.android.interop.vault.RemoteAudioVaultRecorder
+import app.paralino.android.interop.vault.mergeVideoWithAudio
 import app.paralino.android.interop.vault.VaultItemType
 import app.paralino.android.interop.webrtc.VideoQualityGroup
 import app.paralino.android.interop.webrtc.VideoQualityStore
@@ -155,7 +161,14 @@ data class AlbumPhotoData(
     val label: String,
     val takenAtText: String? = null,
     val thumbJpeg: ByteArray? = null,
+    /**
+     * 原图 JPEG 字节；[isVideo] 时为视频原片字节（同一
+     * album.photo 分片通道，查看器落缓存文件播放）。
+     */
     val fullJpeg: ByteArray? = null,
+    /** 相册含视频（大修复A-6）：true 时网格显示时长、查看器播放。 */
+    val isVideo: Boolean = false,
+    val durationMs: Long = 0,
     /** 对方明确回传缩略图读取失败：不再无限粉红占位/补发。 */
     val thumbFailed: Boolean = false,
     /** 原图多次请求仍未到达或对方读取失败：查看器显示重试入口。 */
@@ -179,7 +192,7 @@ data class OutgoingSessionUi(
     val screenshotFullCipher: ByteArray? = null,
     val screenshotId: String? = null,
     val grantNonce: String = "",
-    /** 保险库录制中（阶段44-3，屏幕/摄像头画面，无声音）；观看页红点+计时据此显示。 */
+    /** 保险库录制中（画面+声音/纯录音）；观看页红点+计时据此显示。 */
     val recording: Boolean = false,
     val recordingStartedAtMs: Long = 0L,
     val albumPhotos: List<AlbumPhotoData> = emptyList(),
@@ -482,6 +495,8 @@ object InteropSessionManager {
     private const val ALBUM_PHOTO_REQUEST_SEND_TIMEOUT_MS = 6_000L
     /** 共享方读图/解码封顶：超时回 album.photo-error 明示。 */
     private const val ALBUM_PHOTO_DECODE_TIMEOUT_MS = 25_000L
+    /** 相册视频原片回传封顶（大修复A-6）。 */
+    private const val ALBUM_VIDEO_MAX_BYTES = 48L * 1024 * 1024
     /**
      * 共享方已发出原图的去重窗口：窗口内重复请求不整图重传
      * （对方 ack 到达即清，见 ack 处理）；真丢失时窗口过后
@@ -639,6 +654,10 @@ object InteropSessionManager {
         @Volatile var pendingScreenshotCipher: Pair<ByteArray, String>? = null,
         var locationListener: LocationListener? = null,
         @Volatile var lastLocation: PeerLocationData? = null,
+        /** 位置被共享设置拦截的原因（开关关/到期/假位置），同因只明示一次。 */
+        @Volatile var lastLocationSuppressReason: String? = null,
+        /** 保险库音频录制器（麦克风会话录音/录制带声音），非空即录制中。 */
+        @Volatile var audioRecorder: RemoteAudioVaultRecorder? = null,
         var readyRetryJob: Job? = null,
         var ackTimeoutJob: Job? = null,
         /** 回执首次变 CONSENTED 的时刻（grant 看门狗）。 */
@@ -2846,6 +2865,18 @@ object InteropSessionManager {
             request.scope != scope
         ) {
             reportReceipt(commandId, "FAILED", "request mismatch")
+            return
+        }
+        // 统一拉黑拦截（好友拉黑/群管理拉黑/绑定页拉黑同一名单）：
+        // 已拉黑设备的一切互通请求静默拒绝、不弹窗、不响铃，
+        // 申请方只看到未接通，与好友页「搜不到你、发不了申请」口径一致。
+        if (LocationPolicyStore.isBlocked(context(), fromDeviceId)) {
+            reportReceipt(commandId, "WOKEN", "blocked")
+            reportReceipt(commandId, "REJECTED", "blocked")
+            audit(
+                fromDeviceId, scope, AuditAction.REJECTED,
+                L10n.t("已拉黑设备的请求已静默拒绝，未弹窗"),
+            )
             return
         }
         if (request.isExpiredAt(now)) {
@@ -5774,6 +5805,63 @@ object InteropSessionManager {
             )
             return false
         }
+        // 视频原片：整文件分片回传（同一 album.photo 通道）。
+        // 封顶 48MB：再大分片上千、对方组装内存与等待都失控，
+        // 超限明示不回传（缩略图/时长照常显示）。
+        if (entry.isVideo) {
+            if (entry.sizeBytes > ALBUM_VIDEO_MAX_BYTES) {
+                sendAlbumPhotoError(
+                    session, photoId,
+                    L10n.t("这条视频超过 48MB，暂时不能回传原片，只能看封面"),
+                )
+                return false
+            }
+            val videoBytes = withTimeoutOrNull(120_000L) {
+                withContext(Dispatchers.IO) {
+                    manager.readOriginalBytes(
+                        Uri.parse(entry.thumbnailRef),
+                        ALBUM_VIDEO_MAX_BYTES,
+                    )
+                }
+            }
+            if (videoBytes == null || videoBytes.isEmpty()) {
+                sendAlbumPhotoError(
+                    session, photoId,
+                    L10n.t("视频读取失败或超过 48MB，请重试"),
+                )
+                return false
+            }
+            audit(
+                session.peerDeviceId, session.scope,
+                AuditAction.VIEWED,
+                L10n.tp(L10n.t("对方查看了你的相册视频「"), (entry.name), "」"),
+                contentRef = sanitizeContentIdentifier(entry.name),
+                actor = AuditTrail.ACTOR_PEER,
+            )
+            val sentVideo = sendBinary(
+                session, kind = "album.photo",
+                bytes = videoBytes, meta = photoId,
+            )
+            diag(
+                session,
+                if (sentVideo) DiagStage.SENT else DiagStage.FAILED,
+                if (sentVideo) "" else DiagCode.SEND_FAILED,
+                if (sentVideo) {
+                    L10n.t("相册视频已发出，等待对方确认")
+                } else {
+                    L10n.t("相册视频没发出去")
+                },
+            )
+            if (!sentVideo) {
+                runCatching {
+                    sendAlbumPhotoError(
+                        session, photoId,
+                        L10n.t("视频发送中断，请重试"),
+                    )
+                }
+            }
+            return sentVideo
+        }
         // 读图/解码封顶：云相册原图拉取、损坏文件解码都可能
         // 长时间挂住 IO 且持着 albumSendMutex 堵住后续缩略图/
         // 原图。超时即回错误明示，不让对方无限等（60B）。
@@ -6067,9 +6155,7 @@ object InteropSessionManager {
         diag(session, DiagStage.COLLECTING, detail = L10n.t("本机正在定位"))
         val listener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                val data = location.toPeerLocationData(session)
-                session.lastLocation = data
-                managerScope.launch { sendLocation(session, data) }
+                managerScope.launch { sendPolicyLocation(session, location) }
             }
 
             @Deprecated("旧系统回调，保留空实现兼容")
@@ -6116,12 +6202,17 @@ object InteropSessionManager {
         // 重发同一份旧位置，年龄一路涨到几千秒。现显式传
         // 主线程 Looper 注册，并核对注册结果：全失败明示
         // 双方，不再假装在定位。
+        // 共享设置「实时更新」真生效：开=5 秒一报，关=30 秒一报省电。
+        val realtime = LocationPolicyStore
+            .contractForPeer(context(), session.peerDeviceId)
+            ?.realtimeUpdates == true
+        val updateIntervalMs = if (realtime) 5_000L else 30_000L
         var registeredProviders = 0
         for (provider in providers) {
             val registered = runCatching {
                 @Suppress("MissingPermission")
                 manager.requestLocationUpdates(
-                    provider, 5_000L, 0f, listener,
+                    provider, updateIntervalMs, 0f, listener,
                     Looper.getMainLooper(),
                 )
             }.isSuccess
@@ -6150,9 +6241,7 @@ object InteropSessionManager {
         session.locationJob = managerScope.launch {
             val first = runCatching { lastKnownLocation(manager) }.getOrNull()
             if (first != null) {
-                val data = first.toPeerLocationData(session)
-                session.lastLocation = data
-                sendLocation(session, data)
+                sendPolicyLocation(session, first)
             } else if (providers.isNotEmpty()) {
                 diag(
                     session, DiagStage.COLLECTING, DiagCode.NO_FIX,
@@ -6171,7 +6260,14 @@ object InteropSessionManager {
             while (sessions[session.key] === session &&
                 System.currentTimeMillis() < session.expiresAtMs
             ) {
-                delay(10_000)
+                delay(if (realtime) 10_000 else 60_000)
+                // 共享开关/时长在会话中被改：每轮复查，被拦截时
+                // 明示对方并停发坐标，不等会话自然结束。
+                val suppressReason = locationSuppressReason(session)
+                if (suppressReason != null) {
+                    notifyLocationSuppressed(session, suppressReason)
+                    continue
+                }
                 val latest = session.lastLocation ?: continue
                 sendLocation(session, latest)
                 // 位置超过 2 分钟没新样本（后台被系统限流/
@@ -6227,25 +6323,99 @@ object InteropSessionManager {
         )
     }
 
-    private fun Location.toPeerLocationData(session: Session): PeerLocationData =
-        PeerLocationData(
-            deviceId = identityStore.deviceId(),
-            displayName = myDisplayName(),
-            lat = latitude,
-            lng = longitude,
-            accuracyMeters = if (hasAccuracy()) accuracy else null,
-            capturedAtMs = time,
-            provider = provider,
-            speedMps = if (hasSpeed()) speed else null,
-            speedAccuracyMps = if (hasSpeedAccuracy()) {
-                speedAccuracyMetersPerSecond
-            } else {
-                null
-            },
-            bearingDeg = if (hasBearing()) bearing else null,
-            altitudeMeters = if (hasAltitude()) altitude else null,
-            gender = GenderStore(context()).load().wire,
+    /**
+     * 位置样本上报变换（共享开关/时长到期/模糊/隐私区/假位置/
+     * 速度海拔开关，见 LocationPolicyStore）：被拦截时明示对方
+     * 原因（同因只发一次）且不发坐标；通过时发变换后坐标，
+     * 同时分发位置历史上报与设备状态自动上报。
+     */
+    private suspend fun sendPolicyLocation(session: Session, location: Location) {
+        val contract = LocationPolicyStore
+            .contractForPeer(context(), session.peerDeviceId)
+        val decision = LocationPolicyStore.applyToReport(
+            context(), contract,
+            lat = location.latitude, lng = location.longitude,
+            accuracyMeters = if (location.hasAccuracy()) location.accuracy else null,
+            speedMps = if (location.hasSpeed()) location.speed else null,
+            bearingDeg = if (location.hasBearing()) location.bearing else null,
+            altitudeMeters = if (location.hasAltitude()) location.altitude else null,
         )
+        when (decision) {
+            is LocationPolicyStore.ReportDecision.Suppress ->
+                notifyLocationSuppressed(session, decision.reason)
+            is LocationPolicyStore.ReportDecision.Send -> {
+                session.lastLocationSuppressReason = null
+                val data = PeerLocationData(
+                    deviceId = identityStore.deviceId(),
+                    displayName = myDisplayName(),
+                    lat = decision.lat,
+                    lng = decision.lng,
+                    accuracyMeters = decision.accuracyMeters,
+                    capturedAtMs = location.time,
+                    provider = location.provider,
+                    speedMps = decision.speedMps,
+                    speedAccuracyMps = if (decision.speedMps != null &&
+                        location.hasSpeedAccuracy()
+                    ) {
+                        location.speedAccuracyMetersPerSecond
+                    } else {
+                        null
+                    },
+                    bearingDeg = decision.bearingDeg,
+                    altitudeMeters = decision.altitudeMeters,
+                    gender = GenderStore(context()).load().wire,
+                    masked = decision.maskMessage != null,
+                    maskMessage = decision.maskMessage,
+                    blurred = decision.blurred,
+                )
+                session.lastLocation = data
+                sendLocation(session, data)
+                // 位置历史真上报（内部按群合同/节流/离线队列处理，
+                // 隐私区与假位置样本在内部被拦，不进历史）。
+                LocationHistoryReporter.onLocationSample(
+                    context(),
+                    lat = location.latitude, lng = location.longitude,
+                    accuracyMeters = data.accuracyMeters,
+                    speedMps = decision.speedMps,
+                    altitudeMeters = decision.altitudeMeters,
+                    capturedAtMs = location.time,
+                    provider = location.provider,
+                )
+                DeviceStatusReporter.maybeReport(context())
+            }
+        }
+    }
+
+    /** 当前合同是否拦截共享（开关关/到期），供重发轮复查。 */
+    private fun locationSuppressReason(session: Session): String? {
+        val contract = LocationPolicyStore
+            .contractForPeer(context(), session.peerDeviceId) ?: return null
+        return when {
+            !contract.enabled -> L10n.t("对方已关闭向这个群共享位置")
+            contract.expired(System.currentTimeMillis()) ->
+                L10n.t("对方设置的共享时长已到，位置共享已自动停止")
+            else -> null
+        }
+    }
+
+    private suspend fun notifyLocationSuppressed(
+        session: Session,
+        reason: String,
+    ) {
+        if (session.lastLocationSuppressReason == reason) return
+        session.lastLocationSuppressReason = reason
+        session.lastLocation = null
+        diag(session, DiagStage.COLLECTING, DiagCode.NO_FIX, reason)
+        sendSessionData(
+            session,
+            SessionDataMessage(
+                kind = "location.unavailable",
+                sessionKey = session.commandId,
+                text = reason,
+            ),
+            quiet = true,
+        )
+    }
 
     private fun stopLocationUpdates(session: Session) {
         val listener = session.locationListener ?: return
@@ -7122,7 +7292,15 @@ object InteropSessionManager {
                         albumPhotos = entries.map { entry ->
                             AlbumPhotoData(
                                 id = entry.id,
-                                label = entry.name.ifBlank { L10n.t("照片") },
+                                label = entry.name.ifBlank {
+                                    if (entry.isVideo) {
+                                        L10n.t("视频")
+                                    } else {
+                                        L10n.t("照片")
+                                    }
+                                },
+                                isVideo = entry.isVideo,
+                                durationMs = entry.durationMs,
                                 takenAtText = entry.takenAt.takeIf { t -> t > 0 }?.let { t ->
                                     java.text.SimpleDateFormat(
                                         "yyyy-MM-dd HH:mm",
@@ -7714,7 +7892,7 @@ object InteropSessionManager {
                         System.currentTimeMillis(),
                     )
                     val text = when (message.text) {
-                        "start" -> L10n.tp(L10n.t("对方正在录制并保存你的"), (scopeTitle(session.scope)), L10n.t("画面到其保险库（无声音）"))
+                        "start" -> L10n.tp(L10n.t("对方正在录制并保存你的"), (scopeTitle(session.scope)), L10n.t("到其保险库（画面带声音/录音）"))
                         "saved" -> L10n.tp(L10n.t("对方已把刚才的"), (scopeTitle(session.scope)), L10n.t("录制保存到其保险库")) +
                             L10n.tp(L10n.t("（功能："), (scopeTitle(session.scope)), L10n.t("；保存时间："), (nowText), "）")
                         else -> L10n.tp(L10n.t("对方已停止录制你的"), (scopeTitle(session.scope)), L10n.t("画面"))
@@ -8238,6 +8416,10 @@ object InteropSessionManager {
     fun saveAlbumPhotoToVault(peerDeviceId: String, photoId: String) {
         val ui = outgoingFor(peerDeviceId, ConsentScope.ALBUM_READ) ?: return
         val photo = ui.albumPhotos.firstOrNull { it.id == photoId } ?: return
+        if (photo.isVideo) {
+            notice(L10n.t("视频暂不支持保存到保险库，只能在线看"))
+            return
+        }
         val jpeg = photo.fullJpeg ?: run {
             notice(L10n.t("先点开照片加载原图，再保存"))
             return
@@ -8301,12 +8483,12 @@ object InteropSessionManager {
     // ---------------------------------------------------------------- 保险库录制（阶段44-3）
 
     /**
-     * 开始录制对方屏幕/摄像头画面并保存到保险库（只录画面、无声音，
-     * 原因见 RemoteVideoVaultRecorder 类注释）。
-     * 门禁：仅发起方屏幕/摄像头会话 + 对方已同意保存（saveAllowed）
-     * + 票据 nonce 在手；任一不满足明示拒绝，不创建录制器。
-     * 开始后经会话消息通知对方「正在录制」（对方同步可见），
-     * 单次最长 5 分钟到时自动停录保存。
+     * 开始录制并保存到保险库：屏幕/摄像头录画面+声音（远端声音
+     * 经 ADM 采样旁路，停录合并），麦克风会话录声音存
+     * AUDIO_RECORD。门禁：仅发起方会话 + 对方已同意保存
+     * （saveAllowed）+ 票据 nonce 在手；任一不满足明示拒绝。
+     * 开始后经会话消息通知对方「正在录制」，单次最长 5 分钟。
+     * 声音旁路全局一份：已有录制占用时明示，不抢占。
      */
     fun startVaultRecording(peerDeviceId: String, scope: ConsentScope) {
         val key = sessionKey(peerDeviceId, scope)
@@ -8315,18 +8497,53 @@ object InteropSessionManager {
             ConsentScope.SCREEN_LIVE -> VaultItemType.SCREEN_RECORD
             ConsentScope.CAMERA_FRONT, ConsentScope.CAMERA_BACK ->
                 VaultItemType.CAMERA_RECORD
+            ConsentScope.MIC_LIVE -> VaultItemType.AUDIO_RECORD
             else -> null
         }
         if (session == null || !session.outgoing || type == null) {
-            notice(L10n.t("当前没有可录制的屏幕/摄像头会话"))
+            notice(L10n.t("当前没有可录制的屏幕/摄像头/麦克风会话"))
             return
         }
-        if (session.vaultRecorder != null) {
+        if (session.vaultRecorder != null || session.audioRecorder != null) {
             notice(L10n.t("已经在录制了"))
             return
         }
+        if (RemoteAudioTap.sink != null) {
+            notice(L10n.t("另一个会话正在录制声音，请先停止那边再录"))
+            return
+        }
         if (!session.saveAllowed || session.ticket?.nonce.isNullOrBlank()) {
-            notice(L10n.t("对方暂未同意保存，只能观看，不能录制"))
+            notice(L10n.t("对方暂未同意保存，只能观看/收听，不能录制"))
+            return
+        }
+        // 声音录制器（麦克风纯音频 / 画面录制带声音共用）。
+        val audioRecorder = RemoteAudioVaultRecorder(
+            pcmFile = File(
+                File(context().cacheDir, "vault-record-tmp"),
+                "audio-${session.commandId.takeLast(8)}-" +
+                    "${System.currentTimeMillis()}.pcm",
+            ),
+            onLimitReached = {
+                notice(L10n.t("单次录制已满 5 分钟，自动停止并保存到保险库"))
+                finishVaultRecording(session, L10n.t("满 5 分钟自动保存"))
+            },
+        )
+        session.audioRecorder = audioRecorder
+        RemoteAudioTap.sink = audioRecorder
+        if (type == VaultItemType.AUDIO_RECORD) {
+            session.vaultRecordingStartedAtMs = System.currentTimeMillis()
+            updateOutgoing(session.key) {
+                it.copy(
+                    recording = true,
+                    recordingStartedAtMs = session.vaultRecordingStartedAtMs,
+                )
+            }
+            audit(
+                peerDeviceId, scope, AuditAction.STARTED,
+                L10n.t("开始录制麦克风声音到保险库（对方已同意保存）"),
+            )
+            notifyPeerRecording(session, "start")
+            notice(L10n.t("正在录音，停止后保存到保险库（录音文件夹）"))
             return
         }
         val output = File(
@@ -8340,6 +8557,9 @@ object InteropSessionManager {
                 // 编码失败：摘录制器、界面明示、通知对方已停止。
                 if (session.vaultRecorder != null) {
                     session.vaultRecorder = null
+                    session.audioRecorder?.discard()
+                    session.audioRecorder = null
+                    if (RemoteAudioTap.sink != null) RemoteAudioTap.sink = null
                     runCatching {
                         session.webRtcPeer?.remoteVideoRecordingSink = null
                     }
@@ -8370,10 +8590,10 @@ object InteropSessionManager {
         }
         audit(
             peerDeviceId, scope, AuditAction.STARTED,
-            L10n.tp(L10n.t("开始录制"), (scopeTitle(scope)), L10n.t("画面到保险库（无声音，对方已同意保存）")),
+            L10n.tp(L10n.t("开始录制"), (scopeTitle(scope)), L10n.t("画面和声音到保险库（对方已同意保存）")),
         )
         notifyPeerRecording(session, "start")
-        notice(L10n.tp(L10n.t("正在录制"), (scopeTitle(scope)), L10n.t("画面（无声音），停止后保存到保险库")))
+        notice(L10n.tp(L10n.t("正在录制"), (scopeTitle(scope)), L10n.t("画面和声音，停止后保存到保险库")))
     }
 
     /** 手动停止录制并保存到保险库（观看页录制按钮）。 */
@@ -8389,11 +8609,15 @@ object InteropSessionManager {
      * 无帧/封口失败明示「没有录到内容」，不生成空条目。
      */
     private fun finishVaultRecording(session: Session, reason: String) {
-        val recorder = synchronized(session) {
-            val current = session.vaultRecorder
+        val (recorder, audioRecorder) = synchronized(session) {
+            val video = session.vaultRecorder
+            val audio = session.audioRecorder
             session.vaultRecorder = null
-            current
-        } ?: return
+            session.audioRecorder = null
+            video to audio
+        }
+        if (recorder == null && audioRecorder == null) return
+        if (RemoteAudioTap.sink === audioRecorder) RemoteAudioTap.sink = null
         val startedAtMs = session.vaultRecordingStartedAtMs
         session.vaultRecordingStartedAtMs = 0L
         runCatching { session.webRtcPeer?.remoteVideoRecordingSink = null }
@@ -8406,25 +8630,78 @@ object InteropSessionManager {
         }
         val type = when (session.scope) {
             ConsentScope.SCREEN_LIVE -> VaultItemType.SCREEN_RECORD
+            ConsentScope.MIC_LIVE -> VaultItemType.AUDIO_RECORD
             else -> VaultItemType.CAMERA_RECORD
         }
         val grantNonce = session.ticket?.nonce.orEmpty()
         managerScope.launch {
-            val result = withContext(Dispatchers.IO) {
-                runCatching { recorder.stop() }.getOrNull()
+            val videoResult = withContext(Dispatchers.IO) {
+                recorder?.let { runCatching { it.stop() }.getOrNull() }
             }
-            if (result == null) {
-                notice(L10n.t("录制没有录到内容，未保存（画面还没到或录制出错）"))
+            val audioResult = withContext(Dispatchers.IO) {
+                audioRecorder?.let { runCatching { it.stop() }.getOrNull() }
+            }
+            // 画面+声音合并；合并失败回退只存画面并明示无声音，
+            // 麦克风纯音频直接存 m4a。两者都没有才算没录到。
+            var hasAudio = false
+            val finalFile: File?
+            val durationMs: Long
+            val width: Int
+            val height: Int
+            val frameCount: Int
+            if (type == VaultItemType.AUDIO_RECORD) {
+                finalFile = audioResult?.file
+                durationMs = audioResult?.durationMs ?: 0L
+                width = 0; height = 0; frameCount = 0
+                hasAudio = audioResult != null
+            } else if (videoResult != null && audioResult != null) {
+                val merged = withContext(Dispatchers.IO) {
+                    mergeVideoWithAudio(
+                        videoResult.file, audioResult.file,
+                        File(
+                            videoResult.file.parentFile,
+                            videoResult.file.nameWithoutExtension + "-av.mp4",
+                        ),
+                    )
+                }
+                if (merged != null) {
+                    hasAudio = true
+                    finalFile = merged
+                    runCatching { videoResult.file.delete() }
+                } else {
+                    finalFile = videoResult.file
+                    notice(L10n.t("声音合并失败，本次只保存画面（无声音）"))
+                }
+                runCatching { audioResult.file.delete() }
+                durationMs = videoResult.durationMs
+                width = videoResult.width
+                height = videoResult.height
+                frameCount = videoResult.frameCount
+            } else {
+                finalFile = videoResult?.file
+                durationMs = videoResult?.durationMs ?: 0L
+                width = videoResult?.width ?: 0
+                height = videoResult?.height ?: 0
+                frameCount = videoResult?.frameCount ?: 0
+                audioResult?.let { runCatching { it.file.delete() } }
+            }
+            if (finalFile == null) {
+                notice(
+                    if (type == VaultItemType.AUDIO_RECORD) {
+                        L10n.t("录音没有录到声音，未保存（对方还没说话或录制出错）")
+                    } else {
+                        L10n.t("录制没有录到内容，未保存（画面还没到或录制出错）")
+                    },
+                )
                 notifyPeerRecording(session, "stop")
                 return@launch
             }
             runCatching {
-                val bytes = withContext(Dispatchers.IO) {
-                    result.file.readBytes()
-                }
+                val bytes = withContext(Dispatchers.IO) { finalFile.readBytes() }
                 val facing = when (session.scope) {
                     ConsentScope.CAMERA_FRONT -> "front"
                     ConsentScope.CAMERA_BACK -> "back"
+                    ConsentScope.MIC_LIVE -> "mic"
                     else -> "screen"
                 }
                 val repository = FileVaultRepository(
@@ -8439,15 +8716,15 @@ object InteropSessionManager {
                         peerName = session.peerName,
                         createdAt = startedAtMs.takeIf { it > 0 }
                             ?: System.currentTimeMillis(),
-                        durationMs = result.durationMs,
+                        durationMs = durationMs,
                         grantNonce = grantNonce,
                         saveAllowed = true,
                         title = L10n.tp((session.peerName), L10n.t("的"), (type.labelZh)),
                         detailJson = "{\"facing\":\"$facing\"," +
-                            "\"width\":${result.width}," +
-                            "\"height\":${result.height}," +
-                            "\"frames\":${result.frameCount}," +
-                            "\"audio\":false}",
+                            "\"width\":$width," +
+                            "\"height\":$height," +
+                            "\"frames\":$frameCount," +
+                            "\"audio\":$hasAudio}",
                     ),
                     plainBytes = bytes,
                 )
@@ -8463,7 +8740,14 @@ object InteropSessionManager {
                                     ?: System.currentTimeMillis(),
                             ) + L10n.tp("」（", (reason), L10n.t("，功能：")) +
                             "${scopeTitle(session.scope)}；" +
-                            L10n.tp(L10n.t("时长 "), (result.durationMs / 1000), L10n.t(" 秒，无声音）")),
+                            L10n.tp(
+                                L10n.t("时长 "), (durationMs / 1000),
+                                if (hasAudio) {
+                                    L10n.t(" 秒，带声音）")
+                                } else {
+                                    L10n.t(" 秒，无声音）")
+                                },
+                            ),
                     )
                     notice(L10n.tp((type.labelZh), L10n.t("已保存到保险库（设置 → 保险库 → "), (type.labelZh), "）"))
                     notifyPeerRecording(session, "saved")
@@ -8474,7 +8758,7 @@ object InteropSessionManager {
                 },
             )
             // 明文临时文件无论入库成败都删，不留未加密录制。
-            runCatching { result.file.delete() }
+            runCatching { finalFile.delete() }
         }
     }
 

@@ -11,6 +11,8 @@ import android.graphics.YuvImage
 import android.media.Image
 import android.os.Handler
 import android.os.Looper
+import app.paralino.android.interop.masking.SharedPreferencesMaskingSettingsStore
+import app.paralino.android.interop.vault.RemoteAudioTap
 import app.paralino.android.interop.camera.CameraFacing
 import app.paralino.android.interop.crash.CrashLog
 import app.paralino.android.interop.masking.MaskSource
@@ -39,6 +41,7 @@ import org.webrtc.AudioTrack
 import org.webrtc.Camera2Capturer
 import org.webrtc.Camera2Enumerator
 import org.webrtc.CameraVideoCapturer
+import org.webrtc.CapturerObserver
 import org.webrtc.DataChannel
 import org.webrtc.DefaultVideoDecoderFactory
 import org.webrtc.DefaultVideoEncoderFactory
@@ -186,6 +189,9 @@ class WebRtcPeerConnectionFactory(
         }
         CrashLog.stageDone(L10n.t("创建 PeerConnectionFactory"))
     }
+
+    /** 直播等复用同一工厂/EGL/ADM 的入口（大修复A-5）。 */
+    fun peerConnectionFactory(): PeerConnectionFactory = factory
 
     override fun createScreenPeer(
         iceServers: List<IceServerConfig>,
@@ -437,6 +443,18 @@ class WebRtcPeerConnectionFactory(
                     .setUseHardwareNoiseSuppressor(false)
                     .setAudioRecordErrorCallback(recordCallback)
                     .setAudioTrackErrorCallback(trackCallback)
+                    // 远端声音采样旁路（录制带声音/麦克风录音保存）：
+                    // 平时无录制器挂载直接丢弃，不存声音；只有观看端
+                    // 点录制且对方同意保存时 RemoteAudioTap.sink 才有值。
+                    .setPlaybackSamplesReadyCallback { samples ->
+                        runCatching {
+                            RemoteAudioTap.onPlaybackSamples(
+                                samples.sampleRate,
+                                samples.channelCount,
+                                samples.data,
+                            )
+                        }
+                    }
                     .createAudioDeviceModule()
             }.getOrNull()
         }
@@ -1135,7 +1153,13 @@ class WebRtcScreenPeer internal constructor(
                 // initialize/startCapture 是 native 崩溃高发点，单独面包屑：
                 // 闪退后崩溃日志最后一条停在这里即定位到开相机这一步。
                 CrashLog.breadcrumb(L10n.t("摄像头采集启动 startCapture"))
-                capturer.initialize(helper, context, source.capturerObserver)
+                // 摄像头马赛克遮蔽（设置打开时）：采集帧先整帧
+                // 马赛克再进视频轨，对方只看到模糊轮廓；关时
+                // 原样直通。设置每 2 秒复读，共享中拨动也生效。
+                capturer.initialize(
+                    helper, context,
+                    CameraMosaicObserver(context, source.capturerObserver),
+                )
                 // 输出格式约束与采集格式同档位：采集器选不到精确
                 // 格式时，VideoSource 再按档位缩放/限帧兜底。
                 val effectiveSpec = videoQualitySpec
@@ -2263,5 +2287,100 @@ private fun bitmapToI420(bitmap: Bitmap, buffer: JavaI420Buffer) {
                 dataV.put((y / 2) * buffer.strideV + x / 2, vValue.coerceIn(0, 255).toByte())
             }
         }
+    }
+}
+
+/**
+ * 摄像头马赛克遮蔽观察者：主人打开「摄像头画面马赛克遮蔽」
+ * 时，采集帧转 I420 后按 16px 方块取样填充（整帧马赛克），
+ * 再交付视频源；关闭时原帧直通。处理失败时丢帧，绝不把
+ * 原文帧放行（遮蔽开着却漏原图比丢帧严重）。
+ */
+private class CameraMosaicObserver(
+    context: Context,
+    private val downstream: CapturerObserver,
+) : CapturerObserver {
+
+    private val settingsStore =
+        SharedPreferencesMaskingSettingsStore(context.applicationContext)
+    @Volatile private var mosaicEnabled = false
+    @Volatile private var lastCheckMs = 0L
+
+    override fun onCapturerStarted(success: Boolean) =
+        downstream.onCapturerStarted(success)
+
+    override fun onCapturerStopped() = downstream.onCapturerStopped()
+
+    override fun onFrameCaptured(frame: VideoFrame) {
+        val now = System.currentTimeMillis()
+        if (now - lastCheckMs > 2_000L) {
+            lastCheckMs = now
+            mosaicEnabled = runCatching {
+                settingsStore.load().cameraMosaic
+            }.getOrDefault(false)
+        }
+        if (!mosaicEnabled) {
+            downstream.onFrameCaptured(frame)
+            return
+        }
+        val i420 = runCatching { frame.buffer.toI420() }.getOrNull()
+            ?: return // 拿不到像素时丢帧，不放行原文
+        var outFrame: VideoFrame? = null
+        try {
+            val width = i420.width - i420.width % 2
+            val height = i420.height - i420.height % 2
+            if (width < 16 || height < 16) return
+            val buffer = JavaI420Buffer.allocate(width, height)
+            mosaicPlane(i420.dataY, i420.strideY, buffer.dataY, buffer.strideY, width, height, BLOCK)
+            mosaicPlane(
+                i420.dataU, i420.strideU, buffer.dataU, buffer.strideU,
+                width / 2, height / 2, BLOCK / 2,
+            )
+            mosaicPlane(
+                i420.dataV, i420.strideV, buffer.dataV, buffer.strideV,
+                width / 2, height / 2, BLOCK / 2,
+            )
+            outFrame = VideoFrame(buffer, frame.rotation, frame.timestampNs)
+            downstream.onFrameCaptured(outFrame)
+        } catch (error: Throwable) {
+            // 马赛克失败丢帧，不放行原文。
+        } finally {
+            runCatching { outFrame?.release() }
+            runCatching { i420.release() }
+        }
+    }
+
+    /** 单平面马赛克：每 block×block 方块填左上角采样值。 */
+    private fun mosaicPlane(
+        src: java.nio.ByteBuffer,
+        srcStride: Int,
+        dest: java.nio.ByteBuffer,
+        destStride: Int,
+        width: Int,
+        height: Int,
+        block: Int,
+    ) {
+        val srcView = src.duplicate()
+        var y = 0
+        while (y < height) {
+            var x = 0
+            while (x < width) {
+                val value = srcView.get(y * srcStride + x)
+                val maxY = minOf(y + block, height)
+                val maxX = minOf(x + block, width)
+                for (yy in y until maxY) {
+                    val rowStart = yy * destStride
+                    for (xx in x until maxX) {
+                        dest.put(rowStart + xx, value)
+                    }
+                }
+                x += block
+            }
+            y += block
+        }
+    }
+
+    private companion object {
+        const val BLOCK = 16
     }
 }

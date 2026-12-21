@@ -135,11 +135,21 @@ data class PeerLocationData(
     val bearingDeg: Float? = null,
     val altitudeMeters: Double? = null,
     val gender: String? = null,
+    /** 隐私区遮蔽：true 时 lat/lng 只是隐私区中心、accuracy 为区半径，
+     *  界面只显示 [maskMessage]，不得当准确位置用。旧版不发。 */
+    val masked: Boolean = false,
+    val maskMessage: String? = null,
+    /** 模糊精度：true 时坐标已按共享设置模糊，界面明示约数。 */
+    val blurred: Boolean = false,
 ) {
     fun ageSeconds(nowMs: Long = System.currentTimeMillis()): Long =
         ((nowMs - capturedAtMs) / 1000).coerceAtLeast(0)
 
     fun summaryText(nowMs: Long = System.currentTimeMillis()): String {
+        if (masked) {
+            return (maskMessage?.ifBlank { null } ?: L10n.t("在隐私区内")) +
+                L10n.tp(L10n.t("（准确位置已遮蔽，"), (ageSeconds(nowMs)), L10n.t(" 秒前）"))
+        }
         val accuracy = accuracyMeters?.let { L10n.t("，精度约 %.0f 米").format(it) } ?: ""
         return L10n.t("纬度 %.6f，经度 %.6f（%d 秒前%s）").format(
             lat, lng, ageSeconds(nowMs), accuracy,

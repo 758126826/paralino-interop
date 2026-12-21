@@ -43,6 +43,9 @@
          运行时申请 READ_MEDIA_IMAGES。VISUAL_USER_SELECTED 是 API 34+
          部分授权时系统授予的状态，不要当作全量申请目标。 -->
     <uses-permission android:name="android.permission.READ_MEDIA_IMAGES" />
+    <!-- 相册共享含视频 + 短视频配乐选本地音乐（运行时申请）。 -->
+    <uses-permission android:name="android.permission.READ_MEDIA_VIDEO" />
+    <uses-permission android:name="android.permission.READ_MEDIA_AUDIO" />
     <uses-permission android:name="android.permission.READ_MEDIA_VISUAL_USER_SELECTED" />
 
     <!-- 互通：应用使用情况 + 敏感 App 前台包名推断（本机屏蔽决策）。

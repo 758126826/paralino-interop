@@ -249,6 +249,20 @@ fun MaskingSettingsCard(
         )
 
         Spacer(Modifier.height(16.dp))
+        MaskingSwitchRow(
+            icon = CoreAppIcons.VisibilityOff.asPainterResource(),
+            title = L10n.t("摄像头画面马赛克遮蔽"),
+            subtitle = L10n.t("打开后摄像头共享与录像只发出马赛克画面，对方看不清人脸和纸面文字；") +
+                L10n.t("默认关，家人需要看清画面时不要打开。打开立刻对下一次摄像头共享生效。"),
+            checked = settings.cameraMosaic,
+            enabled = canEdit,
+            onCheckedChange = {
+                onSettingsChange(settings.copy(cameraMosaic = it))
+                auditCallback?.onMaskingOptionChanged("cameraMosaic", it)
+            },
+        )
+
+        Spacer(Modifier.height(16.dp))
         MaskingDivider()
         Spacer(Modifier.height(14.dp))
 

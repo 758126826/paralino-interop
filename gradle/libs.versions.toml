@@ -49,6 +49,8 @@ webrtcAndroid = "150.7871.10"
 mlkitTextRecognitionChinese = "16.0.1"
 # 内置录制（修复轮5）：系统相机 Intent 在三星失效，改 CameraX 内置录制。
 camerax = "1.7.0"
+# 扫码/二维码生成（邀请码/群邀请）：ZXing core 纯 Java，Apache-2.0，全 flavor 可用。
+zxing = "3.5.3"
 
 [libraries]
 androidx-preference-ktx = { module = "androidx.preference:preference-ktx", version.ref = "preferenceKtx" }
@@ -133,6 +135,7 @@ camerax-camera2 = { module = "androidx.camera:camera-camera2", version.ref = "ca
 camerax-lifecycle = { module = "androidx.camera:camera-lifecycle", version.ref = "camerax" }
 camerax-video = { module = "androidx.camera:camera-video", version.ref = "camerax" }
 camerax-view = { module = "androidx.camera:camera-view", version.ref = "camerax" }
+zxing-core = { module = "com.google.zxing:core", version.ref = "zxing" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "androidGradlePlugin" }

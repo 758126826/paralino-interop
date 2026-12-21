@@ -139,6 +139,32 @@ fun BatteryGuideScreen(
         }
         Spacer(Modifier.height(14.dp))
 
+        // 推送保活现状明示：缺厂商推送凭证是硬边界，不假装已接通。
+        BatteryGuideCard {
+            BatteryGuideSectionTitle(
+                icon = CoreAppIcons.NotificationsActive.asPainterResource(),
+                title = L10n.t("推送保活现状（重要）"),
+            )
+            Spacer(Modifier.height(10.dp))
+            BatteryGuideBullet(
+                L10n.t("本应用目前没有小米、华为、OPPO、vivo 等厂商推送凭证，") +
+                    L10n.t("也没有 FCM 推送配置，所以应用被系统杀掉后，厂商推送通道") +
+                    L10n.t("没法把应用唤醒——这是缺凭证，不是设置没开。"),
+            )
+            BatteryGuideBullet(
+                L10n.t("现在的保活靠三件事：应用在前台/后台未被杀时与服务器的") +
+                    L10n.t("长连接、共享进行中的前台服务通知、以及本页的电池") +
+                    L10n.t("白名单+自启动设置。都设置好后，日常收请求基本及时；") +
+                    L10n.t("但长时间不用、系统深度休眠后，仍可能延迟到下次打开应用。"),
+            )
+            BatteryGuideBullet(
+                L10n.t("要做到微信那样杀掉也能秒唤醒，需要作者逐个申请厂商") +
+                    L10n.t("推送凭证并接入；在那之前，请按下方路径把白名单、") +
+                    L10n.t("自启动、后台活动都打开，并尽量不要手动划掉应用。"),
+            )
+        }
+        Spacer(Modifier.height(14.dp))
+
         // 厂商选择（三星优先排第一）
         Text(
             text = L10n.t("你的手机品牌"),

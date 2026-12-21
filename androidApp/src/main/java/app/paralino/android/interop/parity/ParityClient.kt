@@ -95,6 +95,13 @@ data class ParityHistoryRecord(
     val deviceId: String,
     val capturedAtMs: Long?,
     val receivedAtMs: Long?,
+    /** 服务器回的坐标（旧服务器/群密文口径可能没有，为 null 时只显示时间）。 */
+    val lat: Double? = null,
+    val lng: Double? = null,
+    val accuracyMeters: Double? = null,
+    val altitudeMeters: Double? = null,
+    val speedMps: Double? = null,
+    val batteryLevel: Int? = null,
 )
 
 data class PersonalSpaceSummary(
@@ -187,17 +194,82 @@ class ParityClient(context: Context) {
         payload: JsonObject,
         recordId: String? = null,
         expiresAtMs: Long? = null,
+    ): ParityResult<ParityRecord> {
+        val ciphertext = ParityPayloadCodec.encode(payload)
+        val result = upsertRecordRaw(
+            kind.wire, scopeType, groupId, recordId, ciphertext, expiresAtMs,
+        )
+        if (result is ParityResult.Failed) {
+            // 断网不丢设置：密文进离线队列，联网后自动补发
+            // （队列里只有密文，与上送口径一致，不落明文）。
+            OfflineQueue.enqueue(
+                appContext, "parity-upsert",
+                org.json.JSONObject()
+                    .put("kind", kind.wire).put("scopeType", scopeType)
+                    .put("groupId", groupId ?: "")
+                    .put("recordId", recordId ?: "")
+                    .put("ciphertext", ciphertext)
+                    .put("expiresAt", expiresAtMs ?: 0L),
+            )
+        }
+        return result
+    }
+
+    /** 已加密载荷的原始上送（离线队列补发用，不再二次加密/入队）。 */
+    suspend fun upsertRecordRaw(
+        kindWire: String,
+        scopeType: String,
+        groupId: String?,
+        recordId: String?,
+        ciphertext: String,
+        expiresAtMs: Long?,
     ): ParityResult<ParityRecord> = request { http ->
         val body = buildJsonObject {
-            put("kind", kind.wire)
+            put("kind", kindWire)
             put("scopeType", scopeType)
             if (groupId != null) put("groupId", groupId)
             if (recordId != null) put("recordId", recordId)
-            put("ciphertext", ParityPayloadCodec.encode(payload))
+            put("ciphertext", ciphertext)
             if (expiresAtMs != null) put("expiresAt", expiresAtMs)
         }
         parseRecord(http.postJson("/parity/record/upsert", body))
             ?: throw BillingApiException(-1, "bad_response", L10n.t("服务器响应异常，请稍后重试"))
+    }
+
+    /**
+     * 位置历史真上报：POST /location/report。
+     * 坐标须已过 [LocationPolicyStore.applyToReport] 变换
+     * （模糊/隐私区/假位置在调用方处理），本函数只负责上送；
+     * 失败由调用方入离线队列（[queueOnFailure] 为补发路径标记，
+     * 本函数不重复入队）。
+     */
+    suspend fun reportLocation(
+        groupId: String,
+        lat: Double,
+        lng: Double,
+        accuracyMeters: Float?,
+        capturedAtMs: Long,
+        altitudeMeters: Double?,
+        speedMps: Float?,
+        batteryLevel: Int?,
+        provider: String?,
+        queueOnFailure: Boolean = true,
+    ): ParityResult<Boolean> = request { http ->
+        http.postJson(
+            "/location/report",
+            buildJsonObject {
+                put("groupId", groupId)
+                put("lat", lat)
+                put("lng", lng)
+                if (accuracyMeters != null) put("accuracyMeters", accuracyMeters)
+                put("capturedAt", capturedAtMs)
+                if (altitudeMeters != null) put("altitudeMeters", altitudeMeters)
+                if (speedMps != null) put("speedMps", speedMps)
+                if (batteryLevel != null) put("batteryLevel", batteryLevel)
+                if (provider != null) put("provider", provider)
+            },
+        )
+        true
     }
 
     suspend fun listRecords(
@@ -307,6 +379,12 @@ class ParityClient(context: Context) {
                 deviceId = rec.stringOrNull("deviceId") ?: return@mapNotNull null,
                 capturedAtMs = rec.longOrNull("capturedAt"),
                 receivedAtMs = rec.longOrNull("receivedAt"),
+                lat = rec.doubleOrNull("lat"),
+                lng = rec.doubleOrNull("lng"),
+                accuracyMeters = rec.doubleOrNull("accuracyMeters"),
+                altitudeMeters = rec.doubleOrNull("altitudeMeters"),
+                speedMps = rec.doubleOrNull("speedMps"),
+                batteryLevel = (rec["batteryLevel"] as? JsonPrimitive)?.intOrNull,
             )
         }
     }
@@ -318,6 +396,29 @@ class ParityClient(context: Context) {
         )
         (obj["deleted"] as? JsonPrimitive)?.intOrNull ?: 0
     }
+
+    /**
+     * 统一设备拉黑（与绑定页同一接口 /bind/block、/bind/unblock，
+     * 设备令牌鉴权）：群管理拉黑与好友/绑定拉黑共用一份服务器名单，
+     * 本机名单另存 LocationPolicyStore 供互通请求拦截。
+     */
+    suspend fun blockDevice(peerDeviceId: String): ParityResult<Boolean> =
+        request { http ->
+            http.postJson(
+                "/bind/block",
+                buildJsonObject { put("peerDeviceId", peerDeviceId) },
+            )
+            true
+        }
+
+    suspend fun unblockDevice(peerDeviceId: String): ParityResult<Boolean> =
+        request { http ->
+            http.postJson(
+                "/bind/unblock",
+                buildJsonObject { put("peerDeviceId", peerDeviceId) },
+            )
+            true
+        }
 
     suspend fun renameGroup(groupId: String, name: String): ParityResult<Boolean> =
         request { http ->
@@ -433,3 +534,7 @@ fun JsonObject?.parityInt(key: String): Int? =
 
 fun JsonObject?.parityDouble(key: String): Double? =
     (this?.get(key) as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()
+
+/** JsonObject 数值字段读取（位置历史坐标等，缺失/非数值返回 null）。 */
+fun JsonObject.doubleOrNull(key: String): Double? =
+    (this[key] as? JsonPrimitive)?.contentOrNull?.toDoubleOrNull()

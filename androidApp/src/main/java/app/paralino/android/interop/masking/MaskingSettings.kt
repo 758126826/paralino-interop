@@ -29,6 +29,13 @@ data class MaskingSettings(
      * 仅供主人排障时临时使用，二次确认 + 审计。
      */
     val failClosed: Boolean = true,
+    /**
+     * 摄像头画面马赛克遮蔽（可行版）：打开后摄像头共享/录像
+     * 发出的整帧先马赛克，对方只看到模糊轮廓，看不清人脸与
+     * 纸面文字。默认关（家人看清画面是摄像头共享本意），
+     * 主人需要时打开；与总开关无关，打开即生效。
+     */
+    val cameraMosaic: Boolean = false,
 )
 
 /** 设置存储接口。实现只落本机私有存储，不同步、不上传。 */
@@ -53,6 +60,7 @@ class SharedPreferencesMaskingSettingsStore(context: Context) : MaskingSettingsS
         ocrEnabled = prefs.getBoolean(KEY_OCR_ENABLED, true),
         maskAlbumOnSave = prefs.getBoolean(KEY_MASK_ALBUM_ON_SAVE, true),
         failClosed = prefs.getBoolean(KEY_FAIL_CLOSED, true),
+        cameraMosaic = prefs.getBoolean(KEY_CAMERA_MOSAIC, false),
     )
 
     override fun save(settings: MaskingSettings) {
@@ -62,6 +70,7 @@ class SharedPreferencesMaskingSettingsStore(context: Context) : MaskingSettingsS
             .putBoolean(KEY_OCR_ENABLED, settings.ocrEnabled)
             .putBoolean(KEY_MASK_ALBUM_ON_SAVE, settings.maskAlbumOnSave)
             .putBoolean(KEY_FAIL_CLOSED, settings.failClosed)
+            .putBoolean(KEY_CAMERA_MOSAIC, settings.cameraMosaic)
             .apply()
     }
 

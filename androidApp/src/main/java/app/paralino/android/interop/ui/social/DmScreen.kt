@@ -54,6 +54,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.core.content.FileProvider
+import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.friend.FriendResult
+import app.paralino.android.interop.social.DmE2e
 import app.paralino.android.interop.social.DmMessage
 import app.paralino.android.interop.social.ScheduledDm
 import app.paralino.android.interop.social.SocialClient
@@ -136,8 +139,59 @@ fun DmScreen(
         }
     }
 
+    // 对方设备加密公钥（好友列表下发）；拿到后纯文字消息走
+    // 端到端加密，拿不到（对方旧版/未登记）明示后走明文。
+    var peerEncKey by remember(peerAccountId) {
+        mutableStateOf<String?>(null)
+    }
+    var peerKeyChecked by remember(peerAccountId) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(peerAccountId) {
+        when (val result = ServerConfig.friendClient(context).list()) {
+            is FriendResult.Success -> {
+                val peer = result.data.friends
+                    .firstOrNull { it.accountId == peerAccountId }
+                peerEncKey = peer?.encPublicKeyBase64
+                    ?: peer?.devices
+                        ?.firstNotNullOfOrNull { it.encPublicKeyBase64 }
+            }
+            is FriendResult.Failed -> Unit
+        }
+        peerKeyChecked = true
+    }
+
+    fun decryptIncoming(list: List<DmMessage>): List<DmMessage> =
+        list.map { message ->
+            if (message.e2e && message.text.isNullOrBlank()
+                && !message.ciphertext.isNullOrBlank()
+            ) {
+                val plain = DmE2e.decrypt(context, message.ciphertext)
+                message.copy(
+                    text = plain ?: L10n.t(
+                        "🔒 加密消息（这台手机解不开：可能换过手机或重装过）",
+                    ),
+                )
+            } else {
+                message
+            }
+        }
+
     fun merge(incoming: List<DmMessage>) {
-        val byId = (messages + incoming).associateBy { it.id }
+        // 本地已解密/明文回填的版本优先，不被服务器密文覆盖。
+        val localById = messages.associateBy { it.id }
+        val merged = decryptIncoming(incoming).map { message ->
+            val local = localById[message.id]
+            if (local != null && !local.text.isNullOrBlank()
+                && (message.text.isNullOrBlank()
+                    || message.text.startsWith("🔒"))
+            ) {
+                message.copy(text = local.text)
+            } else {
+                message
+            }
+        }
+        val byId = (messages + merged).associateBy { it.id }
         messages = byId.values.sortedBy { it.createdAtMs ?: 0L }
     }
 
@@ -210,10 +264,27 @@ fun DmScreen(
     ) {
         sending = true
         scope.launch {
+            // 纯文字 + 对方有加密公钥 -> 端到端加密发送；
+            // 图片/文件/语音/贴纸仍原通道（界面有明示）。
+            val plainText = text?.takeIf { it.isNotBlank() }
+            val onlyText = plainText != null && imageDataUrl == null
+                && fileDataUrl == null && voiceDataUrl == null
+                && sticker == null
+            val ciphertext = if (onlyText && peerEncKey != null) {
+                DmE2e.encrypt(peerEncKey!!, plainText!!)
+            } else {
+                null
+            }
+            if (onlyText && peerKeyChecked && ciphertext == null) {
+                notice = L10n.t(
+                    "对方还没开通加密（旧版本），这条按普通消息发",
+                )
+            }
             when (
                 val result = client.sendDm(
                     toAccountId = peerAccountId,
-                    text = text,
+                    text = if (ciphertext != null) null else text,
+                    e2eCiphertext = ciphertext,
                     imageDataUrl = imageDataUrl,
                     fileName = fileName,
                     fileDataUrl = fileDataUrl,
@@ -224,7 +295,13 @@ fun DmScreen(
                 )
             ) {
                 is SocialResult.Success -> {
-                    merge(listOf(result.data))
+                    // 自己发的加密消息服务器只有密文，本地明文回填。
+                    val shown = if (ciphertext != null) {
+                        result.data.copy(text = plainText)
+                    } else {
+                        result.data
+                    }
+                    merge(listOf(shown))
                     quoteMessage = null
                     error = null
                 }
@@ -336,9 +413,40 @@ fun DmScreen(
             error = L10n.t("没有麦克风权限，发不了语音。可在系统设置里打开。")
         }
     }
+    // 本地语音转文字（听写）：说的话变文字进输入框，可改再发。
+    // 优先离线识别（声音不出手机）；无离线包时系统可能在线
+    // 识别，错误文案在 SpeechDictation 内明示。
+    var dictating by remember { mutableStateOf(false) }
+    var dictationBaseInput by remember { mutableStateOf("") }
+    val dictation = remember(context) {
+        SpeechDictation(
+            context = context.applicationContext,
+            onPartial = { text ->
+                input = (dictationBaseInput + text).take(2000)
+            },
+            onFinal = { text ->
+                input = (dictationBaseInput + text).take(2000)
+                localStore.saveDraft(conversationKey, input)
+                notice = L10n.t("已转成文字，检查没错再点发送")
+            },
+            onError = { message -> error = message },
+            onListeningChanged = { listening -> dictating = listening },
+        )
+    }
+    val dictationPermission = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (granted) {
+            dictationBaseInput = input
+            dictation.start()
+        } else {
+            error = L10n.t("没有麦克风权限，转不了文字。可在系统设置里打开。")
+        }
+    }
     DisposableEffect(Unit) {
         onDispose {
             if (recorder != null) stopRecording(sendIt = false)
+            dictation.destroy()
         }
     }
 
@@ -860,6 +968,32 @@ fun DmScreen(
                     fontWeight = FontWeight.Bold,
                 )
             }
+            TextButton(
+                onClick = {
+                    if (dictating) {
+                        dictation.stop()
+                    } else {
+                        dictationPermission.launch(
+                            Manifest.permission.RECORD_AUDIO,
+                        )
+                    }
+                },
+            ) {
+                Text(
+                    if (dictating) {
+                        L10n.t("⏹ 正在听…点停")
+                    } else {
+                        L10n.t("🎤转文字")
+                    },
+                    fontSize = 14.sp,
+                    color = if (dictating) {
+                        AppColors.roseStrong
+                    } else {
+                        MaterialTheme.colors.onSurface
+                    },
+                    fontWeight = FontWeight.Bold,
+                )
+            }
         }
         if (scheduled.isNotEmpty()) {
             Text(
@@ -1345,9 +1479,11 @@ private fun DmBubble(
                                     onPlayVoice()
                                 },
                             )
-                            // 语音转文字未开通，明示，不假装有文字。
+                            // 已收到的语音文件系统识别器转不了，
+                            // 明示听原声；自己说话转文字用输入栏
+                            // 「🎤转文字」（本地听写）。
                             Text(
-                                text = L10n.t("转文字：还没开通，点上面听语音"),
+                                text = L10n.t("转文字：收到的语音转不了，点上面听原声"),
                                 style = MaterialTheme.typography.caption,
                                 color = MaterialTheme.colors.onSurface
                                     .copy(alpha = 0.55f),

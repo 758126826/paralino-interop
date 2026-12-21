@@ -49,7 +49,10 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -114,7 +117,10 @@ fun AlbumPhotoViewerScreen(
         if (pagerState.currentPage != page) return@LaunchedEffect
         listOf(page + 1, page - 1).forEach { neighbor ->
             photos.getOrNull(neighbor)?.let { photo ->
-                if (photo.fullJpeg == null && !photo.fullFailed) {
+                // 视频原片可达几十 MB，不预加载邻居，点开才请求。
+                if (!photo.isVideo && photo.fullJpeg == null &&
+                    !photo.fullFailed
+                ) {
                     onRequestPhoto(photo.id)
                 }
             }
@@ -203,7 +209,8 @@ fun AlbumPhotoViewerScreen(
                 .padding(horizontal = 20.dp, vertical = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            val canSave = saveAllowed && current?.fullJpeg != null
+            val canSave = saveAllowed && current?.fullJpeg != null &&
+                current?.isVideo != true
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -233,6 +240,8 @@ fun AlbumPhotoViewerScreen(
             }
             Text(
                 text = when {
+                    current?.isVideo == true ->
+                        L10n.t("视频在线播放，暂不支持保存到保险库；左右滑动切换")
                     !saveAllowed -> L10n.t("对方只同意查看、暂未同意保存，本图不保存")
                     current?.fullFailed == true ->
                         L10n.t("原图加载失败，点图上的重试按钮再试")
@@ -290,7 +299,57 @@ private fun ZoomablePhotoPage(
             loadTimedOut = true
         }
     }
-    val bytes = photo.fullJpeg ?: photo.thumbJpeg
+    // 视频页（大修复A-6）：原片字节落缓存文件用 VideoView 播，
+    // 只在当前页播放、翻走/离开立即停（防多声音），点画面暂停。
+    val context = LocalContext.current
+    var videoPaused by remember(photo.id) { mutableStateOf(false) }
+    var videoFile by remember(photo.id) {
+        mutableStateOf<java.io.File?>(null)
+    }
+    var videoViewRef by remember(photo.id) {
+        mutableStateOf<android.widget.VideoView?>(null)
+    }
+    LaunchedEffect(photo.id, photo.isVideo, photo.fullJpeg) {
+        val data = photo.fullJpeg
+        if (photo.isVideo && data != null && videoFile == null) {
+            videoFile = withContext(Dispatchers.IO) {
+                runCatching {
+                    val dir = java.io.File(
+                        context.cacheDir, "album-video",
+                    ).apply { mkdirs() }
+                    val safeId = photo.id.replace(
+                        Regex("[^A-Za-z0-9_-]"), "_",
+                    )
+                    val file = java.io.File(dir, "$safeId.mp4")
+                    if (!file.exists() ||
+                        file.length() != data.size.toLong()
+                    ) {
+                        file.writeBytes(data)
+                    }
+                    file
+                }.getOrNull()
+            }
+        }
+    }
+    LaunchedEffect(isCurrentPage, videoPaused, videoFile, videoViewRef) {
+        val view = videoViewRef ?: return@LaunchedEffect
+        if (isCurrentPage && !videoPaused && videoFile != null) {
+            runCatching { view.start() }
+        } else {
+            runCatching { view.pause() }
+        }
+    }
+    DisposableEffect(photo.id) {
+        onDispose {
+            runCatching { videoViewRef?.pause() }
+            runCatching { videoViewRef?.stopPlayback() }
+        }
+    }
+    val bytes = if (photo.isVideo) {
+        photo.thumbJpeg
+    } else {
+        photo.fullJpeg ?: photo.thumbJpeg
+    }
     // 后台解码；原图到达前保留已显示的缩略图，不闪黑。
     var bitmap by remember(photo.id) { mutableStateOf<Bitmap?>(null) }
     LaunchedEffect(bytes) {
@@ -334,7 +393,38 @@ private fun ZoomablePhotoPage(
         contentAlignment = Alignment.Center,
     ) {
         val currentBitmap = bitmap
-        if (currentBitmap != null) {
+        val readyVideoFile = videoFile
+        if (photo.isVideo && readyVideoFile != null) {
+            AndroidView(
+                factory = { ctx ->
+                    android.widget.VideoView(ctx).apply {
+                        setVideoPath(readyVideoFile.absolutePath)
+                        setOnPreparedListener { player ->
+                            player.isLooping = true
+                            if (isCurrentPage && !videoPaused) start()
+                        }
+                        videoViewRef = this
+                    }
+                },
+                update = { view -> videoViewRef = view },
+                onRelease = { view ->
+                    view.setOnPreparedListener(null)
+                    runCatching { view.pause() }
+                    runCatching { view.stopPlayback() }
+                    if (videoViewRef === view) videoViewRef = null
+                },
+                modifier = Modifier.fillMaxSize(),
+            )
+            Box(
+                modifier = Modifier.fillMaxSize()
+                    .clickable { videoPaused = !videoPaused },
+                contentAlignment = Alignment.Center,
+            ) {
+                if (videoPaused) {
+                    Text("▶", fontSize = 64.sp, color = Color.White)
+                }
+            }
+        } else if (currentBitmap != null) {
             Image(
                 bitmap = currentBitmap.asImageBitmap(),
                 contentDescription = photo.label,
@@ -443,7 +533,11 @@ private fun ZoomablePhotoPage(
                     strokeWidth = 3.dp,
                 )
                 Text(
-                    text = L10n.t("正在加载照片…"),
+                    text = if (photo.isVideo) {
+                        L10n.t("正在加载视频…")
+                    } else {
+                        L10n.t("正在加载照片…")
+                    },
                     color = Color.White.copy(alpha = 0.8f),
                     modifier = Modifier.padding(top = 14.dp),
                 )

@@ -74,3 +74,63 @@ fun LatLng.toMapLatLng(): LatLng = Gcj02.wgs84ToGcj02(lat, lng)
 
 /** 高德地图点选坐标 → WGS-84 存储坐标。 */
 fun LatLng.fromMapLatLng(): LatLng = Gcj02.gcj02ToWgs84(lat, lng)
+
+/** 地图瓦片坐标系（自定义图源可选，内置高德为 GCJ-02）。 */
+enum class MapCoordSystem(val label: String) {
+    GCJ02("GCJ-02（高德/腾讯）"),
+    WGS84("WGS-84（OSM/谷歌境外）"),
+    BD09("BD-09（百度）"),
+    ;
+
+    companion object {
+        fun fromName(name: String?): MapCoordSystem =
+            entries.firstOrNull { it.name == name } ?: GCJ02
+    }
+}
+
+/**
+ * 当前主页地图瓦片坐标系：选自定义图源时由主页设置，离开主页
+ * 恢复 GCJ02（围栏/轨迹等内置地图不受影响）。展示层转换
+ * [toDisplayLatLng]/[fromDisplayLatLng] 按此纠偏，存储永远 WGS-84。
+ */
+object HomeMapCoordSystem {
+    @Volatile
+    var current: MapCoordSystem = MapCoordSystem.GCJ02
+}
+
+/** WGS-84 → 当前主页瓦片坐标系展示坐标。 */
+fun LatLng.toDisplayLatLng(): LatLng = when (HomeMapCoordSystem.current) {
+    MapCoordSystem.GCJ02 -> Gcj02.wgs84ToGcj02(lat, lng)
+    MapCoordSystem.WGS84 -> this
+    MapCoordSystem.BD09 -> Bd09.wgs84ToBd09(lat, lng)
+}
+
+/** 当前主页瓦片点选坐标 → WGS-84 存储坐标。 */
+fun LatLng.fromDisplayLatLng(): LatLng = when (HomeMapCoordSystem.current) {
+    MapCoordSystem.GCJ02 -> Gcj02.gcj02ToWgs84(lat, lng)
+    MapCoordSystem.WGS84 -> this
+    MapCoordSystem.BD09 -> Bd09.bd09ToWgs84(lat, lng)
+}
+
+/** BD-09（百度）与 WGS-84 互转（经 GCJ-02 中转，标准公式）。 */
+object Bd09 {
+    private const val X_PI = PI * 3000.0 / 180.0
+
+    fun wgs84ToBd09(lat: Double, lng: Double): LatLng {
+        val gcj = Gcj02.wgs84ToGcj02(lat, lng)
+        val x = gcj.lng
+        val y = gcj.lat
+        val z = sqrt(x * x + y * y) + 0.00002 * sin(y * X_PI)
+        val theta = kotlin.math.atan2(y, x) + 0.000003 * cos(x * X_PI)
+        return LatLng(lat = z * sin(theta) + 0.006, lng = z * cos(theta) + 0.0065)
+    }
+
+    fun bd09ToWgs84(lat: Double, lng: Double): LatLng {
+        val x = lng - 0.0065
+        val y = lat - 0.006
+        val z = sqrt(x * x + y * y) - 0.00002 * sin(y * X_PI)
+        val theta = kotlin.math.atan2(y, x) - 0.000003 * cos(x * X_PI)
+        val gcj = LatLng(lat = z * sin(theta), lng = z * cos(theta))
+        return Gcj02.gcj02ToWgs84(gcj.lat, gcj.lng)
+    }
+}

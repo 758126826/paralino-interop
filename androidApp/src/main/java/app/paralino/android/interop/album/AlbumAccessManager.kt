@@ -28,6 +28,11 @@ import kotlinx.serialization.Serializable
  */
 @Serializable
 data class AlbumIndexEntry(
+    /**
+     * 带类型前缀的 id（"img:<MediaStoreId>" / "vid:<MediaStoreId>"）：
+     * 图片与视频的 MediaStore id 空间重叠，不加前缀缩略图/原图
+     * 会串台。旧版纯数字 id 仍可解析（按图片处理）。
+     */
     val id: String,
     val name: String,
     /** 拍摄时间 epoch 毫秒；未知为 0。 */
@@ -37,7 +42,15 @@ data class AlbumIndexEntry(
     val height: Int,
     /** 本机 MediaStore content Uri 字符串；对方只能凭 id 请求，不能直接访问。 */
     val thumbnailRef: String,
-)
+    /** "image" 或 "video"（大修复A-6 相册含视频）；旧版索引缺省图片。 */
+    val mediaType: String = "image",
+    /** 视频时长毫秒；图片为 0。 */
+    val durationMs: Long = 0,
+    /** MIME 类型，如 video/mp4；未知为空。 */
+    val mimeType: String = "",
+) {
+    val isVideo: Boolean get() = mediaType == "video"
+}
 
 enum class AlbumPermissionState {
     /** API 33+ READ_MEDIA_IMAGES 已授权，可读全部图片。 */
@@ -65,23 +78,23 @@ enum class AlbumPermissionState {
 class AlbumAccessManager(private val context: Context) {
 
     fun permissionState(): AlbumPermissionState {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            // API 34+：先判全量，再判部分授权。
-            if (isGranted(Manifest.permission.READ_MEDIA_IMAGES)) {
-                return AlbumPermissionState.FULL
-            }
-            if (isGranted(Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED)) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            // API 33+：图片+视频两项都给才是全量；只给一项
+            // 按部分授权处理（能读给的那类，另一类索引为空，
+            // 不当无权限把整个相册堵死）。
+            val images = isGranted(Manifest.permission.READ_MEDIA_IMAGES)
+            val videos = isGranted(Manifest.permission.READ_MEDIA_VIDEO)
+            if (images && videos) return AlbumPermissionState.FULL
+            if (images || videos) return AlbumPermissionState.PARTIAL
+            if (Build.VERSION.SDK_INT >=
+                Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                isGranted(
+                    Manifest.permission.READ_MEDIA_VISUAL_USER_SELECTED,
+                )
+            ) {
                 return AlbumPermissionState.PARTIAL
             }
             return AlbumPermissionState.NONE
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            // API 33：READ_MEDIA_IMAGES。
-            return if (isGranted(Manifest.permission.READ_MEDIA_IMAGES)) {
-                AlbumPermissionState.FULL
-            } else {
-                AlbumPermissionState.NONE
-            }
         }
         // API 29-32：不申请 READ_EXTERNAL_STORAGE，走 Photo Picker。
         return AlbumPermissionState.NONE
@@ -90,7 +103,11 @@ class AlbumAccessManager(private val context: Context) {
     /** 申请全量相册权限时要请求的权限列表（仅 API 33+；其余版本返回空，走 Picker）。 */
     fun permissionsToRequest(): Array<String> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+            // 图片+视频一起申请；已授予的不重复申请。
+            listOf(
+                Manifest.permission.READ_MEDIA_IMAGES,
+                Manifest.permission.READ_MEDIA_VIDEO,
+            ).filterNot { isGranted(it) }.toTypedArray()
         } else {
             emptyArray()
         }
@@ -117,7 +134,13 @@ class AlbumAccessManager(private val context: Context) {
         fun pickSingleImageContract() = ActivityResultContracts.PickVisualMedia()
 
         fun pickImagesRequest(): PickVisualMediaRequest =
-            PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+            PickVisualMediaRequest(
+                ActivityResultContracts.PickVisualMedia.ImageAndVideo,
+            )
+
+        /** 图片+视频多选请求（与 pickImagesRequest 同口径，含视频）。 */
+        fun pickMediaRequest(): PickVisualMediaRequest =
+            pickImagesRequest()
     }
 
     /**
@@ -126,6 +149,14 @@ class AlbumAccessManager(private val context: Context) {
      */
     fun queryIndex(limit: Int = 200): List<AlbumIndexEntry> {
         if (permissionState() == AlbumPermissionState.NONE) return emptyList()
+        // 图片+视频合并按拍摄时间倒序（大修复A-6）；各自先取
+        // limit 条再合并截断，某一类没权限时该类为空不报错。
+        val merged = (queryImages(limit) + queryVideos(limit))
+            .sortedByDescending { it.takenAt }
+        return merged.take(limit)
+    }
+
+    private fun queryImages(limit: Int): List<AlbumIndexEntry> {
         val collection = MediaStore.Images.Media.EXTERNAL_CONTENT_URI
         val projection = arrayOf(
             MediaStore.Images.Media._ID,
@@ -134,39 +165,161 @@ class AlbumAccessManager(private val context: Context) {
             MediaStore.Images.Media.SIZE,
             MediaStore.Images.Media.WIDTH,
             MediaStore.Images.Media.HEIGHT,
+            MediaStore.Images.Media.MIME_TYPE,
         )
         val entries = mutableListOf<AlbumIndexEntry>()
-        context.contentResolver.query(
-            collection,
-            projection,
-            null,
-            null,
-            "${MediaStore.Images.Media.DATE_TAKEN} DESC",
-        )?.use { cursor ->
-            val idCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media._ID)
-            val nameCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DISPLAY_NAME)
-            val takenCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.DATE_TAKEN)
-            val sizeCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.SIZE)
-            val widthCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.WIDTH)
-            val heightCol = cursor.getColumnIndexOrThrow(MediaStore.Images.Media.HEIGHT)
-            while (cursor.moveToNext() && entries.size < limit) {
-                val id = cursor.getLong(idCol)
-                val uri = ContentUris.withAppendedId(collection, id)
-                entries.add(
-                    AlbumIndexEntry(
-                        id = id.toString(),
-                        name = cursor.getString(nameCol) ?: "",
-                        takenAt = cursor.getLong(takenCol),
-                        sizeBytes = cursor.getLong(sizeCol),
-                        width = cursor.getInt(widthCol),
-                        height = cursor.getInt(heightCol),
-                        thumbnailRef = uri.toString(),
-                    ),
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                null,
+                null,
+                "${MediaStore.Images.Media.DATE_TAKEN} DESC",
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media._ID,
                 )
+                val nameCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media.DISPLAY_NAME,
+                )
+                val takenCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media.DATE_TAKEN,
+                )
+                val sizeCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media.SIZE,
+                )
+                val widthCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media.WIDTH,
+                )
+                val heightCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Images.Media.HEIGHT,
+                )
+                val mimeCol = cursor.getColumnIndex(
+                    MediaStore.Images.Media.MIME_TYPE,
+                )
+                while (cursor.moveToNext() && entries.size < limit) {
+                    val id = cursor.getLong(idCol)
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    entries.add(
+                        AlbumIndexEntry(
+                            id = "img:$id",
+                            name = cursor.getString(nameCol) ?: "",
+                            takenAt = cursor.getLong(takenCol),
+                            sizeBytes = cursor.getLong(sizeCol),
+                            width = cursor.getInt(widthCol),
+                            height = cursor.getInt(heightCol),
+                            thumbnailRef = uri.toString(),
+                            mediaType = "image",
+                            mimeType = if (mimeCol >= 0) {
+                                cursor.getString(mimeCol) ?: ""
+                            } else {
+                                ""
+                            },
+                        ),
+                    )
+                }
             }
         }
         return entries
     }
+
+    private fun queryVideos(limit: Int): List<AlbumIndexEntry> {
+        val collection = MediaStore.Video.Media.EXTERNAL_CONTENT_URI
+        val projection = arrayOf(
+            MediaStore.Video.Media._ID,
+            MediaStore.Video.Media.DISPLAY_NAME,
+            MediaStore.Video.Media.DATE_TAKEN,
+            MediaStore.Video.Media.SIZE,
+            MediaStore.Video.Media.WIDTH,
+            MediaStore.Video.Media.HEIGHT,
+            MediaStore.Video.Media.DURATION,
+            MediaStore.Video.Media.MIME_TYPE,
+        )
+        val entries = mutableListOf<AlbumIndexEntry>()
+        runCatching {
+            context.contentResolver.query(
+                collection,
+                projection,
+                null,
+                null,
+                "${MediaStore.Video.Media.DATE_TAKEN} DESC",
+            )?.use { cursor ->
+                val idCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Video.Media._ID,
+                )
+                val nameCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Video.Media.DISPLAY_NAME,
+                )
+                val takenCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Video.Media.DATE_TAKEN,
+                )
+                val sizeCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Video.Media.SIZE,
+                )
+                val widthCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Video.Media.WIDTH,
+                )
+                val heightCol = cursor.getColumnIndexOrThrow(
+                    MediaStore.Video.Media.HEIGHT,
+                )
+                val durationCol = cursor.getColumnIndex(
+                    MediaStore.Video.Media.DURATION,
+                )
+                val mimeCol = cursor.getColumnIndex(
+                    MediaStore.Video.Media.MIME_TYPE,
+                )
+                while (cursor.moveToNext() && entries.size < limit) {
+                    val id = cursor.getLong(idCol)
+                    val uri = ContentUris.withAppendedId(collection, id)
+                    entries.add(
+                        AlbumIndexEntry(
+                            id = "vid:$id",
+                            name = cursor.getString(nameCol) ?: "",
+                            takenAt = cursor.getLong(takenCol),
+                            sizeBytes = cursor.getLong(sizeCol),
+                            width = cursor.getInt(widthCol),
+                            height = cursor.getInt(heightCol),
+                            thumbnailRef = uri.toString(),
+                            mediaType = "video",
+                            durationMs = if (durationCol >= 0) {
+                                cursor.getLong(durationCol)
+                            } else {
+                                0L
+                            },
+                            mimeType = if (mimeCol >= 0) {
+                                cursor.getString(mimeCol) ?: ""
+                            } else {
+                                ""
+                            },
+                        ),
+                    )
+                }
+            }
+        }
+        return entries
+    }
+
+    /**
+     * 读原文件字节（视频原片回传用）。超过 [maxBytes] 返回
+     * null 并由调用方明示超限，不整读进内存再发现超限：
+     * 先查 SIZE 列/流长度，边读边累计封顶。
+     */
+    fun readOriginalBytes(uri: Uri, maxBytes: Long): ByteArray? =
+        runCatching {
+            context.contentResolver.openInputStream(uri)?.use { input ->
+                val out = java.io.ByteArrayOutputStream()
+                val buf = ByteArray(256 * 1024)
+                var total = 0L
+                while (true) {
+                    val read = input.read(buf)
+                    if (read < 0) break
+                    total += read
+                    if (total > maxBytes) return@runCatching null
+                    out.write(buf, 0, read)
+                }
+                out.toByteArray().takeIf { it.isNotEmpty() }
+            }
+        }.getOrNull()
 
     /**
      * 生成缩略图。ContentResolver.loadThumbnail 为 API 29+，本项目 minSdk 29 可直接用。
@@ -177,9 +330,46 @@ class AlbumAccessManager(private val context: Context) {
         runCatching {
             context.contentResolver.loadThumbnail(uri, Size(width, height), CancellationSignal())
         }.getOrNull()
-            // loadThumbnail 对部分格式/Uri 直接失败时回退采样解码，
+            // 视频 loadThumbnail 失败时抽一帧；图片回退采样解码，
             // 否则这张缩略图永远是占位块、对方补发多少次都没用。
-            ?: decodeSampled(uri, maxOf(width, height))
+            ?: if (context.contentResolver.getType(uri)
+                    ?.startsWith("video/") == true
+            ) {
+                videoFrame(uri, maxOf(width, height))
+            } else {
+                decodeSampled(uri, maxOf(width, height))
+            }
+
+    /** 视频抽帧缩略图（1 秒处，避开黑场片头）。 */
+    fun videoFrame(uri: Uri, maxLongSide: Int): Bitmap? = runCatching {
+        val retriever = android.media.MediaMetadataRetriever()
+        try {
+            retriever.setDataSource(context, uri)
+            val frame = retriever.getFrameAtTime(
+                1_000_000L,
+                android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            ) ?: retriever.getFrameAtTime(
+                0L,
+                android.media.MediaMetadataRetriever.OPTION_CLOSEST_SYNC,
+            ) ?: return@runCatching null
+            val longSide = maxOf(frame.width, frame.height)
+            if (longSide <= maxLongSide) {
+                frame
+            } else {
+                val scale = maxLongSide.toFloat() / longSide
+                val scaled = Bitmap.createScaledBitmap(
+                    frame,
+                    (frame.width * scale).toInt().coerceAtLeast(1),
+                    (frame.height * scale).toInt().coerceAtLeast(1),
+                    true,
+                )
+                if (scaled !== frame) frame.recycle()
+                scaled
+            }
+        } finally {
+            retriever.release()
+        }
+    }.getOrNull()
 
     /**
      * 采样解码到长边约 [maxLongSide] 的软件位图（可 compress JPEG）。

@@ -330,26 +330,57 @@ private object SocialImageCache {
     }
 }
 
+/** 字节采样解码：长边压到约 [maxLongSide]（<=0 不压）。 */
+private fun decodeSampledBytes(bytes: ByteArray, maxLongSide: Int): Bitmap? {
+    if (maxLongSide <= 0) {
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+    val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+    BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+    if (bounds.outWidth <= 0 || bounds.outHeight <= 0) {
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+    }
+    var sample = 1
+    while (maxOf(bounds.outWidth, bounds.outHeight) / (sample * 2) >=
+        maxLongSide
+    ) {
+        sample *= 2
+    }
+    return BitmapFactory.decodeByteArray(
+        bytes, 0, bytes.size,
+        BitmapFactory.Options().apply { inSampleSize = sample },
+    )
+}
+
 @Composable
 fun SocialRemoteImage(
     client: SocialClient,
     imageUrl: String,
     modifier: Modifier = Modifier,
     contentScale: ContentScale = ContentScale.Crop,
+    /**
+     * 缩略图请求宽（大修复A-7）：默认 1080，网格小图传更小
+     * （如 360）。请求带 ?w=&fit=cover，服务器回缩略图省
+     * 流量；服务器忽略参数回原图时本机采样解码到约此宽，
+     * 不整张原图进内存。传 0 表示要原图（大图查看）。
+     */
+    thumbWidth: Int = 1080,
+    thumbHeight: Int? = null,
 ) {
+    val requestUrl = client.thumbnailUrl(imageUrl, thumbWidth, thumbHeight)
     val bitmap by produceState<Bitmap?>(
-        initialValue = SocialImageCache.get(imageUrl),
-        imageUrl,
+        initialValue = SocialImageCache.get(requestUrl),
+        requestUrl,
     ) {
         if (value == null) {
-            val bytes = client.fetchBytes(imageUrl)
+            val bytes = client.fetchBytes(requestUrl)
             val decoded = bytes?.let {
                 withContext(Dispatchers.Default) {
-                    BitmapFactory.decodeByteArray(it, 0, it.size)
+                    decodeSampledBytes(it, thumbWidth)
                 }
             }
             if (decoded != null) {
-                SocialImageCache.put(imageUrl, decoded)
+                SocialImageCache.put(requestUrl, decoded)
                 value = decoded
             }
         }
@@ -804,6 +835,7 @@ fun SocialImageGrid(
                     SocialRemoteImage(
                         client = client,
                         imageUrl = url,
+                        thumbWidth = 540,
                         modifier = Modifier
                             .weight(1f)
                             .height(if (columns == 2) 150.dp else 100.dp)

@@ -6,6 +6,7 @@ import android.Manifest
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -121,6 +122,16 @@ fun HomeScreenMapLibreMapComposable(
     val selectedCustomSource =
         customSources.firstOrNull { it.id == selectedCustomId }
 
+    // 当前瓦片坐标系同步展示层：自定义源按其坐标系纠偏，
+    // 内置图层 GCJ-02；离开主页恢复 GCJ-02 不影响围栏/轨迹地图。
+    LaunchedEffect(selectedCustomSource?.coordSystem) {
+        HomeMapCoordSystem.current =
+            selectedCustomSource?.coordSystem ?: MapCoordSystem.GCJ02
+    }
+    DisposableEffect(Unit) {
+        onDispose { HomeMapCoordSystem.current = MapCoordSystem.GCJ02 }
+    }
+
     fun selectCustomSource(source: CustomMapSource?) {
         selectedCustomId = source?.id
         customSourceStore.saveSelectedId(source?.id)
@@ -130,7 +141,11 @@ fun HomeScreenMapLibreMapComposable(
         }
     }
 
-    fun addCustomSource(name: String, rawTemplate: String): String? {
+    fun addCustomSource(
+        name: String,
+        rawTemplate: String,
+        coordSystem: MapCoordSystem,
+    ): String? {
         return when (val parsed = CustomMapSourceValidator.parse(rawTemplate)) {
             is CustomMapSourceParse.Failed -> parsed.message
             is CustomMapSourceParse.Ok -> {
@@ -138,7 +153,13 @@ fun HomeScreenMapLibreMapComposable(
                     it.template == parsed.template
                 }
                 if (existing != null) {
-                    selectCustomSource(existing)
+                    // 同一模板重新添加 = 改坐标系（选错偏移时用）。
+                    val updated = existing.copy(coordSystem = coordSystem)
+                    customSources = customSources.map {
+                        if (it.id == existing.id) updated else it
+                    }
+                    customSourceStore.saveAll(customSources)
+                    selectCustomSource(updated)
                     null
                 } else {
                     val source = CustomMapSource(
@@ -147,6 +168,7 @@ fun HomeScreenMapLibreMapComposable(
                             CustomMapSourceValidator.defaultName(parsed.template)
                         },
                         template = parsed.template,
+                        coordSystem = coordSystem,
                     )
                     customSources = customSources + source
                     customSourceStore.saveAll(customSources)
@@ -311,7 +333,7 @@ fun HomeScreenMapLibreMapComposable(
             searchJob?.cancel()
             searching = false
             searchResults = emptyList()
-            val latLngWgs = coordinate.fromMapLatLng()
+            val latLngWgs = coordinate.fromDisplayLatLng()
             dropMarker(
                 latLngWgs = latLngWgs,
                 title = L10n.t("经纬度标记"),
@@ -354,6 +376,42 @@ fun HomeScreenMapLibreMapComposable(
                     }
                 }
 
+                is HomeMapSearchOutcome.Failure -> {
+                    searching = false
+                    searchStatus = outcome.message
+                }
+            }
+        }
+    }
+
+    // POI 周边搜索：以我的位置为中心搜分类（医院/药店等），
+    // 结果复用搜索结果列表，点一条放标记并可导航。
+    fun submitPoi(category: String) {
+        val center = myLocation
+        if (center == null) {
+            searchStatus = L10n.t("还没定到我的位置：先点底栏「定位」，定到位置后再搜周边。")
+            requestMyLocation()
+            return
+        }
+        layerMenuExpanded = false
+        searching = true
+        searchStatus = L10n.tp(
+            L10n.t("正在搜附近的"), (category),
+            L10n.t("（分类和我附近范围会发给搜索服务）…"),
+        )
+        searchResults = emptyList()
+        searchJob?.cancel()
+        searchJob = scope.launch {
+            when (val outcome = searchNearbyPoi(context, category, center)) {
+                is HomeMapSearchOutcome.Results -> {
+                    searching = false
+                    searchResults = outcome.results
+                    searchStatus = if (outcome.results.isEmpty()) {
+                        L10n.tp(L10n.t("附近没找到「"), (category), L10n.t("」。"))
+                    } else {
+                        null
+                    }
+                }
                 is HomeMapSearchOutcome.Failure -> {
                     searching = false
                     searchStatus = outcome.message
@@ -444,7 +502,7 @@ fun HomeScreenMapLibreMapComposable(
                         val myLocationSource = rememberGeoJsonSource(
                             data = remember(myLocationForMarker) {
                                 GeoJsonData.Features(
-                                    myLocationForMarker.toMapLatLng().let {
+                                    myLocationForMarker.toDisplayLatLng().let {
                                         Point(longitude = it.lng, latitude = it.lat)
                                     },
                                 )
@@ -464,7 +522,7 @@ fun HomeScreenMapLibreMapComposable(
                         val pinSource = rememberGeoJsonSource(
                             data = remember(homeMarkerForMap) {
                                 GeoJsonData.Features(
-                                    homeMarkerForMap.latLngWgs.toMapLatLng().let {
+                                    homeMarkerForMap.latLngWgs.toDisplayLatLng().let {
                                         Point(longitude = it.lng, latitude = it.lat)
                                     },
                                 )
@@ -684,8 +742,8 @@ fun HomeScreenMapLibreMapComposable(
                     onSelectLayer = { layer -> selectLayer(layer) },
                     onShareLocation = onShareLocation,
                     onSelectCustomSource = { selectCustomSource(it) },
-                    onAddCustomSource = { name, raw ->
-                        addCustomSource(name, raw)
+                    onAddCustomSource = { name, raw, coord ->
+                        addCustomSource(name, raw, coord)
                     },
                     onDeleteCustomSource = { deleteCustomSource(it) },
                 ),
@@ -702,6 +760,28 @@ fun HomeScreenMapLibreMapComposable(
                                 layerMenuExpanded = !layerMenuExpanded
                             },
                         )
+                        // POI 周边快捷分类：点一个就以我的位置为中心搜。
+                        androidx.compose.foundation.lazy.LazyRow(
+                            horizontalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            items(HOME_MAP_POI_CATEGORIES) { category ->
+                                Card(
+                                    modifier = Modifier.clickable {
+                                        submitPoi(category)
+                                    },
+                                    shape = RoundedCornerShape(999.dp),
+                                    elevation = 2.dp,
+                                ) {
+                                    Text(
+                                        text = L10n.tp(L10n.t("附近"), (category)),
+                                        style = MaterialTheme.typography.body2,
+                                        modifier = Modifier.padding(
+                                            horizontal = 12.dp, vertical = 7.dp,
+                                        ),
+                                    )
+                                }
+                            }
+                        }
                         if (layerMenuExpanded) {
                             HomeMapLayerMenu(
                                 selectedLayer = selectedLayer,

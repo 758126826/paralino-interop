@@ -147,10 +147,10 @@ fun ViewerScreen(
     videoQualityLocked: Boolean = false,
     onLockedVideoQualityClick: (() -> Unit)? = null,
     /**
-     * 保险库录制（阶段44-3，屏幕/摄像头画面、无声音）：非空时底部
+     * 保险库录制（屏幕/摄像头画面+声音，麦克风录音）：非空时底部
      * 控制栏显示录制按钮；[isRecording] 时红点+计时、点按停录保存。
      * 对方未同意保存时按钮仍可点，由上层明示不能录（不静默无反应）。
-     * 麦克风页传 null 不显示（录音未接通，见清单诚实标注）。
+     * 麦克风页同样传录制回调（录音已接通，存 m4a 到保存库）。
      */
     isRecording: Boolean = false,
     recordingElapsedSeconds: Long = 0L,
@@ -288,7 +288,7 @@ fun ViewerScreen(
                         isMasked ->
                             L10n.tp(L10n.t("敏感内容已屏蔽 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 对方同步可见"))
                         connectionState == ViewerConnectionState.LIVE && isRecording ->
-                            L10n.tp(L10n.t("共享中 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 正在录制画面（无声音）")) +
+                            L10n.tp(L10n.t("共享中 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 正在录制（画面+声音）")) +
                                 L10n.tp(" ", (formatInteropDuration(displayRecordingElapsedSeconds)), L10n.t(" · 对方同步可见"))
                         connectionState == ViewerConnectionState.LIVE ->
                             L10n.tp(L10n.t("共享中 "), (formatInteropDuration(displayElapsedSeconds)), L10n.t(" · 对方同步可见"))

@@ -223,8 +223,8 @@ android {
     productFlavors {
         create("playStore") {
             dimension = "version"
-            versionCode = 113
-            versionName = "2.7.6"
+            versionCode = 114
+            versionName = "2.7.7"
 
             val userProps = loadUserProperties(rootProject.rootDir)
             // 上游订阅（RevenueCat）已屏蔽：永不注入原作者密钥。
@@ -233,8 +233,8 @@ android {
         }
         create("direct") {
             dimension = "version"
-            versionCode = 113
-            versionName = "2.7.6"
+            versionCode = 114
+            versionName = "2.7.7"
             isDefault = true
 
             buildConfigField("String", "revenueCatApiKey", "null")
@@ -252,8 +252,8 @@ android {
         create("fdroid") {
             dimension = "version"
             applicationId = "com.mylove.family"
-            versionCode = 113
-            versionName = "2.7.6"
+            versionCode = 114
+            versionName = "2.7.7"
 
             buildConfigField("String", "revenueCatApiKey", "null")
             buildConfigField("boolean", "storeFreeEdition", "true")
@@ -431,6 +431,7 @@ dependencies {
     implementation(libs.camerax.lifecycle)
     implementation(libs.camerax.video)
     implementation(libs.camerax.view)
+    implementation(libs.zxing.core)
     // 互通：敏感内容屏蔽 OCR（捆绑中文模型，约数 MB/ABI，离线、无 GMS 依赖）。
     // ML Kit 闭源：只进 direct/playStore，fdroid 免费版不引入（占位整屏屏蔽）。
     directImplementation(libs.mlkit.text.recognition.chinese)

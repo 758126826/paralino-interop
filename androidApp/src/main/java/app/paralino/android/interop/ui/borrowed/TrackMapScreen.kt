@@ -393,6 +393,13 @@ private fun TrackMapScreen(
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.72f),
                 )
+                // 海拔剖面（点带海拔时画，无海拔明示不画假线）
+                Spacer(Modifier.height(8.dp))
+                ElevationProfileChart(
+                    elevationSamples(
+                        points.map { Triple(it.lat, it.lng, it.altitudeMeters) },
+                    ),
+                )
                 if (points.size >= 2) {
                     Slider(
                         value = replayFraction,

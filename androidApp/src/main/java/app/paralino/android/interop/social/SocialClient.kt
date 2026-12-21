@@ -209,12 +209,20 @@ class SocialClient(
         quoteId: String? = null,
         sharedPostId: String? = null,
         sharedVideoId: String? = null,
+        e2eCiphertext: String? = null,
     ): SocialResult<DmMessage> = runSocial(L10n.t("发送失败，请稍后重试")) {
         val response = http.postJson(
             "/im/dm",
             buildJsonObject {
                 put("toAccountId", toAccountId)
-                if (!text.isNullOrBlank()) put("text", text)
+                if (e2eCiphertext != null) {
+                    // 端到端加密：只发密文，绝不带明文 text。
+                    put("e2e", true)
+                    put("ciphertext", e2eCiphertext)
+                    put("e2eAlg", "ECDH-P256+HKDF-SHA256+AES-256-GCM")
+                } else if (!text.isNullOrBlank()) {
+                    put("text", text)
+                }
                 if (imageDataUrl != null) put("imageDataUrl", imageDataUrl)
                 if (fileName != null) put("fileName", fileName)
                 if (fileDataUrl != null) put("fileDataUrl", fileDataUrl)
@@ -331,10 +339,18 @@ class SocialClient(
 
     // ---------------- 短视频 ----------------
 
+    /** [sort] recommend=服务器推荐排序（兴趣/热度/新鲜度），
+     * latest=按时间。旧服务器不认 sort 时按原顺序返回。 */
     suspend fun videoFeed(
         cursor: String? = null,
+        sort: String = "recommend",
     ): SocialResult<SocialVideoPage> = runSocialRetry(L10n.t("视频加载失败，请稍后重试")) {
-        val query = if (cursor.isNullOrBlank()) "" else "?cursor=${enc(cursor)}"
+        val query = buildString {
+            append("?sort=").append(enc(sort))
+            if (!cursor.isNullOrBlank()) {
+                append("&cursor=").append(enc(cursor))
+            }
+        }
         val response = http.getJson("/social/videos/feed$query")
         SocialVideoPage(
             videos = response.arrayOrNull("videos").orEmpty()
@@ -352,6 +368,16 @@ class SocialClient(
         collectionId: String? = null,
         onProgress: (Float) -> Unit = {},
     ): SocialResult<SocialVideo> = runSocial(L10n.t("发布失败，请稍后重试")) {
+        // 大视频（>4MB）走分片上传：断了只补缺的分片，进度真实；
+        // 服务器太旧没有分片接口（404）时回退整包 dataUrl。
+        val rawBytes = decodeDataUrlBytes(videoDataUrl)
+        if (rawBytes != null && rawBytes.size > CHUNKED_UPLOAD_THRESHOLD) {
+            val chunked = publishVideoChunked(
+                caption, rawBytes, visibility, durationMs,
+                coverDataUrl, collectionId, onProgress,
+            )
+            if (chunked != null) return@runSocial chunked
+        }
         // 大视频专用通道：普通请求整单 30 秒超时会把大视频
         // 上传掐死、界面一直「发布中」。这里单独放宽到
         // 写/读各 10 分钟、无整单超时，并回调真实上传进度；
@@ -446,6 +472,163 @@ class SocialClient(
                 ?: throw SocialParseException(
                     L10n.t("已发布，但服务器返回不完整，请刷新确认"),
                 )
+        }
+    }
+
+
+    private fun decodeDataUrlBytes(dataUrl: String): ByteArray? {
+        val comma = dataUrl.indexOf(',')
+        if (comma < 0) return null
+        return runCatching {
+            android.util.Base64.decode(
+                dataUrl.substring(comma + 1),
+                android.util.Base64.DEFAULT,
+            )
+        }.getOrNull()
+    }
+
+    /**
+     * 分片上传发布：POST /uploads/init -> PUT 分片（1MB/片，
+     * 每片失败重试 2 次）-> POST complete 拿 fileId ->
+     * POST /social/videos {videoFileId}。
+     * 返回 null 仅表示服务器没有分片接口（404），调用方回退
+     * 整包；其它失败抛 BillingApiException 明示，不假装成功。
+     */
+    private suspend fun publishVideoChunked(
+        caption: String,
+        bytes: ByteArray,
+        visibility: VideoVisibility,
+        durationMs: Long?,
+        coverDataUrl: String?,
+        collectionId: String?,
+        onProgress: (Float) -> Unit,
+    ): SocialVideo? {
+        val chunkSize = 1024 * 1024
+        val init = try {
+            http.postJson(
+                "/uploads/init",
+                buildJsonObject {
+                    put("kind", "video")
+                    put("totalSize", bytes.size)
+                    put("chunkSize", chunkSize)
+                    put("mime", "video/mp4")
+                },
+            )
+        } catch (error: BillingApiException) {
+            if (error.httpCode == 404) return null
+            throw error
+        }
+        val upload = init["upload"] as? JsonObject ?: init
+        val uploadId = upload.stringOrNull("uploadId")
+            ?: upload.idOrNull()
+            ?: throw SocialParseException(
+                L10n.t("服务器没给上传编号，请重试"),
+            )
+        val totalChunks = (bytes.size + chunkSize - 1) / chunkSize
+        val received = (upload.arrayOrNull("receivedChunks").orEmpty())
+            .mapNotNull {
+                (it as? JsonPrimitive)?.content?.toIntOrNull()
+            }.toSet()
+        var doneChunks = received.size
+        onProgress(doneChunks.toFloat() / totalChunks * 0.95f)
+        for (index in 0 until totalChunks) {
+            if (index in received) continue
+            val start = index * chunkSize
+            val end = minOf(start + chunkSize, bytes.size)
+            var lastError: Exception? = null
+            var sent = false
+            for (attempt in 0..2) {
+                try {
+                    putChunk(uploadId, index, bytes, start, end)
+                    sent = true
+                    break
+                } catch (error: Exception) {
+                    if (error is CancellationException) throw error
+                    lastError = error
+                    if (attempt < 2) delay(800L * (attempt + 1))
+                }
+            }
+            if (!sent) {
+                throw BillingApiException(
+                    httpCode = 0,
+                    serverCode = "chunk_upload_failed",
+                    message = L10n.t(
+                        "视频上传中断（网络不稳），再点一次发布会接着传",
+                    ),
+                ).also { it.initCause(lastError) }
+            }
+            doneChunks += 1
+            onProgress(doneChunks.toFloat() / totalChunks * 0.95f)
+        }
+        val completed = http.postJson(
+            "/uploads/$uploadId/complete",
+            buildJsonObject {},
+        )
+        val fileId = completed.stringOrNull("fileId")
+            ?: (completed["upload"] as? JsonObject)
+                ?.stringOrNull("fileId")
+            ?: throw SocialParseException(
+                L10n.t("视频传完了但服务器没确认，请刷新看看发出去没有"),
+            )
+        val response = http.postJson(
+            "/social/videos",
+            buildJsonObject {
+                put("caption", caption)
+                put("videoFileId", fileId)
+                put("visibility", visibility.wire)
+                if (durationMs != null) put("durationMs", durationMs)
+                if (coverDataUrl != null) put("coverDataUrl", coverDataUrl)
+                if (collectionId != null) put("collectionId", collectionId)
+            },
+        )
+        onProgress(1f)
+        return parseVideo(response.videoObject())
+            ?: throw SocialParseException(
+                L10n.t("已发布，但服务器返回不完整，请刷新确认"),
+            )
+    }
+
+    private suspend fun putChunk(
+        uploadId: String,
+        index: Int,
+        bytes: ByteArray,
+        start: Int,
+        end: Int,
+    ) {
+        val body = okhttp3.RequestBody.create(
+            okhttp3.MediaType.Companion.run {
+                "application/octet-stream".toMediaTypeOrNull()
+            },
+            bytes, start, end - start,
+        )
+        val client = rawClient.newBuilder()
+            .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
+            .writeTimeout(3, java.util.concurrent.TimeUnit.MINUTES)
+            .readTimeout(60, java.util.concurrent.TimeUnit.SECONDS)
+            .callTimeout(0, java.util.concurrent.TimeUnit.MILLISECONDS)
+            .build()
+        val request = Request.Builder()
+            .url(
+                serverConfig.baseUrl.trimEnd('/') +
+                    "/uploads/$uploadId/chunks/$index",
+            )
+            .put(body)
+            .apply {
+                serverConfig.authTokenProvider()?.let {
+                    header("Authorization", "Bearer $it")
+                }
+            }
+            .build()
+        withContext(Dispatchers.IO) {
+            client.newCall(request).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    throw BillingApiException(
+                        httpCode = resp.code,
+                        serverCode = "http_${resp.code}",
+                        message = L10n.t("视频分片上传失败，请重试"),
+                    )
+                }
+            }
         }
     }
 
@@ -1158,6 +1341,224 @@ class SocialClient(
             ?: response.toString()
     }
 
+    // ---------------- 直播（WebRTC 一对多，轮询信令） ----------------
+    //
+    // 合同（relay 侧需实现，客户端已按此对接；未实现时
+    // 接口 404，客户端明示「服务器还没开通直播」不假装）：
+    // POST /social/live/start {title} -> {room:{roomId,title,
+    //   hostAccountId,hostName,viewerCount,startedAt}}
+    // GET  /social/live/list -> {rooms:[room,...]}
+    // POST /social/live/{roomId}/join|leave|end|heartbeat -> {}
+    // POST /social/live/{roomId}/signal {toAccountId?,type,payload}
+    //   type: offer/answer/ice/chat；payload 为 JSON 字符串
+    // GET  /social/live/{roomId}/signals?since=<seq> ->
+    //   {signals:[{seq,fromAccountId,fromName,toAccountId,type,
+    //   payload}], nextSeq, viewerCount, ended}
+    // 服务器按登录账号填 fromAccountId，只投递 toAccountId
+    // 为空（广播）或等于接收者的信令；join/leave 由服务器
+    // 生成广播信令（type=join/leave，from=进出者）。
+
+    private fun liveResultMessage(result: SocialResult<*>): String? =
+        (result as? SocialResult.Failed)?.message?.let { message ->
+            if (message == L10n.t("内容不存在或已删除")) {
+                L10n.t("服务器还没开通直播信令，开不了播/看不了直播（不是你手机的问题）")
+            } else {
+                message
+            }
+        }
+
+    private fun <T> SocialResult<T>.mapLiveError(): SocialResult<T> =
+        when (this) {
+            is SocialResult.Success -> this
+            is SocialResult.Failed ->
+                SocialResult.Failed(liveResultMessage(this) ?: message)
+        }
+
+    suspend fun liveStart(title: String): SocialResult<LiveRoom> =
+        runSocial(L10n.t("开播失败，请稍后重试")) {
+            val response = http.postJson(
+                "/social/live/start",
+                buildJsonObject { put("title", title) },
+            )
+            parseLiveRoom(response["room"] as? JsonObject ?: response)
+                ?: throw SocialParseException(
+                    L10n.t("已开播，但服务器返回不完整，请刷新确认"),
+                )
+        }.mapLiveError()
+
+    suspend fun liveList(): SocialResult<List<LiveRoom>> =
+        runSocialRetry(L10n.t("直播列表加载失败")) {
+            http.getJson("/social/live/list")
+                .arrayOrNull("rooms").orEmpty()
+                .mapNotNull { parseLiveRoom(it as? JsonObject) }
+        }.mapLiveError()
+
+    suspend fun liveJoin(roomId: String): SocialResult<Unit> =
+        runSocial(L10n.t("进入直播间失败")) {
+            http.postJson(
+                "/social/live/${encPath(roomId)}/join",
+                buildJsonObject {},
+            )
+            Unit
+        }.mapLiveError()
+
+    suspend fun liveLeave(roomId: String): SocialResult<Unit> =
+        runSocial(L10n.t("退出直播间失败")) {
+            http.postJson(
+                "/social/live/${encPath(roomId)}/leave",
+                buildJsonObject {},
+            )
+            Unit
+        }
+
+    suspend fun liveEnd(roomId: String): SocialResult<Unit> =
+        runSocial(L10n.t("结束直播失败")) {
+            http.postJson(
+                "/social/live/${encPath(roomId)}/end",
+                buildJsonObject {},
+            )
+            Unit
+        }
+
+    suspend fun liveHeartbeat(roomId: String): SocialResult<Unit> =
+        runSocial(L10n.t("直播心跳失败")) {
+            http.postJson(
+                "/social/live/${encPath(roomId)}/heartbeat",
+                buildJsonObject {},
+            )
+            Unit
+        }
+
+    suspend fun liveSignal(
+        roomId: String,
+        toAccountId: String?,
+        type: String,
+        payload: String,
+    ): SocialResult<Unit> = runSocial(L10n.t("直播信令发送失败")) {
+        http.postJson(
+            "/social/live/${encPath(roomId)}/signal",
+            buildJsonObject {
+                if (!toAccountId.isNullOrBlank()) {
+                    put("toAccountId", toAccountId)
+                }
+                put("type", type)
+                put("payload", payload)
+            },
+        )
+        Unit
+    }.mapLiveError()
+
+    suspend fun liveSignals(
+        roomId: String,
+        sinceSeq: Long,
+    ): SocialResult<LiveSignalPage> =
+        runSocialRetry(L10n.t("直播信令拉取失败")) {
+            val response = http.getJson(
+                "/social/live/${encPath(roomId)}/signals" +
+                    "?since=$sinceSeq",
+            )
+            val signals = response.arrayOrNull("signals").orEmpty()
+                .mapNotNull { element ->
+                    val obj = element as? JsonObject ?: return@mapNotNull null
+                    val type = obj.stringOrNull("type")
+                        ?: return@mapNotNull null
+                    LiveSignal(
+                        seq = obj.longOrNull("seq") ?: 0L,
+                        fromAccountId = obj.stringOrNull("fromAccountId")
+                            ?: obj.stringOrNull("from") ?: "",
+                        fromName = obj.stringOrNull("fromName") ?: "",
+                        toAccountId = obj.stringOrNull("toAccountId")
+                            ?: obj.stringOrNull("to"),
+                        type = type,
+                        payload = obj.stringOrNull("payload") ?: "",
+                    )
+                }
+            LiveSignalPage(
+                signals = signals,
+                nextSeq = response.longOrNull("nextSeq")
+                    ?: signals.maxOfOrNull { it.seq } ?: sinceSeq,
+                viewerCount = response.longOrNull("viewerCount")
+                    ?.toInt(),
+                ended = (response["ended"] as? JsonPrimitive)
+                    ?.content?.toBooleanStrictOrNull() ?: false,
+            )
+        }.mapLiveError()
+
+    private fun parseLiveRoom(obj: JsonObject?): LiveRoom? {
+        if (obj == null) return null
+        val roomId = obj.stringOrNull("roomId") ?: obj.idOrNull()
+            ?: return null
+        return LiveRoom(
+            roomId = roomId,
+            title = obj.stringOrNull("title") ?: L10n.t("直播"),
+            hostAccountId = obj.stringOrNull("hostAccountId")
+                ?: obj.stringOrNull("hostId") ?: "",
+            hostName = obj.stringOrNull("hostName") ?: L10n.t("主播"),
+            viewerCount = obj.longOrNull("viewerCount")?.toInt() ?: 0,
+            startedAtMs = obj.timeMsOrNull("startedAt"),
+            coverUrl = obj.stringOrNull("coverUrl"),
+        )
+    }
+
+
+    // ---------------- @我的通知 ----------------
+
+    suspend fun mentions(
+        cursor: String? = null,
+        unreadOnly: Boolean = false,
+    ): SocialResult<SocialMentionPage> = runSocialRetry(
+        L10n.t("通知加载失败，请稍后重试"),
+    ) {
+        val query = buildString {
+            append("?limit=50")
+            if (unreadOnly) append("&unread=1")
+            if (!cursor.isNullOrBlank()) {
+                append("&cursor=").append(enc(cursor))
+            }
+        }
+        val response = http.getJson("/social/mentions$query")
+        SocialMentionPage(
+            mentions = response.arrayOrNull("mentions").orEmpty()
+                .mapNotNull { element ->
+                    val obj = element as? JsonObject
+                        ?: return@mapNotNull null
+                    val id = obj.idOrNull() ?: return@mapNotNull null
+                    SocialMention(
+                        id = id,
+                        kind = obj.stringOrNull("kind") ?: "",
+                        targetId = obj.stringOrNull("targetId"),
+                        channelId = obj.stringOrNull("channelId"),
+                        fromAccountId = obj.stringOrNull("fromAccountId")
+                            ?: "",
+                        fromName = obj.stringOrNull("fromName") ?: "",
+                        snippet = obj.stringOrNull("snippet") ?: "",
+                        read = obj.booleanOrNull("read") ?: false,
+                        createdAtMs = obj.timeMsOrNull("createdAt"),
+                    )
+                },
+            unreadCount = response.longOrNull("unreadCount")?.toInt() ?: 0,
+            nextCursor = response.cursorOrNull("nextCursor"),
+        )
+    }
+
+    /** 标记通知已读；[ids] 为空 = 全部已读。 */
+    suspend fun markMentionsRead(
+        ids: List<String> = emptyList(),
+    ): SocialResult<Unit> = runSocialRetry(L10n.t("通知状态同步失败")) {
+        http.postJson(
+            "/social/mentions/read",
+            buildJsonObject {
+                if (ids.isNotEmpty()) {
+                    put(
+                        "ids",
+                        JsonArray(ids.map { JsonPrimitive(it) }),
+                    )
+                }
+            },
+        )
+        Unit
+    }
+
     // ---------------- 二进制（图片/文件/语音，带鉴权） ----------------
 
     /**
@@ -1184,6 +1585,40 @@ class SocialClient(
 
     /** 绝对播放地址（VideoView 带 Authorization 头打开）。 */
     fun absoluteUrl(urlOrPath: String): String = resolveUrl(urlOrPath)
+
+    /**
+     * 图片缩略图请求参数（大修复A-7，客户端配合）：
+     * 给本站图片地址追加 ?w=<宽>&h=<高>&fit=cover，
+     * 服务器支持时只回缩略图省流量；不支持时忽略参数回原图，
+     * 客户端再采样解码兜底（见 SocialRemoteImage）。
+     * 外站绝对地址不加参数（对方服务器不认、还可能失效签名）。
+     */
+    fun thumbnailUrl(
+        urlOrPath: String,
+        width: Int,
+        height: Int? = null,
+    ): String {
+        if (width <= 0) return urlOrPath
+        val isOurs = !urlOrPath.startsWith("http://") &&
+            !urlOrPath.startsWith("https://") ||
+            urlOrPath.startsWith(serverConfig.normalizedBaseUrl)
+        if (!isOurs) return urlOrPath
+        if (urlOrPath.contains("w=") || urlOrPath.contains("thumb=")) {
+            return urlOrPath
+        }
+        val sep = if (urlOrPath.contains('?')) "&" else "?"
+        return buildString {
+            append(urlOrPath).append(sep)
+                .append("w=").append(width)
+            if (height != null && height > 0) {
+                append("&h=").append(height)
+            }
+            append("&fit=cover")
+        }
+    }
+
+    /** 中继基地址（TURN 配置拉取用）。 */
+    fun relayBaseUrl(): String = serverConfig.normalizedBaseUrl
 
     /** 当前账号令牌（VideoView 请求头用，不落盘不打日志）。 */
     fun authToken(): String? =
@@ -1347,6 +1782,8 @@ class SocialClient(
                 )
             },
             recalled = obj.booleanOrNull("recalled") ?: false,
+            e2e = obj.booleanOrNull("e2e") ?: false,
+            ciphertext = obj.stringOrNull("ciphertext"),
             readAtMs = obj.timeMsOrNull("readAt"),
             createdAtMs = obj.timeMsOrNull("createdAt"),
         )
@@ -1392,6 +1829,23 @@ class SocialClient(
         )
     }
 
+
+    /** 转码播放地址：优先不高於 720 的最高档（省流量又清楚），
+     * 没有转码档时回 null，播放处用原片 videoUrl。 */
+    private fun parsePlaybackUrl(obj: JsonObject): String? {
+        val playback = obj["playback"] as? JsonObject ?: return null
+        val renditions = playback.arrayOrNull("renditions").orEmpty()
+            .mapNotNull { it as? JsonObject }
+            .mapNotNull { r ->
+                val url = r.stringOrNull("url") ?: return@mapNotNull null
+                (r.longOrNull("height")?.toInt() ?: 0) to url
+            }
+        if (renditions.isEmpty()) return null
+        val atMost720 = renditions.filter { it.first in 1..720 }
+        return (atMost720.maxByOrNull { it.first }
+            ?: renditions.minByOrNull { it.first })?.second
+    }
+
     private fun parseVideo(obj: JsonObject?): SocialVideo? {
         if (obj == null) return null
         val id = obj.idOrNull() ?: return null
@@ -1411,6 +1865,8 @@ class SocialClient(
             liked = obj.booleanOrNull("liked") ?: false,
             commentCount = obj.longOrNull("commentCount")?.toInt() ?: 0,
             coverUrl = obj.stringOrNull("coverUrl"),
+            playbackUrl = parsePlaybackUrl(obj),
+            transcodeStatus = obj.stringOrNull("transcodeStatus"),
             durationMs = obj.longOrNull("durationMs"),
             sizeBytes = obj.longOrNull("sizeBytes"),
             createdAtMs = obj.timeMsOrNull("createdAt"),
@@ -1577,3 +2033,6 @@ private fun JsonObject.timeMsOrNull(name: String): Long? {
     return runCatching { Instant.parse(primitive.content).toEpochMilli() }
         .getOrNull()
 }
+
+/** 超过此大小的视频走分片上传（4MB）。 */
+private const val CHUNKED_UPLOAD_THRESHOLD = 4 * 1024 * 1024

@@ -433,3 +433,163 @@ internal fun parseNominatimReverse(body: String): String? {
         .filter { it.isNotEmpty() }
         .joinToString("，").takeIf { it.isNotEmpty() }
 }
+
+/** POI 周边搜索分类（主页搜索展开区快捷入口）。 */
+val HOME_MAP_POI_CATEGORIES: List<String> = listOf(
+    L10n.t("医院"), L10n.t("药店"), L10n.t("学校"), L10n.t("超市"),
+    L10n.t("加油站"), L10n.t("派出所"), L10n.t("银行"), L10n.t("厕所"),
+    L10n.t("充电站"), L10n.t("停车场"),
+)
+
+/**
+ * POI 周边搜索：以 [centerWgs]（我的位置）为中心约 5 公里内
+ * 搜 [category]，结果按距离近到远排，副标题带距离。
+ * 先系统 Geocoder 带范围框，无结果再 Nominatim viewbox 限定。
+ * 只把分类词与中心点附近范围发给搜索服务（Nominatim 路径会
+ * 带中心坐标，明示于界面状态行），不带账号信息。
+ */
+suspend fun searchNearbyPoi(
+    context: Context,
+    category: String,
+    centerWgs: LatLng,
+): HomeMapSearchOutcome {
+    val outcome = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+        withContext(Dispatchers.IO) {
+            val fromSystem = runCatching {
+                searchPoiWithSystemGeocoder(context, category, centerWgs)
+            }.getOrNull()
+            if (!fromSystem.isNullOrEmpty()) {
+                return@withContext HomeMapSearchOutcome.Results(
+                    sortPoiByDistance(fromSystem, centerWgs),
+                )
+            }
+            when (val remote = searchPoiWithNominatim(category, centerWgs)) {
+                is HomeMapSearchOutcome.Results -> HomeMapSearchOutcome.Results(
+                    sortPoiByDistance(remote.results, centerWgs),
+                )
+                is HomeMapSearchOutcome.Failure -> remote
+            }
+        }
+    }
+    return outcome ?: HomeMapSearchOutcome.Failure(
+        L10n.t("周边搜索超时：网络慢或搜索服务连不上，检查网络后重试。"),
+    )
+}
+
+private fun sortPoiByDistance(
+    results: List<HomeMapSearchResult>,
+    centerWgs: LatLng,
+): List<HomeMapSearchResult> = results
+    .map { result ->
+        val meters = poiDistanceMeters(centerWgs, result.latLngWgs)
+        result to meters
+    }
+    .sortedBy { it.second }
+    .map { (result, meters) ->
+        val distanceText = if (meters >= 1000) {
+            L10n.tp(L10n.t("距我约 "), ("%.1f".format(meters / 1000)), L10n.t(" 公里"))
+        } else {
+            L10n.tp(L10n.t("距我约 "), (meters.toInt()), L10n.t(" 米"))
+        }
+        result.copy(
+            subtitle = listOfNotNull(distanceText, result.subtitle)
+                .joinToString(" · "),
+        )
+    }
+
+private fun poiDistanceMeters(a: LatLng, b: LatLng): Double {
+    val dLat = Math.toRadians(b.lat - a.lat)
+    val dLng = Math.toRadians(b.lng - a.lng)
+    val h = kotlin.math.sin(dLat / 2) * kotlin.math.sin(dLat / 2) +
+        kotlin.math.cos(Math.toRadians(a.lat)) *
+        kotlin.math.cos(Math.toRadians(b.lat)) *
+        kotlin.math.sin(dLng / 2) * kotlin.math.sin(dLng / 2)
+    return 6_371_000.0 * 2 * kotlin.math.atan2(
+        kotlin.math.sqrt(h), kotlin.math.sqrt(1 - h),
+    )
+}
+
+@Suppress("DEPRECATION")
+private fun searchPoiWithSystemGeocoder(
+    context: Context,
+    category: String,
+    centerWgs: LatLng,
+): List<HomeMapSearchResult> {
+    if (!Geocoder.isPresent()) return emptyList()
+    val geocoder = Geocoder(context.applicationContext, Locale.CHINA)
+    // 约 5 公里范围框（纬度 0.045 度，经度按纬度修正）。
+    val latDelta = 0.045
+    val lngDelta = 0.045 /
+        kotlin.math.cos(Math.toRadians(centerWgs.lat)).coerceAtLeast(0.2)
+    val addresses: List<Address>? = try {
+        geocoder.getFromLocationName(
+            category, 10,
+            centerWgs.lat - latDelta, centerWgs.lng - lngDelta,
+            centerWgs.lat + latDelta, centerWgs.lng + lngDelta,
+        )
+    } catch (e: IOException) {
+        null
+    } catch (e: IllegalArgumentException) {
+        null
+    }
+    return addresses.orEmpty().mapNotNull { address ->
+        if (!address.hasLatitude() || !address.hasLongitude()) {
+            return@mapNotNull null
+        }
+        val title = listOfNotNull(
+            address.featureName, address.locality, address.adminArea,
+        ).firstOrNull { it.isNotBlank() } ?: category
+        val subtitle = (0..address.maxAddressLineIndex)
+            .mapNotNull { address.getAddressLine(it) }
+            .firstOrNull { it.isNotBlank() && it != title }
+        HomeMapSearchResult(
+            title = title, subtitle = subtitle,
+            latLngWgs = LatLng(lat = address.latitude, lng = address.longitude),
+        )
+    }
+}
+
+private fun searchPoiWithNominatim(
+    category: String,
+    centerWgs: LatLng,
+): HomeMapSearchOutcome {
+    val latDelta = 0.045
+    val lngDelta = 0.045 /
+        kotlin.math.cos(Math.toRadians(centerWgs.lat)).coerceAtLeast(0.2)
+    val viewbox = "${centerWgs.lng - lngDelta},${centerWgs.lat + latDelta}," +
+        "${centerWgs.lng + lngDelta},${centerWgs.lat - latDelta}"
+    val encoded = URLEncoder.encode(category, "UTF-8")
+    val url = "https://nominatim.openstreetmap.org/search" +
+        "?format=jsonv2&limit=10&accept-language=zh-CN" +
+        "&viewbox=$viewbox&bounded=1&q=$encoded"
+    val body = try {
+        val connection = URL(url).openConnection() as HttpURLConnection
+        try {
+            connection.connectTimeout = 6_000
+            connection.readTimeout = 10_000
+            connection.setRequestProperty("User-Agent", "MyLove Android")
+            connection.setRequestProperty("Accept-Language", "zh-CN")
+            val code = connection.responseCode
+            if (code !in 200..299) {
+                return HomeMapSearchOutcome.Failure(
+                    L10n.tp(L10n.t("周边搜索服务返回 HTTP "), (code), L10n.t("，稍后再试。")),
+                )
+            }
+            connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
+        } finally {
+            connection.disconnect()
+        }
+    } catch (e: IOException) {
+        return HomeMapSearchOutcome.Failure(
+            L10n.t("周边搜索失败：网络连不上搜索服务（周边搜索需要联网），检查网络后重试。"),
+        )
+    }
+    val results = parseNominatimResults(body)
+    return if (results.isEmpty()) {
+        HomeMapSearchOutcome.Failure(
+            L10n.tp(L10n.t("附近 5 公里没找到「"), (category), L10n.t("」，换个分类或移动地图后再搜。")),
+        )
+    } else {
+        HomeMapSearchOutcome.Results(results)
+    }
+}

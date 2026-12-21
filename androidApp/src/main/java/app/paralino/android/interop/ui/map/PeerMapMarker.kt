@@ -43,6 +43,11 @@ data class PeerMapMarker(
     val speedMps: Float? = null,
     val speedAccuracyMps: Float? = null,
     val altitudeM: Double? = null,
+    /** 隐私区遮蔽：坐标只是区中心，界面只显示提示语不导航。 */
+    val masked: Boolean = false,
+    val maskMessage: String? = null,
+    /** 坐标已按对方共享设置模糊，界面明示约数。 */
+    val blurred: Boolean = false,
 ) {
     fun ageSeconds(nowMs: Long = System.currentTimeMillis()): Long =
         ((nowMs - capturedAtMs) / 1000).coerceAtLeast(0)
@@ -71,6 +76,9 @@ fun PeerLocationData.toPeerMapMarker(): PeerMapMarker = PeerMapMarker(
     speedMps = speedMps,
     speedAccuracyMps = speedAccuracyMps,
     altitudeM = altitudeMeters,
+    masked = masked,
+    maskMessage = maskMessage,
+    blurred = blurred,
 )
 
 /**

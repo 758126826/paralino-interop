@@ -107,6 +107,9 @@ data class DmMessage(
     val shared: DmSharedCard? = null,
     /** 已撤回（内容已被服务器删除，只剩占位）。 */
     val recalled: Boolean = false,
+    /** 端到端加密文字（服务器只透传密文）；解密后 text 回填。 */
+    val e2e: Boolean = false,
+    val ciphertext: String? = null,
     /** 对方已读时间；null = 对方还没看（自己发的才展示）。 */
     val readAtMs: Long? = null,
     val createdAtMs: Long? = null,
@@ -232,6 +235,9 @@ data class SocialVideo(
     val commentCount: Int = 0,
     /** 封面图（发布时自动截第一帧上传）；null = 无封面。 */
     val coverUrl: String? = null,
+    /** 转码后的播放地址（优先 720/480 档）；null = 用 videoUrl 原片。 */
+    val playbackUrl: String? = null,
+    val transcodeStatus: String? = null,
     val durationMs: Long? = null,
     val sizeBytes: Long? = null,
     val createdAtMs: Long? = null,
@@ -346,4 +352,53 @@ data class ScheduledDm(
     val sticker: String? = null,
     val sendAtMs: Long,
     val status: String = "pending",
+)
+
+/** 直播间（大修复A-5，WebRTC 一对多）。 */
+data class LiveRoom(
+    val roomId: String,
+    val title: String,
+    val hostAccountId: String,
+    val hostName: String,
+    val viewerCount: Int = 0,
+    val startedAtMs: Long? = null,
+    val coverUrl: String? = null,
+)
+
+/** 直播信令一条（offer/answer/ice/join/leave/end/chat）。 */
+data class LiveSignal(
+    val seq: Long,
+    val fromAccountId: String,
+    val fromName: String = "",
+    val toAccountId: String? = null,
+    val type: String,
+    /** JSON 字符串（SDP/ICE/聊天内容），原样透传。 */
+    val payload: String = "",
+)
+
+data class LiveSignalPage(
+    val signals: List<LiveSignal>,
+    val nextSeq: Long,
+    val viewerCount: Int? = null,
+    val ended: Boolean = false,
+)
+
+
+/** @我的通知（动态/评论/视频评论/频道里 @到我）。 */
+data class SocialMention(
+    val id: String,
+    val kind: String,
+    val targetId: String? = null,
+    val channelId: String? = null,
+    val fromAccountId: String = "",
+    val fromName: String = "",
+    val snippet: String = "",
+    val read: Boolean = false,
+    val createdAtMs: Long? = null,
+)
+
+data class SocialMentionPage(
+    val mentions: List<SocialMention>,
+    val unreadCount: Int = 0,
+    val nextCursor: String? = null,
 )

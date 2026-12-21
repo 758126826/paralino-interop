@@ -70,6 +70,7 @@ import app.paralino.android.interop.ui.contact.ContactAvatar
 import app.paralino.android.interop.ui.contact.ContactProfileEditDialog
 import app.paralino.android.interop.ui.account.AccountEntryUiState
 import app.paralino.android.interop.ui.billing.PaywallRoute
+import app.paralino.android.interop.ui.invite.InviteHostScreen
 import app.paralino.android.interop.standing.StandingGrantRepository
 import app.paralino.android.interop.ui.standing.StandingGrantHostScreen
 import app.paralino.android.interop.ui.extras.ExtrasInboxSection
@@ -846,6 +847,7 @@ private fun InteropPanelWithNotices(
         mutableStateOf<InteropFeature?>(null)
     }
     var showPaywall by remember { mutableStateOf(false) }
+    var showInvite by remember { mutableStateOf(false) }
     var paywallRefreshKey by remember { mutableStateOf(0) }
     fun guestBlock(actionTitle: String) {
         guestNotice = guestBlockText(actionTitle)
@@ -1058,6 +1060,8 @@ private fun InteropPanelWithNotices(
             },
             modifier = modifier,
         )
+    } else if (showInvite) {
+        InviteHostScreen(onBack = { showInvite = false })
     } else if (showPaywall) {
         // 点付费功能/顶部入口卡直达完整付费页，不再只弹说明找不到付款处。
         PaywallRoute(
@@ -1067,10 +1071,7 @@ private fun InteropPanelWithNotices(
             },
             onOpenInvite = {
                 showPaywall = false
-                notice = L10n.t("邀请好友减免（邀请码 ML 开头）：邀请一人减 ¥2，") +
-                    L10n.t("邀满 25 人免费开通；好友填你的邀请码并完成配对后计入。") +
-                    L10n.t("邀请码只用于减免，不能绑定设备；绑定设备请用「绑定对方设备」") +
-                    L10n.t("输入对方手机号。邀请页接线中，暂不能打开；减免金额在付费页自动显示。")
+                showInvite = true
             },
             onUnlockedChanged = { paywallRefreshKey += 1 },
             modifier = modifier,
@@ -1488,6 +1489,17 @@ private fun InteropViewerContent(
                         id = photo.id,
                         label = photo.label,
                         takenAtText = photo.takenAtText,
+                        isVideo = photo.isVideo,
+                        durationText = if (photo.isVideo &&
+                            photo.durationMs > 0
+                        ) {
+                            val totalSec = photo.durationMs / 1000
+                            "%d:%02d".format(
+                                totalSec / 60, totalSec % 60,
+                            )
+                        } else {
+                            null
+                        },
                         hasThumbnail = photo.thumbJpeg != null,
                         thumbnailFailed = photo.thumbFailed,
                     )
@@ -1773,9 +1785,8 @@ private fun InteropViewerContent(
                 },
                 videoQualityLocked = !paidFeaturesUnlocked,
                 onLockedVideoQualityClick = onOpenPaywall,
-                // 保险库录制（阶段44-3）：屏幕/摄像头画面录制保存，
-                // 无声音；麦克风不显示（录音未接通）。未同意保存时
-                // 点按由会话层明示拒绝。
+                // 保险库录制：屏幕/摄像头画面+声音、麦克风录音
+                // 保存均已接通。未同意保存时点按由会话层明示拒绝。
                 isRecording = ui?.recording == true,
                 recordingElapsedSeconds = ui?.recordingStartedAtMs
                     ?.takeIf { it > 0 }?.let {
@@ -1786,9 +1797,7 @@ private fun InteropViewerContent(
                 // 摄像头/屏幕录制时长不再停在 00:00。
                 sessionStartedAtMs = ui?.startedAtMs ?: 0L,
                 recordingStartedAtMs = ui?.recordingStartedAtMs ?: 0L,
-                onToggleRecording = if (
-                    feature == InteropFeature.MIC || scope == null
-                ) {
+                onToggleRecording = if (scope == null) {
                     null
                 } else {
                     {

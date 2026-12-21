@@ -65,6 +65,7 @@ import app.paralino.android.ui.map.maplibre.MapLibreMapUiControlledData
 import app.paralino.android.ui.map.maplibre.MapLibreMyLocationMarker
 import app.paralino.android.ui.map.maplibre.rememberMapLibreMapState
 import app.paralino.android.ui.map.maplibre.toMapLatLng
+import app.paralino.android.interop.parity.LocationHistoryReporter
 import app.paralino.android.interop.model.ConsentScope
 import app.paralino.android.interop.presence.MotionClassifier
 import app.paralino.android.interop.presence.MotionState
@@ -89,7 +90,14 @@ import java.net.URL
  * 小人物点击、位置到达、底部状态卡共用，保证三处口径一致。
  */
 private fun peerStatusText(marker: PeerMapMarker, motionState: MotionState?): String {
+    if (marker.masked) {
+        return marker.title + " · " +
+            (marker.maskMessage?.ifBlank { null } ?: L10n.t("在隐私区内")) +
+            L10n.t("（准确位置已遮蔽）· ") +
+            L10n.tp((marker.ageSeconds()), L10n.t(" 秒前"))
+    }
     val parts = mutableListOf(marker.title)
+    if (marker.blurred) parts += L10n.t("位置已模糊（约数）")
     motionState?.label?.takeIf { it.isNotBlank() }?.let { parts += it }
     // MotionState.label 已含有效速度（如「走路 5km/h」），不重复拼；
     // 尚无判定结果时才用原始速度补上。
@@ -351,6 +359,27 @@ fun OwnMapScreen(
         fun applyLocation(location: Location, staleNote: String?) {
             locating = false
             myLocation = LatLng(location.latitude, location.longitude)
+            // 位置历史真上报（内部按群合同变换/节流/离线队列；
+            // 隐私区/假位置/关共享样本不进历史）。
+            if (staleNote == null) {
+                LocationHistoryReporter.onLocationSample(
+                    context.applicationContext,
+                    lat = location.latitude, lng = location.longitude,
+                    accuracyMeters = if (location.hasAccuracy()) {
+                        location.accuracy
+                    } else {
+                        null
+                    },
+                    speedMps = if (location.hasSpeed()) location.speed else null,
+                    altitudeMeters = if (location.hasAltitude()) {
+                        location.altitude
+                    } else {
+                        null
+                    },
+                    capturedAtMs = location.time,
+                    provider = location.provider,
+                )
+            }
             myAccuracy = if (location.hasAccuracy()) location.accuracy else 0f
             pendingCameraTarget = myLocation
             // 定位成功默认不弹提示；只有用的是旧位置才明示年龄。

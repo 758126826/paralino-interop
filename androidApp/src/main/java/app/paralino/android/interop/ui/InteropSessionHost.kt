@@ -305,7 +305,11 @@ fun InteropSessionHost(loggedIn: Boolean) {
                 permissionSessionKey = pending.sessionKey
                 permissionLauncher.launch(
                     if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                        arrayOf(Manifest.permission.READ_MEDIA_IMAGES)
+                        // 相册含视频：图片+视频一起申请。
+                        arrayOf(
+                            Manifest.permission.READ_MEDIA_IMAGES,
+                            Manifest.permission.READ_MEDIA_VIDEO,
+                        )
                     } else {
                         arrayOf(Manifest.permission.READ_EXTERNAL_STORAGE)
                     },
