@@ -81,6 +81,7 @@ class SharedPreferencesMaskingSettingsStore(context: Context) : MaskingSettingsS
         const val KEY_OCR_ENABLED = "ocr_enabled"
         const val KEY_MASK_ALBUM_ON_SAVE = "mask_album_on_save"
         const val KEY_FAIL_CLOSED = "fail_closed"
+        const val KEY_CAMERA_MOSAIC = "camera_mosaic"
     }
 }
 

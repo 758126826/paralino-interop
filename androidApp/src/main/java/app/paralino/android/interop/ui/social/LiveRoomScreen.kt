@@ -63,6 +63,7 @@ import org.json.JSONObject
 import org.webrtc.AudioTrack
 import org.webrtc.Camera2Capturer
 import org.webrtc.Camera2Enumerator
+import org.webrtc.CameraVideoCapturer
 import org.webrtc.DataChannel
 import org.webrtc.IceCandidate
 import org.webrtc.MediaConstraints
@@ -942,7 +943,7 @@ private class LiveSession(private val context: android.content.Context) {
         surfaceTextureHelper = helper
         val cameraCapturer = Camera2Capturer(
             context, deviceName,
-            object : Camera2Capturer.CameraEventsHandler {
+            object : CameraVideoCapturer.CameraEventsHandler {
                 override fun onCameraError(error: String?) = Unit
                 override fun onCameraDisconnected() = Unit
                 override fun onCameraFreezed(error: String?) = Unit

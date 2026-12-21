@@ -617,7 +617,7 @@ private fun VideoPage(
                             prepared = true
                             applyPlaybackPrefs()
                         }
-                        setOnErrorListener { view, _, _ ->
+                        setOnErrorListener { _, _, _ ->
                             if (tag == video.id) {
                                 val original = video.videoUrl
                                 if (!useOriginal
@@ -634,7 +634,7 @@ private fun VideoPage(
                                             )
                                         } ?: emptyMap()
                                     runCatching {
-                                        view.setVideoURI(
+                                        videoView?.setVideoURI(
                                             Uri.parse(
                                                 client.absoluteUrl(
                                                     original,

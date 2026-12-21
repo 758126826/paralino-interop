@@ -323,6 +323,7 @@ fun FeatureParityScreen(
         LocationPolicyStore.seedFromRecords(
             appContext, zones, falseLocations, blocklist,
         )
+        val gid = selectedGroupId
         if (gid != null) {
             sharingContract?.payload?.let { payload ->
                 LocationPolicyStore.saveContract(
