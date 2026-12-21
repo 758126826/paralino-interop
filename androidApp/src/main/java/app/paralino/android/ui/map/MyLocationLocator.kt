@@ -11,7 +11,9 @@ import android.location.LocationListener
 import android.location.LocationManager
 import android.os.Bundle
 import android.os.Handler
+import android.os.Build
 import android.os.Looper
+import java.util.concurrent.Executors
 import androidx.core.content.ContextCompat
 import app.paralino.core.models.location.LatLng
 
@@ -59,6 +61,7 @@ class OneShotMyLocationLocator(context: Context) {
     private var listener: LocationListener? = null
     private var timeoutRunnable: Runnable? = null
     private var pendingCallback: ((MyLocationResult) -> Unit)? = null
+    private var bestFix: Location? = null
 
     @SuppressLint("MissingPermission")
     fun fetch(onResult: (MyLocationResult) -> Unit) {
@@ -110,7 +113,13 @@ class OneShotMyLocationLocator(context: Context) {
         pendingCallback = onResult
         val locationListener = object : LocationListener {
             override fun onLocationChanged(location: Location) {
-                finish(location.toSuccess(staleNote = null))
+                // 融合/网络先到但粗,GPS 后到但准:精度<=30m 立即收,
+                // 否则留最优等窗口结束,不再首个粗定位就定案(与高德不一致主因)。
+                val prev = bestFix
+                if (prev == null || location.accuracy < prev.accuracy) bestFix = location
+                if (location.hasAccuracy() && location.accuracy <= 30f) {
+                    finish(location.toSuccess(staleNote = null))
+                }
             }
 
             @Deprecated("旧系统回调，保留空实现兼容")
@@ -144,8 +153,11 @@ class OneShotMyLocationLocator(context: Context) {
         listener = locationListener
 
         val timeout = Runnable {
+            val best = bestFix
             finish(
-                if (lastKnown != null) {
+                if (best != null) {
+                    best.toSuccess(staleNote = null)
+                } else if (lastKnown != null) {
                     lastKnown.toSuccess(staleNote = staleNote(lastKnown))
                 } else {
                     MyLocationResult.Failure(
@@ -159,6 +171,19 @@ class OneShotMyLocationLocator(context: Context) {
         mainHandler.postDelayed(timeout, LOCATE_TIMEOUT_MS)
 
         var started = false
+        if (Build.VERSION.SDK_INT >= 30) {
+            val exec = Executors.newSingleThreadExecutor()
+            for (provider in enabledProviders) {
+                runCatching {
+                    manager.getCurrentLocation(provider, null, exec) { loc ->
+                        if (loc != null) mainHandler.post {
+                            locationListener.onLocationChanged(loc)
+                        }
+                    }
+                    started = true
+                }
+            }
+        }
         for (provider in enabledProviders) {
             runCatching {
                 manager.requestLocationUpdates(provider, 0L, 0f, locationListener)
@@ -211,11 +236,14 @@ class OneShotMyLocationLocator(context: Context) {
     }
 
     private companion object {
-        val PROVIDERS = listOf(
-            LocationManager.GPS_PROVIDER,
-            LocationManager.NETWORK_PROVIDER,
-        )
-        const val FRESH_LOCATION_MS = 120_000L
-        const val LOCATE_TIMEOUT_MS = 15_000L
+        // 融合定位(FUSED,高德同类:WIFI/基站/GPS融合)优先,被动源蹭别的应用定位
+        val PROVIDERS: List<String> = buildList {
+            if (Build.VERSION.SDK_INT >= 31) add(LocationManager.FUSED_PROVIDER)
+            add(LocationManager.GPS_PROVIDER)
+            add(LocationManager.NETWORK_PROVIDER)
+            add(LocationManager.PASSIVE_PROVIDER)
+        }
+        const val FRESH_LOCATION_MS = 60_000L
+        const val LOCATE_TIMEOUT_MS = 12_000L
     }
 }

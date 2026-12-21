@@ -18,6 +18,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 
 /**
@@ -453,7 +456,7 @@ suspend fun searchNearbyPoi(
     category: String,
     centerWgs: LatLng,
 ): HomeMapSearchOutcome {
-    val outcome = withTimeoutOrNull(SEARCH_TIMEOUT_MS) {
+    val outcome = withTimeoutOrNull(45_000L) {
         withContext(Dispatchers.IO) {
             val fromSystem = runCatching {
                 searchPoiWithSystemGeocoder(context, category, centerWgs)
@@ -461,6 +464,14 @@ suspend fun searchNearbyPoi(
             if (!fromSystem.isNullOrEmpty()) {
                 return@withContext HomeMapSearchOutcome.Results(
                     sortPoiByDistance(fromSystem, centerWgs),
+                )
+            }
+            val fromOverpass = runCatching {
+                searchPoiWithOverpass(category, centerWgs)
+            }.getOrNull()
+            if (!fromOverpass.isNullOrEmpty()) {
+                return@withContext HomeMapSearchOutcome.Results(
+                    sortPoiByDistance(fromOverpass, centerWgs),
                 )
             }
             when (val remote = searchPoiWithNominatim(category, centerWgs)) {
@@ -592,4 +603,83 @@ private fun searchPoiWithNominatim(
     } else {
         HomeMapSearchOutcome.Results(results)
     }
+}
+
+/**
+ * Overpass 按 OSM 分类标签查周边（不是按名字搜）:乡村 POI 在 OSM
+ * 本就稀疏,学校被标得多、药店医院少,旧版只按名字搜 Nominatim
+ * 必然除学校外全空。半径 5→10→20 公里逐级放大,双镜像容错。
+ */
+private fun searchPoiWithOverpass(
+    category: String,
+    centerWgs: LatLng,
+): List<HomeMapSearchResult> {
+    val tag = when (category) {
+        L10n.t("医院") -> ""amenity"~"hospital|clinic""
+        L10n.t("药店") -> ""amenity"="pharmacy""
+        L10n.t("学校") -> ""amenity"~"school|college|university|kindergarten""
+        L10n.t("超市") -> ""shop"~"supermarket|convenience|mall""
+        L10n.t("加油站") -> ""amenity"="fuel""
+        L10n.t("派出所") -> ""amenity"="police""
+        L10n.t("银行") -> ""amenity"~"bank|atm""
+        L10n.t("厕所") -> ""amenity"="toilets""
+        L10n.t("充电站") -> ""amenity"="charging_station""
+        L10n.t("停车场") -> ""amenity"="parking""
+        else -> return emptyList()
+    }
+    for (radius in listOf(5_000, 10_000, 20_000)) {
+        val query = "[out:json][timeout:15];" +
+            "(node[$tag](around:$radius,${centerWgs.lat},${centerWgs.lng});" +
+            "way[$tag](around:$radius,${centerWgs.lat},${centerWgs.lng}););" +
+            "out center 30;"
+        for (host in listOf(
+            "https://overpass.kumi.systems/api/interpreter",
+            "https://overpass-api.de/api/interpreter",
+        )) {
+            val body = runCatching {
+                val conn = URL(host).openConnection() as HttpURLConnection
+                try {
+                    conn.requestMethod = "POST"
+                    conn.connectTimeout = 6_000
+                    conn.readTimeout = 18_000
+                    conn.doOutput = true
+                    conn.setRequestProperty("User-Agent", "MyLove Android")
+                    conn.outputStream.use {
+                        it.write(("data=" + URLEncoder.encode(query, "UTF-8"))
+                            .toByteArray(Charsets.UTF_8))
+                    }
+                    if (conn.responseCode !in 200..299) null
+                    else conn.inputStream.bufferedReader(Charsets.UTF_8)
+                        .use { it.readText() }
+                } finally { conn.disconnect() }
+            }.getOrNull() ?: continue
+            val results = parseOverpassResults(body, category)
+            if (results.isNotEmpty()) return results
+        }
+    }
+    return emptyList()
+}
+
+private fun parseOverpassResults(
+    body: String,
+    category: String,
+): List<HomeMapSearchResult> {
+    val root = runCatching { Json.parseToJsonElement(body).jsonObject }
+        .getOrNull() ?: return emptyList()
+    val elements = root["elements"]?.jsonArray ?: return emptyList()
+    return elements.mapNotNull { el ->
+        val obj = el.jsonObject
+        val center = obj["center"]?.jsonObject
+        val lat = (obj["lat"] ?: center?.get("lat"))
+            ?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+        val lng = (obj["lon"] ?: center?.get("lon"))
+            ?.jsonPrimitive?.doubleOrNull ?: return@mapNotNull null
+        val tags = obj["tags"]?.jsonObject
+        val name = tags?.get("name")?.jsonPrimitive?.contentOrNull
+            ?.takeIf { it.isNotBlank() } ?: category
+        HomeMapSearchResult(
+            title = name, subtitle = category,
+            latLngWgs = LatLng(lat = lat, lng = lng),
+        )
+    }.distinctBy { it.title + it.latLngWgs.lat + it.latLngWgs.lng }
 }
