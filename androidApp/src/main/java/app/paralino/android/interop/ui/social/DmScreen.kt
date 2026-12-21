@@ -309,87 +309,6 @@ fun DmScreen(
         }
     }
 
-    fun send(
-        text: String? = null,
-        imageDataUrl: String? = null,
-        fileName: String? = null,
-        fileDataUrl: String? = null,
-        voiceDataUrl: String? = null,
-        voiceMs: Long? = null,
-        sticker: String? = null,
-    ) {
-        val plainText = text?.takeIf { it.isNotBlank() }
-        val onlyText = plainText != null && imageDataUrl == null
-            && fileDataUrl == null && voiceDataUrl == null
-            && sticker == null
-        if (onlyText && !peerKeyChecked) {
-            // 对方设备公钥还没拉回来：等它回来再走加密/
-            // 拦截判断，不抢发明文。最多等 5 秒，超时
-            // 按没开通加密走确认流程。
-            notice = L10n.t("正在确认对方的加密设备，稍等一下…")
-            scope.launch {
-                var waited = 0L
-                while (!peerKeyChecked && waited < 5_000L) {
-                    delay(200L)
-                    waited += 200L
-                }
-                if (!peerKeyChecked) peerKeyChecked = true
-                send(
-                    text, imageDataUrl, fileName, fileDataUrl,
-                    voiceDataUrl, voiceMs, sticker,
-                )
-            }
-            return
-        }
-        if (onlyText && peerKeyChecked) {
-            // 修复轮9 拦截一：已核验过的指纹集合变了
-            // （对方新增设备/换机/轮换，或公钥被偷换），
-            // 先拦下，用户确认后才发，并更新核验集合。
-            val status = app.paralino.android.interop.social
-                .E2eVerifiedStore.statusForSet(
-                    context, peerAccountId, peerFingerprints,
-                )
-            if (status == app.paralino.android.interop.social
-                    .E2eVerifiedStore.Status.CHANGED
-            ) {
-                pendingRestoreText = text
-                pendingSendConfirm = "fingerprint_changed"
-                pendingSendAction = {
-                    app.paralino.android.interop.social
-                        .E2eVerifiedStore.markVerifiedSet(
-                            context, peerAccountId, peerFingerprints,
-                        )
-                    verifiedRefresh += 1
-                    doSend(
-                        text, imageDataUrl, fileName, fileDataUrl,
-                        voiceDataUrl, voiceMs, sticker,
-                    )
-                }
-                return
-            }
-            // 修复轮9 拦截二：对方没开通加密、只能明文发，
-            // 本次聊天第一次要用户确认，不悄悄降级。
-            if (peerEncKeys.isEmpty() &&
-                !plaintextConfirmedThisSession
-            ) {
-                pendingRestoreText = text
-                pendingSendConfirm = "plaintext_downgrade"
-                pendingSendAction = {
-                    plaintextConfirmedThisSession = true
-                    doSend(
-                        text, imageDataUrl, fileName, fileDataUrl,
-                        voiceDataUrl, voiceMs, sticker,
-                    )
-                }
-                return
-            }
-        }
-        doSend(
-            text, imageDataUrl, fileName, fileDataUrl,
-            voiceDataUrl, voiceMs, sticker,
-        )
-    }
-
     fun doSend(
         text: String? = null,
         imageDataUrl: String? = null,
@@ -476,6 +395,89 @@ fun DmScreen(
             sending = false
         }
     }
+
+    fun send(
+        text: String? = null,
+        imageDataUrl: String? = null,
+        fileName: String? = null,
+        fileDataUrl: String? = null,
+        voiceDataUrl: String? = null,
+        voiceMs: Long? = null,
+        sticker: String? = null,
+    ) {
+        val plainText = text?.takeIf { it.isNotBlank() }
+        val onlyText = plainText != null && imageDataUrl == null
+            && fileDataUrl == null && voiceDataUrl == null
+            && sticker == null
+        if (onlyText && !peerKeyChecked) {
+            // 对方设备公钥还没拉回来：等它回来再走加密/
+            // 拦截判断，不抢发明文。最多等 5 秒，超时
+            // 按没开通加密走确认流程。
+            notice = L10n.t("正在确认对方的加密设备，稍等一下…")
+            scope.launch {
+                var waited = 0L
+                while (!peerKeyChecked && waited < 5_000L) {
+                    delay(200L)
+                    waited += 200L
+                }
+                if (!peerKeyChecked) peerKeyChecked = true
+                send(
+                    text, imageDataUrl, fileName, fileDataUrl,
+                    voiceDataUrl, voiceMs, sticker,
+                )
+            }
+            return
+        }
+        if (onlyText && peerKeyChecked) {
+            // 修复轮9 拦截一：已核验过的指纹集合变了
+            // （对方新增设备/换机/轮换，或公钥被偷换），
+            // 先拦下，用户确认后才发，并更新核验集合。
+            val status = app.paralino.android.interop.social
+                .E2eVerifiedStore.statusForSet(
+                    context, peerAccountId, peerFingerprints,
+                )
+            if (status == app.paralino.android.interop.social
+                    .E2eVerifiedStore.Status.CHANGED
+            ) {
+                pendingRestoreText = text
+                pendingSendConfirm = "fingerprint_changed"
+                pendingSendAction = {
+                    app.paralino.android.interop.social
+                        .E2eVerifiedStore.markVerifiedSet(
+                            context, peerAccountId, peerFingerprints,
+                        )
+                    verifiedRefresh += 1
+                    doSend(
+                        text, imageDataUrl, fileName, fileDataUrl,
+                        voiceDataUrl, voiceMs, sticker,
+                    )
+                }
+                return
+            }
+            // 修复轮9 拦截二：对方没开通加密、只能明文发，
+            // 本次聊天第一次要用户确认，不悄悄降级。
+            if (peerEncKeys.isEmpty() &&
+                !plaintextConfirmedThisSession
+            ) {
+                pendingRestoreText = text
+                pendingSendConfirm = "plaintext_downgrade"
+                pendingSendAction = {
+                    plaintextConfirmedThisSession = true
+                    doSend(
+                        text, imageDataUrl, fileName, fileDataUrl,
+                        voiceDataUrl, voiceMs, sticker,
+                    )
+                }
+                return
+            }
+        }
+        doSend(
+            text, imageDataUrl, fileName, fileDataUrl,
+            voiceDataUrl, voiceMs, sticker,
+        )
+    }
+
+
 
     val imagePicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
