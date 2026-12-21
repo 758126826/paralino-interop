@@ -65,8 +65,8 @@ class OneShotMyLocationLocator(context: Context) {
 
     @SuppressLint("MissingPermission")
     fun fetch(
-        onResult: (MyLocationResult) -> Unit,
         onProgress: ((MyLocationResult.Success) -> Unit)? = null,
+        onResult: (MyLocationResult) -> Unit,
     ) {
         if (pendingCallback != null) return
         if (!hasMyLocationPermission(appContext)) {
