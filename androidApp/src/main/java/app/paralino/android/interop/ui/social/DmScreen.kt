@@ -153,8 +153,7 @@ fun DmScreen(
     var peerKeyChecked by remember(peerAccountId) {
         mutableStateOf(false)
     }
-    val peerFingerprints: List<String>
-        get() = peerEncKeys.mapNotNull { DmE2e.fingerprint(it) }
+    val peerFingerprints: List<String> = peerEncKeys.mapNotNull { DmE2e.fingerprint(it) }
     // 发送拦截确认（指纹变化/明文降级）：待发动作先存下，
     // 用户确认才真正发，取消就丢弃（输入框内容保留）。
     var pendingSendConfirm by remember(peerAccountId) {
