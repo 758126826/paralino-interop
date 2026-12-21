@@ -187,6 +187,16 @@ object LocationHistoryReporter {
                 // 隐私区位置写进服务器记录，与隐私区口径相悖。
                 if (send.maskMessage != null) continue
                 val (battery, _) = readBattery(appContext)
+                // 修复轮8：位置同时用群成员（含本机）设备加密
+                // 公钥加密成 ciphertext 随报文明文一起发，
+                // 兼容旧服务器；成员公钥拿不到时只发明文，
+                // 不挡上报。加密的是变换后的坐标（模糊/隐私
+                // 口径与明文一致，不泄露原始坐标）。
+                val locationCiphertext = encryptLocationForGroup(
+                    appContext, client, groupId,
+                    send.lat, send.lng, send.accuracyMeters,
+                    capturedAtMs, send.altitudeMeters, send.speedMps,
+                )
                 val result = client.reportLocation(
                     groupId = groupId,
                     lat = send.lat, lng = send.lng,
@@ -200,6 +210,7 @@ object LocationHistoryReporter {
                         battery
                     },
                     provider = provider,
+                    ciphertext = locationCiphertext,
                 )
                 if (result is ParityResult.Failed) {
                     OfflineQueue.enqueue(
@@ -210,13 +221,97 @@ object LocationHistoryReporter {
                             .put("accuracyMeters", send.accuracyMeters ?: JSONObject.NULL)
                             .put("capturedAt", capturedAtMs)
                             .put("altitudeMeters", send.altitudeMeters ?: JSONObject.NULL)
-                            .put("speedMps", send.speedMps ?: JSONObject.NULL),
+                            .put("speedMps", send.speedMps ?: JSONObject.NULL)
+                            .put(
+                                "ciphertext",
+                                locationCiphertext ?: JSONObject.NULL,
+                            ),
                     )
                 }
             }
             OfflineSync.flushQueue(appContext)
         }
     }
+
+    // 群成员加密公钥缓存（10 分钟）：位置上报每分钟一次，
+    // 不能每报一次就拉一遍成员列表。
+    private val memberKeyCache =
+        java.util.concurrent.ConcurrentHashMap<
+            String,
+            Pair<Long, List<app.paralino.android.interop.crypto
+                .E2eEnvelope.Recipient>>,
+            >()
+
+    /**
+     * 用群成员各设备加密公钥加密位置（E2eEnvelope 信封，
+     * ctx 绑定群+时间）。收件人含本机（自己看历史能解）。
+     * 拿不到任何公钥/加密失败返回 null，调用方只发明文
+     * 兼容旧版，不挡上报。
+     */
+    private suspend fun encryptLocationForGroup(
+        context: Context,
+        client: ParityClient,
+        groupId: String,
+        lat: Double,
+        lng: Double,
+        accuracyMeters: Float?,
+        capturedAtMs: Long,
+        altitudeMeters: Double?,
+        speedMps: Float?,
+    ): String? = runCatching {
+        val now = System.currentTimeMillis()
+        val cached = memberKeyCache[groupId]
+        val recipients = if (cached != null &&
+            now - cached.first < 10 * 60_000L &&
+            cached.second.isNotEmpty()
+        ) {
+            cached.second
+        } else {
+            val members = (client.members(groupId)
+                as? ParityResult.Success)?.data.orEmpty()
+            val list = members.flatMap { member ->
+                val perDevice = member.deviceEncPublicKeys
+                    .entries.map { (deviceId, key) ->
+                        app.paralino.android.interop.crypto
+                            .E2eEnvelope.Recipient(deviceId, key)
+                    }
+                if (perDevice.isNotEmpty()) {
+                    perDevice
+                } else {
+                    member.encPublicKeyBase64?.let { key ->
+                        listOf(
+                            app.paralino.android.interop.crypto
+                                .E2eEnvelope.Recipient(
+                                    member.deviceId, key,
+                                ),
+                        )
+                    }.orEmpty()
+                }
+            }.distinctBy { it.deviceId }
+                // 封顶防信封无限膨胀（旧设备堆积时）。
+                .take(64)
+            memberKeyCache[groupId] = now to list
+            list
+        }
+        if (recipients.isEmpty()) return@runCatching null
+        val payload = JSONObject()
+            .put("lat", lat).put("lng", lng)
+            .put("capturedAt", capturedAtMs)
+        if (accuracyMeters != null) {
+            payload.put("accuracyMeters", accuracyMeters.toDouble())
+        }
+        if (altitudeMeters != null) {
+            payload.put("altitudeMeters", altitudeMeters)
+        }
+        if (speedMps != null) {
+            payload.put("speedMps", speedMps.toDouble())
+        }
+        app.paralino.android.interop.crypto.E2eEnvelope.encrypt(
+            plain = payload.toString().toByteArray(Charsets.UTF_8),
+            recipients = recipients,
+            context = "location\n$groupId\n$capturedAtMs",
+        )
+    }.getOrNull()
 }
 
 /** 本机设备状态自动上报（电量/充电/网络），15 分钟节流。 */
@@ -386,6 +481,8 @@ object OfflineSync {
                             .takeIf { !it.isNaN() }?.toFloat(),
                         batteryLevel = null, provider = null,
                         queueOnFailure = false,
+                        ciphertext = body.optString("ciphertext")
+                            .takeIf { it.isNotBlank() },
                     ) is ParityResult.Success
                     "device-status" -> client.reportDeviceStatus(
                         batteryLevel = body.optInt("batteryLevel", -1)

@@ -109,6 +109,7 @@ fun VideoFeedScreen(
     localStore: SocialLocalStore,
     myAccountId: String?,
     onBack: () -> Unit,
+    initialVideoId: String? = null,
 ) {
     var videos by remember { mutableStateOf<List<SocialVideo>>(emptyList()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
@@ -167,6 +168,11 @@ fun VideoFeedScreen(
         videos.getOrNull(settledPage)?.id
     }
 
+    // 修复轮8：@通知跳原视频——首屏有就置顶播放，没有就
+    // 向后翻几页找，找到置顶；实在找不到明示可能已删除。
+    var initialVideoHandled by remember(initialVideoId) {
+        mutableStateOf(false)
+    }
     fun refresh() {
         collectionTitle = null
         loading = true
@@ -177,7 +183,7 @@ fun VideoFeedScreen(
                 )
             ) {
                 is SocialResult.Success -> {
-                    videos = if (feedTab == 0) {
+                    var loaded = if (feedTab == 0) {
                         result.data.videos.filter {
                             it.authorId in followingIds ||
                                 it.authorId == myAccountId
@@ -185,7 +191,40 @@ fun VideoFeedScreen(
                     } else {
                         result.data.videos
                     }
-                    nextCursor = result.data.nextCursor
+                    var cursor = result.data.nextCursor
+                    val targetId = initialVideoId
+                        ?.takeIf { it.isNotBlank() }
+                    if (targetId != null && !initialVideoHandled) {
+                        var pages = 0
+                        while (loaded.none { it.id == targetId } &&
+                            cursor != null && pages < 5
+                        ) {
+                            val more = client.videoFeed(
+                                cursor = cursor,
+                                sort = "recommend",
+                            )
+                            if (more !is SocialResult.Success) break
+                            val known = loaded.map { it.id }.toSet()
+                            loaded = loaded + more.data.videos
+                                .filterNot { it.id in known }
+                            cursor = more.data.nextCursor
+                            pages += 1
+                        }
+                        val target = loaded.firstOrNull {
+                            it.id == targetId
+                        }
+                        if (target != null) {
+                            loaded = listOf(target) +
+                                loaded.filterNot { it.id == targetId }
+                        } else {
+                            notice = L10n.t(
+                                "原视频找不到了，可能已被删除或改成仅自己可见",
+                            )
+                        }
+                        initialVideoHandled = true
+                    }
+                    videos = loaded
+                    nextCursor = cursor
                     error = null
                 }
                 is SocialResult.Failed -> error = result.message
@@ -888,7 +927,7 @@ private fun VideoPage(
                 .padding(start = 16.dp, end = 84.dp, bottom = 24.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SocialAvatar(video.authorName, sizeDp = 40)
+                SocialAvatar(video.authorName, sizeDp = 40, accountId = video.authorId)
                 Spacer(Modifier.width(10.dp))
                 Text(
                     text = L10n.tp(L10n.t("@"), video.authorName),
@@ -1036,7 +1075,7 @@ private fun VideoCommentsDialog(
                         ) {
                             items(comments, key = { it.id }) { comment ->
                                 Row {
-                                    SocialAvatar(comment.authorName, sizeDp = 34)
+                                    SocialAvatar(comment.authorName, sizeDp = 34, accountId = comment.authorId)
                                     Spacer(Modifier.width(8.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Row(

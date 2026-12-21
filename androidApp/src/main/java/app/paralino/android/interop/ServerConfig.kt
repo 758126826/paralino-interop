@@ -15,6 +15,8 @@ import app.paralino.android.interop.billing.InviteClient
 import app.paralino.android.interop.billing.LicenseRedeemClient
 import app.paralino.android.interop.billing.OrderClient
 import app.paralino.android.interop.billing.ScreenshotKeyClient
+import app.paralino.android.interop.avatar.AvatarClient
+import app.paralino.android.interop.push.PushClient
 
 /**
  * 服务器地址单点配置（第十六阶段 A 组，与 own-app C 组统一口径）。
@@ -169,4 +171,17 @@ object ServerConfig {
     fun screenshotKeyClient(
         authTokenProvider: () -> String? = { null },
     ): ScreenshotKeyClient = ScreenshotKeyClient(serverConfig(authTokenProvider))
+
+    /** 服务器头像客户端（修复轮8）：账号/设备令牌内部现读。 */
+    fun avatarClient(context: Context): AvatarClient =
+        AvatarClient(context.applicationContext)
+
+    /** 推送注册/状态客户端（修复轮8）：账号令牌现读。 */
+    fun pushClient(context: Context): PushClient {
+        val sessionStore = AccountSessionStore(context.applicationContext)
+        return PushClient(
+            serverConfig(authTokenProvider = { sessionStore.load()?.token }),
+            appContext = context.applicationContext,
+        )
+    }
 }

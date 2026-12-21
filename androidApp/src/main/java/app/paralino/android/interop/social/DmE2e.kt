@@ -35,9 +35,13 @@ import kotlinx.serialization.json.put
  *   刷新后自己发的加密消息显示占位（明示，不假装）。
  * - 服务器只透传 ciphertext（e2e=true 时拒绝明文同行），
  *   看不到正文；但能看到谁和谁聊、时间、长度等元数据。
- * - 局限（明示）：没有前向保密的双棘轮、没有对方公钥的
- *   带外核验（relay 若被攻破可替换公钥做中间人）、换机后
- *   旧密文解不开。图片/文件/语音仍走原通道，未加密。
+ * - 修复轮8：公钥指纹显示+核验标记（[E2eVerifiedStore]，
+ *   指纹变了明示重新核对）；设备加密钥 30 天定期轮换、
+ *   旧钥归档（前向保密可行版，见 DeviceEncryptionKey）；
+ *   密码加密的密钥备份码换机恢复。
+ * - 局限（明示）：没有双棘轮的逐条前向保密；没核对指纹
+ *   前，relay 若被攻破仍可替换公钥做中间人；图片/文件/
+ *   语音仍走原通道，未加密。
  */
 object DmE2e {
 
@@ -73,7 +77,11 @@ object DmE2e {
             )
         }.getOrNull()
 
-    /** 解密收到的密文；失败（换机/密钥不对）返回 null。 */
+    /**
+     * 解密收到的密文；失败（换机/密钥不对）返回 null。
+     * 修复轮8：逐把试当前+归档旧私钥，密钥轮换前的
+     * 消息仍能解开。
+     */
     fun decrypt(context: Context, ciphertext: String): String? =
         runCatching {
             val envelope = Json.parseToJsonElement(
@@ -88,20 +96,49 @@ object DmE2e {
                 ?: return null
             val raw = Base64.decode(ctB64, Base64.DEFAULT)
             require(raw.size > 12) { "ciphertext too short" }
-            val key = deriveKey(
-                DeviceEncryptionKey(context.applicationContext).privateKey(),
-                decodePublicKey(epk),
-            )
-            val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-            cipher.init(
-                Cipher.DECRYPT_MODE, key,
-                GCMParameterSpec(128, raw.copyOfRange(0, 12)),
-            )
-            String(
-                cipher.doFinal(raw.copyOfRange(12, raw.size)),
-                Charsets.UTF_8,
-            )
+            val peerPublic = decodePublicKey(epk)
+            val deviceKey = DeviceEncryptionKey(context.applicationContext)
+            for (privateKey in deviceKey.allPrivateKeys()) {
+                val plain = runCatching {
+                    val key = deriveKey(privateKey, peerPublic)
+                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                    cipher.init(
+                        Cipher.DECRYPT_MODE, key,
+                        GCMParameterSpec(128, raw.copyOfRange(0, 12)),
+                    )
+                    String(
+                        cipher.doFinal(raw.copyOfRange(12, raw.size)),
+                        Charsets.UTF_8,
+                    )
+                }.getOrNull()
+                if (plain != null) return plain
+            }
+            null
         }.getOrNull()
+
+    /**
+     * 公钥指纹（修复轮8 核验用）：SPKI DER 的 SHA-256，
+     * 8 组 4 位十六进制。两人当面/电话对一遍一致，就能
+     * 确认服务器没把公钥换成中间人的。失败返回 null。
+     */
+    fun fingerprint(publicKeyBase64: String?): String? {
+        if (publicKeyBase64.isNullOrBlank()) return null
+        return runCatching {
+            val der = Base64.decode(publicKeyBase64, Base64.DEFAULT)
+            val hash = java.security.MessageDigest
+                .getInstance("SHA-256").digest(der)
+            hash.take(16).joinToString("") { "%02X".format(it) }
+                .chunked(4).joinToString(" ")
+        }.getOrNull()
+    }
+
+    /** 本机加密公钥指纹。 */
+    fun myFingerprint(context: Context): String? = fingerprint(
+        runCatching {
+            DeviceEncryptionKey(context.applicationContext)
+                .publicKeyBase64()
+        }.getOrNull(),
+    )
 
     private fun decodePublicKey(base64: String): PublicKey {
         val der = Base64.decode(base64, Base64.DEFAULT)
@@ -158,4 +195,55 @@ object DmE2e {
         }
         return out
     }
+}
+
+/**
+ * 公钥核验标记（修复轮8）：用户当面/电话对过指纹后标记
+ * 已核验，存的是当时那把公钥的指纹。对方换机/轮换导致
+ * 指纹变了，界面明示「指纹已变化，请重新核对」，不悄悄
+ * 沿用旧标记。只存本机，不上服务器。
+ */
+object E2eVerifiedStore {
+
+    private const val PREFS = "e2e_verified_keys"
+
+    enum class Status { NOT_VERIFIED, VERIFIED, CHANGED }
+
+    fun status(
+        context: Context,
+        peerAccountId: String,
+        currentFingerprint: String?,
+    ): Status {
+        if (currentFingerprint.isNullOrBlank()) {
+            return Status.NOT_VERIFIED
+        }
+        val saved = prefs(context).getString(peerAccountId, null)
+            ?: return Status.NOT_VERIFIED
+        return if (saved == currentFingerprint) {
+            Status.VERIFIED
+        } else {
+            Status.CHANGED
+        }
+    }
+
+    fun markVerified(
+        context: Context,
+        peerAccountId: String,
+        fingerprint: String,
+    ) {
+        prefs(context).edit()
+            .putString(peerAccountId, fingerprint)
+            .apply()
+    }
+
+    fun clearVerified(context: Context, peerAccountId: String) {
+        prefs(context).edit().remove(peerAccountId).apply()
+    }
+
+    fun verifiedCount(context: Context): Int =
+        prefs(context).all.size
+
+    private fun prefs(context: Context) =
+        context.applicationContext
+            .getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 }

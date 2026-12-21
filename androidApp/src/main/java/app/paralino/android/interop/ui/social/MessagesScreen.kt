@@ -70,6 +70,10 @@ fun MessagesScreen(
     onOpenChannels: () -> Unit,
     onOpenFavorites: () -> Unit,
     refreshKey: Int = 0,
+    // 修复轮8：@通知点击跳原处（动态/视频/频道）。
+    onOpenPost: (postId: String) -> Unit = {},
+    onOpenVideo: (videoId: String) -> Unit = {},
+    onOpenChannel: (channelId: String) -> Unit = {},
 ) {
     val context = LocalContext.current
     var friends by remember { mutableStateOf<List<FriendPeer>>(emptyList()) }
@@ -194,20 +198,79 @@ fun MessagesScreen(
                                 ),
                             )
                         } else {
+                            Text(
+                                text = L10n.t("点一条通知，跳到 @你的原处"),
+                                style = MaterialTheme.typography.caption,
+                                color = MaterialTheme.colors.onSurface
+                                    .copy(alpha = 0.6f),
+                            )
                             mentions.take(30).forEach { mention ->
-                                Text(
-                                    text = L10n.tp(
-                                        mention.fromName.ifBlank {
-                                            L10n.t("好友")
+                                Column(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .combinedClickable(
+                                            onClick = {
+                                                showMentions = false
+                                                scope.launch {
+                                                    client
+                                                        .markMentionsRead(
+                                                            listOf(mention.id),
+                                                        )
+                                                }
+                                                mentions = mentions.map {
+                                                    if (it.id == mention.id) {
+                                                        it.copy(read = true)
+                                                    } else {
+                                                        it
+                                                    }
+                                                }
+                                                mentionUnread =
+                                                    mentions.count { !it.read }
+                                                openMentionTarget(
+                                                    mention = mention,
+                                                    onOpenDm = onOpenDm,
+                                                    onOpenPost = onOpenPost,
+                                                    onOpenVideo = onOpenVideo,
+                                                    onOpenChannel =
+                                                        onOpenChannel,
+                                                    onUnknown = {
+                                                        notice = L10n.t(
+                                                            "这条通知的原内容找不到了，可能已被删除",
+                                                        )
+                                                    },
+                                                )
+                                            },
+                                            onLongClick = {},
+                                        )
+                                        .padding(
+                                            horizontal = 8.dp,
+                                            vertical = 6.dp,
+                                        ),
+                                ) {
+                                    Text(
+                                        text = L10n.tp(
+                                            mention.fromName.ifBlank {
+                                                L10n.t("好友")
+                                            },
+                                            L10n.t(" @了你："),
+                                            mention.snippet,
+                                        ),
+                                        style = MaterialTheme.typography
+                                            .body2,
+                                        fontWeight = if (mention.read) {
+                                            FontWeight.Normal
+                                        } else {
+                                            FontWeight.Bold
                                         },
-                                        L10n.t(" @了你："),
-                                        mention.snippet,
-                                    ),
-                                    style = MaterialTheme.typography.body2,
-                                    modifier = Modifier.padding(
-                                        vertical = 6.dp,
-                                    ),
-                                )
+                                    )
+                                    Text(
+                                        text = mentionKindLabel(mention),
+                                        style = MaterialTheme.typography
+                                            .caption,
+                                        color = socialAccentTextColor(),
+                                    )
+                                }
                             }
                         }
                     }
@@ -303,7 +366,7 @@ fun MessagesScreen(
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
                     Box {
-                        SocialAvatar(shownName, sizeDp = 48)
+                        SocialAvatar(shownName, sizeDp = 48, accountId = friend.accountId)
                         if (friend.online) {
                             Box(
                                 modifier = Modifier
@@ -885,7 +948,7 @@ fun ContactsScreen(
                             .padding(14.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
-                        SocialAvatar(request.peer.displayTitle, sizeDp = 44)
+                        SocialAvatar(request.peer.displayTitle, sizeDp = 44, accountId = request.peer.accountId)
                         Spacer(Modifier.width(12.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
@@ -1083,7 +1146,7 @@ fun ContactsScreen(
                         .padding(14.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    SocialAvatar(friend.displayTitle, sizeDp = 48)
+                    SocialAvatar(friend.displayTitle, sizeDp = 48, accountId = friend.accountId)
                     Spacer(Modifier.width(12.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
@@ -1446,4 +1509,60 @@ private fun DmSearchDialog(
             TextButton(onClick = onDismiss) { Text(L10n.t("关闭")) }
         },
     )
+}
+
+/**
+ * @通知跳转分发（修复轮8）：按服务器 kind/targetId/channelId
+ * 跳原处。kind 容忍别名（post/comment/video/channel/dm 等），
+ * 目标缺失时明示找不到了，不乱跳。
+ */
+private fun openMentionTarget(
+    mention: SocialMention,
+    onOpenDm: (accountId: String, name: String) -> Unit,
+    onOpenPost: (postId: String) -> Unit,
+    onOpenVideo: (videoId: String) -> Unit,
+    onOpenChannel: (channelId: String) -> Unit,
+    onUnknown: () -> Unit,
+) {
+    val kind = mention.kind.lowercase()
+    val targetId = mention.targetId?.takeIf { it.isNotBlank() }
+    val channelId = mention.channelId?.takeIf { it.isNotBlank() }
+    when {
+        kind.contains("video") ->
+            if (targetId != null) onOpenVideo(targetId) else onUnknown()
+        kind.contains("channel") -> {
+            val id = channelId ?: targetId
+            if (id != null) onOpenChannel(id) else onUnknown()
+        }
+        kind.contains("dm") || kind.contains("message") ||
+            kind.contains("chat") || kind.contains("private") ->
+            if (mention.fromAccountId.isNotBlank()) {
+                onOpenDm(
+                    mention.fromAccountId,
+                    mention.fromName.ifBlank { L10n.t("好友") },
+                )
+            } else {
+                onUnknown()
+            }
+        // post / comment / reply / feed / 空 kind：有频道 id
+        // 先进频道，没有就进动态详情（评论也挂在原动态下）。
+        channelId != null -> onOpenChannel(channelId)
+        targetId != null -> onOpenPost(targetId)
+        else -> onUnknown()
+    }
+}
+
+/** @通知来源小标签（点之前知道会跳去哪）。 */
+private fun mentionKindLabel(mention: SocialMention): String {
+    val kind = mention.kind.lowercase()
+    return when {
+        kind.contains("video") -> L10n.t("短视频评论 · 点开看原视频 ›")
+        kind.contains("channel") -> L10n.t("频道里 @你 · 点开进频道 ›")
+        kind.contains("dm") || kind.contains("message") ||
+            kind.contains("chat") || kind.contains("private") ->
+            L10n.t("私聊里 @你 · 点开进聊天 ›")
+        kind.contains("comment") || kind.contains("reply") ->
+            L10n.t("评论里 @你 · 点开看原动态 ›")
+        else -> L10n.t("动态里 @你 · 点开看原动态 ›")
+    }
 }

@@ -115,7 +115,23 @@ fun socialSelectedColor(): Color =
     }
 
 @Composable
-fun SocialAvatar(name: String, sizeDp: Int = 44) {
+fun SocialAvatar(
+    name: String,
+    sizeDp: Int = 44,
+    accountId: String? = null,
+    groupId: String? = null,
+) {
+    // 修复轮8：给了账号/群 id 就显示服务器头像（缓存），
+    // 没图回退首字；不给 id 的旧调用保持首字头像不变。
+    if (!accountId.isNullOrBlank() || !groupId.isNullOrBlank()) {
+        app.paralino.android.interop.ui.contact.ServerAvatar(
+            displayName = name,
+            sizeDp = sizeDp,
+            accountId = accountId,
+            groupId = groupId,
+        )
+        return
+    }
     val initial = name.trim().firstOrNull()?.toString() ?: "?"
     Box(
         modifier = Modifier

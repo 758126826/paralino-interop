@@ -61,6 +61,7 @@ fun ChannelsScreen(
     localStore: SocialLocalStore,
     myAccountId: String?,
     onBack: () -> Unit,
+    initialChannelId: String? = null,
 ) {
     var tabMine by remember { mutableStateOf(true) }
     var channels by remember { mutableStateOf<List<SocialChannel>>(emptyList()) }
@@ -85,6 +86,34 @@ fun ChannelsScreen(
         }
     }
     LaunchedEffect(tabMine) { refresh() }
+
+    // 修复轮8：@通知跳频道——列表里找到就直接进详情；
+    // 我的频道里没有就去发现频道找；两边都没有也用 id
+    // 进详情拉帖子（频道可能已取消订阅但帖子还在），
+    // 拉不到详情页会明示，不假装。
+    var initialChannelHandled by remember(initialChannelId) {
+        mutableStateOf(false)
+    }
+    LaunchedEffect(channels, loading, tabMine) {
+        val targetId = initialChannelId?.takeIf { it.isNotBlank() }
+            ?: return@LaunchedEffect
+        if (initialChannelHandled || loading) return@LaunchedEffect
+        val found = channels.firstOrNull { it.id == targetId }
+        when {
+            found != null -> {
+                initialChannelHandled = true
+                openChannel = found
+            }
+            tabMine -> tabMine = false
+            else -> {
+                initialChannelHandled = true
+                openChannel = SocialChannel(
+                    id = targetId,
+                    name = L10n.t("频道"),
+                )
+            }
+        }
+    }
 
     val channel = openChannel
     if (channel != null) {
@@ -843,7 +872,7 @@ private fun ChannelMembersDialog(
                                     .padding(10.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                SocialAvatar(member.name, sizeDp = 36)
+                                SocialAvatar(member.name, sizeDp = 36, accountId = member.accountId)
                                 Spacer(Modifier.width(8.dp))
                                 Column(modifier = Modifier.weight(1f)) {
                                     Text(

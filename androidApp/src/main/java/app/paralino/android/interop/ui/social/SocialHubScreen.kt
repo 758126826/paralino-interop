@@ -59,9 +59,10 @@ private enum class SocialTab(val icon: String) {
 private sealed interface SocialRoute {
     data object Tabs : SocialRoute
     data class Dm(val accountId: String, val name: String) : SocialRoute
-    data object Feed : SocialRoute
-    data object Videos : SocialRoute
-    data object Channels : SocialRoute
+    data class Feed(val initialPostId: String? = null) : SocialRoute
+    data class Videos(val initialVideoId: String? = null) : SocialRoute
+    data class Channels(val initialChannelId: String? = null) :
+        SocialRoute
     data object Favorites : SocialRoute
 }
 
@@ -114,23 +115,26 @@ fun SocialHubScreen(
                     peerName = current.name,
                     onBack = ::backToTabs,
                 )
-                SocialRoute.Feed -> FeedScreen(
+                is SocialRoute.Feed -> FeedScreen(
                     client = client,
                     localStore = localStore,
                     myAccountId = myAccountId,
                     onBack = ::backToTabs,
+                    initialPostId = current.initialPostId,
                 )
-                SocialRoute.Videos -> VideoFeedScreen(
+                is SocialRoute.Videos -> VideoFeedScreen(
                     client = client,
                     localStore = localStore,
                     myAccountId = myAccountId,
                     onBack = ::backToTabs,
+                    initialVideoId = current.initialVideoId,
                 )
-                SocialRoute.Channels -> ChannelsScreen(
+                is SocialRoute.Channels -> ChannelsScreen(
                     client = client,
                     localStore = localStore,
                     myAccountId = myAccountId,
                     onBack = ::backToTabs,
+                    initialChannelId = current.initialChannelId,
                 )
                 SocialRoute.Favorites -> FavoritesScreen(
                     localStore = localStore,
@@ -143,9 +147,18 @@ fun SocialHubScreen(
                         onOpenDm = { accountId, name ->
                             route = SocialRoute.Dm(accountId, name)
                         },
-                        onOpenChannels = { route = SocialRoute.Channels },
+                        onOpenChannels = { route = SocialRoute.Channels() },
                         onOpenFavorites = { route = SocialRoute.Favorites },
                         refreshKey = refreshKey,
+                        onOpenPost = { postId ->
+                            route = SocialRoute.Feed(postId)
+                        },
+                        onOpenVideo = { videoId ->
+                            route = SocialRoute.Videos(videoId)
+                        },
+                        onOpenChannel = { channelId ->
+                            route = SocialRoute.Channels(channelId)
+                        },
                     )
                     SocialTab.CONTACTS -> ContactsScreen(
                         client = client,
@@ -155,9 +168,9 @@ fun SocialHubScreen(
                         refreshKey = refreshKey,
                     )
                     SocialTab.DISCOVER -> DiscoverScreen(
-                        onOpenFeed = { route = SocialRoute.Feed },
-                        onOpenVideos = { route = SocialRoute.Videos },
-                        onOpenChannels = { route = SocialRoute.Channels },
+                        onOpenFeed = { route = SocialRoute.Feed() },
+                        onOpenVideos = { route = SocialRoute.Videos() },
+                        onOpenChannels = { route = SocialRoute.Channels() },
                         onBackHome = onBack,
                     )
                     SocialTab.PROFILE -> ProfileScreen(
@@ -165,7 +178,7 @@ fun SocialHubScreen(
                         localStore = localStore,
                         myAccountId = myAccountId,
                         maskedIdentifier = maskedIdentifier,
-                        onOpenChannels = { route = SocialRoute.Channels },
+                        onOpenChannels = { route = SocialRoute.Channels() },
                         onOpenFavorites = { route = SocialRoute.Favorites },
                         refreshKey = refreshKey,
                     )

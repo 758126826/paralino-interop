@@ -889,22 +889,39 @@ private fun GroupCard(
     }
     val contactVersion by ContactProfileStore.versionFlow.collectAsState()
     var editTarget by remember { mutableStateOf<OwnGroupMember?>(null) }
-    // 群头像（图片）：本地选图存本机（与联系人头像同一存储，
-    // 键 group:<id>），群列表立刻显示；服务器暂无群头像图片
-    // 接口，明示只存本机、家人手机上看不到这张图。
+    // 群头像（修复轮8）：选图压缩上传服务器（家人手机上也
+    // 显示这张图），同时存本机一份立刻显示/离线兜底；
+    // 旧服务器不支持时明示只存本机。
     val groupAvatarScope = rememberCoroutineScope()
     val groupAvatarPicker = rememberLauncherForActivityResult(
         ActivityResultContracts.GetContent(),
     ) { uri ->
         if (uri != null) {
             groupAvatarScope.launch {
-                val error = contactStore.save(
+                val localError = contactStore.save(
                     keys = listOf("group:" + group.groupId),
                     remark = "",
                     avatarChange = AvatarChange.Replace(uri),
                 )
+                val base64 = app.paralino.android.interop.avatar
+                    .imageUriToAvatarBase64(context, uri)
+                val uploadResult = if (base64 == null) {
+                    null
+                } else {
+                    ServerConfig.avatarClient(context)
+                        .uploadGroupAvatar(group.groupId, base64)
+                }
                 onProfileSaved(
-                    error ?: L10n.t("群头像已保存（只存这台手机，家人手机上仍显示群名首字）"),
+                    when {
+                        localError != null -> localError
+                        uploadResult is app.paralino.android.interop
+                            .avatar.AvatarClient.Result.Success ->
+                            L10n.t("群头像已换好，家人手机上也能看到")
+                        uploadResult is app.paralino.android.interop
+                            .avatar.AvatarClient.Result.Failed ->
+                            uploadResult.message
+                        else -> L10n.t("群头像已保存到这台手机")
+                    },
                 )
             }
         }
@@ -939,13 +956,25 @@ private fun GroupCard(
                         .clickable { groupAvatarPicker.launch("image/*") },
                 ) {
                     check(contactVersion >= 0)
-                    ContactAvatar(
-                        displayName = group.name,
-                        avatarFile = contactStore.avatarFile(
-                            listOf("group:" + group.groupId),
-                        ),
-                        size = 44.dp,
+                    val localGroupAvatar = contactStore.avatarFile(
+                        listOf("group:" + group.groupId),
                     )
+                    if (localGroupAvatar != null) {
+                        ContactAvatar(
+                            displayName = group.name,
+                            avatarFile = localGroupAvatar,
+                            size = 44.dp,
+                        )
+                    } else {
+                        // 本机没存过就显示服务器群头像（缓存），
+                        // 没设置回退群名首字。
+                        app.paralino.android.interop.ui.contact
+                            .ServerAvatar(
+                                displayName = group.name,
+                                sizeDp = 44,
+                                groupId = group.groupId,
+                            )
+                    }
                 }
                 Spacer(Modifier.width(12.dp))
                 Column(modifier = Modifier.weight(1f)) {

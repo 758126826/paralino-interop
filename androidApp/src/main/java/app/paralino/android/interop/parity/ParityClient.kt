@@ -102,6 +102,8 @@ data class ParityHistoryRecord(
     val altitudeMeters: Double? = null,
     val speedMps: Double? = null,
     val batteryLevel: Int? = null,
+    /** 群成员公钥加密的位置密文（修复轮8）；旧记录为 null。 */
+    val ciphertext: String? = null,
 )
 
 data class PersonalSpaceSummary(
@@ -254,6 +256,10 @@ class ParityClient(context: Context) {
         batteryLevel: Int?,
         provider: String?,
         queueOnFailure: Boolean = true,
+        // 修复轮8：群成员公钥加密的位置密文（E2eEnvelope），
+        // 随明文字段一起发兼容旧服务器/旧客户端；服务器
+        // 存下密文后，家人新版可只认密文、明文可逐步下线。
+        ciphertext: String? = null,
     ): ParityResult<Boolean> = request { http ->
         http.postJson(
             "/location/report",
@@ -261,6 +267,9 @@ class ParityClient(context: Context) {
                 put("groupId", groupId)
                 put("lat", lat)
                 put("lng", lng)
+                if (!ciphertext.isNullOrBlank()) {
+                    put("ciphertext", ciphertext)
+                }
                 if (accuracyMeters != null) put("accuracyMeters", accuracyMeters)
                 put("capturedAt", capturedAtMs)
                 if (altitudeMeters != null) put("altitudeMeters", altitudeMeters)
@@ -385,6 +394,7 @@ class ParityClient(context: Context) {
                 altitudeMeters = rec.doubleOrNull("altitudeMeters"),
                 speedMps = rec.doubleOrNull("speedMps"),
                 batteryLevel = (rec["batteryLevel"] as? JsonPrimitive)?.intOrNull,
+                ciphertext = rec.stringOrNull("ciphertext"),
             )
         }
     }

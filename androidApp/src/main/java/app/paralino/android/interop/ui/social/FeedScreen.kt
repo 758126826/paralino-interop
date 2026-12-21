@@ -88,6 +88,7 @@ fun FeedScreen(
     localStore: SocialLocalStore,
     myAccountId: String?,
     onBack: () -> Unit,
+    initialPostId: String? = null,
 ) {
     var posts by remember { mutableStateOf<List<SocialPost>>(emptyList()) }
     var nextCursor by remember { mutableStateOf<String?>(null) }
@@ -97,7 +98,9 @@ fun FeedScreen(
     var notice by remember { mutableStateOf<String?>(null) }
     var followingIds by remember { mutableStateOf<Set<String>>(emptySet()) }
     var showCompose by remember { mutableStateOf(false) }
-    var detailPostId by remember { mutableStateOf<String?>(null) }
+    var detailPostId by remember(initialPostId) {
+        mutableStateOf(initialPostId)
+    }
     var searchQuery by remember { mutableStateOf<String?>(null) }
     val scope = rememberCoroutineScope()
 
@@ -345,7 +348,7 @@ fun PostCard(
     ) {
         Column(modifier = Modifier.padding(14.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                SocialAvatar(post.authorName)
+                SocialAvatar(post.authorName, accountId = post.authorId)
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
@@ -852,7 +855,7 @@ fun PostDetailScreen(
                             )
                             .padding(12.dp),
                     ) {
-                        SocialAvatar(comment.authorName, sizeDp = 36)
+                        SocialAvatar(comment.authorName, sizeDp = 36, accountId = comment.authorId)
                         Spacer(Modifier.width(10.dp))
                         Column(modifier = Modifier.weight(1f)) {
                             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -2151,7 +2154,7 @@ fun SocialSearchScreen(
                                 .padding(12.dp),
                             verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            SocialAvatar(user.nickname, sizeDp = 40)
+                            SocialAvatar(user.nickname, sizeDp = 40, accountId = user.accountId)
                             Spacer(Modifier.width(10.dp))
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(

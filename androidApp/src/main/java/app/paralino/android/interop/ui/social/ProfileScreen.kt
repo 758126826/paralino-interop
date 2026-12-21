@@ -101,6 +101,36 @@ fun ProfileScreen(
             }
         }
     }
+    // 修复轮8：个人头像选图压缩上传服务器，好友列表/动态/
+    // 评论里都显示这张图；旧服务器不支持时明示只存本机失败原因。
+    val avatarPicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.GetContent(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val base64 = app.paralino.android.interop.avatar
+                    .imageUriToAvatarBase64(profileContext, uri)
+                if (base64 == null) {
+                    error = L10n.t("这张图片读不了或太大了，换一张")
+                } else {
+                    when (
+                        val result = app.paralino.android.interop
+                            .ServerConfig.avatarClient(profileContext)
+                            .uploadProfileAvatar(base64)
+                    ) {
+                        is app.paralino.android.interop.avatar
+                            .AvatarClient.Result.Success ->
+                            notice = L10n.t(
+                                "头像已换好，好友在列表和动态里都能看到",
+                            )
+                        is app.paralino.android.interop.avatar
+                            .AvatarClient.Result.Failed ->
+                            error = result.message
+                    }
+                }
+            }
+        }
+    }
     val exportSaver = rememberLauncherForActivityResult(
         ActivityResultContracts.CreateDocument("application/json"),
     ) { uri ->
@@ -190,6 +220,20 @@ fun ProfileScreen(
                 is SocialResult.Failed -> error = result.message
             }
         }
+    }
+
+    // 修复轮8：加密与密钥 / 推送设置子页。
+    var showE2eSecurity by remember { mutableStateOf(false) }
+    var showPushSettings by remember { mutableStateOf(false) }
+    if (showE2eSecurity) {
+        E2eSecurityScreen(onBack = { showE2eSecurity = false })
+        return
+    }
+    if (showPushSettings) {
+        app.paralino.android.interop.ui.push.PushSettingsScreen(
+            onBack = { showPushSettings = false },
+        )
+        return
     }
 
     val mode = listMode
@@ -419,7 +463,7 @@ fun ProfileScreen(
                                         .padding(14.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    SocialAvatar(user.displayName, sizeDp = 44)
+                                    SocialAvatar(user.displayName, sizeDp = 44, accountId = user.accountId)
                                     Spacer(Modifier.width(12.dp))
                                     Column(modifier = Modifier.weight(1f)) {
                                         Text(
@@ -537,7 +581,16 @@ fun ProfileScreen(
                 }
                 Spacer(Modifier.height(4.dp))
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    SocialAvatar(L10n.t("我"), sizeDp = 64)
+                    Box(
+                        modifier = Modifier.clickable {
+                            avatarPicker.launch("image/*")
+                        },
+                    ) {
+                        SocialAvatar(
+                            L10n.t("我"), sizeDp = 64,
+                            accountId = myAccountId,
+                        )
+                    }
                     Spacer(Modifier.width(14.dp))
                     Column {
                         Text(
@@ -548,7 +601,7 @@ fun ProfileScreen(
                         )
                         Spacer(Modifier.height(3.dp))
                         Text(
-                            text = L10n.t("社交专区账号（与家人互通同一个账号）"),
+                            text = L10n.t("点头像换头像，好友都能看到"),
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
                                 .copy(alpha = 0.65f),
@@ -639,6 +692,22 @@ fun ProfileScreen(
                 title = L10n.t("我的频道"),
                 subtitle = L10n.t("创建和订阅的频道"),
                 onClick = onOpenChannels,
+            )
+        }
+        item {
+            ProfileEntry(
+                icon = "🔒",
+                title = L10n.t("加密与密钥"),
+                subtitle = L10n.t("公钥指纹核验、密钥轮换、换机备份码"),
+                onClick = { showE2eSecurity = true },
+            )
+        }
+        item {
+            ProfileEntry(
+                icon = "🔔",
+                title = L10n.t("推送设置"),
+                subtitle = L10n.t("各厂商推送通道状态、注册推送"),
+                onClick = { showPushSettings = true },
             )
         }
         item {

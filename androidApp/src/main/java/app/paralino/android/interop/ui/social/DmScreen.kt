@@ -147,6 +147,24 @@ fun DmScreen(
     var peerKeyChecked by remember(peerAccountId) {
         mutableStateOf(false)
     }
+    // 修复轮8：打开私聊时检查本机密钥是否到期轮换
+    // （30 天），轮换后重新登记发布新公钥；失败不挡聊天，
+    // 下次打开再试。
+    LaunchedEffect(Unit) {
+        val rotated = runCatching {
+            app.paralino.android.interop.crypto.DeviceEncryptionKey(
+                context.applicationContext,
+            ).rotateIfNeeded()
+        }.getOrDefault(false)
+        if (rotated) {
+            ServerConfig.groupClient(context).refreshedDeviceToken()
+            notice = L10n.t(
+                "本机加密密钥已按周期换新，旧消息仍能解；好友那边会看到新指纹",
+            )
+        }
+    }
+    var showE2eInfo by remember { mutableStateOf(false) }
+    var verifiedRefresh by remember { mutableStateOf(0) }
     LaunchedEffect(peerAccountId) {
         when (val result = ServerConfig.friendClient(context).list()) {
             is FriendResult.Success -> {
@@ -518,6 +536,29 @@ fun DmScreen(
     Column(modifier = Modifier.fillMaxSize()) {
         SocialTopBar(title = peerName, onBack = onBack) {
             if (!selectMode) {
+                // 修复轮8：🔒 指纹核验入口；已核验显示 ✓，
+                // 指纹变化显示 ⚠ 提醒重新核对。
+                val peerFingerprint = DmE2e.fingerprint(peerEncKey)
+                val verifiedStatus = remember(
+                    peerFingerprint, verifiedRefresh,
+                ) {
+                    app.paralino.android.interop.social.E2eVerifiedStore
+                        .status(context, peerAccountId, peerFingerprint)
+                }
+                TextButton(onClick = { showE2eInfo = true }) {
+                    Text(
+                        text = when (verifiedStatus) {
+                            app.paralino.android.interop.social
+                                .E2eVerifiedStore.Status.VERIFIED ->
+                                L10n.t("🔒✓")
+                            app.paralino.android.interop.social
+                                .E2eVerifiedStore.Status.CHANGED ->
+                                L10n.t("🔒⚠")
+                            else -> L10n.t("🔒")
+                        },
+                        color = socialAccentTextColor(),
+                    )
+                }
                 TextButton(onClick = {
                     selectMode = true
                     selectedIds = emptySet()
@@ -525,6 +566,119 @@ fun DmScreen(
                     Text(L10n.t("多选"), color = socialAccentTextColor())
                 }
             }
+        }
+        if (showE2eInfo) {
+            val peerFingerprint = DmE2e.fingerprint(peerEncKey)
+            val myFingerprint = DmE2e.myFingerprint(context)
+            val verifiedStatus = app.paralino.android.interop.social
+                .E2eVerifiedStore
+                .status(context, peerAccountId, peerFingerprint)
+            AlertDialog(
+                onDismissRequest = { showE2eInfo = false },
+                title = { Text(L10n.t("🔒 加密核验")) },
+                text = {
+                    Column {
+                        Text(
+                            text = if (peerEncKey == null) {
+                                L10n.t(
+                                    "对方还没开通加密（旧版本或未登记），纯文字按普通消息发。",
+                                )
+                            } else {
+                                L10n.t(
+                                    "纯文字消息端到端加密，服务器只能看到密文。图片、文件、语音还没加密。",
+                                )
+                            },
+                            style = MaterialTheme.typography.body2,
+                        )
+                        Spacer(Modifier.height(10.dp))
+                        Text(
+                            text = L10n.tp(
+                                peerName,
+                                L10n.t(" 的公钥指纹"),
+                            ),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.body2,
+                        )
+                        Text(
+                            text = peerFingerprint
+                                ?: L10n.t("（暂无）"),
+                            style = MaterialTheme.typography.body1.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = L10n.t("我的公钥指纹"),
+                            fontWeight = FontWeight.Bold,
+                            style = MaterialTheme.typography.body2,
+                        )
+                        Text(
+                            text = myFingerprint ?: L10n.t("（暂无）"),
+                            style = MaterialTheme.typography.body1.copy(
+                                fontWeight = FontWeight.Bold,
+                            ),
+                        )
+                        Spacer(Modifier.height(8.dp))
+                        Text(
+                            text = when (verifiedStatus) {
+                                app.paralino.android.interop.social
+                                    .E2eVerifiedStore.Status.VERIFIED ->
+                                    L10n.t(
+                                        "✓ 已核验：这串指纹和你核对过的一致。",
+                                    )
+                                app.paralino.android.interop.social
+                                    .E2eVerifiedStore.Status.CHANGED ->
+                                    L10n.t(
+                                        "⚠ 指纹和上次核验时不一样了：对方可能换了手机或密钥轮换，也可能是公钥被偷换。请当面或打电话重新对一遍再标记。",
+                                    )
+                                else -> L10n.t(
+                                    "还没核验：当面或打电话和对方对一遍指纹，完全一致再点「标记已核验」。",
+                                )
+                            },
+                            style = MaterialTheme.typography.body2,
+                            color = socialAccentTextColor(),
+                        )
+                    }
+                },
+                confirmButton = {
+                    if (peerFingerprint != null &&
+                        verifiedStatus != app.paralino.android.interop
+                            .social.E2eVerifiedStore.Status.VERIFIED
+                    ) {
+                        TextButton(onClick = {
+                            app.paralino.android.interop.social
+                                .E2eVerifiedStore.markVerified(
+                                    context,
+                                    peerAccountId,
+                                    peerFingerprint,
+                                )
+                            verifiedRefresh += 1
+                            showE2eInfo = false
+                            notice = L10n.t("已标记核验")
+                        }) { Text(L10n.t("标记已核验")) }
+                    }
+                },
+                dismissButton = {
+                    Row {
+                        if (verifiedStatus == app.paralino.android
+                                .interop.social.E2eVerifiedStore
+                                .Status.VERIFIED
+                        ) {
+                            TextButton(onClick = {
+                                app.paralino.android.interop.social
+                                    .E2eVerifiedStore.clearVerified(
+                                        context, peerAccountId,
+                                    )
+                                verifiedRefresh += 1
+                                showE2eInfo = false
+                            }) { Text(L10n.t("取消核验")) }
+                        }
+                        TextButton(
+                            onClick = { showE2eInfo = false },
+                        ) { Text(L10n.t("关闭")) }
+                    }
+                },
+            )
         }
         if (selectMode) {
             Row(
@@ -700,6 +854,7 @@ fun DmScreen(
                             message = message,
                             mine = message.isMine(myAccountId),
                             peerName = peerName,
+                            peerAccountId = peerAccountId,
                             pinned = message.id in pinnedIds,
                             playing = playingId == message.id,
                             onLongClick = {
@@ -1292,6 +1447,7 @@ private fun DmBubble(
     message: DmMessage,
     mine: Boolean,
     peerName: String,
+    peerAccountId: String? = null,
     pinned: Boolean,
     playing: Boolean,
     onLongClick: () -> Unit,
@@ -1303,7 +1459,7 @@ private fun DmBubble(
         horizontalArrangement = if (mine) Arrangement.End else Arrangement.Start,
     ) {
         if (!mine) {
-            SocialAvatar(peerName, sizeDp = 36)
+            SocialAvatar(peerName, sizeDp = 36, accountId = peerAccountId)
             Spacer(Modifier.width(8.dp))
         }
         Column(

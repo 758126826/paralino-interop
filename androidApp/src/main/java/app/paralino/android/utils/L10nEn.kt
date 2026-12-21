@@ -5744,6 +5744,7 @@ internal object L10nEn {
             round6Chunk(m)
             fixRound2Chunk(m)
             fixRound5Chunk(m)
+            round8Chunk(m)
         }
     }
     /** 未命中兜底片段替换用：键长降序。 */

@@ -488,11 +488,15 @@ class SocialClient(
     }
 
     /**
-     * 分片上传发布：POST /uploads/init -> PUT 分片（1MB/片，
+     * 分片上传发布（修复轮8 续传）：POST /uploads/init 带
+     * clientUploadKey=文件 SHA-256，同一文件重发命中同一
+     * 上传会话；init 后 GET /uploads/:id/status 查已收分片
+     * 索引并跳过，断网/杀进程后只补缺片。PUT 分片（1MB/片，
      * 每片失败重试 2 次）-> POST complete 拿 fileId ->
      * POST /social/videos {videoFileId}。
      * 返回 null 仅表示服务器没有分片接口（404），调用方回退
      * 整包；其它失败抛 BillingApiException 明示，不假装成功。
+     * status 接口旧服务器没有（404）时用 init 回的已收列表。
      */
     private suspend fun publishVideoChunked(
         caption: String,
@@ -504,6 +508,13 @@ class SocialClient(
         onProgress: (Float) -> Unit,
     ): SocialVideo? {
         val chunkSize = 1024 * 1024
+        // 续传键 = 文件内容哈希：同一文件不管隔多久重发，
+        // 服务器都认出是同一次上传、回已收分片。
+        val clientUploadKey = withContext(Dispatchers.Default) {
+            java.security.MessageDigest.getInstance("SHA-256")
+                .digest(bytes)
+                .joinToString("") { "%02x".format(it) }
+        }
         val init = try {
             http.postJson(
                 "/uploads/init",
@@ -512,6 +523,7 @@ class SocialClient(
                     put("totalSize", bytes.size)
                     put("chunkSize", chunkSize)
                     put("mime", "video/mp4")
+                    put("clientUploadKey", clientUploadKey)
                 },
             )
         } catch (error: BillingApiException) {
@@ -525,10 +537,24 @@ class SocialClient(
                 L10n.t("服务器没给上传编号，请重试"),
             )
         val totalChunks = (bytes.size + chunkSize - 1) / chunkSize
-        val received = (upload.arrayOrNull("receivedChunks").orEmpty())
-            .mapNotNull {
-                (it as? JsonPrimitive)?.content?.toIntOrNull()
-            }.toSet()
+        fun receivedOf(obj: JsonObject): Set<Int> =
+            listOf("received", "receivedChunks", "chunks")
+                .flatMap { key -> obj.arrayOrNull(key).orEmpty() }
+                .mapNotNull {
+                    (it as? JsonPrimitive)?.content?.toIntOrNull()
+                }
+                .filter { it in 0 until totalChunks }
+                .toSet()
+        var received = receivedOf(upload) + receivedOf(init)
+        // init 后再查一次 status：init 回的已收列表可能不全
+        // （旧会话恢复时），以 status 的 received 为准合并。
+        runCatching {
+            http.getJson("/uploads/${encPath(uploadId)}/status")
+        }.getOrNull()?.let { status ->
+            val statusUpload = status["upload"] as? JsonObject
+            received = received + receivedOf(status) +
+                (statusUpload?.let { receivedOf(it) } ?: emptySet())
+        }
         var doneChunks = received.size
         onProgress(doneChunks.toFloat() / totalChunks * 0.95f)
         for (index in 0 until totalChunks) {
