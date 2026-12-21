@@ -1846,66 +1846,51 @@ private fun PublishVideoDialog(
                     }.getOrNull()
                 }
             }
-            var readError: String? = null
-            val dataUrl = withContext(Dispatchers.IO) {
-                runCatching {
-                    val mime = context.contentResolver.getType(uri)
-                        ?: "video/mp4"
-                    if (!mime.startsWith("video/") &&
-                        uri.scheme != "file"
-                    ) {
-                        readError = L10n.t("选的不是视频文件，换一个视频")
-                        return@runCatching null
-                    }
-                    val input = context.contentResolver.openInputStream(uri)
-                    if (input == null) {
-                        readError = L10n.t("视频读不了：文件可能已被删除，重新选一个")
-                        return@runCatching null
-                    }
-                    input.use { stream ->
-                        val out = StringBuilder("data:video/mp4;base64,")
-                        val buf = ByteArray(3 * 1024 * 1024)
-                        var total = 0L
-                        while (true) {
-                            var filled = 0
-                            while (filled < buf.size) {
-                                val n = stream.read(
-                                    buf, filled, buf.size - filled,
-                                )
-                                if (n < 0) break
-                                filled += n
-                            }
-                            if (filled == 0) break
-                            total += filled
-                            if (total > 100L * 1024 * 1024) {
-                                readError = L10n.tp(
-                                    L10n.t("视频超过 100MB（约 "),
-                                    (total / 1024 / 1024).toString(),
-                                    L10n.t("MB），剪短或压缩后再发"),
-                                )
-                                return@runCatching null
-                            }
-                            out.append(
-                                Base64.encodeToString(
-                                    buf, 0, filled, Base64.NO_WRAP,
-                                ),
-                            )
-                            if (filled < buf.size) break
-                        }
-                        if (total == 0L) {
-                            readError = L10n.t("视频是空文件，换一个")
-                            return@runCatching null
-                        }
-                        out.toString()
-                    }
-                }.getOrElse {
-                    readError = L10n.t("视频读取失败，重新选一个再试")
-                    null
-                }
-            }
-            if (dataUrl == null) {
+            // 流式上传（修复轮9）：只查类型/大小，不把整包
+            // 视频读进内存、不拼整包 Base64；SocialClient
+            // 边读文件流边分片/编码发送。
+            val mime = context.contentResolver.getType(uri)
+                ?: "video/mp4"
+            if (!mime.startsWith("video/") && uri.scheme != "file") {
                 publishing = false
-                onError(readError ?: L10n.t("视频读不了，换一个试试"))
+                onError(L10n.t("选的不是视频文件，换一个视频"))
+                return@launch
+            }
+            val knownSize = withContext(Dispatchers.IO) {
+                runCatching {
+                    if (uri.scheme == "file") {
+                        java.io.File(uri.path ?: "").length()
+                            .takeIf { it > 0 }
+                    } else {
+                        context.contentResolver.query(
+                            uri,
+                            arrayOf(
+                                android.provider.OpenableColumns.SIZE,
+                            ),
+                            null, null, null,
+                        )?.use { cursor ->
+                            if (cursor.moveToFirst() &&
+                                !cursor.isNull(0)
+                            ) {
+                                cursor.getLong(0).takeIf { it > 0 }
+                            } else {
+                                null
+                            }
+                        }
+                    }
+                }.getOrNull()
+            }
+            if (knownSize != null &&
+                knownSize > 100L * 1024 * 1024
+            ) {
+                publishing = false
+                onError(
+                    L10n.tp(
+                        L10n.t("视频超过 100MB（约 "),
+                        (knownSize / 1024 / 1024).toString(),
+                        L10n.t("MB），剪短或压缩后再发"),
+                    ),
+                )
                 return@launch
             }
             val fullCaption = buildString {
@@ -1918,7 +1903,11 @@ private fun PublishVideoDialog(
             when (
                 val result = client.publishVideo(
                     caption = fullCaption,
-                    videoDataUrl = dataUrl,
+                    openStream = {
+                        context.contentResolver.openInputStream(uri)
+                    },
+                    totalSize = knownSize ?: -1L,
+                    mime = mime,
                     visibility = visibility,
                     durationMs = durationMs,
                     coverDataUrl = coverDataUrl,

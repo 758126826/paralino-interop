@@ -28,6 +28,19 @@ data class PushProviderStatus(
     val registered: Boolean = false,
 )
 
+/**
+ * 注册结果（修复轮9 防假成功）：token 被服务器收下
+ * 不等于能推——[configured] 为 false/null 时服务器
+ * 还没配该厂商密钥，现在推不了，界面必须明示，
+ * 不许显示「已注册，可以推」。
+ */
+data class PushRegisterOutcome(
+    /** 服务器是否已配置该通道密钥；null=服务器没明说。 */
+    val configured: Boolean?,
+    /** 服务器是否确认收下了本机 token。 */
+    val registered: Boolean,
+)
+
 sealed interface PushResult<out T> {
     data class Success<T>(val data: T) : PushResult<T>
     data class Failed(val message: String) : PushResult<Nothing>
@@ -105,17 +118,44 @@ class PushClient(
     suspend fun register(
         provider: String,
         token: String,
-    ): PushResult<Unit> = try {
-        withTokenFallback { fallbackHttp ->
+    ): PushResult<PushRegisterOutcome> = try {
+        val response = withTokenFallback { fallbackHttp ->
             fallbackHttp.postJsonOrEmpty(
-            "/push/register",
-            buildJsonObject {
-                put("provider", provider)
-                put("token", token)
-            },
+                "/push/register",
+                buildJsonObject {
+                    put("provider", provider)
+                    put("token", token)
+                },
             )
         }
-        PushResult.Success(Unit)
+        // 服务器明说失败（ok=false/success=false）不算成功，
+        // 哪怕 HTTP 是 200。
+        val ok = (response["ok"] as? JsonPrimitive)?.booleanOrNull
+            ?: (response["success"] as? JsonPrimitive)?.booleanOrNull
+        if (ok == false) {
+            PushResult.Failed(
+                response.stringOrNull("message")
+                    ?: L10n.t("推送注册被服务器拒绝，请稍后重试"),
+            )
+        } else {
+            val providerObj = (response["providers"] as? JsonObject)
+                ?.get(provider.lowercase()) as? JsonObject
+            val configured = (response["configured"] as? JsonPrimitive)
+                ?.booleanOrNull
+                ?: (providerObj?.get("configured") as? JsonPrimitive)
+                    ?.booleanOrNull
+            val registered = (response["registered"] as? JsonPrimitive)
+                ?.booleanOrNull
+                ?: (providerObj?.get("registered") as? JsonPrimitive)
+                    ?.booleanOrNull
+                ?: true
+            PushResult.Success(
+                PushRegisterOutcome(
+                    configured = configured,
+                    registered = registered,
+                ),
+            )
+        }
     } catch (error: BillingApiException) {
         PushResult.Failed(
             if (error.httpCode == 404) {

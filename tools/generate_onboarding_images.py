@@ -229,8 +229,14 @@ class Ctx:
 
 # ---------------------------------------------------------------- logo
 def draw_logo(ctx, x, y, size):
-    """squircle 玻璃双心锁 logo，左上角 (x,y)，边长 size。"""
+    """Young 选定图标（白底红心），左上角 (x,y)，边长 size。"""
     w = h = sc(size)
+    _icon = Image.open("/tmp/mylove-icon-1024.png").convert("RGBA").resize((w, h), Image.LANCZOS)
+    _mask = Image.new("L", (w, h), 0)
+    ImageDraw.Draw(_mask).rounded_rectangle((0, 0, w, h), radius=int(w * 0.24), fill=255)
+    _icon.putalpha(_mask)
+    ctx.paste(_icon, (x, y))
+    return
     # 柔影
     sh = Image.new("RGBA", (w + sc(40), h + sc(40)), (0, 0, 0, 0))
     sm = squircle_mask(w, h)

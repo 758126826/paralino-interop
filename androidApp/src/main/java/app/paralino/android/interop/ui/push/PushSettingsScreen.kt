@@ -100,6 +100,21 @@ fun PushSettingsScreen(onBack: () -> Unit) {
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
             )
             Spacer(Modifier.height(12.dp))
+            if (!loading && providers.isNotEmpty() &&
+                providers.none { it.configured }
+            ) {
+                // 全通道未配置时把话说死，不给假希望。
+                Text(
+                    text = L10n.t(
+                        "⚠ 服务器目前一个推送通道都没配置好，现在推不了任何消息。注册 token 只是先登记，配好密钥后才能真推；在此之前请把应用加入电池白名单，靠保活和打开时补拉。",
+                    ),
+                    color = socialAccentTextColor(),
+                    style = MaterialTheme.typography.body2.copy(
+                        fontWeight = FontWeight.Bold,
+                    ),
+                )
+                Spacer(Modifier.height(8.dp))
+            }
             notice?.let {
                 Text(
                     it,
@@ -138,12 +153,20 @@ fun PushSettingsScreen(onBack: () -> Unit) {
                         Text(
                             text = when {
                                 provider.provider == "fcm" &&
-                                    fcmRegistered ->
+                                    fcmRegistered &&
+                                    provider.configured ->
                                     L10n.t("本机已注册，服务器可以推到这台手机")
+                                provider.provider == "fcm" &&
+                                    fcmRegistered ->
+                                    L10n.t(
+                                        "本机 token 已登记，但服务器还没配置这个通道，现在推不了",
+                                    )
                                 provider.configured ->
                                     L10n.t("服务器已配置这个通道")
                                 else ->
-                                    L10n.t("服务器未配置，暂时推不了")
+                                    L10n.t(
+                                        "服务器未配置这个通道，现在推不了（不是你手机设置的问题）",
+                                    )
                             },
                             style = MaterialTheme.typography.body2,
                             color = MaterialTheme.colors.onSurface
@@ -196,11 +219,37 @@ fun PushSettingsScreen(onBack: () -> Unit) {
                                     )
                                 ) {
                                     is PushResult.Success -> {
-                                        fcmRegistered = true
+                                        fcmRegistered =
+                                            result.data.registered
                                         error = null
-                                        notice = L10n.t(
-                                            "FCM 推送已注册到服务器",
-                                        )
+                                        // 防假成功：token 登记了
+                                        // 不等于能推，未配置
+                                        // 必须明示推不了。
+                                        val knownConfigured =
+                                            result.data.configured
+                                                ?: providers
+                                                    .firstOrNull {
+                                                        it.provider ==
+                                                            "fcm"
+                                                    }?.configured
+                                        notice = when {
+                                            !result.data.registered ->
+                                                L10n.t(
+                                                    "服务器没确认收下 token，推送还没注册上，请稍后重试",
+                                                )
+                                            knownConfigured == true ->
+                                                L10n.t(
+                                                    "FCM 推送已注册，服务器可以推到这台手机",
+                                                )
+                                            knownConfigured == false ->
+                                                L10n.t(
+                                                    "token 已登记，但服务器还没配置 FCM 密钥，现在还推不了。配好后不用重新注册就能推。",
+                                                )
+                                            else ->
+                                                L10n.t(
+                                                    "token 已登记，但服务器没明说配没配 FCM 密钥，先按还推不了看待，刷新状态确认。",
+                                                )
+                                        }
                                         refresh()
                                     }
                                     is PushResult.Failed ->

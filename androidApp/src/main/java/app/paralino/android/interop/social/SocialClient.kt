@@ -9,6 +9,7 @@ import app.paralino.android.interop.billing.longOrNull
 import app.paralino.android.interop.billing.normalizeEpochMs
 import app.paralino.android.interop.billing.stringOrNull
 import java.io.IOException
+import java.io.InputStream
 import java.net.URLEncoder
 import java.time.Instant
 import kotlinx.coroutines.CancellationException
@@ -359,52 +360,156 @@ class SocialClient(
         )
     }
 
+    /**
+     * 流式发布短视频（修复轮9）：[openStream] 每次调用返回
+     * 一条从头读的新流（哈希一遍、分片/整包发送再一遍），
+     * 内存里最多留一个分片（1MB）或一个编码块（48KB），
+     * 禁止整包 readBytes / 整包 Base64 字符串。
+     * >4MB 走分片接口；旧服务器无分片接口（404）或小视频
+     * 走整包 JSON，但请求体在 writeTo 里边读边 Base64
+     * 边写 socket，同样不整包进内存。
+     * [totalSize] 未知传 -1，哈希遍顺带数出真实大小。
+     */
     suspend fun publishVideo(
         caption: String,
-        videoDataUrl: String,
+        openStream: () -> InputStream?,
+        totalSize: Long = -1L,
+        mime: String = "video/mp4",
         visibility: VideoVisibility = VideoVisibility.PUBLIC,
         durationMs: Long? = null,
         coverDataUrl: String? = null,
         collectionId: String? = null,
         onProgress: (Float) -> Unit = {},
     ): SocialResult<SocialVideo> = runSocial(L10n.t("发布失败，请稍后重试")) {
-        // 大视频（>4MB）走分片上传：断了只补缺的分片，进度真实；
-        // 服务器太旧没有分片接口（404）时回退整包 dataUrl。
-        val rawBytes = decodeDataUrlBytes(videoDataUrl)
-        if (rawBytes != null && rawBytes.size > CHUNKED_UPLOAD_THRESHOLD) {
+        // 第一遍流式哈希 + 数大小（续传键与分片数都要用），
+        // 同时把空文件/超 100MB 在上传前拦下明示。
+        val (clientUploadKey, countedSize) = withContext(Dispatchers.IO) {
+            val digest = java.security.MessageDigest.getInstance("SHA-256")
+            var total = 0L
+            val input = openStream() ?: throw BillingApiException(
+                httpCode = 0, serverCode = "video_unreadable",
+                message = L10n.t("视频读不了：文件可能已被删除，重新选一个"),
+            )
+            input.use { stream ->
+                val buf = ByteArray(STREAM_BUFFER_BYTES)
+                while (true) {
+                    val n = stream.read(buf)
+                    if (n < 0) break
+                    if (n == 0) continue
+                    total += n
+                    if (total > MAX_VIDEO_BYTES) {
+                        throw BillingApiException(
+                            httpCode = 413, serverCode = "video_too_large",
+                            message = L10n.t(
+                                "视频超过 100MB，剪短或压缩后再发",
+                            ),
+                        )
+                    }
+                    digest.update(buf, 0, n)
+                }
+            }
+            if (total == 0L) {
+                throw BillingApiException(
+                    httpCode = 0, serverCode = "video_empty",
+                    message = L10n.t("视频是空文件，换一个"),
+                )
+            }
+            digest.digest().joinToString("") { "%02x".format(it) } to total
+        }
+        // 调用方报的大小（[totalSize]）只作参考：个别相册
+        // 提供的大小不准，一律以实际流式数出的为准。
+        if (countedSize > CHUNKED_UPLOAD_THRESHOLD) {
             val chunked = publishVideoChunked(
-                caption, rawBytes, visibility, durationMs,
-                coverDataUrl, collectionId, onProgress,
+                caption, openStream, countedSize, clientUploadKey, mime,
+                visibility, durationMs, coverDataUrl, collectionId,
+                onProgress,
             )
             if (chunked != null) return@runSocial chunked
+            // 服务器没有分片接口：落到下面流式整包发送。
         }
-        // 大视频专用通道：普通请求整单 30 秒超时会把大视频
-        // 上传掐死、界面一直「发布中」。这里单独放宽到
-        // 写/读各 10 分钟、无整单超时，并回调真实上传进度；
-        // 服务器仍是旧版（30MB 上限）时 413 明示原因。
-        val payload = buildJsonObject {
+        publishVideoStreamingJson(
+            caption, openStream, countedSize, mime, visibility,
+            durationMs, coverDataUrl, collectionId, onProgress,
+        )
+    }
+
+    /**
+     * 整包 JSON 流式发送：writeTo 里边读文件边 Base64
+     * （48KB 一块，长度是 3 的倍数，块间不产生填充）
+     * 边写 socket；JSON 头尾用 buildJsonObject 生成后
+     * 在 videoDataUrl 值中间插入流式编码段。
+     */
+    private suspend fun publishVideoStreamingJson(
+        caption: String,
+        openStream: () -> InputStream?,
+        totalSize: Long,
+        mime: String,
+        visibility: VideoVisibility,
+        durationMs: Long?,
+        coverDataUrl: String?,
+        collectionId: String?,
+        onProgress: (Float) -> Unit,
+    ): SocialVideo {
+        val head = buildJsonObject {
             put("caption", caption)
-            put("videoDataUrl", videoDataUrl)
+            put("videoDataUrl", "data:$mime;base64,")
             put("visibility", visibility.wire)
             if (durationMs != null) put("durationMs", durationMs)
             if (coverDataUrl != null) put("coverDataUrl", coverDataUrl)
             if (collectionId != null) put("collectionId", collectionId)
         }.toString()
-        val bytes = payload.toByteArray(Charsets.UTF_8)
+        // head 里 videoDataUrl 的值以 base64, 结尾后紧跟引号；
+        // 在该引号前切开，前半 + 流式 base64 + 后半。
+        val marker = "base64,\""
+        val cut = head.indexOf(marker)
+        check(cut >= 0) { "videoDataUrl marker missing" }
+        val prefix = head.substring(0, cut + "base64,".length)
+            .toByteArray(Charsets.UTF_8)
+        val suffix = head.substring(cut + "base64,".length)
+            .toByteArray(Charsets.UTF_8)
         val countingBody = object : okhttp3.RequestBody() {
             override fun contentType() =
                 okhttp3.MediaType.Companion.run {
                     "application/json; charset=utf-8".toMediaTypeOrNull()
                 }
-            override fun contentLength() = bytes.size.toLong()
+            // 流式编码后长度可算：base64 每 3 字节变 4 字符。
+            override fun contentLength(): Long =
+                prefix.size + suffix.size +
+                    ((totalSize + 2) / 3) * 4
             override fun writeTo(sink: okio.BufferedSink) {
-                var offset = 0
-                while (offset < bytes.size) {
-                    val chunk = minOf(256 * 1024, bytes.size - offset)
-                    sink.write(bytes, offset, chunk)
-                    offset += chunk
-                    onProgress(offset.toFloat() / bytes.size)
+                sink.write(prefix)
+                val input = openStream()
+                    ?: throw IOException("video stream reopen failed")
+                var sent = 0L
+                input.use { stream ->
+                    val buf = ByteArray(BASE64_CHUNK_BYTES)
+                    while (true) {
+                        var filled = 0
+                        while (filled < buf.size) {
+                            val n = stream.read(
+                                buf, filled, buf.size - filled,
+                            )
+                            if (n < 0) break
+                            filled += n
+                        }
+                        if (filled == 0) break
+                        sink.writeUtf8(
+                            android.util.Base64.encodeToString(
+                                buf, 0, filled,
+                                android.util.Base64.NO_WRAP,
+                            ),
+                        )
+                        sent += filled
+                        if (totalSize > 0) {
+                            onProgress(
+                                (sent.toFloat() / totalSize)
+                                    .coerceIn(0f, 1f),
+                            )
+                        }
+                        if (filled < buf.size) break
+                    }
                 }
+                sink.write(suffix)
             }
         }
         val client = rawClient.newBuilder()
@@ -437,7 +542,7 @@ class SocialClient(
                 )
             }
         }
-        response.use { resp ->
+        return response.use { resp ->
             val text = resp.body.string().orEmpty()
             if (!resp.isSuccessful) {
                 val msg = runCatching {
@@ -475,32 +580,22 @@ class SocialClient(
         }
     }
 
-
-    private fun decodeDataUrlBytes(dataUrl: String): ByteArray? {
-        val comma = dataUrl.indexOf(',')
-        if (comma < 0) return null
-        return runCatching {
-            android.util.Base64.decode(
-                dataUrl.substring(comma + 1),
-                android.util.Base64.DEFAULT,
-            )
-        }.getOrNull()
-    }
-
     /**
-     * 分片上传发布（修复轮8 续传）：POST /uploads/init 带
-     * clientUploadKey=文件 SHA-256，同一文件重发命中同一
-     * 上传会话；init 后 GET /uploads/:id/status 查已收分片
-     * 索引并跳过，断网/杀进程后只补缺片。PUT 分片（1MB/片，
-     * 每片失败重试 2 次）-> POST complete 拿 fileId ->
-     * POST /social/videos {videoFileId}。
-     * 返回 null 仅表示服务器没有分片接口（404），调用方回退
-     * 整包；其它失败抛 BillingApiException 明示，不假装成功。
-     * status 接口旧服务器没有（404）时用 init 回的已收列表。
+     * 分片上传发布（修复轮8 续传 + 轮9 流式）：POST
+     * /uploads/init 带 clientUploadKey=文件 SHA-256（调用方
+     * 已流式算好），同一文件重发命中同一上传会话；init 后
+     * GET /uploads/:id/status 查已收分片索引并跳过，断网/
+     * 杀进程后只补缺片。文件顺序流式读一遍，每片只在内存
+     * 留 1MB 缓冲（重试复用同一缓冲，不重读文件）。
+     * 返回 null 仅表示服务器没有分片接口（404），调用方
+     * 回退流式整包；其它失败抛 BillingApiException 明示。
      */
     private suspend fun publishVideoChunked(
         caption: String,
-        bytes: ByteArray,
+        openStream: () -> InputStream?,
+        totalSize: Long,
+        clientUploadKey: String,
+        mime: String,
         visibility: VideoVisibility,
         durationMs: Long?,
         coverDataUrl: String?,
@@ -508,21 +603,14 @@ class SocialClient(
         onProgress: (Float) -> Unit,
     ): SocialVideo? {
         val chunkSize = 1024 * 1024
-        // 续传键 = 文件内容哈希：同一文件不管隔多久重发，
-        // 服务器都认出是同一次上传、回已收分片。
-        val clientUploadKey = withContext(Dispatchers.Default) {
-            java.security.MessageDigest.getInstance("SHA-256")
-                .digest(bytes)
-                .joinToString("") { "%02x".format(it) }
-        }
         val init = try {
             http.postJson(
                 "/uploads/init",
                 buildJsonObject {
                     put("kind", "video")
-                    put("totalSize", bytes.size)
+                    put("totalSize", totalSize)
                     put("chunkSize", chunkSize)
-                    put("mime", "video/mp4")
+                    put("mime", mime)
                     put("clientUploadKey", clientUploadKey)
                 },
             )
@@ -536,7 +624,8 @@ class SocialClient(
             ?: throw SocialParseException(
                 L10n.t("服务器没给上传编号，请重试"),
             )
-        val totalChunks = (bytes.size + chunkSize - 1) / chunkSize
+        val totalChunks =
+            ((totalSize + chunkSize - 1) / chunkSize).toInt()
         fun receivedOf(obj: JsonObject): Set<Int> =
             listOf("received", "receivedChunks", "chunks")
                 .flatMap { key -> obj.arrayOrNull(key).orEmpty() }
@@ -546,8 +635,6 @@ class SocialClient(
                 .filter { it in 0 until totalChunks }
                 .toSet()
         var received = receivedOf(upload) + receivedOf(init)
-        // init 后再查一次 status：init 回的已收列表可能不全
-        // （旧会话恢复时），以 status 的 received 为准合并。
         runCatching {
             http.getJson("/uploads/${encPath(uploadId)}/status")
         }.getOrNull()?.let { status ->
@@ -557,34 +644,52 @@ class SocialClient(
         }
         var doneChunks = received.size
         onProgress(doneChunks.toFloat() / totalChunks * 0.95f)
-        for (index in 0 until totalChunks) {
-            if (index in received) continue
-            val start = index * chunkSize
-            val end = minOf(start + chunkSize, bytes.size)
-            var lastError: Exception? = null
-            var sent = false
-            for (attempt in 0..2) {
-                try {
-                    putChunk(uploadId, index, bytes, start, end)
-                    sent = true
-                    break
-                } catch (error: Exception) {
-                    if (error is CancellationException) throw error
-                    lastError = error
-                    if (attempt < 2) delay(800L * (attempt + 1))
+        // 顺序流式读一遍：已收分片读过跳过发送，未收分片
+        // 用当前 1MB 缓冲发送+重试，全程不整包进内存。
+        withContext(Dispatchers.IO) {
+            val input = openStream() ?: throw BillingApiException(
+                httpCode = 0, serverCode = "video_unreadable",
+                message = L10n.t("视频读不了：文件可能已被删除，重新选一个"),
+            )
+            input.use { stream ->
+                val buf = ByteArray(chunkSize)
+                for (index in 0 until totalChunks) {
+                    var filled = 0
+                    while (filled < chunkSize) {
+                        val n = stream.read(buf, filled, chunkSize - filled)
+                        if (n < 0) break
+                        filled += n
+                    }
+                    if (filled == 0) break
+                    if (index in received) continue
+                    var lastError: Exception? = null
+                    var sent = false
+                    for (attempt in 0..2) {
+                        try {
+                            putChunk(uploadId, index, buf, filled)
+                            sent = true
+                            break
+                        } catch (error: Exception) {
+                            if (error is CancellationException) throw error
+                            lastError = error
+                            if (attempt < 2) delay(800L * (attempt + 1))
+                        }
+                    }
+                    if (!sent) {
+                        throw BillingApiException(
+                            httpCode = 0,
+                            serverCode = "chunk_upload_failed",
+                            message = L10n.t(
+                                "视频上传中断（网络不稳），再点一次发布会接着传",
+                            ),
+                        ).also { it.initCause(lastError) }
+                    }
+                    doneChunks += 1
+                    onProgress(
+                        doneChunks.toFloat() / totalChunks * 0.95f,
+                    )
                 }
             }
-            if (!sent) {
-                throw BillingApiException(
-                    httpCode = 0,
-                    serverCode = "chunk_upload_failed",
-                    message = L10n.t(
-                        "视频上传中断（网络不稳），再点一次发布会接着传",
-                    ),
-                ).also { it.initCause(lastError) }
-            }
-            doneChunks += 1
-            onProgress(doneChunks.toFloat() / totalChunks * 0.95f)
         }
         val completed = http.postJson(
             "/uploads/$uploadId/complete",
@@ -617,15 +722,14 @@ class SocialClient(
     private suspend fun putChunk(
         uploadId: String,
         index: Int,
-        bytes: ByteArray,
-        start: Int,
-        end: Int,
+        buffer: ByteArray,
+        length: Int,
     ) {
         val body = okhttp3.RequestBody.create(
             okhttp3.MediaType.Companion.run {
                 "application/octet-stream".toMediaTypeOrNull()
             },
-            bytes, start, end - start,
+            buffer, 0, length,
         )
         val client = rawClient.newBuilder()
             .connectTimeout(15, java.util.concurrent.TimeUnit.SECONDS)
@@ -1529,14 +1633,20 @@ class SocialClient(
 
     // ---------------- @我的通知 ----------------
 
+    /**
+     * @我的通知分页（修复轮9 约定：GET /social/mentions
+     * ?cursor=&limit=，回 {mentions, unreadCount,
+     * nextCursor}；每条可带 deepLink 深链）。
+     */
     suspend fun mentions(
         cursor: String? = null,
         unreadOnly: Boolean = false,
+        limit: Int = 20,
     ): SocialResult<SocialMentionPage> = runSocialRetry(
         L10n.t("通知加载失败，请稍后重试"),
     ) {
         val query = buildString {
-            append("?limit=50")
+            append("?limit=").append(limit.coerceIn(1, 100))
             if (unreadOnly) append("&unread=1")
             if (!cursor.isNullOrBlank()) {
                 append("&cursor=").append(enc(cursor))
@@ -1554,6 +1664,9 @@ class SocialClient(
                         kind = obj.stringOrNull("kind") ?: "",
                         targetId = obj.stringOrNull("targetId"),
                         channelId = obj.stringOrNull("channelId"),
+                        deepLink = obj.stringOrNull("deepLink")
+                            ?: obj.stringOrNull("deeplink")
+                            ?: obj.stringOrNull("link"),
                         fromAccountId = obj.stringOrNull("fromAccountId")
                             ?: "",
                         fromName = obj.stringOrNull("fromName") ?: "",
@@ -1563,8 +1676,37 @@ class SocialClient(
                     )
                 },
             unreadCount = response.longOrNull("unreadCount")?.toInt() ?: 0,
-            nextCursor = response.cursorOrNull("nextCursor"),
+            nextCursor = response.cursorOrNull("nextCursor")
+                ?: response.cursorOrNull("cursor"),
         )
+    }
+
+    /**
+     * 单条通知已读（修复轮9 约定：POST
+     * /social/mentions/:id/read）。旧服务器没这个接口
+     * （404/405）时回退旧的批量接口只传这一条，
+     * 行为等价，不假装新接口已生效。
+     */
+    suspend fun markMentionRead(
+        id: String,
+    ): SocialResult<Unit> = try {
+        http.postJson(
+            "/social/mentions/${encPath(id)}/read",
+            buildJsonObject { },
+        )
+        SocialResult.Success(Unit)
+    } catch (error: BillingApiException) {
+        if (error.httpCode == 404 || error.httpCode == 405) {
+            markMentionsRead(listOf(id))
+        } else {
+            SocialResult.Failed(
+                mapError(error, L10n.t("通知状态同步失败")),
+            )
+        }
+    } catch (error: CancellationException) {
+        throw error
+    } catch (error: Exception) {
+        SocialResult.Failed(L10n.t("通知状态同步失败"))
     }
 
     /** 标记通知已读；[ids] 为空 = 全部已读。 */
@@ -2062,3 +2204,7 @@ private fun JsonObject.timeMsOrNull(name: String): Long? {
 
 /** 超过此大小的视频走分片上传（4MB）。 */
 private const val CHUNKED_UPLOAD_THRESHOLD = 4 * 1024 * 1024
+private const val MAX_VIDEO_BYTES = 100L * 1024 * 1024
+private const val STREAM_BUFFER_BYTES = 64 * 1024
+/** 48KB 是 3 的倍数：分块 Base64 块间无填充，可直接拼接。 */
+private const val BASE64_CHUNK_BYTES = 48 * 1024

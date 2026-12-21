@@ -16,6 +16,7 @@ import javax.crypto.Mac
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
@@ -39,6 +40,13 @@ import kotlinx.serialization.json.put
  *   指纹变了明示重新核对）；设备加密钥 30 天定期轮换、
  *   旧钥归档（前向保密可行版，见 DeviceEncryptionKey）；
  *   密码加密的密钥备份码换机恢复。
+ * - 修复轮9 多设备：每台设备独立密钥（登记在各自设备
+ *   条目下）。对方有多台带加密钥的设备时发 v2 信封：
+ *   随机内容钥加密正文，再为对方每台设备（+本机，方便
+ *   自己回看历史）各包裹一份内容钥，任一台都能解。
+ *   对方只有一台时仍发 v1，兼容还没升级的旧版客户端。
+ *   指纹核验按「设备指纹集合」记：集合变了（新增/换钥）
+ *   状态=CHANGED，发送前拦截、用户确认后才发。
  * - 局限（明示）：没有双棘轮的逐条前向保密；没核对指纹
  *   前，relay 若被攻破仍可替换公钥做中间人；图片/文件/
  *   语音仍走原通道，未加密。
@@ -77,8 +85,121 @@ object DmE2e {
             )
         }.getOrNull()
 
+
     /**
-     * 解密收到的密文；失败（换机/密钥不对）返回 null。
+     * 多设备加密（修复轮9）：[recipientPublicKeysBase64] 是
+     * 对方全部设备的加密公钥（调用方去重，并可附带本机
+     * 公钥让自己能回看）。只有一把时退回 v1 单设备信封
+     * 兼容旧版；多把时发 v2：内容钥加密正文，每把公钥
+     * 各包裹一份内容钥（临时 ECDH + HKDF + AES-GCM），
+     * 信封里带收件指纹，接收方挑自己那份解。
+     * 全部失败返回 null；个别公钥坏掉跳过那台（调用方
+     * 按返回的覆盖数明示，见 [encryptForDevicesResult]）。
+     */
+    fun encryptForDevices(
+        recipientPublicKeysBase64: List<String>,
+        text: String,
+    ): String? = encryptForDevicesResult(
+        recipientPublicKeysBase64, text,
+    )?.first
+
+    /** 同上，另回实际覆盖的收件指纹集（坏公钥不算覆盖）。 */
+    fun encryptForDevicesResult(
+        recipientPublicKeysBase64: List<String>,
+        text: String,
+    ): Pair<String, Set<String>>? {
+        val keys = recipientPublicKeysBase64
+            .filter { it.isNotBlank() }.distinct()
+        if (keys.isEmpty()) return null
+        if (keys.size == 1) {
+            return encrypt(keys[0], text)?.let {
+                it to setOfNotNull(fingerprint(keys[0]))
+            }
+        }
+        return runCatching {
+            val contentKey = ByteArray(32).also {
+                secureRandom.nextBytes(it)
+            }
+            try {
+                val iv = ByteArray(12).also {
+                    secureRandom.nextBytes(it)
+                }
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(
+                    Cipher.ENCRYPT_MODE,
+                    SecretKeySpec(contentKey, "AES"),
+                    GCMParameterSpec(128, iv),
+                )
+                val ct = iv + cipher.doFinal(
+                    text.toByteArray(Charsets.UTF_8),
+                )
+                val wrapped = mutableListOf<JsonObject>()
+                for (recipient in keys) {
+                    val entry = runCatching {
+                        val generator = KeyPairGenerator
+                            .getInstance("EC")
+                        generator.initialize(
+                            ECGenParameterSpec("secp256r1"),
+                            secureRandom,
+                        )
+                        val ephemeral = generator.generateKeyPair()
+                        val kek = deriveKey(
+                            ephemeral.private,
+                            decodePublicKey(recipient),
+                        )
+                        val wrapIv = ByteArray(12).also {
+                            secureRandom.nextBytes(it)
+                        }
+                        val wrapCipher = Cipher
+                            .getInstance("AES/GCM/NoPadding")
+                        wrapCipher.init(
+                            Cipher.ENCRYPT_MODE, kek,
+                            GCMParameterSpec(128, wrapIv),
+                        )
+                        val wk = wrapIv +
+                            wrapCipher.doFinal(contentKey)
+                        buildJsonObject {
+                            put("fp", fingerprint(recipient) ?: "")
+                            put(
+                                "epk",
+                                Base64.encodeToString(
+                                    ephemeral.public.encoded,
+                                    Base64.NO_WRAP,
+                                ),
+                            )
+                            put(
+                                "wk",
+                                Base64.encodeToString(
+                                    wk, Base64.NO_WRAP,
+                                ),
+                            )
+                        }
+                    }.getOrNull()
+                    if (entry != null) wrapped.add(entry)
+                }
+                if (wrapped.isEmpty()) return null
+                // 只剩一把能用时也发 v2（已生成），覆盖数如实回。
+                val envelope = buildJsonObject {
+                    put("v", 2)
+                    put("ct", Base64.encodeToString(ct, Base64.NO_WRAP))
+                    put("keys", JsonArray(wrapped))
+                }.toString()
+                Base64.encodeToString(
+                    envelope.toByteArray(Charsets.UTF_8),
+                    Base64.NO_WRAP,
+                ) to wrapped.mapNotNull {
+                    (it["fp"] as? JsonPrimitive)?.content
+                        ?.takeIf { fp -> fp.isNotBlank() }
+                }.toSet()
+            } finally {
+                contentKey.fill(0)
+            }
+        }.getOrNull()
+    }
+
+    /**
+     * 解密收到的密文（v1 单设备 / v2 多设备都认）；
+     * 失败（换机/密钥不对/不在收件设备里）返回 null。
      * 修复轮8：逐把试当前+归档旧私钥，密钥轮换前的
      * 消息仍能解开。
      */
@@ -90,26 +211,77 @@ object DmE2e {
                     Charsets.UTF_8,
                 ),
             ) as? JsonObject ?: return null
-            val epk = (envelope["epk"] as? JsonPrimitive)?.content
-                ?: return null
             val ctB64 = (envelope["ct"] as? JsonPrimitive)?.content
                 ?: return null
             val raw = Base64.decode(ctB64, Base64.DEFAULT)
             require(raw.size > 12) { "ciphertext too short" }
-            val peerPublic = decodePublicKey(epk)
             val deviceKey = DeviceEncryptionKey(context.applicationContext)
-            for (privateKey in deviceKey.allPrivateKeys()) {
+            val privateKeys = deviceKey.allPrivateKeys()
+            fun openWith(key: SecretKeySpec): String? = runCatching {
+                val cipher = Cipher.getInstance("AES/GCM/NoPadding")
+                cipher.init(
+                    Cipher.DECRYPT_MODE, key,
+                    GCMParameterSpec(128, raw.copyOfRange(0, 12)),
+                )
+                String(
+                    cipher.doFinal(raw.copyOfRange(12, raw.size)),
+                    Charsets.UTF_8,
+                )
+            }.getOrNull()
+            val version = (envelope["v"] as? JsonPrimitive)
+                ?.content?.toIntOrNull() ?: 1
+            if (version >= 2) {
+                // v2：逐份包裹试解内容钥（本机当前+归档旧钥
+                // 都试，轮换前发的也能解），解出再开正文。
+                val entries = envelope["keys"] as? JsonArray
+                    ?: return null
+                for (element in entries) {
+                    val entry = element as? JsonObject ?: continue
+                    val epk = (entry["epk"] as? JsonPrimitive)
+                        ?.content ?: continue
+                    val wkB64 = (entry["wk"] as? JsonPrimitive)
+                        ?.content ?: continue
+                    val wk = runCatching {
+                        Base64.decode(wkB64, Base64.DEFAULT)
+                    }.getOrNull() ?: continue
+                    if (wk.size <= 12) continue
+                    val peerPublic = runCatching {
+                        decodePublicKey(epk)
+                    }.getOrNull() ?: continue
+                    for (privateKey in privateKeys) {
+                        val contentKey = runCatching {
+                            val kek = deriveKey(privateKey, peerPublic)
+                            val cipher = Cipher
+                                .getInstance("AES/GCM/NoPadding")
+                            cipher.init(
+                                Cipher.DECRYPT_MODE, kek,
+                                GCMParameterSpec(
+                                    128, wk.copyOfRange(0, 12),
+                                ),
+                            )
+                            cipher.doFinal(
+                                wk.copyOfRange(12, wk.size),
+                            )
+                        }.getOrNull() ?: continue
+                        try {
+                            if (contentKey.size == 32) {
+                                openWith(
+                                    SecretKeySpec(contentKey, "AES"),
+                                )?.let { return it }
+                            }
+                        } finally {
+                            contentKey.fill(0)
+                        }
+                    }
+                }
+                return null
+            }
+            val epk = (envelope["epk"] as? JsonPrimitive)?.content
+                ?: return null
+            val peerPublic = decodePublicKey(epk)
+            for (privateKey in privateKeys) {
                 val plain = runCatching {
-                    val key = deriveKey(privateKey, peerPublic)
-                    val cipher = Cipher.getInstance("AES/GCM/NoPadding")
-                    cipher.init(
-                        Cipher.DECRYPT_MODE, key,
-                        GCMParameterSpec(128, raw.copyOfRange(0, 12)),
-                    )
-                    String(
-                        cipher.doFinal(raw.copyOfRange(12, raw.size)),
-                        Charsets.UTF_8,
-                    )
+                    openWith(deriveKey(privateKey, peerPublic))
                 }.getOrNull()
                 if (plain != null) return plain
             }
@@ -198,41 +370,80 @@ object DmE2e {
 }
 
 /**
- * 公钥核验标记（修复轮8）：用户当面/电话对过指纹后标记
- * 已核验，存的是当时那把公钥的指纹。对方换机/轮换导致
- * 指纹变了，界面明示「指纹已变化，请重新核对」，不悄悄
- * 沿用旧标记。只存本机，不上服务器。
+ * 公钥核验标记（修复轮8 单指纹；修复轮9 改设备指纹集合）：
+ * 用户当面/电话对过指纹后标记已核验，存的是当时对方
+ * 全部设备的指纹集合。对方新增设备/换机/轮换导致集合
+ * 变了，状态=CHANGED：界面明示、发送前拦截需用户确认，
+ * 不悄悄沿用旧标记。只存本机，不上服务器。
+ * 旧版存的单指纹字符串按单元素集合读，兼容迁移。
  */
 object E2eVerifiedStore {
 
     private const val PREFS = "e2e_verified_keys"
+    private const val SEPARATOR = ","
 
     enum class Status { NOT_VERIFIED, VERIFIED, CHANGED }
 
+    /** 单指纹口径（旧调用兼容）：等价于单元素集合。 */
     fun status(
         context: Context,
         peerAccountId: String,
         currentFingerprint: String?,
+    ): Status = statusForSet(
+        context,
+        peerAccountId,
+        listOfNotNull(currentFingerprint?.takeIf { it.isNotBlank() }),
+    )
+
+    /**
+     * 集合口径：没核验过=NOT_VERIFIED；当前集合与核验时
+     * 完全一致=VERIFIED；只要增/减/换任何一把=CHANGED
+     * （新增设备同样要重新核对，防服务器塞假设备）。
+     */
+    fun statusForSet(
+        context: Context,
+        peerAccountId: String,
+        currentFingerprints: Collection<String>,
     ): Status {
-        if (currentFingerprint.isNullOrBlank()) {
-            return Status.NOT_VERIFIED
-        }
-        val saved = prefs(context).getString(peerAccountId, null)
-            ?: return Status.NOT_VERIFIED
-        return if (saved == currentFingerprint) {
+        val current = currentFingerprints
+            .filter { it.isNotBlank() }.toSet()
+        if (current.isEmpty()) return Status.NOT_VERIFIED
+        val saved = savedFingerprints(context, peerAccountId)
+        if (saved.isEmpty()) return Status.NOT_VERIFIED
+        return if (saved == current) {
             Status.VERIFIED
         } else {
             Status.CHANGED
         }
     }
 
+    fun savedFingerprints(
+        context: Context,
+        peerAccountId: String,
+    ): Set<String> = prefs(context)
+        .getString(peerAccountId, null)
+        ?.split(SEPARATOR)
+        ?.map { it.trim() }
+        ?.filter { it.isNotBlank() }
+        ?.toSet()
+        ?: emptySet()
+
     fun markVerified(
         context: Context,
         peerAccountId: String,
         fingerprint: String,
+    ) = markVerifiedSet(context, peerAccountId, listOf(fingerprint))
+
+    fun markVerifiedSet(
+        context: Context,
+        peerAccountId: String,
+        fingerprints: Collection<String>,
     ) {
+        val value = fingerprints.filter { it.isNotBlank() }
+            .distinct().sorted().joinToString(SEPARATOR)
+        if (value.isBlank()) return
         prefs(context).edit()
-            .putString(peerAccountId, fingerprint)
+            .putString(peerAccountId, value)
             .apply()
     }
 

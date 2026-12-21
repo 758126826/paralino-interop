@@ -15,12 +15,15 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.AlertDialog
 import androidx.compose.material.MaterialTheme
 import androidx.compose.material.OutlinedTextField
@@ -98,6 +101,9 @@ fun MessagesScreen(
     var mentions by remember { mutableStateOf<List<SocialMention>>(emptyList()) }
     var mentionUnread by remember { mutableStateOf(0) }
     var mentionError by remember { mutableStateOf<String?>(null) }
+    // 修复轮9：@通知分页游标 + 加载更多状态。
+    var mentionNextCursor by remember { mutableStateOf<String?>(null) }
+    var mentionLoadingMore by remember { mutableStateOf(false) }
     val scope = rememberCoroutineScope()
 
     fun refresh() {
@@ -115,10 +121,20 @@ fun MessagesScreen(
                 is SocialResult.Success -> remarks = result.data
                 is SocialResult.Failed -> Unit
             }
-            when (val result = client.mentions()) {
+            when (val result = client.mentions(limit = 20)) {
                 is SocialResult.Success -> {
-                    mentions = result.data.mentions
+                    // 首页与已加载的后续页合并（10 秒刷新不
+                    // 把翻到的旧通知冲掉），新通知在前去重。
+                    val fresh = result.data.mentions
+                    val freshIds = fresh.map { it.id }.toSet()
+                    val keptOlder = mentions.filter {
+                        it.id !in freshIds
+                    }
+                    mentions = fresh + keptOlder
                     mentionUnread = result.data.unreadCount
+                    if (keptOlder.isEmpty()) {
+                        mentionNextCursor = result.data.nextCursor
+                    }
                     mentionError = null
                 }
                 is SocialResult.Failed -> mentionError = result.message
@@ -190,7 +206,11 @@ fun MessagesScreen(
                 onDismissRequest = { showMentions = false },
                 title = { Text(L10n.t("@我的通知")) },
                 text = {
-                    Column {
+                    Column(
+                        modifier = Modifier
+                            .heightIn(max = 480.dp)
+                            .verticalScroll(rememberScrollState()),
+                    ) {
                         if (mentions.isEmpty()) {
                             Text(
                                 mentionError ?: L10n.t(
@@ -204,7 +224,7 @@ fun MessagesScreen(
                                 color = MaterialTheme.colors.onSurface
                                     .copy(alpha = 0.6f),
                             )
-                            mentions.take(30).forEach { mention ->
+                            mentions.forEach { mention ->
                                 Column(
                                     modifier = Modifier
                                         .fillMaxWidth()
@@ -212,11 +232,28 @@ fun MessagesScreen(
                                         .combinedClickable(
                                             onClick = {
                                                 showMentions = false
-                                                scope.launch {
-                                                    client
-                                                        .markMentionsRead(
-                                                            listOf(mention.id),
-                                                        )
+                                                // 单条已读（修复轮9
+                                                // 新接口，旧服务器
+                                                // 客户端自动回退）。
+                                                if (!mention.read) {
+                                                    scope.launch {
+                                                        when (
+                                                            val readResult =
+                                                                client
+                                                                    .markMentionRead(
+                                                                        mention.id,
+                                                                    )
+                                                        ) {
+                                                            is SocialResult
+                                                                .Failed ->
+                                                                notice =
+                                                                    readResult
+                                                                        .message
+                                                            is SocialResult
+                                                                .Success ->
+                                                                Unit
+                                                        }
+                                                    }
                                                 }
                                                 mentions = mentions.map {
                                                     if (it.id == mention.id) {
@@ -272,12 +309,95 @@ fun MessagesScreen(
                                     )
                                 }
                             }
+                            if (mentionNextCursor != null) {
+                                TextButton(
+                                    enabled = !mentionLoadingMore,
+                                    onClick = {
+                                        mentionLoadingMore = true
+                                        scope.launch {
+                                            when (
+                                                val result = client
+                                                    .mentions(
+                                                        cursor =
+                                                            mentionNextCursor,
+                                                        limit = 20,
+                                                    )
+                                            ) {
+                                                is SocialResult.Success -> {
+                                                    val known = mentions
+                                                        .map { it.id }
+                                                        .toSet()
+                                                    mentions = mentions +
+                                                        result.data.mentions
+                                                            .filter {
+                                                                it.id !in known
+                                                            }
+                                                    mentionNextCursor =
+                                                        result.data
+                                                            .nextCursor
+                                                    mentionError = null
+                                                }
+                                                is SocialResult.Failed ->
+                                                    mentionError =
+                                                        result.message
+                                            }
+                                            mentionLoadingMore = false
+                                        }
+                                    },
+                                ) {
+                                    Text(
+                                        L10n.t(
+                                            if (mentionLoadingMore) {
+                                                "加载中…"
+                                            } else {
+                                                "加载更多通知"
+                                            },
+                                        ),
+                                        color = socialAccentTextColor(),
+                                        fontWeight = FontWeight.Bold,
+                                    )
+                                }
+                            }
+                            mentionError?.let { err ->
+                                Text(
+                                    text = err,
+                                    style = MaterialTheme.typography
+                                        .caption,
+                                    color = socialAccentTextColor(),
+                                )
+                            }
                         }
                     }
                 },
                 confirmButton = {
-                    TextButton(onClick = { showMentions = false }) {
-                        Text(L10n.t("知道了"))
+                    Row {
+                        if (mentionUnread > 0) {
+                            TextButton(onClick = {
+                                scope.launch {
+                                    when (
+                                        val result =
+                                            client.markMentionsRead()
+                                    ) {
+                                        is SocialResult.Success -> {
+                                            mentionUnread = 0
+                                            mentions = mentions.map {
+                                                it.copy(read = true)
+                                            }
+                                        }
+                                        is SocialResult.Failed ->
+                                            mentionError = result.message
+                                    }
+                                }
+                            }) {
+                                Text(
+                                    L10n.t("全部已读"),
+                                    color = socialAccentTextColor(),
+                                )
+                            }
+                        }
+                        TextButton(onClick = { showMentions = false }) {
+                            Text(L10n.t("知道了"))
+                        }
                     }
                 },
             )
@@ -310,14 +430,9 @@ fun MessagesScreen(
                     },
                     subtitle = mentionError
                         ?: L10n.t("谁在动态/评论/频道里 @了你，在这里看"),
-                    onClick = {
-                        showMentions = true
-                        scope.launch {
-                            client.markMentionsRead()
-                            mentionUnread = 0
-                            mentions = mentions.map { it.copy(read = true) }
-                        }
-                    },
+                    // 打开只看，不自动全部已读（修复轮9）：
+                    // 点哪条哪条已读，或在弹窗里点全部已读。
+                    onClick = { showMentions = true },
                 )
             }
             item {
@@ -1512,10 +1627,48 @@ private fun DmSearchDialog(
 }
 
 /**
- * @通知跳转分发（修复轮8）：按服务器 kind/targetId/channelId
- * 跳原处。kind 容忍别名（post/comment/video/channel/dm 等），
+ * @通知跳转分发（修复轮8 kind/targetId；修复轮9 优先
+ * 服务器 deepLink 深链）：deepLink 容忍
+ * mylove://post/<id>、/video/<id>、channel:<id>、
+ * dm/<accountId> 等写法，解析出类型+id 就按它跳；
+ * 解析不了再按 kind/targetId/channelId 兜底。
  * 目标缺失时明示找不到了，不乱跳。
  */
+internal fun parseMentionDeepLink(
+    deepLink: String?,
+): Pair<String, String>? {
+    val raw = deepLink?.trim()?.takeIf { it.isNotBlank() }
+        ?: return null
+    val path = raw
+        .substringAfter("://", raw)
+        .substringBefore('?')
+        .substringBefore('#')
+        .trim('/')
+    val segments = path.split('/', ':', limit = 3)
+        .map { it.trim() }
+        .filter { it.isNotBlank() }
+    if (segments.size < 2) return null
+    // mylove://post/123 -> [post,123]；带 host 的
+    // https://host/post/123 -> [host,post,123] 取后两段。
+    val kind = segments[segments.size - 2].lowercase()
+    val id = runCatching {
+        java.net.URLDecoder.decode(
+            segments.last(), Charsets.UTF_8.name(),
+        )
+    }.getOrDefault(segments.last())
+    if (id.isBlank()) return null
+    val normalized = when {
+        kind.contains("video") -> "video"
+        kind.contains("channel") -> "channel"
+        kind.contains("dm") || kind.contains("chat") ||
+            kind.contains("message") -> "dm"
+        kind.contains("post") || kind.contains("comment") ||
+            kind.contains("feed") || kind.contains("moment") ->
+            "post"
+        else -> return null
+    }
+    return normalized to id
+}
 private fun openMentionTarget(
     mention: SocialMention,
     onOpenDm: (accountId: String, name: String) -> Unit,
@@ -1524,6 +1677,19 @@ private fun openMentionTarget(
     onOpenChannel: (channelId: String) -> Unit,
     onUnknown: () -> Unit,
 ) {
+    // 深链优先（修复轮9）：服务器给了 deepLink 就按它跳。
+    parseMentionDeepLink(mention.deepLink)?.let { (linkKind, id) ->
+        when (linkKind) {
+            "video" -> onOpenVideo(id)
+            "channel" -> onOpenChannel(id)
+            "dm" -> onOpenDm(
+                id,
+                mention.fromName.ifBlank { L10n.t("好友") },
+            )
+            else -> onOpenPost(id)
+        }
+        return
+    }
     val kind = mention.kind.lowercase()
     val targetId = mention.targetId?.takeIf { it.isNotBlank() }
     val channelId = mention.channelId?.takeIf { it.isNotBlank() }

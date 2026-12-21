@@ -139,13 +139,36 @@ fun DmScreen(
         }
     }
 
-    // 对方设备加密公钥（好友列表下发）；拿到后纯文字消息走
-    // 端到端加密，拿不到（对方旧版/未登记）明示后走明文。
-    var peerEncKey by remember(peerAccountId) {
-        mutableStateOf<String?>(null)
+    // 对方全部设备的加密公钥（好友列表 devices 下发，
+    // 修复轮9 多设备：每台独立密钥，发送为每台各加密
+    // 一份）；拿不到（对方旧版/未登记）明示并确认后
+    // 才走明文，不悄悄降级。
+    var peerEncKeys by remember(peerAccountId) {
+        mutableStateOf<List<String>>(emptyList())
+    }
+    // 对方有几台设备没开通加密（这几台看不了加密消息）。
+    var peerNoKeyDeviceCount by remember(peerAccountId) {
+        mutableStateOf(0)
     }
     var peerKeyChecked by remember(peerAccountId) {
         mutableStateOf(false)
+    }
+    val peerFingerprints: List<String>
+        get() = peerEncKeys.mapNotNull { DmE2e.fingerprint(it) }
+    // 发送拦截确认（指纹变化/明文降级）：待发动作先存下，
+    // 用户确认才真正发，取消就丢弃（输入框内容保留）。
+    var pendingSendConfirm by remember(peerAccountId) {
+        mutableStateOf<String?>(null)
+    }
+    var pendingSendAction by remember(peerAccountId) {
+        mutableStateOf<(() -> Unit)?>(null)
+    }
+    var plaintextConfirmedThisSession by remember(peerAccountId) {
+        mutableStateOf(false)
+    }
+    // 拦截取消时把文字还给输入框，不让用户重打。
+    var pendingRestoreText by remember(peerAccountId) {
+        mutableStateOf<String?>(null)
     }
     // 修复轮8：打开私聊时检查本机密钥是否到期轮换
     // （30 天），轮换后重新登记发布新公钥；失败不挡聊天，
@@ -170,9 +193,25 @@ fun DmScreen(
             is FriendResult.Success -> {
                 val peer = result.data.friends
                     .firstOrNull { it.accountId == peerAccountId }
-                peerEncKey = peer?.encPublicKeyBase64
-                    ?: peer?.devices
-                        ?.firstNotNullOfOrNull { it.encPublicKeyBase64 }
+                val deviceKeys = peer?.devices.orEmpty()
+                    .mapNotNull {
+                        it.encPublicKeyBase64?.takeIf { key ->
+                            key.isNotBlank()
+                        }
+                    }
+                    .distinct()
+                // 账号级公钥是代表设备的，不在 devices 里时
+                // 也算一台收件设备，别漏加密。
+                peerEncKeys = if (
+                    peer?.encPublicKeyBase64.isNullOrBlank() ||
+                    peer?.encPublicKeyBase64 in deviceKeys
+                ) {
+                    deviceKeys
+                } else {
+                    deviceKeys + peer!!.encPublicKeyBase64!!
+                }
+                peerNoKeyDeviceCount = peer?.devices.orEmpty()
+                    .count { it.encPublicKeyBase64.isNullOrBlank() }
             }
             is FriendResult.Failed -> Unit
         }
@@ -280,23 +319,133 @@ fun DmScreen(
         voiceMs: Long? = null,
         sticker: String? = null,
     ) {
+        val plainText = text?.takeIf { it.isNotBlank() }
+        val onlyText = plainText != null && imageDataUrl == null
+            && fileDataUrl == null && voiceDataUrl == null
+            && sticker == null
+        if (onlyText && !peerKeyChecked) {
+            // 对方设备公钥还没拉回来：等它回来再走加密/
+            // 拦截判断，不抢发明文。最多等 5 秒，超时
+            // 按没开通加密走确认流程。
+            notice = L10n.t("正在确认对方的加密设备，稍等一下…")
+            scope.launch {
+                var waited = 0L
+                while (!peerKeyChecked && waited < 5_000L) {
+                    delay(200L)
+                    waited += 200L
+                }
+                if (!peerKeyChecked) peerKeyChecked = true
+                send(
+                    text, imageDataUrl, fileName, fileDataUrl,
+                    voiceDataUrl, voiceMs, sticker,
+                )
+            }
+            return
+        }
+        if (onlyText && peerKeyChecked) {
+            // 修复轮9 拦截一：已核验过的指纹集合变了
+            // （对方新增设备/换机/轮换，或公钥被偷换），
+            // 先拦下，用户确认后才发，并更新核验集合。
+            val status = app.paralino.android.interop.social
+                .E2eVerifiedStore.statusForSet(
+                    context, peerAccountId, peerFingerprints,
+                )
+            if (status == app.paralino.android.interop.social
+                    .E2eVerifiedStore.Status.CHANGED
+            ) {
+                pendingRestoreText = text
+                pendingSendConfirm = "fingerprint_changed"
+                pendingSendAction = {
+                    app.paralino.android.interop.social
+                        .E2eVerifiedStore.markVerifiedSet(
+                            context, peerAccountId, peerFingerprints,
+                        )
+                    verifiedRefresh += 1
+                    doSend(
+                        text, imageDataUrl, fileName, fileDataUrl,
+                        voiceDataUrl, voiceMs, sticker,
+                    )
+                }
+                return
+            }
+            // 修复轮9 拦截二：对方没开通加密、只能明文发，
+            // 本次聊天第一次要用户确认，不悄悄降级。
+            if (peerEncKeys.isEmpty() &&
+                !plaintextConfirmedThisSession
+            ) {
+                pendingRestoreText = text
+                pendingSendConfirm = "plaintext_downgrade"
+                pendingSendAction = {
+                    plaintextConfirmedThisSession = true
+                    doSend(
+                        text, imageDataUrl, fileName, fileDataUrl,
+                        voiceDataUrl, voiceMs, sticker,
+                    )
+                }
+                return
+            }
+        }
+        doSend(
+            text, imageDataUrl, fileName, fileDataUrl,
+            voiceDataUrl, voiceMs, sticker,
+        )
+    }
+
+    fun doSend(
+        text: String? = null,
+        imageDataUrl: String? = null,
+        fileName: String? = null,
+        fileDataUrl: String? = null,
+        voiceDataUrl: String? = null,
+        voiceMs: Long? = null,
+        sticker: String? = null,
+    ) {
         sending = true
         scope.launch {
-            // 纯文字 + 对方有加密公钥 -> 端到端加密发送；
+            // 纯文字 + 对方有加密公钥 -> 端到端加密发送，
+            // 对方每台设备各一份（修复轮9 多设备）；
             // 图片/文件/语音/贴纸仍原通道（界面有明示）。
             val plainText = text?.takeIf { it.isNotBlank() }
             val onlyText = plainText != null && imageDataUrl == null
                 && fileDataUrl == null && voiceDataUrl == null
                 && sticker == null
-            val ciphertext = if (onlyText && peerEncKey != null) {
-                DmE2e.encrypt(peerEncKey!!, plainText!!)
+            val encrypted = if (onlyText && peerEncKeys.isNotEmpty()) {
+                // 对方多台时附带本机公钥，自己换设备/刷新后
+                // 也能回看；对方只有一台时保持 v1 兼容旧版。
+                val recipients = if (peerEncKeys.size >= 2) {
+                    val mine = runCatching {
+                        app.paralino.android.interop.crypto
+                            .DeviceEncryptionKey(
+                                context.applicationContext,
+                            ).publicKeyBase64()
+                    }.getOrNull()
+                    peerEncKeys + listOfNotNull(mine)
+                } else {
+                    peerEncKeys
+                }
+                DmE2e.encryptForDevicesResult(recipients, plainText!!)
             } else {
                 null
             }
+            val ciphertext = encrypted?.first
             if (onlyText && peerKeyChecked && ciphertext == null) {
                 notice = L10n.t(
-                    "对方还没开通加密（旧版本），这条按普通消息发",
+                    "对方还没开通加密（旧版本），这条按普通消息发，服务器能看到内容",
                 )
+            } else if (onlyText && ciphertext != null) {
+                val peerCovered = peerFingerprints.count {
+                    it in (encrypted?.second ?: emptySet())
+                }
+                val uncovered = peerNoKeyDeviceCount +
+                    (peerEncKeys.size - peerCovered).coerceAtLeast(0)
+                if (uncovered > 0) {
+                    // 有设备没开通加密/公钥坏掉：明示看不了。
+                    notice = L10n.tp(
+                        L10n.t("已加密发送，但对方有 "),
+                        uncovered,
+                        L10n.t(" 台设备没开通加密，这条在那几台上看不了"),
+                    )
+                }
             }
             when (
                 val result = client.sendDm(
@@ -538,12 +687,13 @@ fun DmScreen(
             if (!selectMode) {
                 // 修复轮8：🔒 指纹核验入口；已核验显示 ✓，
                 // 指纹变化显示 ⚠ 提醒重新核对。
-                val peerFingerprint = DmE2e.fingerprint(peerEncKey)
                 val verifiedStatus = remember(
-                    peerFingerprint, verifiedRefresh,
+                    peerFingerprints, verifiedRefresh,
                 ) {
                     app.paralino.android.interop.social.E2eVerifiedStore
-                        .status(context, peerAccountId, peerFingerprint)
+                        .statusForSet(
+                            context, peerAccountId, peerFingerprints,
+                        )
                 }
                 TextButton(onClick = { showE2eInfo = true }) {
                     Text(
@@ -567,25 +717,106 @@ fun DmScreen(
                 }
             }
         }
+        if (pendingSendConfirm != null) {
+            val fingerprintChanged =
+                pendingSendConfirm == "fingerprint_changed"
+            AlertDialog(
+                onDismissRequest = {
+                    pendingSendConfirm = null
+                    pendingSendAction = null
+                    pendingRestoreText?.let {
+                        if (input.isBlank()) input = it
+                    }
+                    pendingRestoreText = null
+                },
+                title = {
+                    Text(
+                        L10n.t(
+                            if (fingerprintChanged) {
+                                "⚠ 对方加密指纹变了，先确认再发"
+                            } else {
+                                "对方没开通加密，这条只能明文发"
+                            },
+                        ),
+                    )
+                },
+                text = {
+                    Text(
+                        L10n.t(
+                            if (fingerprintChanged) {
+                                "对方的设备指纹和你核验过的不一样：可能是对方新增/换了手机或密钥轮换，也可能是公钥被偷换。建议先打电话对一遍指纹（点 🔒 查看）。确认是对方本人再发送，发送后按新指纹记为已核验。"
+                            } else {
+                                "对方还没开通端到端加密（旧版本或未登记设备），这条消息服务器能看到内容。确认后本次聊天不再重复提醒；对方升级开通加密后会自动加密。"
+                            },
+                        ),
+                    )
+                },
+                confirmButton = {
+                    TextButton(onClick = {
+                        val action = pendingSendAction
+                        pendingSendConfirm = null
+                        pendingSendAction = null
+                        pendingRestoreText = null
+                        action?.invoke()
+                    }) {
+                        Text(
+                            L10n.t(
+                                if (fingerprintChanged) {
+                                    "我确认是对方，发送"
+                                } else {
+                                    "知道了，明文发送"
+                                },
+                            ),
+                        )
+                    }
+                },
+                dismissButton = {
+                    TextButton(onClick = {
+                        pendingSendConfirm = null
+                        pendingSendAction = null
+                        pendingRestoreText?.let {
+                            if (input.isBlank()) input = it
+                        }
+                        pendingRestoreText = null
+                    }) { Text(L10n.t("先不发")) }
+                },
+            )
+        }
         if (showE2eInfo) {
-            val peerFingerprint = DmE2e.fingerprint(peerEncKey)
             val myFingerprint = DmE2e.myFingerprint(context)
             val verifiedStatus = app.paralino.android.interop.social
                 .E2eVerifiedStore
-                .status(context, peerAccountId, peerFingerprint)
+                .statusForSet(context, peerAccountId, peerFingerprints)
             AlertDialog(
                 onDismissRequest = { showE2eInfo = false },
                 title = { Text(L10n.t("🔒 加密核验")) },
                 text = {
                     Column {
                         Text(
-                            text = if (peerEncKey == null) {
+                            text = if (peerEncKeys.isEmpty()) {
                                 L10n.t(
-                                    "对方还没开通加密（旧版本或未登记），纯文字按普通消息发。",
+                                    "对方还没开通加密（旧版本或未登记），纯文字只能明文发，发送前会提醒你确认。",
                                 )
                             } else {
-                                L10n.t(
-                                    "纯文字消息端到端加密，服务器只能看到密文。图片、文件、语音还没加密。",
+                                L10n.tp(
+                                    L10n.t(
+                                        "纯文字消息端到端加密，服务器只能看到密文。对方有 ",
+                                    ),
+                                    peerEncKeys.size,
+                                    L10n.t(
+                                        " 台设备开通了加密，每台都能解；图片、文件、语音还没加密。",
+                                    ),
+                                    if (peerNoKeyDeviceCount > 0) {
+                                        L10n.tp(
+                                            L10n.t("另有 "),
+                                            peerNoKeyDeviceCount,
+                                            L10n.t(
+                                                " 台设备没开通加密，那几台看不了加密消息。",
+                                            ),
+                                        )
+                                    } else {
+                                        ""
+                                    },
                                 )
                             },
                             style = MaterialTheme.typography.body2,
@@ -600,8 +831,9 @@ fun DmScreen(
                             style = MaterialTheme.typography.body2,
                         )
                         Text(
-                            text = peerFingerprint
-                                ?: L10n.t("（暂无）"),
+                            text = peerFingerprints
+                                .joinToString("\n")
+                                .ifBlank { L10n.t("（暂无）") },
                             style = MaterialTheme.typography.body1.copy(
                                 fontWeight = FontWeight.Bold,
                             ),
@@ -641,16 +873,16 @@ fun DmScreen(
                     }
                 },
                 confirmButton = {
-                    if (peerFingerprint != null &&
+                    if (peerFingerprints.isNotEmpty() &&
                         verifiedStatus != app.paralino.android.interop
                             .social.E2eVerifiedStore.Status.VERIFIED
                     ) {
                         TextButton(onClick = {
                             app.paralino.android.interop.social
-                                .E2eVerifiedStore.markVerified(
+                                .E2eVerifiedStore.markVerifiedSet(
                                     context,
                                     peerAccountId,
-                                    peerFingerprint,
+                                    peerFingerprints,
                                 )
                             verifiedRefresh += 1
                             showE2eInfo = false
@@ -1411,13 +1643,63 @@ fun DmScreen(
                                     toAccountId = accountId,
                                     sharedVideoId = shared.id,
                                 )
-                            else -> client.sendDm(
-                                toAccountId = accountId,
-                                text = L10n.tp(
+                            else -> {
+                                // 转发文字同样端到端加密（修复轮9）：
+                                // 查收件人全部设备公钥逐台加密；
+                                // 指纹已变化就拦下不发，明示先核对。
+                                val forwardText = L10n.tp(
                                     L10n.t("[转发] "),
                                     message.summary,
-                                ),
-                            )
+                                )
+                                val friendResult = ServerConfig
+                                    .friendClient(context).list()
+                                val peer = (friendResult as?
+                                    FriendResult.Success)?.data?.friends
+                                    ?.firstOrNull {
+                                        it.accountId == accountId
+                                    }
+                                val keys = peer?.devices.orEmpty()
+                                    .mapNotNull {
+                                        it.encPublicKeyBase64
+                                            ?.takeIf { k -> k.isNotBlank() }
+                                    }.distinct()
+                                val fps = keys.mapNotNull {
+                                    DmE2e.fingerprint(it)
+                                }
+                                val changed = app.paralino.android
+                                    .interop.social.E2eVerifiedStore
+                                    .statusForSet(context, accountId, fps) ==
+                                    app.paralino.android.interop.social
+                                        .E2eVerifiedStore.Status.CHANGED
+                                when {
+                                    changed -> SocialResult.Failed(
+                                        L10n.t(
+                                            "对方加密指纹变了，转发已拦下：先打开和对方的聊天点 🔒 核对指纹再转发",
+                                        ),
+                                    )
+                                    keys.isEmpty() -> client.sendDm(
+                                        toAccountId = accountId,
+                                        text = forwardText,
+                                    )
+                                    else -> {
+                                        val cipher = DmE2e
+                                            .encryptForDevices(
+                                                keys, forwardText,
+                                            )
+                                        client.sendDm(
+                                            toAccountId = accountId,
+                                            e2eCiphertext = cipher,
+                                            // 加密失败才明文兜底，
+                                            // 不假装加密成功。
+                                            text = if (cipher == null) {
+                                                forwardText
+                                            } else {
+                                                null
+                                            },
+                                        )
+                                    }
+                                }
+                            }
                         }
                         if (result is SocialResult.Failed) {
                             failed = result.message
@@ -1758,6 +2040,13 @@ private fun ScheduleDmDialog(
                     ),
                     style = MaterialTheme.typography.body2,
                     color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
+                )
+                Text(
+                    text = L10n.t(
+                        "注意：定时消息存在服务器上到点发送，服务器能看到内容，不走端到端加密。私密内容请直接发送。",
+                    ),
+                    style = MaterialTheme.typography.body2,
+                    color = socialAccentTextColor(),
                 )
                 if (text.isNotBlank()) {
                     Spacer(Modifier.height(6.dp))

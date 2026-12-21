@@ -390,6 +390,13 @@ data class SocialMention(
     val kind: String,
     val targetId: String? = null,
     val channelId: String? = null,
+    /**
+     * 服务器给的深链（修复轮9，如 mylove://post/<id>、
+     * mylove://video/<id>、mylove://channel/<id>、
+     * mylove://dm/<accountId>）；有它优先按它跳转，
+     * 没有再按 kind/targetId 兜底（旧服务器兼容）。
+     */
+    val deepLink: String? = null,
     val fromAccountId: String = "",
     val fromName: String = "",
     val snippet: String = "",

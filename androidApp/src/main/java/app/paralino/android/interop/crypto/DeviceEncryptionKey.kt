@@ -16,6 +16,14 @@ import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
 
+/** 归档旧钥一条：公钥 + 包裹后的私钥 + 归档时间（过期删除用）。 */
+internal data class ArchivedDeviceKey(
+    val publicKey: String,
+    val wrappedPrivate: String,
+    val archivedAtMs: Long,
+)
+
+
 /**
  * 设备加密钥（第71阶段三层加密的第二层「用户数据钥」）：
  *
@@ -134,16 +142,49 @@ class DeviceEncryptionKey(context: Context) {
         true
     }
 
-    /** 把当前密钥对归档（轮换/导入覆盖前调用，防旧消息解不开）。 */
+    /**
+     * 把当前密钥对归档（轮换/导入覆盖前调用，防旧消息
+     * 解不开）。修复轮9：旧钥只保留 [ARCHIVE_RETENTION_MS]
+     * （30 天）、最多 [MAX_ARCHIVED_KEYS] 把，过期/超量
+     * 直接删除——旧钥留得越久，泄露后能解的历史越多；
+     * 代价明示：超过保留期的加密旧消息将解不开。
+     */
     private fun archiveCurrentLocked() {
         val public = prefs.getString(KEY_PUBLIC, null) ?: return
         val wrapped = prefs.getString(KEY_WRAPPED_PRIVATE, null)
             ?: return
         val archive = loadArchiveLocked().toMutableList()
-        if (archive.none { it.first == public }) {
-            archive.add(public to wrapped)
+        if (archive.none { it.publicKey == public }) {
+            archive.add(
+                ArchivedDeviceKey(
+                    public, wrapped, System.currentTimeMillis(),
+                ),
+            )
         }
-        saveArchiveLocked(archive.takeLast(MAX_ARCHIVED_KEYS))
+        saveArchiveLocked(pruneArchive(archive))
+    }
+
+    /** 过期（归档超 30 天）与超量旧钥剔除，新的在后保留。 */
+    private fun pruneArchive(
+        archive: List<ArchivedDeviceKey>,
+    ): List<ArchivedDeviceKey> {
+        val cutoff = System.currentTimeMillis() - ARCHIVE_RETENTION_MS
+        return archive
+            .filter { it.archivedAtMs >= cutoff }
+            .takeLast(MAX_ARCHIVED_KEYS)
+    }
+
+    /**
+     * 主动清理过期旧钥（打开加密页/解密前调用即可）：
+     * 返回删掉的把数。解密路径 [allPrivateKeys] 也会先
+     * 清理，过期钥绝不参与解密、更不长期躺在 prefs 里。
+     */
+    @Synchronized
+    fun pruneExpiredArchivedKeys(): Int = synchronized(LOCK) {
+        val before = loadArchiveLocked()
+        val after = pruneArchive(before)
+        if (after.size != before.size) saveArchiveLocked(after)
+        before.size - after.size
     }
 
     /** 全部私钥（当前在前、归档在后）：解密逐把试。 */
@@ -151,7 +192,11 @@ class DeviceEncryptionKey(context: Context) {
     fun allPrivateKeys(): List<PrivateKey> = synchronized(LOCK) {
         val keys = mutableListOf<PrivateKey>()
         runCatching { privateKey() }.getOrNull()?.let { keys.add(it) }
-        for ((_, wrapped) in loadArchiveLocked()) {
+        val archive = loadArchiveLocked()
+        val pruned = pruneArchive(archive)
+        if (pruned.size != archive.size) saveArchiveLocked(pruned)
+        for (entry in pruned) {
+            val wrapped = entry.wrappedPrivate
             runCatching {
                 val plain = unwrapLocal(
                     Base64.decode(wrapped, Base64.NO_WRAP),
@@ -168,13 +213,18 @@ class DeviceEncryptionKey(context: Context) {
     }
 
     /** 归档的旧公钥列表（界面显示保留了几把旧钥）。 */
-    fun archivedPublicKeys(): List<String> =
-        synchronized(LOCK) { loadArchiveLocked().map { it.first } }
+    fun archivedPublicKeys(): List<String> = synchronized(LOCK) {
+        val archive = loadArchiveLocked()
+        val pruned = pruneArchive(archive)
+        if (pruned.size != archive.size) saveArchiveLocked(pruned)
+        pruned.map { it.publicKey }
+    }
 
-    private fun loadArchiveLocked(): List<Pair<String, String>> {
+    private fun loadArchiveLocked(): List<ArchivedDeviceKey> {
         val raw = prefs.getString(KEY_ARCHIVE, null) ?: return emptyList()
         return runCatching {
             val array = org.json.JSONArray(raw)
+            val now = System.currentTimeMillis()
             (0 until array.length()).mapNotNull { i ->
                 val obj = array.optJSONObject(i) ?: return@mapNotNull null
                 val public = obj.optString("public")
@@ -182,19 +232,28 @@ class DeviceEncryptionKey(context: Context) {
                 if (public.isBlank() || wrapped.isBlank()) {
                     null
                 } else {
-                    public to wrapped
+                    // 旧版归档没记时间：从现在起算 30 天宽限，
+                    // 不立刻删（防升级当场旧消息全解不开），
+                    // 宽限过后照常过期删除。
+                    ArchivedDeviceKey(
+                        public,
+                        wrapped,
+                        obj.optLong("archivedAt", now)
+                            .takeIf { it > 0L } ?: now,
+                    )
                 }
             }
         }.getOrDefault(emptyList())
     }
 
-    private fun saveArchiveLocked(archive: List<Pair<String, String>>) {
+    private fun saveArchiveLocked(archive: List<ArchivedDeviceKey>) {
         val array = org.json.JSONArray()
-        for ((public, wrapped) in archive) {
+        for (entry in archive) {
             array.put(
                 org.json.JSONObject()
-                    .put("public", public)
-                    .put("wrapped", wrapped),
+                    .put("public", entry.publicKey)
+                    .put("wrapped", entry.wrappedPrivate)
+                    .put("archivedAt", entry.archivedAtMs),
             )
         }
         prefs.edit().putString(KEY_ARCHIVE, array.toString()).commit()
@@ -209,23 +268,29 @@ class DeviceEncryptionKey(context: Context) {
      */
     fun exportBackupCode(password: CharArray): String? =
         runCatching {
-            require(password.size >= 8) { "password too short" }
+            require(BackupPasswordPolicy.isAcceptable(password)) {
+                "backup password too weak"
+            }
             val plain = synchronized(LOCK) {
                 publicKeyBase64()
                 val archive = org.json.JSONArray()
-                for ((public, wrapped) in loadArchiveLocked()) {
+                // 过期旧钥不进备份码，免得换机后又活过来。
+                for (entry in pruneArchive(loadArchiveLocked())) {
                     val privatePlain = unwrapLocal(
-                        Base64.decode(wrapped, Base64.NO_WRAP),
+                        Base64.decode(
+                            entry.wrappedPrivate, Base64.NO_WRAP,
+                        ),
                     )
                     archive.put(
                         org.json.JSONObject()
-                            .put("public", public)
+                            .put("public", entry.publicKey)
                             .put(
                                 "private",
                                 Base64.encodeToString(
                                     privatePlain, Base64.NO_WRAP,
                                 ),
-                            ),
+                            )
+                            .put("archivedAt", entry.archivedAtMs),
                     )
                     privatePlain.fill(0)
                 }
@@ -371,19 +436,28 @@ class DeviceEncryptionKey(context: Context) {
                             )
                             if (itemPublic.isNotBlank() &&
                                 itemPublic != public &&
-                                merged.none { it.first == itemPublic }
+                                merged.none {
+                                    it.publicKey == itemPublic
+                                }
                             ) {
                                 merged.add(
-                                    itemPublic to Base64.encodeToString(
-                                        wrapLocal(itemPrivate),
-                                        Base64.NO_WRAP,
+                                    ArchivedDeviceKey(
+                                        itemPublic,
+                                        Base64.encodeToString(
+                                            wrapLocal(itemPrivate),
+                                            Base64.NO_WRAP,
+                                        ),
+                                        item.optLong(
+                                            "archivedAt",
+                                            System.currentTimeMillis(),
+                                        ),
                                     ),
                                 )
                             }
                             itemPrivate.fill(0)
                         }
                     }
-                    saveArchiveLocked(merged.takeLast(MAX_ARCHIVED_KEYS))
+                    saveArchiveLocked(pruneArchive(merged))
                     val committed = prefs.edit()
                         .putString(KEY_PUBLIC, public)
                         .putString(
@@ -454,7 +528,11 @@ class DeviceEncryptionKey(context: Context) {
         const val KEY_WRAPPED_PRIVATE = "enc_wrapped_private"
         const val KEY_CREATED_AT = "enc_created_at"
         const val KEY_ARCHIVE = "enc_archive"
-        const val MAX_ARCHIVED_KEYS = 8
+        // 修复轮9 缩短保留：最多 4 把、归档满 30 天删除
+        // （此前最多 8 把且永不过期）。
+        const val MAX_ARCHIVED_KEYS = 4
+        const val ARCHIVE_RETENTION_MS =
+            30L * 24 * 60 * 60 * 1000
         const val DEFAULT_ROTATE_AGE_MS = 30L * 24 * 60 * 60 * 1000
         const val BACKUP_PREFIX = "MLKEY1:"
         const val BACKUP_ITERATIONS = 210_000
@@ -530,5 +608,71 @@ class E2eLocalStore(context: Context) {
         const val KEY_ENVELOPE_PREFIX = "envelope_"
         const val MAX_SOS_KEYS = 20
         const val MAX_ENVELOPES = 100
+    }
+}
+
+/**
+ * 备份码密码强度（修复轮9）：备份码能解全部密钥，
+ * 密码太弱等于把钥匙挂门口。要求（界面实时提示、
+ * 导出时再校验一遍，弱密码直接拒绝导出）：
+ * - 至少 12 位；
+ * - 大写/小写/数字/符号至少占 3 类（16 位以上
+ *   长口令可放宽到 2 类，鼓励长句子口令）；
+ * - 不能全是同一个字符、不能是纯顺子（123456…/
+ *   abcdef…）、不能命中常见弱密码表。
+ * 导入旧备份码不查强度（旧码照常能恢复），只管新导出。
+ */
+object BackupPasswordPolicy {
+
+    const val MIN_LENGTH = 12
+    const val LONG_PASSPHRASE_LENGTH = 16
+
+    enum class Weakness {
+        TOO_SHORT,
+        TOO_FEW_CLASSES,
+        REPEATED_CHAR,
+        SEQUENCE,
+        COMMON,
+    }
+
+    private val COMMON = setOf(
+        "password", "password1", "password123", "12345678",
+        "123456789", "1234567890", "qwerty123", "abc123456",
+        "111111111111", "000000000000", "iloveyou123",
+        "woaini1314", "a123456789", "aa12345678",
+        "mylove123456", "admin123456",
+    )
+
+    /** 不合格原因；合格返回 null。 */
+    fun weakness(password: CharArray): Weakness? {
+        if (password.size < MIN_LENGTH) return Weakness.TOO_SHORT
+        val text = String(password)
+        if (text.lowercase() in COMMON) return Weakness.COMMON
+        if (password.all { it == password[0] }) {
+            return Weakness.REPEATED_CHAR
+        }
+        if (isSequence(text)) return Weakness.SEQUENCE
+        var classes = 0
+        if (password.any { it.isLowerCase() }) classes += 1
+        if (password.any { it.isUpperCase() }) classes += 1
+        if (password.any { it.isDigit() }) classes += 1
+        if (password.any { !it.isLetterOrDigit() }) classes += 1
+        val required = if (password.size >= LONG_PASSPHRASE_LENGTH) {
+            2
+        } else {
+            3
+        }
+        if (classes < required) return Weakness.TOO_FEW_CLASSES
+        return null
+    }
+
+    fun isAcceptable(password: CharArray): Boolean =
+        weakness(password) == null
+
+    /** 纯递增/递减顺子（每位差恒为 +1 或 -1）判弱。 */
+    private fun isSequence(text: String): Boolean {
+        if (text.length < MIN_LENGTH) return false
+        val diffs = text.zipWithNext { a, b -> b - a }
+        return diffs.all { it == 1 } || diffs.all { it == -1 }
     }
 }

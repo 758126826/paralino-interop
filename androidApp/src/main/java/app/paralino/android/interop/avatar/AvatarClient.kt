@@ -5,6 +5,8 @@ import app.paralino.android.utils.L10n
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.Matrix
+import android.media.ExifInterface
 import android.net.Uri
 import android.util.Base64
 import app.paralino.android.interop.ServerConfig
@@ -42,9 +44,10 @@ import okhttp3.Request
  * 再二次拉取。旧服务器 404 = 没设置头像，UI 回退首字头像，
  * 不报错、不假装。
  *
- * 缓存：内存 + 应用私有目录文件双层；自己/群换头像成功后
- * [version] 自增并覆盖缓存，各列表立刻显示新图。他人头像
- * 文件缓存 6 小时后后台刷新（先显示旧图不闪烁）。
+ * 缓存：内存 + 应用私有目录文件双层，均带 6 小时 TTL；
+ * 过期先显示旧图、后台刷新下次显示新图（不闪烁、不阻塞
+ * 列表）。自己/群换头像成功后 [version] 自增并覆盖缓存，
+ * 各列表立刻显示新图；已知失效可调 [invalidate]。
  */
 class AvatarClient(
     context: Context,
@@ -55,7 +58,11 @@ class AvatarClient(
 
     sealed interface Result {
         data object Success : Result
-        data class Failed(val message: String) : Result
+        data class Failed(
+            val message: String,
+            /** true=因非群主被拒，调用方不得存本机假装换好。 */
+            val notOwner: Boolean = false,
+        ) : Result
     }
 
     /** 换自己的头像；[imageBase64] 为压缩后的 JPEG 纯 base64。 */
@@ -70,21 +77,34 @@ class AvatarClient(
                 }
             }
 
-    /** 换群头像（家人群组 id）。 */
+    /**
+     * 换群头像（家人群组 id）：仅群主可换。[isGroupOwner]
+     * 为 false 时不发请求、不写缓存，直接明示失败，绝不
+     * 假成功；服务器回 403 同样明示只有群主可换。
+     */
     suspend fun uploadGroupAvatar(
         groupId: String,
         imageBase64: String,
-    ): Result =
-        postAvatar(
+        isGroupOwner: Boolean,
+    ): Result {
+        if (!isGroupOwner) {
+            return Result.Failed(
+                L10n.t("只有群主可以换群头像，你不是群主，换不了"),
+                notOwner = true,
+            )
+        }
+        return postAvatar(
             "/groups/${encPath(groupId)}/avatar",
             imageBase64,
             accountOnly = false,
+            groupAvatar = true,
         ).also { result ->
             if (result is Result.Success) {
                 storeCached(groupKey(groupId), imageBase64)
                 bumpVersion()
             }
         }
+    }
 
     /** 取账号头像字节；没设置/旧服务器/失败返回 null（回退首字）。 */
     suspend fun profileAvatarBytes(accountId: String): ByteArray? =
@@ -98,6 +118,7 @@ class AvatarClient(
         path: String,
         imageBase64: String,
         accountOnly: Boolean,
+        groupAvatar: Boolean = false,
     ): Result {
         val body = buildJsonObject { put("imageBase64", imageBase64) }
         val accountToken = sessionStore.load()?.token
@@ -118,6 +139,7 @@ class AvatarClient(
                 is GroupResult.Success -> tokenResult.data
                 is GroupResult.Failed -> null
             }
+            var secondCode: Int? = null
             if (deviceToken != null) {
                 val second = runCatching {
                     BillingHttp(
@@ -126,6 +148,15 @@ class AvatarClient(
                     ).postJsonOrEmpty(path, body)
                 }
                 if (second.isSuccess) return Result.Success
+                secondCode = (second.exceptionOrNull() as?
+                    app.paralino.android.interop.billing
+                        .BillingApiException)?.httpCode
+            }
+            if (groupAvatar && (httpCode == 403 || secondCode == 403)) {
+                return Result.Failed(
+                    L10n.t("只有群主可以换群头像，你不是群主，换不了"),
+                    notOwner = true,
+                )
             }
         }
         return Result.Failed(
@@ -156,15 +187,31 @@ class AvatarClient(
         }
         tokens.add(null)
         return withContext(Dispatchers.IO) {
-            memoryCache[cacheKey]?.let { return@withContext it }
+            // 内存缓存同样带 TTL（修复轮9）：过期先回旧图、
+            // 后台刷新，不再进程活多久旧头像就显示多久。
+            memoryCache[cacheKey]?.let { entry ->
+                if (System.currentTimeMillis() - entry.storedAtMs <
+                    CACHE_TTL_MS
+                ) {
+                    return@withContext entry.bytes
+                }
+                refreshInBackground(cacheKey, path, tokens)
+                return@withContext entry.bytes
+            }
             val file = cacheFile(cacheKey)
+            val invalidatedAt = invalidatedAtMs[cacheKey] ?: 0L
             val fileBytes = runCatching {
-                file.takeIf { it.isFile && it.length() > 0 }?.readBytes()
+                file.takeIf {
+                    it.isFile && it.length() > 0 &&
+                        it.lastModified() > invalidatedAt
+                }?.readBytes()
             }.getOrNull()
             val fresh = fileBytes != null &&
                 System.currentTimeMillis() - file.lastModified() < CACHE_TTL_MS
             if (fileBytes != null) {
-                memoryCache[cacheKey] = fileBytes
+                memoryCache[cacheKey] = CacheEntry(
+                    fileBytes, file.lastModified(),
+                )
                 if (fresh) return@withContext fileBytes
                 // 过期先回旧图，后台刷新下次显示（不阻塞列表）。
                 refreshInBackground(cacheKey, path, tokens)
@@ -172,7 +219,8 @@ class AvatarClient(
             }
             val fetched = fetchRemote(path, tokens)
             if (fetched != null) {
-                memoryCache[cacheKey] = fetched
+                memoryCache[cacheKey] =
+                    CacheEntry(fetched, System.currentTimeMillis())
                 runCatching {
                     file.parentFile?.mkdirs()
                     file.writeBytes(fetched)
@@ -187,15 +235,23 @@ class AvatarClient(
         path: String,
         tokens: List<String?>,
     ) {
+        // 同一头像只跑一个后台刷新，列表多行不重复拉。
+        if (!refreshing.add(cacheKey)) return
         Thread {
-            val fetched = fetchRemote(path, tokens) ?: return@Thread
-            memoryCache[cacheKey] = fetched
-            runCatching {
-                val file = cacheFile(cacheKey)
-                file.parentFile?.mkdirs()
-                file.writeBytes(fetched)
+            try {
+                val fetched = fetchRemote(path, tokens)
+                    ?: return@Thread
+                memoryCache[cacheKey] =
+                    CacheEntry(fetched, System.currentTimeMillis())
+                runCatching {
+                    val file = cacheFile(cacheKey)
+                    file.parentFile?.mkdirs()
+                    file.writeBytes(fetched)
+                }
+                bumpVersion()
+            } finally {
+                refreshing.remove(cacheKey)
             }
-            bumpVersion()
         }.apply { isDaemon = true }.start()
     }
 
@@ -278,7 +334,8 @@ class AvatarClient(
         val bytes = runCatching {
             Base64.decode(imageBase64, Base64.DEFAULT)
         }.getOrNull() ?: return
-        memoryCache[cacheKey] = bytes
+        memoryCache[cacheKey] =
+            CacheEntry(bytes, System.currentTimeMillis())
         runCatching {
             val file = cacheFile(cacheKey)
             file.parentFile?.mkdirs()
@@ -291,8 +348,32 @@ class AvatarClient(
 
     companion object {
         private const val CACHE_TTL_MS = 6L * 60 * 60 * 1000
+
+        /** 内存缓存条目：字节 + 存入时刻，过期触发后台刷新。 */
+        private class CacheEntry(
+            val bytes: ByteArray,
+            val storedAtMs: Long,
+        )
+
         private val memoryCache =
-            java.util.concurrent.ConcurrentHashMap<String, ByteArray>()
+            java.util.concurrent.ConcurrentHashMap<String, CacheEntry>()
+        private val refreshing =
+            java.util.concurrent.ConcurrentHashMap.newKeySet<String>()
+
+        /**
+         * 主动失效某头像缓存（内存清除、文件按时刻作废）：已知对方换了
+         * 头像时调用，下次显示重新拉取；[version] 自增
+         * 让已显示的列表立刻重拉。
+         */
+        fun invalidate(cacheKey: String) {
+            memoryCache.remove(cacheKey)
+            invalidatedAtMs[cacheKey] = System.currentTimeMillis()
+            bumpVersion()
+        }
+
+        /** 主动失效时刻：早于它的文件缓存一律不读、重拉。 */
+        private val invalidatedAtMs =
+            java.util.concurrent.ConcurrentHashMap<String, Long>()
         private val versionFlow = MutableStateFlow(0)
 
         /** 头像变更版本号：UI 收集后重拉，换头像全列表同步。 */
@@ -338,6 +419,17 @@ suspend fun imageUriToAvatarBase64(
 ): String? = withContext(Dispatchers.IO) {
     runCatching {
         val resolver = context.contentResolver
+        // EXIF 方向校正（修复轮9）：横拍照片的旋转/翻转
+        // 只记在 EXIF 里，BitmapFactory 解出来是歪的，
+        // 裁方前先按方向摆正，否则头像横躺/镜像。
+        val orientation = runCatching {
+            resolver.openInputStream(uri)?.use { input ->
+                ExifInterface(input).getAttributeInt(
+                    ExifInterface.TAG_ORIENTATION,
+                    ExifInterface.ORIENTATION_NORMAL,
+                )
+            }
+        }.getOrNull() ?: ExifInterface.ORIENTATION_NORMAL
         val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
         resolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, bounds)
@@ -355,11 +447,12 @@ suspend fun imageUriToAvatarBase64(
                 BitmapFactory.Options().apply { inSampleSize = sample },
             )
         } ?: return@runCatching null
-        val side = minOf(decoded.width, decoded.height)
+        val upright = applyExifOrientation(decoded, orientation)
+        val side = minOf(upright.width, upright.height)
         val squared = Bitmap.createBitmap(
-            decoded,
-            (decoded.width - side) / 2,
-            (decoded.height - side) / 2,
+            upright,
+            (upright.width - side) / 2,
+            (upright.height - side) / 2,
             side, side,
         )
         val scaled = if (side > 512) {
@@ -378,4 +471,32 @@ suspend fun imageUriToAvatarBase64(
         if (bytes.size > 240 * 1024) return@runCatching null
         Base64.encodeToString(bytes, Base64.NO_WRAP)
     }.getOrNull()
+}
+
+/** 按 EXIF 方向摆正位图（含转置/横转置两种斜翻转）。 */
+private fun applyExifOrientation(bitmap: Bitmap, orientation: Int): Bitmap {
+    val matrix = Matrix()
+    when (orientation) {
+        ExifInterface.ORIENTATION_ROTATE_90 -> matrix.postRotate(90f)
+        ExifInterface.ORIENTATION_ROTATE_180 -> matrix.postRotate(180f)
+        ExifInterface.ORIENTATION_ROTATE_270 -> matrix.postRotate(270f)
+        ExifInterface.ORIENTATION_FLIP_HORIZONTAL ->
+            matrix.postScale(-1f, 1f)
+        ExifInterface.ORIENTATION_FLIP_VERTICAL ->
+            matrix.postScale(1f, -1f)
+        ExifInterface.ORIENTATION_TRANSPOSE -> {
+            matrix.postRotate(90f)
+            matrix.postScale(-1f, 1f)
+        }
+        ExifInterface.ORIENTATION_TRANSVERSE -> {
+            matrix.postRotate(270f)
+            matrix.postScale(-1f, 1f)
+        }
+        else -> return bitmap
+    }
+    return runCatching {
+        Bitmap.createBitmap(
+            bitmap, 0, 0, bitmap.width, bitmap.height, matrix, true,
+        )
+    }.getOrDefault(bitmap)
 }

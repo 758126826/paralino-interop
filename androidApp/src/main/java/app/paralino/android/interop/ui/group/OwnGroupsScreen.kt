@@ -647,8 +647,8 @@ fun OwnGroupsScreen(
                                 fallback = L10n.t("未命名设备"),
                             )
                     },
-                    onProfileSaved = { message ->
-                        showMessage(message, isError = false)
+                    onProfileSaved = { message, isError ->
+                        showMessage(message, isError = isError)
                     },
                 )
                 Spacer(Modifier.height(12.dp))
@@ -879,7 +879,7 @@ private fun GroupCard(
     onTogglePin: () -> Unit = {},
     onLeaveClick: () -> Unit,
     onStandingClick: (OwnGroupMember) -> Unit = {},
-    onProfileSaved: (String) -> Unit = {},
+    onProfileSaved: (String, Boolean) -> Unit = { _, _ -> },
 ) {
     // 本地备注/头像（任务 2）：成员行显示备注优先、图片/首字
     // 头像；保存后 version 变化，本行与面板/地图同步刷新。
@@ -898,18 +898,39 @@ private fun GroupCard(
     ) { uri ->
         if (uri != null) {
             groupAvatarScope.launch {
-                val localError = contactStore.save(
-                    keys = listOf("group:" + group.groupId),
-                    remark = "",
-                    avatarChange = AvatarChange.Replace(uri),
-                )
+                // 仅群主可换群头像（修复轮9）：非群主不存
+                // 本机、不上传、明确提示，不假成功。
+                if (group.role != "owner") {
+                    onProfileSaved(
+                        L10n.t("只有群主可以换群头像，你不是群主，换不了"),
+                        true,
+                    )
+                    return@launch
+                }
                 val base64 = app.paralino.android.interop.avatar
                     .imageUriToAvatarBase64(context, uri)
                 val uploadResult = if (base64 == null) {
                     null
                 } else {
                     ServerConfig.avatarClient(context)
-                        .uploadGroupAvatar(group.groupId, base64)
+                        .uploadGroupAvatar(
+                            group.groupId, base64,
+                            isGroupOwner = group.role == "owner",
+                        )
+                }
+                // 非群主被拒（本地角色过期/服务器 403）时
+                // 本机也不存，避免只在自己手机上假装换好。
+                val notOwner = (uploadResult as?
+                    app.paralino.android.interop.avatar
+                        .AvatarClient.Result.Failed)?.notOwner == true
+                val localError = if (notOwner) {
+                    null
+                } else {
+                    contactStore.save(
+                        keys = listOf("group:" + group.groupId),
+                        remark = "",
+                        avatarChange = AvatarChange.Replace(uri),
+                    )
                 }
                 onProfileSaved(
                     when {
@@ -922,6 +943,9 @@ private fun GroupCard(
                             uploadResult.message
                         else -> L10n.t("群头像已保存到这台手机")
                     },
+                    localError != null ||
+                        uploadResult is app.paralino.android.interop
+                            .avatar.AvatarClient.Result.Failed,
                 )
             }
         }
@@ -953,7 +977,18 @@ private fun GroupCard(
                 Box(
                     modifier = Modifier
                         .clip(CircleShape)
-                        .clickable { groupAvatarPicker.launch("image/*") },
+                        .clickable {
+                            if (group.role == "owner") {
+                                groupAvatarPicker.launch("image/*")
+                            } else {
+                                onProfileSaved(
+                                    L10n.t(
+                                        "只有群主可以换群头像，你不是群主，换不了",
+                                    ),
+                                    true,
+                                )
+                            }
+                        },
                 ) {
                     check(contactVersion >= 0)
                     val localGroupAvatar = contactStore.avatarFile(
@@ -988,7 +1023,7 @@ private fun GroupCard(
                         text = L10n.tp((group.memberCount), L10n.t(" 位成员 · ")) +
                             (if (group.role == "owner") L10n.t("我是群主") else L10n.t("成员")) +
                             (if (pinned) L10n.t(" · 已置顶") else "") +
-                            L10n.t(" · 点头像换群头像，点这里看成员"),
+                            (if (group.role == "owner") L10n.t(" · 点头像换群头像，点这里看成员") else L10n.t(" · 点这里看成员")),
                         style = MaterialTheme.typography.body2,
                         color = MaterialTheme.colors.onSurface.copy(alpha = 0.7f),
                     )
@@ -1165,7 +1200,7 @@ private fun GroupCard(
             onDismiss = { editTarget = null },
             onSaved = { message ->
                 editTarget = null
-                onProfileSaved(message)
+                onProfileSaved(message, false)
             },
         )
     }

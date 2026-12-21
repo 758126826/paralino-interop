@@ -36,6 +36,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.unit.dp
 import app.paralino.android.interop.ServerConfig
+import app.paralino.android.interop.crypto.BackupPasswordPolicy
 import app.paralino.android.interop.crypto.DeviceEncryptionKey
 import app.paralino.android.interop.group.GroupResult
 import app.paralino.android.interop.social.DmE2e
@@ -64,6 +65,7 @@ fun E2eSecurityScreen(onBack: () -> Unit) {
     var error by remember { mutableStateOf<String?>(null) }
     var busy by remember { mutableStateOf(false) }
     var exportPassword by remember { mutableStateOf("") }
+    var exportPasswordConfirm by remember { mutableStateOf("") }
     var exportCode by remember { mutableStateOf<String?>(null) }
     var importCode by remember { mutableStateOf("") }
     var importPassword by remember { mutableStateOf("") }
@@ -79,6 +81,8 @@ fun E2eSecurityScreen(onBack: () -> Unit) {
         deviceKey.createdAtMs()
     }
     val archivedCount = remember(context, refresh) {
+        // 打开页面先清过期旧钥（归档满 30 天删除）。
+        deviceKey.pruneExpiredArchivedKeys()
         deviceKey.archivedPublicKeys().size
     }
     val verifiedCount = remember(context, refresh) {
@@ -193,7 +197,7 @@ fun E2eSecurityScreen(onBack: () -> Unit) {
             )
             Text(
                 text = L10n.t(
-                    "每 30 天自动换一把新密钥，旧钥只留本机解旧消息。换钥之后的新消息，就算旧钥日后泄露也解不开。换钥后好友那边看到的指纹会变，需要重新核对一次。",
+                    "每 30 天自动换一把新密钥，旧钥只留本机解旧消息，最多留 4 把、归档满 30 天就删除（删掉后那之前的加密旧消息就解不开了，重要内容请提前保存）。换钥之后的新消息，就算旧钥日后泄露也解不开。换钥后好友那边看到的指纹会变，发送前会提醒对方确认。",
                 ),
                 style = MaterialTheme.typography.body2,
                 color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
@@ -222,7 +226,13 @@ fun E2eSecurityScreen(onBack: () -> Unit) {
             OutlinedTextField(
                 value = exportPassword,
                 onValueChange = { exportPassword = it },
-                label = { Text(L10n.t("备份密码（至少 8 位）")) },
+                label = {
+                    Text(
+                        L10n.t(
+                            "备份密码（至少 12 位，大写/小写/数字/符号至少 3 类）",
+                        ),
+                    )
+                },
                 visualTransformation = PasswordVisualTransformation(),
                 keyboardOptions = KeyboardOptions(
                     keyboardType = KeyboardType.Password,
@@ -230,8 +240,67 @@ fun E2eSecurityScreen(onBack: () -> Unit) {
                 singleLine = true,
                 modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
             )
+            OutlinedTextField(
+                value = exportPasswordConfirm,
+                onValueChange = { exportPasswordConfirm = it },
+                label = { Text(L10n.t("再输一遍备份密码")) },
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(
+                    keyboardType = KeyboardType.Password,
+                ),
+                singleLine = true,
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+            )
+            val exportWeakness = if (exportPassword.isEmpty()) {
+                null
+            } else {
+                BackupPasswordPolicy.weakness(
+                    exportPassword.toCharArray(),
+                )
+            }
+            val exportPasswordOk = exportPassword.isNotEmpty() &&
+                exportWeakness == null &&
+                exportPassword == exportPasswordConfirm
+            Text(
+                text = when {
+                    exportPassword.isEmpty() -> L10n.t(
+                        "密码越长越安全：16 位以上的长句子口令也可以。不要用生日、手机号、123456 这类好猜的。",
+                    )
+                    exportWeakness ==
+                        BackupPasswordPolicy.Weakness.TOO_SHORT ->
+                        L10n.tp(
+                            L10n.t("还差 "),
+                            BackupPasswordPolicy.MIN_LENGTH -
+                                exportPassword.length,
+                            L10n.t(" 位（至少 12 位）"),
+                        )
+                    exportWeakness ==
+                        BackupPasswordPolicy.Weakness.TOO_FEW_CLASSES ->
+                        L10n.t(
+                            "种类不够：大写字母、小写字母、数字、符号至少占 3 类（16 位以上可放宽到 2 类）",
+                        )
+                    exportWeakness ==
+                        BackupPasswordPolicy.Weakness.REPEATED_CHAR ->
+                        L10n.t("不能全是同一个字符，换一个密码")
+                    exportWeakness ==
+                        BackupPasswordPolicy.Weakness.SEQUENCE ->
+                        L10n.t("不能是 123456… 这样的顺子，换一个密码")
+                    exportWeakness ==
+                        BackupPasswordPolicy.Weakness.COMMON ->
+                        L10n.t("这个密码太常见了，换一个不常见的")
+                    exportPasswordConfirm.isNotEmpty() &&
+                        exportPassword != exportPasswordConfirm ->
+                        L10n.t("两次输入的密码不一样，检查一下")
+                    exportPassword == exportPasswordConfirm ->
+                        L10n.t("✓ 密码强度合格，两次输入一致")
+                    else -> L10n.t("再输一遍确认密码")
+                },
+                style = MaterialTheme.typography.body2,
+                color = socialAccentTextColor(),
+                modifier = Modifier.padding(top = 6.dp),
+            )
             TextButton(
-                enabled = !busy && exportPassword.length >= 8,
+                enabled = !busy && exportPasswordOk,
                 onClick = {
                     busy = true
                     scope.launch {
@@ -242,7 +311,9 @@ fun E2eSecurityScreen(onBack: () -> Unit) {
                         }
                         busy = false
                         if (code == null) {
-                            error = L10n.t("备份码导出失败，请重试")
+                            error = L10n.t(
+                                "备份码导出失败：密码强度不够或请重试",
+                            )
                         } else {
                             exportCode = code
                             error = null
