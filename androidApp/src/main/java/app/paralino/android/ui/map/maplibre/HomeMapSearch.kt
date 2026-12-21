@@ -615,16 +615,16 @@ private fun searchPoiWithOverpass(
     centerWgs: LatLng,
 ): List<HomeMapSearchResult> {
     val tag = when (category) {
-        L10n.t("医院") -> "\""amenity\"~\"hospital|clinic\""
-        L10n.t("药店") -> "\""amenity\"=\"pharmacy\""
-        L10n.t("学校") -> "\""amenity\"~\"school|college|university|kindergarten\""
-        L10n.t("超市") -> "\""shop\"~\"supermarket|convenience|mall\""
-        L10n.t("加油站") -> "\""amenity\"=\"fuel\""
-        L10n.t("派出所") -> "\""amenity\"=\"police\""
-        L10n.t("银行") -> "\""amenity\"~\"bank|atm\""
-        L10n.t("厕所") -> "\""amenity\"=\"toilets\""
-        L10n.t("充电站") -> "\""amenity\"=\"charging_station\""
-        L10n.t("停车场") -> "\""amenity\"=\"parking\""
+        L10n.t("医院") -> "\"amenity\"~\"hospital|clinic\""
+        L10n.t("药店") -> "\"amenity\"=\"pharmacy\""
+        L10n.t("学校") -> "\"amenity\"~\"school|college|university|kindergarten\""
+        L10n.t("超市") -> "\"shop\"~\"supermarket|convenience|mall\""
+        L10n.t("加油站") -> "\"amenity\"=\"fuel\""
+        L10n.t("派出所") -> "\"amenity\"=\"police\""
+        L10n.t("银行") -> "\"amenity\"~\"bank|atm\""
+        L10n.t("厕所") -> "\"amenity\"=\"toilets\""
+        L10n.t("充电站") -> "\"amenity\"=\"charging_station\""
+        L10n.t("停车场") -> "\"amenity\"=\"parking\""
         else -> return emptyList()
     }
     for (radius in listOf(5_000, 10_000, 20_000)) {
