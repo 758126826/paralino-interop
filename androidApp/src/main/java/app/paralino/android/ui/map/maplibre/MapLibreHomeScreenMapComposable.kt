@@ -244,7 +244,13 @@ fun HomeScreenMapLibreMapComposable(
         if (locating) return
         locating = true
         myLocationStatus = L10n.t("正在定位…")
-        locator.fetch { result ->
+        locator.fetch(onProgress = { progress ->
+            // 首个定位先上图,精修结果随后覆盖,不等最优才显示
+            myLocation = progress.latLng
+            myAccuracy = progress.accuracyMeters
+            myAltitude = progress.altitudeMeters
+            pendingCameraTarget = progress.latLng
+        }) { result ->
             locating = false
             when (result) {
                 is MyLocationResult.Success -> {
@@ -263,6 +269,10 @@ fun HomeScreenMapLibreMapComposable(
         }
     }
 
+    LaunchedEffect(Unit) {
+        // 进地图即预热定位(有权限才),点定位时位置已就绪
+        if (hasMyLocationPermission(context)) fetchMyLocation()
+    }
     val locationPermissionLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
     ) { grants ->

@@ -64,7 +64,10 @@ class OneShotMyLocationLocator(context: Context) {
     private var bestFix: Location? = null
 
     @SuppressLint("MissingPermission")
-    fun fetch(onResult: (MyLocationResult) -> Unit) {
+    fun fetch(
+        onResult: (MyLocationResult) -> Unit,
+        onProgress: ((MyLocationResult.Success) -> Unit)? = null,
+    ) {
         if (pendingCallback != null) return
         if (!hasMyLocationPermission(appContext)) {
             onResult(
@@ -117,8 +120,15 @@ class OneShotMyLocationLocator(context: Context) {
                 // 否则留最优等窗口结束,不再首个粗定位就定案(与高德不一致主因)。
                 val prev = bestFix
                 if (prev == null || location.accuracy < prev.accuracy) bestFix = location
-                if (location.hasAccuracy() && location.accuracy <= 30f) {
+                // 首个定位立即上图居中(不等最优),后续更准的静默修正
+                onProgress?.invoke(location.toSuccess(staleNote = null))
+                if (location.hasAccuracy() && location.accuracy <= 50f) {
                     finish(location.toSuccess(staleNote = null))
+                } else if (prev == null) {
+                    // 已有粗定位:只再等3秒等更准的,不拖满超时
+                    mainHandler.postDelayed({
+                        bestFix?.let { finish(it.toSuccess(staleNote = null)) }
+                    }, 3_000L)
                 }
             }
 
@@ -244,6 +254,6 @@ class OneShotMyLocationLocator(context: Context) {
             add(LocationManager.PASSIVE_PROVIDER)
         }
         const val FRESH_LOCATION_MS = 60_000L
-        const val LOCATE_TIMEOUT_MS = 12_000L
+        const val LOCATE_TIMEOUT_MS = 10_000L
     }
 }
