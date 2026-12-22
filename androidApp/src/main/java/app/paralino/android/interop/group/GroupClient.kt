@@ -70,6 +70,11 @@ data class OwnAccountDevice(
     val proven: Boolean = true,
     val stale: Boolean = false,
     val removable: Boolean = true,
+    val deviceModel: String? = null,
+    val deviceBrand: String? = null,
+    val lastIp: String? = null,
+    val mergedCount: Int = 1,
+    val mergedDeviceIds: List<String> = listOf(deviceId),
 )
 
 /** 创建群组结果；[inviteCode] 只在创建时显示一次，服务器只存哈希。 */
@@ -346,6 +351,13 @@ class GroupClient(
                         stale = obj.booleanOrNull("stale") ?: false,
                         removable = obj.booleanOrNull("removable")
                             ?: (deviceId != myId),
+                        deviceModel = obj.stringOrNull("deviceModel"),
+                        deviceBrand = obj.stringOrNull("deviceBrand"),
+                        lastIp = obj.stringOrNull("lastIp"),
+                        mergedCount = obj.longOrNull("mergedCount")?.toInt() ?: 1,
+                        mergedDeviceIds = (obj["mergedDeviceIds"] as? JsonArray)
+                            ?.mapNotNull { (it as? JsonPrimitive)?.content }
+                            ?.takeIf { it.isNotEmpty() } ?: listOf(deviceId),
                     )
                 } ?: emptyList()
             GroupResult.Success(
@@ -676,6 +688,17 @@ class GroupClient(
                         .publicKeyBase64()
                 }.getOrNull()?.let { put("encPublicKey", it) }
                 put("displayName", displayName?.takeIf { it.isNotBlank() } ?: L10n.t("我的手机"))
+                put("deviceModel", android.os.Build.MODEL ?: "")
+                put("deviceBrand", android.os.Build.BRAND ?: "")
+                runCatching {
+                    val aid = android.provider.Settings.Secure.getString(
+                        appContext.contentResolver,
+                        android.provider.Settings.Secure.ANDROID_ID) ?: ""
+                    if (aid.isNotBlank()) put("hardwareHash",
+                        java.security.MessageDigest.getInstance("SHA-256")
+                            .digest(aid.toByteArray())
+                            .joinToString("") { "%02x".format(it) })
+                }
                 if (accountId != null && !accountToken.isNullOrBlank()) {
                     put("accountId", accountId)
                     put("accountToken", accountToken)

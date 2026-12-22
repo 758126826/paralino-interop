@@ -697,9 +697,23 @@ fun OwnGroupsScreen(
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = (device.displayName ?: L10n.t("未命名设备")) +
-                                    if (device.isCurrent) L10n.t("（本机）") else "",
+                                text = listOfNotNull(
+                                    device.deviceBrand, device.deviceModel,
+                                ).joinToString(" ").ifBlank {
+                                    device.displayName ?: L10n.t("未命名设备")
+                                } + if (device.isCurrent) L10n.t("（本机）") else "",
                                 style = MaterialTheme.typography.body1,
+                            )
+                            Text(
+                                text = listOfNotNull(
+                                    device.displayName,
+                                    device.lastIp?.let { "IP $it" },
+                                    if (device.mergedCount > 1)
+                                        L10n.tp(L10n.t("已合并 "), device.mergedCount, L10n.t(" 条历史记录"))
+                                    else null,
+                                ).joinToString(" · "),
+                                style = MaterialTheme.typography.body2,
+                                color = MaterialTheme.colors.onSurface.copy(alpha = 0.65f),
                             )
                             Text(
                                 text = when {
@@ -760,8 +774,10 @@ fun OwnGroupsScreen(
                         scope.launch {
                             busy = true
                             when (
-                                val result =
-                                    client.removeAccountDevice(device.deviceId)
+                                var result = client.removeAccountDevice(device.deviceId)
+                                for (extraId in device.mergedDeviceIds.drop(1)) {
+                                    client.removeAccountDevice(extraId)
+                                }
                             ) {
                                 is GroupResult.Success -> {
                                     showMessage(
