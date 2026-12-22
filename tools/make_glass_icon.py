@@ -12,7 +12,7 @@ ROOT = os.path.expanduser("~/workspace/projects/paralino-fork")
 def extract_tile():
     im = Image.open(SRC).convert("RGB")
     a = np.array(im).astype(int)
-    mask = (255 - a).max(axis=2) > 18
+    mask = (255 - a).max(axis=2) > 42  # 排除砖外柔影(黑边来源),只取砖体
     ys, xs = np.where(mask)
     box = (xs.min(), ys.min(), xs.max() + 1, ys.max() + 1)
     tile = im.crop(box)
@@ -20,25 +20,25 @@ def extract_tile():
     w, h = tile.size
     m = Image.new("L", (w*4, h*4), 0)
     ImageDraw.Draw(m).rounded_rectangle(
-        [w*4*0.015, h*4*0.015, w*4*0.985, h*4*0.985],
-        radius=int(min(w, h)*4*0.30), fill=255)
+        [0, 0, w*4, h*4],
+        radius=int(min(w, h)*4*0.24), fill=255)
     alpha = m.resize((w, h), Image.LANCZOS)
     out = tile.convert("RGBA"); out.putalpha(alpha)
     # 方形画布
     s = max(out.size)
     sq = Image.new("RGBA", (s, s), (0, 0, 0, 0))
     sq.paste(out, ((s - out.width)//2, (s - out.height)//2), out)
-    return sq
+    c=int(s*0.02); return sq.crop((c,c,s-c,s-c))  # 裁掉砖外阴影线(黑边)
 
 def bg(size):
     # 柔粉白渐变底,让透明玻璃砖在桌面上立得住
-    top = np.array([255, 246, 248]); bot = np.array([255, 228, 236])
+    top = np.array([255, 255, 255]); bot = np.array([255, 255, 255])  # 纯白底与砖面无缝,无黑/蓝边
     grad = np.linspace(0, 1, size)[:, None, None]
     arr = (top[None, None, :] * (1 - grad) + bot[None, None, :] * grad)
     arr = np.repeat(arr, size, axis=1).astype(np.uint8)
     return Image.fromarray(arr).convert("RGBA")
 
-def foreground(size, frac=0.60):
+def foreground(size, frac=0.70):
     """adaptive 前景: 整砖占画布60%(<72/108显示区),高光全保留"""
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     t = int(size * frac)
@@ -46,7 +46,7 @@ def foreground(size, frac=0.60):
     canvas.paste(tile, ((size - t)//2, (size - t)//2), tile)
     return canvas
 
-def legacy(size, frac=0.94):
+def legacy(size, frac=0.98):
     canvas = bg(size)
     t = int(size * frac)
     tile = TILE.resize((t, t), Image.LANCZOS)
@@ -54,7 +54,7 @@ def legacy(size, frac=0.94):
     return canvas
 
 def round_icon(size):
-    im = legacy(size, 0.90)
+    im = legacy(size, 0.98)
     m = Image.new("L", (size*4, size*4), 0)
     ImageDraw.Draw(m).ellipse([0, 0, size*4, size*4], fill=255)
     im.putalpha(m.resize((size, size), Image.LANCZOS))
@@ -76,7 +76,7 @@ if __name__ == "__main__":
     legacy(512).convert("RGB").save(os.path.expanduser("~/workspace/your_files/MyLove-上架资料/icon-512.png"))
     legacy(512).save(os.path.expanduser("~/workspace/projects/mylove-site/icon.png"))
     # 预览: 模拟三星桌面遮罩(中央72/108 squircle裁切) + 原图对照
-    prev = Image.new("RGB", (1200, 620), (245, 245, 247))
+    prev = Image.new("RGB", (1200, 620), (30, 32, 38))
     d = ImageDraw.Draw(prev)
     # 左: 原图砖
     prev.paste(TILE.resize((420, 420), Image.LANCZOS), (60, 80), TILE.resize((420, 420), Image.LANCZOS))
@@ -87,5 +87,5 @@ if __name__ == "__main__":
     ImageDraw.Draw(m).rounded_rectangle([0, 0, 1680, 1680], radius=420, fill=255)
     shown.putalpha(m.resize((420, 420), Image.LANCZOS))
     prev.paste(shown, (560, 80), shown)
-    prev.save(os.path.expanduser("~/workspace/your_files/MyLove-图标预览-修复轮10.png"))
+    prev.save(os.path.expanduser("~/workspace/your_files/MyLove-图标预览-修复轮11.png"))
     print("done", TILE.size)
