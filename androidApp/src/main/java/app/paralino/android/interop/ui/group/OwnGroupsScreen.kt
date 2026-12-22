@@ -773,12 +773,11 @@ fun OwnGroupsScreen(
                         removeDeviceTarget = null
                         scope.launch {
                             busy = true
-                            when (
-                                var result = client.removeAccountDevice(device.deviceId)
-                                for (extraId in device.mergedDeviceIds.drop(1)) {
-                                    client.removeAccountDevice(extraId)
-                                }
-                            ) {
+                            val result = client.removeAccountDevice(device.deviceId)
+                            for (extraId in device.mergedDeviceIds.drop(1)) {
+                                client.removeAccountDevice(extraId)
+                            }
+                            when (result) {
                                 is GroupResult.Success -> {
                                     showMessage(
                                         L10n.tp(L10n.t("旧设备已移除（移出 "), (result.data), L10n.t(" 个群组），")) +
