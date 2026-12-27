@@ -38,8 +38,8 @@ def bg(size):
     arr = np.repeat(arr, size, axis=1).astype(np.uint8)
     return Image.fromarray(arr).convert("RGBA")
 
-def foreground(size, frac=0.70):
-    """adaptive 前景: 整砖占画布60%(<72/108显示区),高光全保留"""
+def foreground(size, frac=1.0):
+    """adaptive 前景: 整砖铺满108画布,三星方形遮罩下无背景框露出"""
     canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
     t = int(size * frac)
     tile = TILE.resize((t, t), Image.LANCZOS)
@@ -69,6 +69,7 @@ if __name__ == "__main__":
         legacy(s).convert("RGB").save(f"{p}/ic_launcher.png")
         round_icon(s).save(f"{p}/ic_launcher_round.png")
         foreground(s * 108 // 48).save(f"{p}/ic_launcher_foreground.png")
+        legacy(s * 108 // 48, 1.0).convert("RGB").save(f"{p}/ic_launcher_background.png")
     # 应用内 logo / 商店512 / 下载页
     TILE.resize((512, 512), Image.LANCZOS).save(
         f"{ROOT}/core-resources/core-resources-icons/src/commonMain/composeResources/drawable/ic_launcher_foreground.png")
@@ -82,10 +83,10 @@ if __name__ == "__main__":
     prev.paste(TILE.resize((420, 420), Image.LANCZOS), (60, 80), TILE.resize((420, 420), Image.LANCZOS))
     # 中: adaptive 实际显示(108画布裁中央72)
     comp = bg(432); fg = foreground(432); comp.paste(fg, (0, 0), fg)
-    shown = comp.crop((72, 72, 360, 360)).resize((420, 420), Image.LANCZOS)
+    shown = comp.resize((420, 420), Image.LANCZOS)  # 三星方形遮罩: 全画布
     m = Image.new("L", (1680, 1680), 0)
     ImageDraw.Draw(m).rounded_rectangle([0, 0, 1680, 1680], radius=420, fill=255)
     shown.putalpha(m.resize((420, 420), Image.LANCZOS))
     prev.paste(shown, (560, 80), shown)
-    prev.save(os.path.expanduser("~/workspace/your_files/MyLove-图标预览-修复轮11.png"))
+    prev.save(os.path.expanduser("~/workspace/your_files/MyLove-图标预览-修复轮12.png"))
     print("done", TILE.size)
